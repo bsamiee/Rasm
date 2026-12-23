@@ -29,6 +29,7 @@ import { SiteState } from '#/site/state';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const reload = Labels.confirm('Reload', 'Discards unsaved edits. Uploaded files stay in library. Edits stay if reload fails');
+
 const SaveRef = Html.ref('EditorSave', 'button');
 const CreateRef = Html.ref('EditorCreate', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');

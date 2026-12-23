@@ -11,6 +11,10 @@ import { Effect, ErrorReporter, Option, Schema, String } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Renderer, Route, RouterStack, UiSchema } from 'effect/ui';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const rows = (frame: string) => frame.trimEnd().split('\n').map(String.trimEnd);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Routes = Route.union({ Home: Route.make('/') });
@@ -43,8 +47,6 @@ const session = Effect.acquireRelease(
     Effect.promise(() => createTestRenderer({ width: 20, height: 6 })),
     (opened) => Effect.promise(() => opened.dispose()),
 );
-
-const rows = (frame: string) => frame.trimEnd().split('\n').map(String.trimEnd);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

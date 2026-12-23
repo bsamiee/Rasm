@@ -4,19 +4,21 @@ import { accessibilityViolations } from '@rasm/testing/playwright/accessibility'
 import { Array, Effect, Number, Result, Schema, Struct } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeProperties = Schema.decodeUnknownSync(Schema.Array(Schema.String));
+
+const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
 const COMPOSITED = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'filter', 'clip-path', 'clipPath']);
 const INK = ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-meta'];
 
-const decodeProperties = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-
-const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
-// --- [SESSION]
+// --- [SESSIONS]
 
 it('latches the panel and filters by the typed text when a printable key is pressed while the shortcut is held', async ({ page, switcher }) => {
     await switcher.site('https://atlas.test/', 'Atlas');

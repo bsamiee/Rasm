@@ -18,6 +18,7 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 const encodeJson = Schema.encodeSync(Json);
 const decodeJson = Schema.decodeUnknownSync(Json);
 const decodeText = Schema.decodeUnknownSync(Schema.String);
+
 const bundle = (entry: string, name?: string) => bundleScript.call({ id: import.meta.filename }, entry, name);
 
 const parseEs3 = (code: string) => parse(code, { ecmaVersion: 3, allowReserved: 'never', preserveParens: true }).body;

@@ -10,9 +10,11 @@ import { processor } from 'sh-syntax/sync';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const spell = (field: Invocation['writes'][number]) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { readonly program: string; readonly body: string; readonly version?: string | undefined; readonly groups?: readonly string[] | undefined; readonly mode?: number | undefined }) {
     const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);

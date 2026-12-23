@@ -9,6 +9,8 @@ import { Span } from '#/text/span';
 type Position = { readonly offset: number; readonly x: number; readonly level: number };
 
 class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray<Position> }> {
+    readonly #graphemes = Array.window(this.positions, 2).filter(([before, after]) => before.offset < after.offset);
+
     static readonly of = ({ source, text, offset }: Pick<Paragraph, 'source' | 'text' | 'offset'>, line: Line) =>
         new Caret({
             positions: Array.dedupeWith(
@@ -67,8 +69,6 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                 (before, after) => before.offset === after.offset && before.level === after.level,
             ),
         });
-
-    readonly #graphemes = Array.window(this.positions, 2).filter(([before, after]) => before.offset < after.offset);
 
     hit(x: number): { readonly offset: number; readonly affinity: 'before' | 'after' } {
         return Array.match(this.#graphemes, {

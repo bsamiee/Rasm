@@ -6,10 +6,13 @@ import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.String });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
-const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.String });
 
 const connect = <E>(spawn: Parameters<typeof Subprocess.layerProtocol<E, never>>[0]) =>
     Subprocess.layerProtocol(spawn).pipe(

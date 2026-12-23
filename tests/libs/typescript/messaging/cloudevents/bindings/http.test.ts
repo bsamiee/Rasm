@@ -7,6 +7,10 @@ import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { Array, ByteSize, DateTime, Effect, Option, Ref, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
@@ -18,7 +22,6 @@ const payload = new TextEncoder().encode(body);
 const limit = ByteSize.bytes(payload.byteLength - 1);
 const envelope = { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data };
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
-const Json = Schema.fromJsonString(Schema.Json);
 
 const serve = (...routes: readonly HttpRouter.Route<HttpServerError.HttpServerError>[]) =>
     Effect.acquireRelease(

@@ -10,15 +10,19 @@ import { Cause, DateTime, Effect, FileSystem, Layer, Schedule, Schema } from 'ef
 import { HttpBody, HttpClient } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const digest = (body: string) => hash('sha256', body);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const sender = { secret: 'tskey-webhook-kExample1CNTRL-0123456789abcdef', header: 'tailscale-webhook-signature', path: '/tailscale', queue: 'tailscale' } as const;
 
-const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const event = (message: string) => encodeEvent([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
 const signed = (at: number, body: string, secret: string = sender.secret) => ({ [sender.header]: [`t=${at}`, createHmac('sha256', secret).update(`${at}.${body}`).digest('hex')].join(',v1=') });
 const posted = (body: string, headers: Readonly<Record<string, string>>) => Effect.map(HttpClient.post(sender.path, { headers, body: HttpBody.text(body, 'application/json') }), ({ status }) => status);
-const digest = (body: string) => hash('sha256', body);
 const settled = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ id: Schema.String, state: Schema.String, attempts: Schema.Int, updated: Schema.Unknown }),

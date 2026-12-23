@@ -105,6 +105,16 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
             .join('; ');
     };
 
+    static readonly #unissued: Nonces = { script: Option.none(), style: Option.none() };
+
+    static readonly #scheme = (request: Option.Option<HttpServerRequest.HttpServerRequest>) =>
+        request.pipe(
+            Option.flatMap(HttpServerRequest.toURL),
+            Option.exists(({ protocol }) => protocol === 'https:'),
+        )
+            ? 'https'
+            : 'http';
+
     readonly #headers = Record.map({ http: false as const, https: this.hsts }, (hsts) =>
         Record.filter(
             {
@@ -122,16 +132,6 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
             Predicate.compose(Predicate.isString, String.isNonEmpty),
         ),
     );
-
-    static readonly #unissued: Nonces = { script: Option.none(), style: Option.none() };
-
-    static readonly #scheme = (request: Option.Option<HttpServerRequest.HttpServerRequest>) =>
-        request.pipe(
-            Option.flatMap(HttpServerRequest.toURL),
-            Option.exists(({ protocol }) => protocol === 'https:'),
-        )
-            ? 'https'
-            : 'http';
 
     headers(scheme: NonNullable<HttpServerRequest.HttpServerRequest['protocol']>, nonces: Nonces = ResponsePolicy.#unissued): Record.ReadonlyRecord<string, string> {
         return { ...this.#headers[scheme], ...Record.getSomes(Record.map(contentSecurityHeaders, (field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces)))) };

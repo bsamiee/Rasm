@@ -8,6 +8,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version'], { encoding: 'utf-8' })).trim();
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RELEASES = {
@@ -24,8 +28,6 @@ const FILES = {
     'libs/Rules/AnalyzerReleases.Shipped.md': RELEASES.shipped,
     'libs/Rules/AnalyzerReleases.Unshipped.md': RELEASES.header + RELEASES.table + RELEASES.rules.Rules,
 };
-
-const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version'], { encoding: 'utf-8' })).trim();
 
 const it = test.extend('release', ({ workspace }) =>
     async (manifest = FILES['libs/Lib/Lib.csproj']) => {

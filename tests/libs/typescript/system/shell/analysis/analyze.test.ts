@@ -6,7 +6,7 @@ import { processor } from 'sh-syntax/sync';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const printers = (origin: Extract<Invocation['words'][number]['field']['pieces'][number], { readonly _tag: 'Unknown' }>['origin']): readonly string[] =>
     Match.value(origin).pipe(
@@ -14,6 +14,8 @@ const printers = (origin: Extract<Invocation['words'][number]['field']['pieces']
         Match.tag('Variable', ({ origins }) => [...origins].flatMap(printers)),
         Match.orElse(() => []),
     );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const analyzeBesideRun = Effect.fnUntraced(function* (program: string, source: string, { startup, cwd }: { readonly startup?: string | undefined; readonly cwd?: string } = {}) {
     const [shell, realShell, { start }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);

@@ -48,7 +48,6 @@ class ObservedTable extends Schema.Opaque<ObservedTable>()(
 // --- [COLUMNS]
 
 const escapeIdentifier = Statement.defaultEscape('"');
-
 const identifier = (name: string) => Statement.fragment([Statement.identifier(name)]);
 const escapeLiteral = (text: string) => Reconciliation.literal(text).replaceAll('\\', '$&$&');
 const stringLiteral = (sql: SqlClient.SqlClient, text: string) => sql.literal(escapeLiteral(text));
@@ -175,6 +174,8 @@ const buildTable = (sql: SqlClient.SqlClient, entry: PlannedTable, { target, fie
 const samePart = Equivalence.Struct({ kind: Equivalence.String, name: Equivalence.String });
 const domainDrifted = ({ definition, found, recordedDigest }: MatchedTable['fields'][number]) =>
     Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(found, ({ type, preset }) => type === definition.type && Equal.equals(preset, definition.defaultSql));
+
+// --- [DIALECT]
 
 const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'rows'> = {
     type: columnType,

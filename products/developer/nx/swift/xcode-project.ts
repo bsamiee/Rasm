@@ -80,7 +80,6 @@ const decodeTestPlan = Schema.decodeUnknownEffect(
 
 // --- [DECODING]
 
-const stemOf = (path: string) => basename(path, extname(path));
 const formatError = (error: unknown): string => (Error.isError(error) ? error.message : globalThis.String(error));
 const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${formatError(error)}`);
 const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
@@ -99,6 +98,8 @@ const readPlistString = Effect.fnUntraced(function* (file: string, text: string,
 });
 
 // --- [CONTAINERS]
+
+const stemOf = (path: string) => basename(path, extname(path));
 
 const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, BuiltProject>) {
     const fs = yield* FileSystem.FileSystem;

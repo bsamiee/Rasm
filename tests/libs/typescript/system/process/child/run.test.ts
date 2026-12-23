@@ -7,12 +7,14 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { scriptedSpawner } from '#/scripted-spawner';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ISOLATED = { extendEnv: false, env: {}, detached: false };
 const TOKEN = Redacted.make('synthetic-token');
-
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const runScripted = (target: Parameters<typeof run>[0], reply: Effect.Success<ReturnType<NonNullable<Parameters<typeof scriptedSpawner>[0]>>>, options?: Parameters<typeof run>[1]) =>
     Effect.flatMap(

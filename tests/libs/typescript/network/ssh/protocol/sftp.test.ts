@@ -6,14 +6,17 @@ import { Array, Bytes, ByteSize, DateTime, Effect, FileSystem, Option, Order, Pa
 import { controlMaster } from '#/protocol/control-master';
 import { Sshd } from '#/sshd';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const digest = (bytes: Uint8Array) => hash('sha256', bytes);
+const modified = (stat: FileSystem.File.Info) => Option.map(stat.mtime, (at) => at.getTime());
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const large = Uint8Array.from({ length: 2 * 1024 * 1024 + 137 }, (_, index) => (index ^ (index >>> 8) ^ (index >>> 16)) & 0xff);
 const short = Uint8Array.from({ length: 2500 }, (_, index) => (index * 13 + 7) & 0xff);
 const texts = { top: new TextEncoder().encode('top file\n'.repeat(4096)), nested: new TextEncoder().encode('nested file\n'.repeat(4096)) };
 
-const digest = (bytes: Uint8Array) => hash('sha256', bytes);
-const modified = (stat: FileSystem.File.Info) => Option.map(stat.mtime, (at) => at.getTime());
 const fixture = Effect.gen(function* () {
     const sshd = yield* Sshd;
     const [{ ssh, host }, folder] = yield* Effect.all([sshd.client('sftp'), sshd.scratch]);

@@ -8,7 +8,7 @@ import { assert, describe, it } from 'vitest';
 import { coldLoad } from '#/cold-load';
 import { passage } from '#/passage';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SCRIPTS = {
     latin: { font: import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'), text: 'latin', order: Order.Number },

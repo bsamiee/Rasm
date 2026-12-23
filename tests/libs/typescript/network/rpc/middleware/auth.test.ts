@@ -5,10 +5,12 @@ import { Context, Effect, Function, Layer, Record, Schema, Struct } from 'effect
 import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()('@rasm/test-rpc/middleware/auth.test/CurrentUser') {}
 class Sessions extends Context.Service<Sessions, Record.ReadonlyRecord<string, { readonly id: string }>>()('@rasm/test-rpc/middleware/auth.test/Sessions') {}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const UserAuth = Auth(CurrentUser, '@rasm/test-rpc/middleware/auth.test/UserAuth');
 const Accounts = RpcGroup.make(Rpc.make('whoami', { success: Schema.String })).middleware(UserAuth);

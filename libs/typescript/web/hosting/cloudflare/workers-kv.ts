@@ -5,6 +5,8 @@ import { KeyValueStore } from 'effect/persistence';
 
 const kvError = (fields: { readonly method: string; readonly key?: string }) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ ...fields, message: `KV ${Record.values<string, string>(fields).join(' ')} failed`, cause });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const WorkersKv = {
     layer: (namespace: KVNamespace) => {
         const listKeys = (method: string, options?: KVNamespaceListOptions) =>

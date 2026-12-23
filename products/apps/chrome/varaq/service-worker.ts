@@ -26,9 +26,6 @@ const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const SyncChanges = Schema.Record(Schema.String, Schema.Unknown);
-const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
-
 type Channel<A> = { readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> };
 
 type Session = {
@@ -40,6 +37,9 @@ type Session = {
     readonly host: Option.Option<Channel<typeof Message.HostIn.Type>>;
     readonly view: Option.Option<Channel<typeof Message.ViewIn.Type> & { readonly port: chrome.runtime.Port }>;
 };
+
+const SyncChanges = Schema.Record(Schema.String, Schema.Unknown);
+const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

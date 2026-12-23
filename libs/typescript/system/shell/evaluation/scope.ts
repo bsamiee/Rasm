@@ -26,8 +26,6 @@ class Scope extends Data.Class<{ readonly variables: HashMap.HashMap<string, Bin
         });
     }
 
-    // --- [READING]
-
     get(name: string): Binding {
         return Match.value(name).pipe(
             Match.when('0', () => Binding.Known({ value: this.name })),
@@ -46,8 +44,6 @@ class Scope extends Data.Class<{ readonly variables: HashMap.HashMap<string, Bin
     text(name: string): Option.Option<string> {
         return Binding.known(this.get(name));
     }
-
-    // --- [WRITING]
 
     set(name: string, held: Binding): Scope {
         return new Scope({ ...this, variables: HashMap.set(this.variables, name, held) });

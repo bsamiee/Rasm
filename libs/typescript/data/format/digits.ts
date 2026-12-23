@@ -19,7 +19,7 @@ class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Di
         return text.replaceAll(/\p{Nd}/gv, (digit) => UndefinedOr.map(Digits.#values.get(digit), (value) => this.table[value]) ?? digit);
     }
 
-    // --- [DECODING]
+    // --- [CODECS]
 
     static readonly System = Schema.Literals(Record.keys(Digits.#bySystem)).pipe(Schema.decodeTo(Schema.instanceOf(Digits), { decode: SchemaGetter.transformOptional(Option.flatMap(Digits.of)), encode: SchemaGetter.transform((digits) => digits.system) }));
     static readonly Numeral = Schema.String.check(Schema.isPattern(/^\s*[+\-]?\p{Nd}+\s*$/v)).pipe(Schema.decodeTo(Schema.NumberFromString.check(Schema.isInt()), { decode: SchemaGetter.transform(Digits.fold), encode: SchemaGetter.passthrough() }));

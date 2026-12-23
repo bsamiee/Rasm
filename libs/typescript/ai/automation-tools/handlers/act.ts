@@ -18,15 +18,9 @@ import { View } from '#/handlers/view';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const Edges = { down: HashSet.add, up: HashSet.remove };
-const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: { readonly button: NonNullable<(typeof Action.Step.cases.pointer.Type)['button']> }; Wheel: object }>;
-
 const Contact = Data.taggedEnum<Contact>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,6 +40,8 @@ const edgeContact = Action.Step.matchOrElse(
     },
     Option.none,
 );
+const Edges = { down: HashSet.add, up: HashSet.remove };
+const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
 const isBatchable = Action.Step.match({ hold: Function.constTrue, press: Function.constFalse, pointer: ({ button, by }) => button === 'none' && by === undefined, key: ({ key, text = '', modifiers }) => !Unbatchable.key(key) && !Unbatchable.text.test(text) && !modifiers.some(Unbatchable.modifier) });
 const unanswered = ({ proof, tried }: typeof Action.StepOutcome.Type) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
 const ended = ({ outcomes }: Pick<typeof Action.Outcome.Type, 'outcomes'>) => outcomes.some((outcome) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || unanswered(step) }));

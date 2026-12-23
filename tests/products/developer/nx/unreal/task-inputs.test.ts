@@ -5,9 +5,9 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { it } = Workspace;
-
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
+
+const { it } = Workspace;
 
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
 const GAME = { FileVersion: 3, EngineAssociation: '../Engine', Description: 'Game', Plugins: [{ Name: 'Marker', Enabled: true }] };

@@ -3,6 +3,18 @@ import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect } from 'effect';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const pixelAt = Effect.fnUntraced(function* (blob: Blob, x: number, y: number, colorSpace: PredefinedColorSpace = 'srgb') {
+    const bitmap = yield* Effect.acquireRelease(
+        Effect.promise(() => createImageBitmap(blob)),
+        (image) => Effect.sync(() => image.close()),
+    );
+    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { colorSpace }));
+    context.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, rgba: [...context.getImageData(x, y, 1, 1).data] };
+}, Effect.scoped);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const redThenBlue = Effect.fnUntraced(function* (width: number, height: number) {
@@ -14,16 +26,6 @@ const redThenBlue = Effect.fnUntraced(function* (width: number, height: number) 
     context.fillRect(landscape ? width / 2 : 0, landscape ? 0 : height / 2, width, height);
     return context.canvas;
 });
-
-const pixelAt = Effect.fnUntraced(function* (blob: Blob, x: number, y: number, colorSpace: PredefinedColorSpace = 'srgb') {
-    const bitmap = yield* Effect.acquireRelease(
-        Effect.promise(() => createImageBitmap(blob)),
-        (image) => Effect.sync(() => image.close()),
-    );
-    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { colorSpace }));
-    context.drawImage(bitmap, 0, 0);
-    return { width: bitmap.width, height: bitmap.height, rgba: [...context.getImageData(x, y, 1, 1).data] };
-}, Effect.scoped);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

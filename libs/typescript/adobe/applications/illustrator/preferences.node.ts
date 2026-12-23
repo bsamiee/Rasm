@@ -12,8 +12,8 @@ const Prefs = Dictionary.pipe(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-
 const decodePreferences = Schema.decodeEffect(Prefs);
+
 const readPreferences = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.findFiles>[0] & Pick<Installation, 'version'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const ran = Option.match(product.version, { onNone: () => Function.constFalse, onSome: (version) => Record.has(version) });

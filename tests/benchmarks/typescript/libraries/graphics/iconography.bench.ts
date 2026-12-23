@@ -20,7 +20,6 @@ import { assert, describe, it } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SYMBOLS_ROOT = fileURLToPath(new URL('outlined/', import.meta.resolve('@material-symbols/svg-400/package.json')));
-const RENDER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layer)), Digest.layerWebCrypto);
 const OUTLINE = /\bd="(?<data>[^"]+)"/v;
 const PAINT = { color: '#1a2b3c', channels: [0x1a, 0x2b, 0x3c, 0xff] };
 const FRAME = Frame.cases.Contain.make({ width: 96, height: 96 });
@@ -30,6 +29,10 @@ const APPLE_ICON_PIXELS = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 } as con
 
 const coverage = ({ source, viewBox }: Master) => Region.of(Option.fromUndefinedOr(OUTLINE.exec(source)?.groups?.['data']).pipe(Option.getOrThrow, Schema.decodeSync(Path.Svg))).area() / (viewBox.width * viewBox.height);
 const paths = (element: Xml.Element) => Master.descendants(element).flatMap(({ name, attributes }) => (name === 'path' ? [attributes['d']] : []));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const RENDER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layer)), Digest.layerWebCrypto);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

@@ -103,6 +103,7 @@ const statvfsFields = Struct.Record(['bsize', 'frsize', 'blocks', 'bfree', 'bava
 
 type SubsystemChannel = Effect.Success<ReturnType<Mux['subsystem']>>;
 type SendArg = Parameters<SubsystemChannel['send']>[1];
+type TransferEndpoint<E> = Omit<ReturnType<typeof sftpTransferEndpoint<E>>, 'directoryKey' | 'readdir'> & { readonly readdir: (path: string) => Effect.Effect<readonly string[], E>; readonly directoryKey?: ((from: string, info: FileSystem.File.Info) => Effect.Effect<Option.Option<string>, E>) | undefined };
 
 interface TransferOptions {
     readonly followSymlinks?: boolean | undefined;
@@ -119,6 +120,20 @@ interface Attrs {
 }
 
 class Sftp {
+    readonly subject: string;
+    readonly path: Path.Path;
+    readonly extensions: Record.ReadonlyRecord<string, string>;
+    readonly limits: Readonly<typeof defaultLimits>;
+    readonly #link: ReturnType<typeof sessionLink>;
+
+    private constructor(fields: Pick<Sftp, 'subject' | 'path' | 'extensions' | 'limits'>, link: ReturnType<typeof sessionLink>) {
+        this.subject = fields.subject;
+        this.path = fields.path;
+        this.extensions = fields.extensions;
+        this.limits = fields.limits;
+        this.#link = link;
+    }
+
     static readonly open = Effect.fn('Sftp.open')(function* (mux: Mux) {
         const [channel, posix] = yield* Effect.all([mux.subsystem('sftp', maxFrame), Layer.build(layerPosix)]);
         const link = sessionLink(channel);
@@ -143,20 +158,6 @@ class Sftp {
         });
         return yield* Effect.timeoutOrElse(handshake, { duration: mux.timeout, orElse: SshError.from({ _tag: 'Unreachable' }, mux.subject) });
     }, Mux.scoped);
-
-    readonly subject: string;
-    readonly path: Path.Path;
-    readonly extensions: Record.ReadonlyRecord<string, string>;
-    readonly limits: Readonly<typeof defaultLimits>;
-    readonly #link: ReturnType<typeof sessionLink>;
-
-    private constructor(fields: Pick<Sftp, 'subject' | 'path' | 'extensions' | 'limits'>, link: ReturnType<typeof sessionLink>) {
-        this.subject = fields.subject;
-        this.path = fields.path;
-        this.extensions = fields.extensions;
-        this.limits = fields.limits;
-        this.#link = link;
-    }
 
     // --- [FILES]
 
@@ -341,6 +342,42 @@ class Sftp {
     readonly statvfs = (remotePath: string) => this.requireExt(ext.statvfs, () => this.request(packet.extended, replies.statvfs, ext.statvfs, remotePath), '2');
     readonly upload = Effect.fn('Sftp.upload')((localPath: string, remotePath: string, options?: TransferOptions) => this.transfer(true, { from: localPath, to: remotePath }, options));
     readonly download = Effect.fn('Sftp.download')((remotePath: string, localPath: string, options?: TransferOptions) => this.transfer(false, { from: remotePath, to: localPath }, options));
+
+    private readonly transfer = Effect.fnUntraced({ self: this }, function* (this: Sftp, upload: boolean, route: { readonly from: string; readonly to: string }, options?: TransferOptions): Effect.fn.Return<void, SshError | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+        yield* Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, this.subject);
+        const [localFs, localPath] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const gate = Semaphore.makeUnsafe(handleBudget(this.limits.maxOpenHandles, options?.concurrency ?? 4));
+        const follow = options?.followSymlinks ?? true;
+        const remote = sftpTransferEndpoint<SshError>(this, gate, follow, Function.identity);
+        const local = {
+            stat: (path: string) => (follow ? localFs.stat(path) : localFs.lstat(path)),
+            lstatOpt: (path: string) => Effect.option(localFs.lstat(path)),
+            readLink: (path: string) => localFs.readLink(path),
+            remove: (path: string) => localFs.remove(path, { force: true }),
+            symlink: (target: string, linkPath: string) => localFs.symlink(target, linkPath),
+            mkdir: (path: string, mode: number) => localFs.makeDirectory(path, { recursive: true, mode }),
+            readdir: (path: string) => localFs.readDirectory(path),
+            join: localPath.join,
+            setMode: (path: string, mode: number) => localFs.chmod(path, mode),
+            directoryKey: follow
+                ? (_from: string, info: FileSystem.File.Info) =>
+                      info.ino.pipe(
+                          Option.map((ino) => `${info.dev}:${ino}`),
+                          Effect.succeed,
+                      )
+                : undefined,
+        };
+        yield* transferTree<SshError | PlatformError.PlatformError>(
+            {
+                source: upload ? local : remote,
+                dest: upload ? remote : local,
+                onCycle: (from) => SshError.of({ _tag: 'Protocol', detail: `symlink cycle at ${from}` }, this.subject),
+                copyFile: (from, to, mode) => gate.withPermit(upload ? Stream.run(localFs.stream(from), this.writeSink(to, { mode })) : Stream.run(this.readStream(from), localFs.sink(to, { mode }))),
+                onUnsupported: (from, type) => SshError.of({ _tag: 'Sftp', code: sftpStatuses.opUnsupported.code, detail: `cannot ${upload ? 'upload' : 'download'} ${type}: ${from}` }, this.subject),
+            },
+            { from: upload ? localPath.resolve(route.from) : route.from, to: upload ? route.to : localPath.resolve(route.to) },
+        );
+    });
 
     readonly toFileSystem = (): FileSystem.FileSystem => {
         const tempTarget = (options?: { readonly directory?: string | undefined; readonly prefix?: string | undefined; readonly suffix?: string | undefined }) =>
@@ -626,54 +663,16 @@ class Sftp {
                 ),
             );
     }
-
-    private readonly transfer = Effect.fnUntraced({ self: this }, function* (this: Sftp, upload: boolean, route: { readonly from: string; readonly to: string }, options?: TransferOptions): Effect.fn.Return<void, SshError | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
-        yield* Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, this.subject);
-        const [localFs, localPath] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const gate = Semaphore.makeUnsafe(handleBudget(this.limits.maxOpenHandles, options?.concurrency ?? 4));
-        const follow = options?.followSymlinks ?? true;
-        const remote = sftpTransferEndpoint<SshError>(this, gate, follow, Function.identity);
-        const local = {
-            stat: (path: string) => (follow ? localFs.stat(path) : localFs.lstat(path)),
-            lstatOpt: (path: string) => Effect.option(localFs.lstat(path)),
-            readLink: (path: string) => localFs.readLink(path),
-            remove: (path: string) => localFs.remove(path, { force: true }),
-            symlink: (target: string, linkPath: string) => localFs.symlink(target, linkPath),
-            mkdir: (path: string, mode: number) => localFs.makeDirectory(path, { recursive: true, mode }),
-            readdir: (path: string) => localFs.readDirectory(path),
-            join: localPath.join,
-            setMode: (path: string, mode: number) => localFs.chmod(path, mode),
-            directoryKey: follow
-                ? (_from: string, info: FileSystem.File.Info) =>
-                      info.ino.pipe(
-                          Option.map((ino) => `${info.dev}:${ino}`),
-                          Effect.succeed,
-                      )
-                : undefined,
-        };
-        yield* transferTree<SshError | PlatformError.PlatformError>(
-            {
-                source: upload ? local : remote,
-                dest: upload ? remote : local,
-                onCycle: (from) => SshError.of({ _tag: 'Protocol', detail: `symlink cycle at ${from}` }, this.subject),
-                copyFile: (from, to, mode) => gate.withPermit(upload ? Stream.run(localFs.stream(from), this.writeSink(to, { mode })) : Stream.run(this.readStream(from), localFs.sink(to, { mode }))),
-                onUnsupported: (from, type) => SshError.of({ _tag: 'Sftp', code: sftpStatuses.opUnsupported.code, detail: `cannot ${upload ? 'upload' : 'download'} ${type}: ${from}` }, this.subject),
-            },
-            { from: upload ? localPath.resolve(route.from) : route.from, to: upload ? route.to : localPath.resolve(route.to) },
-        );
-    });
 }
-
-type TransferEndpoint<E> = Omit<ReturnType<typeof sftpTransferEndpoint<E>>, 'directoryKey' | 'readdir'> & { readonly readdir: (path: string) => Effect.Effect<readonly string[], E>; readonly directoryKey?: ((from: string, info: FileSystem.File.Info) => Effect.Effect<Option.Option<string>, E>) | undefined };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sessionLink = (channel: SubsystemChannel) => ({ channel, writeLock: Semaphore.makeUnsafe(1), state: TxRef.makeUnsafe({ nextId: firstId, closed: Option.none<SshError>(), pending: HashMap.empty<number, Deferred.Deferred<ReturnType<typeof readHeader>, SshError>>() }) });
 
-// --- [PACKETS]
-
 const handleBudget = (maxOpenHandles: number, cap: number) => Order.clamp(Order.Number)(cap, { minimum: 1, maximum: Math.max(1, maxOpenHandles - 2) });
 const appends = (flag: FileSystem.OpenFlag) => (openFlags[flag] & flags.append) !== 0;
+
+// --- [PACKETS]
 
 const readHeader = (frame: Uint8Array) => {
     const reader = new SshReader(frame);

@@ -21,8 +21,6 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     static readonly Layer = Layer;
     static readonly Extent = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
 
-    // --- [MEASUREMENTS]
-
     outline(): Region {
         return outlined(this);
     }
@@ -45,8 +43,6 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     density(): number {
         return this.outline().area() / this.canvas.area;
     }
-
-    // --- [CONVERSIONS]
 
     filled(): Ink {
         return strokesMapped(this, ({ path, stroke, paint, opacity }) => Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }));

@@ -7,9 +7,20 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { expect, vi } from 'vitest';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Registry = Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ pluginId: Schema.String, path: Schema.String, status: Schema.String, versionString: Schema.String, hostMinVersion: Schema.String })) }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
+
 const homes = join(tmpdir(), 'uxp-home-');
+
+const FILES = { 'panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }', 'panel/main.js': 'module.exports = 1;\n' };
+
+const SUITE = { 'suite/manifest.json': '{ "manifestVersion": 6, "id": "com.example.suite", "name": "Suite", "version": "2.0.0", "host": [{ "app": "ID", "minVersion": "20.0.0" }, { "app": "AI", "minVersion": "31.0.0" }] }', 'suite/main.js': 'module.exports = 2;\n' };
+
 const it = Workspace.it
     .extend('home', { scope: 'file' }, ({}, { onCleanup }) => {
         const home = mkdtempDisposableSync(homes);
@@ -21,14 +32,6 @@ const it = Workspace.it
         vi.stubEnv('USERPROFILE', home);
         return join(home, 'Library', 'Application Support', 'Adobe');
     });
-
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
-
-const FILES = { 'panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }', 'panel/main.js': 'module.exports = 1;\n' };
-
-const SUITE = { 'suite/manifest.json': '{ "manifestVersion": 6, "id": "com.example.suite", "name": "Suite", "version": "2.0.0", "host": [{ "app": "ID", "minVersion": "20.0.0" }, { "app": "AI", "minVersion": "31.0.0" }] }', 'suite/main.js': 'module.exports = 2;\n' };
-
-const Registry = Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ pluginId: Schema.String, path: Schema.String, status: Schema.String, versionString: Schema.String, hostMinVersion: Schema.String })) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

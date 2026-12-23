@@ -15,7 +15,6 @@ const VALID_STEM = /^[0-9a-z]+(?:-[0-9a-z]+)*$/v;
 const LOADED_AS = { memory: 'AutoMem', user_instruction: 'User', project_instruction: 'Project' } as const;
 const SKILL_LIMITS = { bytes: 2 * 1024 * 1024, count: 16 } as const;
 const ENCODER = new TextEncoder();
-const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
 const CUE_REELIGIBLE = { turns: 6, scoreRatio: 1.5 } as const;
 const EMPTY_SURFACED = { turn: 0, loaded: HashMap.empty<string, Fingerprint>(), cued: HashMap.empty<string, Fingerprint & { readonly turn: number; readonly score: number }>() };
 const COUNTS = { insertions: { sign: '+', color: 'diffAdded' }, deletions: { sign: '-', color: 'diffRemoved' } } as const;
@@ -54,6 +53,7 @@ class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Sc
 // --- [SERVICE]
 
 const byteLength = (text: string) => ENCODER.encode(text).byteLength;
+const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
 const stampOf = ({ realPath, size, mtimeMs, version }: FsStat) => [realPath, size, mtimeMs, version].join(':');
 const isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== INDEX_NAME;

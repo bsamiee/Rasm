@@ -9,13 +9,16 @@ import { DateTime, Effect, Option, Redacted, Schema, Struct } from 'effect';
 import { Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { webHandlerClient } from '#/web-handler-client';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const url = new URL('https://hooks.test/cloudevents');
 const token = Redacted.make('ce-token');
 const delivered = { specversion: '1.0', id: 'ce-2', source: 'https://events.example/orders', type: 'com.example.order.shipped', time: '2026-01-01T00:00:00.000Z', data: { tracking: 'TRK-1' } };
-const Json = Schema.fromJsonString(Schema.Json);
 const wire = Schema.encodeSync(Json)(delivered);
 
 const post = (contentType: string) => HttpClientRequest.post(url).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.bodyText(wire, contentType));

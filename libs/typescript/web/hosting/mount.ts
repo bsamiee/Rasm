@@ -201,12 +201,12 @@ const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>
     });
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const problems = HttpRouter.middleware(
     Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(STATUSES[held.reason._tag])))),
     { global: true },
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 

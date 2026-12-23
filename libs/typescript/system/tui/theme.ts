@@ -50,6 +50,8 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     static readonly #ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals);
 
+    readonly #painted = new Map<Ground, Map<Role, RGBA>>();
+
     static readonly elevation = (depth: number): Ground => Array.getUnsafe(ColorScheme.Raised.literals, Number.clamp(depth - 1, { minimum: 0, maximum: ColorScheme.Raised.literals.length - 1 }));
 
     static readonly of = ({
@@ -142,8 +144,6 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     // --- [PAINT]
 
     static readonly #rgba = Terminal.Code.match({ Indexed: ({ index, color }) => RGBA.fromIndex(index, color.toHex()), Direct: ({ color }) => RGBA.fromHex(color.toHex()) });
-
-    readonly #painted = new Map<Ground, Map<Role, RGBA>>();
 
     color(role: Role, ground: Ground = Theme.#ground): RGBA {
         const roles = this.scheme[this.mode];

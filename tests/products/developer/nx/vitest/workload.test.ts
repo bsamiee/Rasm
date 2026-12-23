@@ -4,13 +4,15 @@ import { Workload } from '@rasm/bench/workload';
 import { Array, identity, Number } from 'effect';
 import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const samplesOf = ({ task }: TestContext, name: string, metric: string) => task.meta.benchmarks?.[name]?.metrics[metric]?.samples;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const measuredBy =
     ({ task }: TestContext, provider = nodeProvider()) =>
     (name: string, fnOpts: BenchFnOptions, fn: () => unknown) => ({ run: async (options: BenchRunOptions = {}) => Array.getUnsafe(await provider.run({ test: task, registrations: [{ name, fn, fnOpts }], options }), 0) });
-
-const samplesOf = ({ task }: TestContext, name: string, metric: string) => task.meta.benchmarks?.[name]?.metrics[metric]?.samples;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

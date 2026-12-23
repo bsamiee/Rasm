@@ -12,9 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { PeerRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const socks = { greeting: Uint8Array.fromHex('050100'), accepted: '\u0005\u0000' };
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const opened = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
     const first = yield* Deferred.make<Option.Option<string>>();
@@ -31,6 +29,11 @@ const opened = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8
 });
 const probe = (options: NetConnectOpts, sent?: Uint8Array) => Effect.map(opened(options, sent), Struct.get('first')).pipe(Effect.scoped);
 const hasBanner = (banner: Option.Option<string>) => Option.exists(banner, (text) => text.startsWith('SSH-2.0-'));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const socks = { greeting: Uint8Array.fromHex('050100'), accepted: '\u0005\u0000' };
+
 const loopback = (port: number) => Host.hostPortUnsafe(NetAddress.ipv4Loopback, port);
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -10,6 +10,15 @@ import { Array, Formatter, Order, Predicate, Record, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const waits = ({ nodes }: ProjectGraph) =>
+    Record.map(
+        Record.filter(nodes, ({ data }) => 'test' in (data.targets ?? {})),
+        ({ data }) => (data.targets?.['test']?.dependsOn ?? []).flatMap((on) => (Predicate.isString(on) ? [] : Array.ensure(on.projects ?? []).map((project) => `${project}:${on.target}:${on.waitFor ?? 'started'}`))).toSorted(Order.String),
+    );
+const pngs = (files: Iterable<string>) => [...files].filter((file) => file.endsWith('.png'));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const OUTPUT = { outputPath: '.artifacts/playwright/{projectName}' };
@@ -25,12 +34,6 @@ const suites = (outputDir = suiteOutput('media'), config: PlaywrightTestConfig =
 });
 const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommands, task);
 const servers = (rows: Record.ReadonlyRecord<string, string>) => Record.fromEntries(Record.collect(rows, (name, server) => [[`apps/${name}/project.json`, Formatter.formatJson({ name })] as const, [`apps/${name}/playwright.config.js`, `module.exports = { webServer: ${server} };\n`] as const]).flat());
-const waits = ({ nodes }: ProjectGraph) =>
-    Record.map(
-        Record.filter(nodes, ({ data }) => 'test' in (data.targets ?? {})),
-        ({ data }) => (data.targets?.['test']?.dependsOn ?? []).flatMap((on) => (Predicate.isString(on) ? [] : Array.ensure(on.projects ?? []).map((project) => `${project}:${on.target}:${on.waitFor ?? 'started'}`))).toSorted(Order.String),
-    );
-const pngs = (files: Iterable<string>) => [...files].filter((file) => file.endsWith('.png'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

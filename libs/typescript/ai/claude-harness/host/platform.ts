@@ -55,6 +55,8 @@ const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Ef
         Match.orElse((config) => resolveOutput(config.stream)),
     );
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
     const stat = (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options));
     const list = (path: string) => HostCall.platform('fs.list', path, () => $.fs.list(path));

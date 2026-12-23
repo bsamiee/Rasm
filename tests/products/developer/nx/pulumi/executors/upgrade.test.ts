@@ -6,6 +6,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor: Schema.Literal('@rasm/nx-pulumi:upgrade'), options: Schema.Record(Schema.String, Schema.Unknown) })]) });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
@@ -34,8 +38,6 @@ const HOSTINGER = {
         },
     ],
 };
-
-const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor: Schema.Literal('@rasm/nx-pulumi:upgrade'), options: Schema.Record(Schema.String, Schema.Unknown) })]) });
 
 const serializeServed = Record.map((listed: readonly object[]) => listed.map((document) => Formatter.formatJson(document)).join('\n'));
 

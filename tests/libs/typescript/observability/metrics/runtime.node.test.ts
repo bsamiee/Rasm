@@ -10,7 +10,7 @@ import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedu
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const collected = Effect.map(Metric.snapshot, (entries) =>
     Record.map(

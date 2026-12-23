@@ -18,6 +18,7 @@ const ENABLED = Option.some(true as const);
 type Decoder = Schema.Top & { readonly DecodingServices: never };
 type Arguments = NonNullable<Problem['messageArgs']>;
 type Site = Node | (Pick<Problem, 'fix'> & { readonly node: Node; readonly index?: number; readonly endIndex?: number });
+
 const Matcher = Schema.declare((input: unknown): input is Predicate.Predicate<string> => Predicate.isFunction(input), { expected: 'string predicate' });
 
 const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(

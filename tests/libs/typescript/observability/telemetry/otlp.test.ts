@@ -5,12 +5,14 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const LogsData = Schema.Struct({ resourceLogs: Schema.Array(Schema.Struct({ scopeLogs: Schema.Array(Schema.Struct({ logRecords: Schema.Array(Schema.Struct({ severityNumber: Schema.Int, body: Schema.Struct({ stringValue: Schema.String }) })) })) })) });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { TYPE_INT32, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptorProto.FieldDescriptorProto_Type;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptorProto.FieldDescriptorProto_Label;
-
-const LogsData = Schema.Struct({ resourceLogs: Schema.Array(Schema.Struct({ scopeLogs: Schema.Array(Schema.Struct({ logRecords: Schema.Array(Schema.Struct({ severityNumber: Schema.Int, body: Schema.Struct({ stringValue: Schema.String }) })) })) })) });
 
 const protocol = ProtobufDescriptor.make([
     { name: 'opentelemetry/proto/common/v1/common.proto', package: 'opentelemetry.proto.common.v1', syntax: 'proto3', message_type: [{ name: 'AnyValue', field: [{ name: 'stringValue', number: 1, label: LABEL_OPTIONAL, type: TYPE_STRING }] }] },

@@ -10,8 +10,8 @@ class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ jobId: Schema.opt
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeEmitter = Schema.decodeUnknownEffect(HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable }));
-
 const decodePayload = Schema.decodeUnknownEffect(Payload);
+
 const listen = (select: (service: MediaEncoder['Service']) => readonly [() => unknown, Array.NonEmptyReadonlyArray<string>]) =>
     Stream.unwrap(
         MediaEncoder.use(

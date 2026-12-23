@@ -168,6 +168,10 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
         },
     });
 
+    readonly #grammar = Scheme.#grammarOf(this.inputFormat);
+    readonly #signedId = Option.fromUndefinedOr(this.id).pipe(Option.filter(Scheme.Id.$is('Signed')));
+    readonly #entryStamp = Option.fromUndefinedOr(this.timestamp).pipe(Option.filter(Scheme.Timestamp.$is('Entry')), Option.map(Struct.get('name')));
+
     // --- [KEYS]
 
     static readonly generateSecret = Effect.fn('Scheme.generateSecret')(function* () {
@@ -189,14 +193,6 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     // --- [HEADERS]
 
     static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
-
-    readonly #grammar = Scheme.#grammarOf(this.inputFormat);
-    readonly #signedId = Option.fromUndefinedOr(this.id).pipe(Option.filter(Scheme.Id.$is('Signed')));
-    readonly #entryStamp = Option.fromUndefinedOr(this.timestamp).pipe(Option.filter(Scheme.Timestamp.$is('Entry')), Option.map(Struct.get('name')));
-
-    signingInput(id: string, timestamp: DateTime.Utc, body: Uint8Array) {
-        return encodeSigningInput(this.content, [...this.#signedId.pipe(Option.as(id), Option.toArray), ...(this.timestamp === undefined ? [] : [`${DateTime.toEpochSeconds(timestamp)}`])], body);
-    }
 
     parse(headers: Headers.Headers, body: Uint8Array, url?: URL) {
         return Option.match(Headers.get(headers, this.signatureHeader), {
@@ -245,6 +241,10 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     }
 
     // --- [SIGNING]
+
+    signingInput(id: string, timestamp: DateTime.Utc, body: Uint8Array) {
+        return encodeSigningInput(this.content, [...this.#signedId.pipe(Option.as(id), Option.toArray), ...(this.timestamp === undefined ? [] : [`${DateTime.toEpochSeconds(timestamp)}`])], body);
+    }
 
     sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce: string }) {
         return Effect.gen({ self: this }, function* () {

@@ -11,10 +11,6 @@ import { Mod } from '#/plugin/mod';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DECLARATIONS = { [Mod.module]: 'index.d.ts', 'claude-code-tools': 'tools.d.ts' } as const;
-const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
-    darwin: (argv) => Result.succeed(['script', '-e', '-q', '/dev/null', ...argv]),
-    linux: (argv) => Result.map(CommandLine.join(argv), (line) => ['script', '-e', '-q', '-c', line, '/dev/null']),
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,6 +19,11 @@ const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Sc
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeTrusted = Schema.encodeEffect(Trusted);
+
+const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
+    darwin: (argv) => Result.succeed(['script', '-e', '-q', '/dev/null', ...argv]),
+    linux: (argv) => Result.map(CommandLine.join(argv), (line) => ['script', '-e', '-q', '-c', line, '/dev/null']),
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

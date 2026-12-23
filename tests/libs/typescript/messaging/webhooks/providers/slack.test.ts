@@ -7,11 +7,14 @@ import { HttpClient, HttpClientRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

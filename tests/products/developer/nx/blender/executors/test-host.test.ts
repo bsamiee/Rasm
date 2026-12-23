@@ -9,6 +9,11 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeArguments = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
@@ -17,9 +22,6 @@ const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
 const SUPPORT = 'tests/support/python/blender_host';
 const SCRIPT = 'rasm-blender-pytest';
 const CASE = 'tests/apps/marker/bench_render.py::test_render';
-
-const decodeArguments = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
-const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })));
 
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;

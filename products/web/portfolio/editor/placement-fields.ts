@@ -25,6 +25,7 @@ const framings = [
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: string) => (String.isNonEmpty(input) ? Record.singleton(key, input) : undefined);
+
 const SheetMenu = ActionMenu.of(Asset.Sheet);
 
 const PosterMenu = ActionMenu.of(Asset.cases.image);

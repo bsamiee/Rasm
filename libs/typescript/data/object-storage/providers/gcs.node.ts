@@ -14,7 +14,6 @@ const ListResponse = Schema.Struct({ data: Schema.Struct({ prefixes: Schema.Stri
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeList = Schema.decodeUnknownEffect(ListResponse);
-
 const fail = ObjectStorageError.classify({}, (cause) => (cause instanceof GaxiosError ? { status: cause.status ?? cause.response?.status, headers: cause.response?.headers } : { status: Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? cause.code : undefined }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

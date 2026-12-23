@@ -11,13 +11,6 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SECRET = 'rfc9421-shared-secret-of-the-deploy-hook';
-const PAIR = generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
-const ALGORITHMS = [
-    { algorithm: 'hmac-sha256', signing: SECRET, verifying: SECRET, holds: (base: string, signature: string) => createHmac('sha256', SECRET).update(base).digest('base64') === signature },
-    { algorithm: 'ed25519', signing: PAIR.privateKey, verifying: PAIR.publicKey, holds: (base: string, signature: string) => verify(undefined, Buffer.from(base), PAIR.publicKey, Buffer.from(signature, 'base64')) },
-] as const;
-const TARGET = 'https://api.example.com/v1/artifacts';
 const CHUNK = 1400;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -25,6 +18,14 @@ const CHUNK = 1400;
 const header = (message: HttpClientRequest.HttpClientRequest, name: string) => Option.getOrThrow(Headers.get(message.headers, name));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const SECRET = 'rfc9421-shared-secret-of-the-deploy-hook';
+const PAIR = generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+const ALGORITHMS = [
+    { algorithm: 'hmac-sha256', signing: SECRET, verifying: SECRET, holds: (base: string, signature: string) => createHmac('sha256', SECRET).update(base).digest('base64') === signature },
+    { algorithm: 'ed25519', signing: PAIR.privateKey, verifying: PAIR.publicKey, holds: (base: string, signature: string) => verify(undefined, Buffer.from(base), PAIR.publicKey, Buffer.from(signature, 'base64')) },
+] as const;
+const TARGET = 'https://api.example.com/v1/artifacts';
 
 const post = (body: Uint8Array) => HttpClientRequest.bodyUint8Array(HttpClientRequest.post(TARGET), body);
 

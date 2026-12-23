@@ -10,6 +10,12 @@ import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ target_directory: Schema.String })));
+
+const recorded = (root: string) => readFileSync(join(root, 'cargo.txt'), 'utf-8').trim().split('\n');
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
@@ -20,10 +26,6 @@ const LINTS = { lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdy
 const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`;
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
 const RECORDING = { cargo: 'echo "$*" >> "${0%/*}/../cargo.txt"' };
-
-const decodeMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ target_directory: Schema.String })));
-
-const recorded = (root: string) => readFileSync(join(root, 'cargo.txt'), 'utf-8').trim().split('\n');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

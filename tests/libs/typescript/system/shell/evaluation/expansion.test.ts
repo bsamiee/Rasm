@@ -6,6 +6,16 @@ import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, R
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const shapeOf = Match.typeTags<ReturnType<Script['expand']>['expansion']>()({
+    Refused: ({ origin }) => ({ refused: origin._tag }),
+    Expanded: ({ fields }) =>
+        fields.every(({ text }) => Option.isSome(text)) ? fields.length : fields.map(({ text, matching, prefix, suffix }) => (Option.isSome(text) ? undefined : Option.match(matching, { onNone: () => ({ prefix, suffix }), onSome: (held) => (held._tag === 'Paths' ? { paths: held.unmatched } : held._tag) }))),
+});
+
+const expandAt = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (word) => word.start === start))).expansion;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const anyUnknown = { prefix: '', suffix: '' };
@@ -66,14 +76,6 @@ const words = Arbitrary.map(
     ([head, rest]) => `${head}${rest.join('')}`,
 );
 const segment = Arbitrary.schema(Schema.Literals(['a', 'b', 'dir', '.', '..', 'a[1]', 'space name']));
-
-const shapeOf = Match.typeTags<ReturnType<Script['expand']>['expansion']>()({
-    Refused: ({ origin }) => ({ refused: origin._tag }),
-    Expanded: ({ fields }) =>
-        fields.every(({ text }) => Option.isSome(text)) ? fields.length : fields.map(({ text, matching, prefix, suffix }) => (Option.isSome(text) ? undefined : Option.match(matching, { onNone: () => ({ prefix, suffix }), onSome: (held) => (held._tag === 'Paths' ? { paths: held.unmatched } : held._tag) }))),
-});
-
-const expandAt = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (word) => word.start === start))).expansion;
 
 const expandBesideRun = Effect.fnUntraced(function* (
     program: string,

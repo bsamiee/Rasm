@@ -8,7 +8,6 @@ import { Arbitrary, Effect, flow, Option, Schema, Struct } from 'effect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SUBJECT = 'layer name';
-const PREFERENCES = ['userInteractionLevel', 'measurementUnit', 'enableRedraw', 'locale'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,6 +21,10 @@ const answered = flow(Schema.decodeEffect(Completion.Json), Effect.flatMap(Compl
 const raising = (error: unknown) => (): never => {
     throw error;
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PREFERENCES = ['userInteractionLevel', 'measurementUnit', 'enableRedraw', 'locale'] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -7,9 +7,12 @@ import shSyntax from 'sh-syntax/package.json' with { type: 'json' };
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const BrowserLoad = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const unit = Arbitrary.schema(
     Schema.Union([
         Schema.Literals(["'", '"', '$', '`', '\\', '\n', '\nEOF\n', 'EOF', ' ', '\t', '\n\t', '*', '?', '[', ']', '~', '!', '{', '}', ',', '..', '#', ';', '&', '|', '<', '>', '(', ')', '=', '-', '+', '%', '^', 'a', 'é', '𝄞', `\${x}`, '\\\n', 'y=1']),

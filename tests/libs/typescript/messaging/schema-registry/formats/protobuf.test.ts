@@ -10,6 +10,10 @@ import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
 import { Effect, Option, Result, Schema, SchemaIssue } from 'effect';
 import { memoryRegistry } from '#/memory-registry';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const fieldOptions = (rule: MessageInitShape<typeof FieldRulesSchema>) => {
@@ -49,7 +53,6 @@ const validatedFile = createFileRegistry(
     (name) => (name === 'buf/validate/validate.proto' ? file_buf_validate_validate : undefined),
 );
 const Inventory = Option.fromUndefinedOr(validatedFile.getMessage('audit.inventory.Inventory')).pipe(Option.getOrThrow);
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

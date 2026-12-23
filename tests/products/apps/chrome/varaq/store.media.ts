@@ -6,9 +6,9 @@ import { Array, Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [SITES]
-
 const FONT = import.meta.resolve('@fontsource-variable/inter');
+
+// --- [SITES]
 
 const SITES = [
     {

@@ -41,8 +41,6 @@ class BuildManifest extends Schema.Class<BuildManifest, { readonly brand: unique
     sandbox: Schema.optionalKey(Schema.Struct({ pages: Schema.Array(Page) })),
     web_accessible_resources: Schema.Struct({ resources: Schema.Array(Resource) }).pipe(Schema.Array, Schema.optionalKey),
 }) {
-    // --- [READING]
-
     static readonly #text = (root: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, Manifest.file)));
     static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(BuildManifest));
     static readonly #inspect = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([BuildManifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Never) })])));
@@ -53,8 +51,6 @@ class BuildManifest extends Schema.Class<BuildManifest, { readonly brand: unique
             Effect.map(Option.liftPredicate(BuildManifest.#is)),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
-
-    // --- [ENTRIES]
 
     chunks() {
         return Array.dedupe([

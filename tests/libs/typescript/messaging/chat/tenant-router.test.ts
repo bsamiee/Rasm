@@ -6,9 +6,11 @@ import { Context, Effect, Layer, Number, Option, Ref } from 'effect';
 import { Chat, ChatTest, ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Tenant extends Context.Service<Tenant, string>()('@rasm/test-chat/tenant-router.test/Tenant') {}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const key = (platform: string, tenantId: string) => new TenantRouter.Key({ platform, tenantId });
 

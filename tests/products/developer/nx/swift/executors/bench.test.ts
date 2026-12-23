@@ -8,9 +8,11 @@ import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test.extend('suite', async ({ installed, benchmarks }) => {
     const graph = await installed.write(benchmarks).graph(swiftPlugin, { outputPath: 'reports' });

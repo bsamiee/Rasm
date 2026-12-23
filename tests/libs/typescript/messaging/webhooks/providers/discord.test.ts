@@ -10,12 +10,18 @@ import { Signature } from 'effect/crypto';
 import { HttpClient } from 'effect/http';
 import { webHandlerClient } from '#/web-handler-client';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeJson = Schema.encodeEffect(Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const pingWire = { version: 1, application_id: 'app-1', type: 0 } as const;
-const Json = Schema.fromJsonString(Schema.Unknown);
-const encodeJson = Schema.encodeEffect(Json);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

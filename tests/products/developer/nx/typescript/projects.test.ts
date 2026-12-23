@@ -8,6 +8,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
@@ -29,8 +33,6 @@ const WORKSPACE = {
     'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"noEmit":true}}',
     'libs/lib/src/index.ts': 'export {};\n',
 };
-
-const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

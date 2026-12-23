@@ -9,11 +9,13 @@ import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const linked = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const library = (name: string) => `let package = Package(name: "${name}", targets: [.target(name: "Lib")])\n`;
-
-const linked = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
 
 const it = test
     .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm }) =>

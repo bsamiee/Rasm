@@ -57,13 +57,13 @@ const stagedFields = {
     assets: Schema.StructWithRest(Schema.Struct({ directory: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.NullOr, Schema.optionalKey),
 };
 
-const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePriorVersion = Schema.decodeUnknownEffect(
     Schema.StructWithRest(Schema.Struct({ id: Schema.NonEmptyString, inputs: Schema.StructWithRest(Schema.Struct({ ...stagedFields, workerId: Schema.NonEmptyString }), [Properties]), outputs: Schema.StructWithRest(Schema.Struct(stagedFields), [Properties]) }), [Properties]),
 );
+
+const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
 
 const decodePostgresUrl = Schema.decodeEffect(
     Schema.URLFromString.pipe(

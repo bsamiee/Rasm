@@ -157,11 +157,11 @@ class Arguments extends Data.Class<{
         return Option.flatMap(Array.head(this.collect('host')), ({ words }) => Array.head(words));
     }
 
+    // --- [CODE]
+
     get opaque(): boolean {
         return Option.isNone(this.usage) || this.ambiguous || Array.isReadonlyArrayNonEmpty(this.collect('code')) || Option.exists(this.input, ({ roles }) => roles.includes('command') || roles.includes('code'));
     }
-
-    // --- [CODE]
 
     get code(): readonly CommandWord[] {
         return this.collect('shell', 'script', 'code', 'variable').flatMap(({ words }) => words);

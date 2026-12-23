@@ -10,7 +10,7 @@ import { FindChangeMode } from '#/search/mode';
 type Value<Leaf = Enumerated | Located> = Leaf | string | number | boolean | null | readonly Value<Leaf>[] | { readonly [field: string]: Value<Leaf> };
 type RequestPayloads = { readonly [K in keyof typeof RequestPayloads]: (typeof RequestPayloads)[K]['Type'] };
 
-// --- [ENCODING]
+// --- [NATIVE_VALUES]
 
 class Enumerated extends Schema.Opaque<Enumerated>()(Schema.Struct({ type: Schema.String, member: Schema.String })) {}
 class Located extends Schema.Opaque<Located>()(Schema.Struct({ specifier: Specifier.FromString })) {}

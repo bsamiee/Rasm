@@ -67,7 +67,6 @@ const Failure = Schema.Struct({
 
 const DocumentSuccess = Schema.Struct({ documents: Schema.Array(DocumentContainer) });
 const TextSuccess = Schema.Array(Line);
-const decodeLocale = Schema.decodeEffect(Schema.toCodecJson(Locale));
 
 const RequestFields = {
     languages: Schema.Array(Schema.String.pipe(Schema.decodeTo(Locale, SchemaTransformation.transformEffect({ decode: (tag) => decodeLocale(tag).pipe(Effect.mapError(({ issue }) => issue)), encode: ({ baseName }) => Effect.succeed(baseName) })))),
@@ -159,6 +158,7 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeLocale = Schema.decodeEffect(Schema.toCodecJson(Locale));
 const decodeVisionReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isFailure = Schema.is(Failure);
 

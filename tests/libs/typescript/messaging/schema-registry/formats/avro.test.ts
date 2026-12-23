@@ -7,9 +7,18 @@ import avro from 'avsc';
 import { Effect, Result, Schema, SchemaIssue } from 'effect';
 import { memoryRegistry } from '#/memory-registry';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
+const AvroDomain = Schema.Struct({ count: Schema.Int, sku: Schema.String, warehouse: Schema.String });
+const PositiveStock = AvroDomain.mapFields((fields) => ({ ...fields, count: fields.count.check(Schema.isGreaterThan(0)) }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const AvroWriter = {
     type: 'record',
     name: 'Stock',
@@ -28,10 +37,6 @@ const AvroReader = {
         { name: 'warehouse', type: 'string', default: 'central' },
     ],
 } satisfies Parameters<typeof avro.Type.forSchema>[0];
-const AvroDomain = Schema.Struct({ count: Schema.Int, sku: Schema.String, warehouse: Schema.String });
-const PositiveStock = AvroDomain.mapFields((fields) => ({ ...fields, count: fields.count.check(Schema.isGreaterThan(0)) }));
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

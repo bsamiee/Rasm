@@ -12,6 +12,12 @@ import { fill } from '#/manifest-theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const MANIFEST = `plugin:/${UxpManifest.file}`;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type HostServices = UxpHost | Path.Path | Socket.WebSocketConstructor;
+
 const host = Layer.mergeAll(
     Effect.map(Clock.Clock, (base) => {
         const nanos = { currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()), monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()) };
@@ -22,12 +28,6 @@ const host = Layer.mergeAll(
     Path.layer,
     Socket.layerWebSocketConstructorGlobal,
 );
-const MANIFEST = `plugin:/${UxpManifest.file}`;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type HostServices = UxpHost | Path.Path | Socket.WebSocketConstructor;
-const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
 
 const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError));
 
@@ -111,6 +111,7 @@ const decodeEntrypoints = Schema.decodeUnknownEffect(Schema.Struct({ setup: Host
 const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
 const decodeElement = Schema.decodeUnknownEffect(Schema.declare((value): value is HTMLElement => value instanceof HTMLElement));
 const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
+const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

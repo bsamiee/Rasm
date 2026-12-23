@@ -19,6 +19,7 @@ const deletion = Labels.confirm('Delete file', 'Deletion is permanent');
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(ByteSize.bytes(size)), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(ByteSize.bytes(size))]);
+
 const EntryMenu = ActionMenu.of(Schema.toType(Portfolio.Entry));
 
 const Library = <Msg>(

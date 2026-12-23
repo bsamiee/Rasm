@@ -19,12 +19,12 @@ const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as co
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const NoteSchema = Schema.Struct({ project: Schema.NonEmptyString, tag: Schema.NonEmptyString, prerelease: Schema.Boolean, contents: Schema.String });
-
 type Note = typeof NoteSchema.Type;
-
 const noteJson = Schema.fromJsonString(NoteSchema);
+
 const DispatchSchema = Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT'], Schema.NonEmptyString));
 type Dispatch = typeof DispatchSchema.Type;
+
 const Draft = Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

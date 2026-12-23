@@ -122,7 +122,6 @@ const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeColumnRef = Schema.decodeUnknownOption(Schema.Struct({ fields: Schema.NonEmptyArray(Schema.Unknown) }));
-
 const decodeEnvironment = Schema.decodeUnknownEffect(Environment);
 const decodeCatalog = Schema.decodeUnknownEffect(ObservedPg);
 

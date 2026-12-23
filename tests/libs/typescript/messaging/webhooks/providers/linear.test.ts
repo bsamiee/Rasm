@@ -8,10 +8,13 @@ import { DateTime, Effect, Redacted, Schema } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeWire = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const encodeWire = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const envelope = { organizationId: 'org-1', webhookId: 'wh-1', createdAt: '2023-11-14T22:13:20.000Z', webhookTimestamp: 1_700_000_001_000 };
 
 const receiving = Receiver.make({ endpoint: Linear, secrets: [Redacted.make('linear-secret')] });

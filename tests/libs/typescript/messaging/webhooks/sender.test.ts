@@ -15,6 +15,15 @@ import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const TypedEvent = Schema.Struct({ type: Schema.Literals(['order.created', 'order.cancelled']), id: Schema.String });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) => Result.match(result, { onSuccess: ({ status }) => ['Delivered', status], onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error) });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const url = new URL('https://hooks.test/sender');
@@ -25,13 +34,9 @@ const secondarySecret = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
 const ed25519Private = Redacted.make('whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=');
 const ed25519Public = Redacted.make('whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=');
 
-const TypedEvent = Schema.Struct({ type: Schema.Literals(['order.created', 'order.cancelled']), id: Schema.String });
 const typedEndpoint = Endpoint.make({ protocol: Scheme.standard, payload: TypedEvent, eventType: Struct.get('type') });
 const jsonEndpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
 const asymmetricEndpoint = Endpoint.make({ protocol: Scheme.standardAsymmetric('endpoint-123'), payload: Schema.Json });
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
-const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) => Result.match(result, { onSuccess: ({ status }) => ['Delivered', status], onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

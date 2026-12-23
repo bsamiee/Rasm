@@ -5,10 +5,10 @@ import { Grammar } from '#/grammar';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const WORD_CHAR = /[\p{L}\p{Nd}]/v;
 const COMBINING_MARKS = /\p{M}/gv;
 const LEADING_DASHES = /(?<=^|\s)-+/gv;
 const SCORES = { base: 10, substringBase: 24, exact: 20, prefix: 12, wholeTerm: 8, leftBoundary: 6, leftSubBoundary: 3, rightBoundary: 4, rightSubBoundary: 2, contiguous: 6, maxIntraPenalty: 5, proximityBase: 10, proximityCeiling: 16, proximityStep: 2, inOrder: 4 } as const;
+const WORD_CHAR = /[\p{L}\p{Nd}]/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -201,6 +201,8 @@ it('opens the popup inside the command event of a shortcut pressed on a page tha
     }),
 );
 
+// --- [INCOGNITO]
+
 it('lists no recently closed tab under /c in a split Incognito window', async ({ switcher }) => {
     const incognito = await switcher.incognito();
     const panel = await incognito.act();

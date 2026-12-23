@@ -7,9 +7,12 @@ import { DateTime, Effect, Option, Result, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TestClock } from 'effect/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Order = Schema.Struct({ quantity: Schema.NumberFromString.check(Schema.isInt()), sku: Schema.NonEmptyString });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const catalog = new EventCatalog({ definitions: { 'order.placed': { source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', data: Order, extensions: Extension.Partitioning }, 'order.cancelled': { data: Schema.Struct({ reason: Schema.NonEmptyString }) } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------

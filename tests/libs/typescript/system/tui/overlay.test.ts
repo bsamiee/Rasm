@@ -13,6 +13,10 @@ import { AtomRegistry } from 'effect/reactivity';
 import { Renderer } from 'effect/ui';
 import { overlayLayer } from '#/overlay-layer';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const visibleIds = (registry: AtomRegistry.AtomRegistry) => registry.get(Overlay.stack).map(({ id }) => id);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 40, height: 20 };
@@ -52,8 +56,6 @@ const Sidebar = OpenTui.component({ name: 'Sidebar', props: Schema.Struct({ widt
 });
 
 const spec = (title: string) => ({ result: Schema.String, content: Panel, props: () => ({ title }), settle: (answer: string) => Option.some(answer) });
-
-const visibleIds = (registry: AtomRegistry.AtomRegistry) => registry.get(Overlay.stack).map(({ id }) => id);
 
 const opening = Effect.fnUntraced(function* <A, E, R>(open: Effect.Effect<A, E, R>) {
     const registry = yield* AtomRegistry.AtomRegistry;

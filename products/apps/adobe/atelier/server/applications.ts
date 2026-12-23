@@ -17,17 +17,6 @@ import { Flag, GlobalFlag } from 'effect/cli';
 
 const disjunction = new Intl.ListFormat('en', { type: 'disjunction' });
 
-const SHORTCUTS: Record.ReadonlyRecord<
-    string,
-    (
-        row: Listed,
-    ) => Effect.Effect<
-        { readonly rows: readonly (readonly [string, HashMap.HashMap.Value<ToolSpecs['tools']>])[]; readonly toolbar?: readonly string[] },
-        Effect.Error<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>,
-        Effect.Services<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>
-    >
-> = { [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })), [UxpManifest.hosts.AI.product]: readIllustratorShortcuts, [UxpManifest.hosts.ID.product]: readInDesignShortcuts };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
@@ -72,6 +61,19 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
 }) {
     static readonly Registry = GlobalFlag.Setting('registry')({ flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')) });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const SHORTCUTS: Record.ReadonlyRecord<
+    string,
+    (
+        row: Listed,
+    ) => Effect.Effect<
+        { readonly rows: readonly (readonly [string, HashMap.HashMap.Value<ToolSpecs['tools']>])[]; readonly toolbar?: readonly string[] },
+        Effect.Error<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>,
+        Effect.Services<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>
+    >
+> = { [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })), [UxpManifest.hosts.AI.product]: readIllustratorShortcuts, [UxpManifest.hosts.ID.product]: readInDesignShortcuts };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

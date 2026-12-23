@@ -119,7 +119,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
         return yield* Effect.fromResult(CloudEvent.of<D>({ ...fields, id, time }));
     });
 
-    // --- [ATTRIBUTES]
+    // --- [CONTENT]
 
     get attributes(): Record.ReadonlyRecord<string, CloudEvent['extensions'][string]> {
         return Function.pipe(this, (event: CloudEvent) => ({ ...Struct.pick(event, attributeKeys), ...event.extensions }));

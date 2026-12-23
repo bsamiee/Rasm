@@ -67,7 +67,7 @@ class State extends Data.Class<{ readonly variables: Total<Variable>; readonly f
         return several.reduce<readonly Scope[]>((scopes, { name, values }) => (scopes.length * values.length <= 64 ? Array.cartesianWith(scopes, values, (scope, binding) => scope.set(name, binding)) : scopes), [this.project(substitutions)]);
     }
 
-    // --- [CHANGING]
+    // --- [WRITING]
 
     assign(name: string, values: HashSet.HashSet<Binding>, exported = this.variables.get(name).exported): State {
         return new State({ ...this, variables: this.variables.set(name, Variable.of(values, name !== Scope.status && exported)) });

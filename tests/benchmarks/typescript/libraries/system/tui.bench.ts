@@ -9,6 +9,9 @@ import { assert, describe, it } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ROWS = 20;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const queryMessage = { _tag: 'Queried', query: 'cobalt glass' } as const;
 const MATERIALS = ['amber', 'bronze', 'cobalt', 'copper', 'granite', 'jade', 'marble', 'onyx', 'quartz', 'slate'];
 const FINISHES = ['stone', 'clay', 'glass', 'plate', 'tile', 'panel'];

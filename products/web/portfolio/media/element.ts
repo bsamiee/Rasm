@@ -9,11 +9,14 @@ import type { ImageAsset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const variants = { expandable: { expands: true }, expanded: { expanded: true }, full: {}, preview: { still: true }, thumbnail: { decorative: true, still: true } };
-const Presentation = Schema.Literals(Record.keys(variants));
 const presentations = Record.map(variants, (settings) => ({ decorative: false, still: false, expanded: false, expands: false, ...settings }));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Presentation = Schema.Literals(Record.keys(variants));
 
 const MediaElementProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.Boolean, presentation: Presentation });
 

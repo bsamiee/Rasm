@@ -11,8 +11,11 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINES: Record.ReadonlyRecord<'sqlite' | 'pglite', Layer.Layer<Engine | typeof Engine.Writes.Identifier | SqlClient.SqlClient, SqlError.SqlError>> = { sqlite: SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), pglite: Pglite.layer({}) };
 const LEVELS = [6, 13] as const;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const ENGINES: Record.ReadonlyRecord<'sqlite' | 'pglite', Layer.Layer<Engine | typeof Engine.Writes.Identifier | SqlClient.SqlClient, SqlError.SqlError>> = { sqlite: SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), pglite: Pglite.layer({}) };
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

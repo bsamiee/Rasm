@@ -8,6 +8,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDescriptor = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ EngineVersion: Schema.String })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 vi.mock(import('node:process'), async (actual) => {
@@ -18,8 +22,6 @@ vi.mock(import('node:process'), async (actual) => {
 const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
 const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } };
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
-
-const decodeDescriptor = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ EngineVersion: Schema.String })));
 
 const output = (project: string, ...folders: readonly string[]) => join('.artifacts', 'unreal', project, ...folders);
 const packaged = output('Marker', 'package', [ENGINE.MajorVersion, ENGINE.MinorVersion].join('.'), 'Marker');

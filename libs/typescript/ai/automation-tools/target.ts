@@ -95,8 +95,6 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
 const encodeEnded = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, container: Schema.optionalKey(Event.InstanceEvent.fields.change.cases.prompting.fields.container), state: Schema.optionalKey(Instance.State) })));
 const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 const isWatched = Schema.is(Instance.Watched);
-
-const attemptOf = (counts: HashMap.HashMap<Instance['instance'], number>, instance: Instance['instance']) => HashMap.get(counts, instance).pipe(Option.getOrElse(() => 0));
 const entriesOf = (held: HashMap.HashMap<Instance['instance'], string>) => Array.fromIterable(held).map(([instance, bundle]) => ({ instance, bundle }));
 const fromEntries = (listed: readonly (typeof InstanceBundle.Type)[]) => HashMap.fromIterable(listed.map(({ instance, bundle }) => [instance, bundle] as const));
 
@@ -121,6 +119,7 @@ const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given
 
 // --- [OBSERVATION]
 
+const attemptOf = (counts: HashMap.HashMap<Instance['instance'], number>, instance: Instance['instance']) => HashMap.get(counts, instance).pipe(Option.getOrElse(() => 0));
 const ended =
     (application: string) =>
     <E, R>(found: Stream.Stream<Option.Option<Instance>, E, R>) =>
@@ -170,7 +169,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
 
 const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), ended(name)));
 
-// --- [TARGET]
+// --- [SELECTION]
 
 const Target = Object.assign(Key, {
     layer: Effect.gen(function* () {

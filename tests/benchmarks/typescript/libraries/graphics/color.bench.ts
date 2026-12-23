@@ -39,26 +39,6 @@ const LITTLECMS_PROOFS = [
     { rgb: [26, 179, 77], proof: [218, 0, 250, 0, 63, 160, 80] },
     { rgb: [51, 153, 204], proof: [205, 36, 9, 22, 52, 152, 200] },
 ];
-const CLUSTERS = [
-    { center: [200, 40, 40], share: 5 },
-    { center: [40, 160, 60], share: 4 },
-    { center: [40, 60, 190], share: 3 },
-    { center: [220, 200, 60], share: 2 },
-    { center: [120, 120, 120], share: 1 },
-];
-const ASE_KINDS = ['global', 'spot', 'process'] as const;
-const ASE_MODELS = [
-    { tag: [0x52_47, 0x42_20], channels: 3, value: ([r = 0, g = 0, b = 0]: readonly number[]) => ({ _tag: 'Color', color: Color.of(spaces.sRGB, [r, g, b]) }) as const },
-    { tag: [0x43_4d, 0x59_4b], channels: 4, value: ([c = 0, m = 0, y = 0, k = 0]: readonly number[]) => ({ _tag: 'Cmyk', c, m, y, k }) as const },
-    { tag: [0x4c_41, 0x42_20], channels: 3, value: ([l = 0, a = 0, b = 0]: readonly number[]) => ({ _tag: 'Color', color: Color.of(spaces.Lab, [l * 100, a, b]) }) as const },
-];
-const FLOAT32_HIGH_WORDS = [
-    { value: 0, word: 0 },
-    { value: 0.25, word: 0x3e_80 },
-    { value: 0.5, word: 0x3f_00 },
-    { value: 0.75, word: 0x3f_40 },
-    { value: 1, word: 0x3f_80 },
-];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -102,6 +82,29 @@ const assertPixels = (output: Raster, source: Raster, { expected, tolerance }: {
         }),
     );
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CLUSTERS = [
+    { center: [200, 40, 40], share: 5 },
+    { center: [40, 160, 60], share: 4 },
+    { center: [40, 60, 190], share: 3 },
+    { center: [220, 200, 60], share: 2 },
+    { center: [120, 120, 120], share: 1 },
+];
+const ASE_KINDS = ['global', 'spot', 'process'] as const;
+const ASE_MODELS = [
+    { tag: [0x52_47, 0x42_20], channels: 3, value: ([r = 0, g = 0, b = 0]: readonly number[]) => ({ _tag: 'Color', color: Color.of(spaces.sRGB, [r, g, b]) }) as const },
+    { tag: [0x43_4d, 0x59_4b], channels: 4, value: ([c = 0, m = 0, y = 0, k = 0]: readonly number[]) => ({ _tag: 'Cmyk', c, m, y, k }) as const },
+    { tag: [0x4c_41, 0x42_20], channels: 3, value: ([l = 0, a = 0, b = 0]: readonly number[]) => ({ _tag: 'Color', color: Color.of(spaces.Lab, [l * 100, a, b]) }) as const },
+];
+const FLOAT32_HIGH_WORDS = [
+    { value: 0, word: 0 },
+    { value: 0.25, word: 0x3e_80 },
+    { value: 0.5, word: 0x3f_00 },
+    { value: 0.75, word: 0x3f_40 },
+    { value: 1, word: 0x3f_80 },
+];
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

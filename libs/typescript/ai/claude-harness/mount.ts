@@ -140,6 +140,8 @@ const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarati
         ([key]) => Option.map(Record.get(declarations, key), (declaration) => [key, declaration] as const),
     );
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R, S> {
     return Option.getOrElse(state.live.current, () => {
         const ready = Promise.withResolvers<Host<R, S>>();

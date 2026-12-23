@@ -11,6 +11,7 @@ import { assert, describe, it } from 'vitest';
 const OPENED = { locator: '["AXFloatingWindow","Object inspector"]', title: 'Object inspector' };
 const CLOSED = { locator: '["AXDialog","Document properties"]', title: 'Document properties' };
 const STATS = { seen: 1, missed: 0, first: '2026-12-01T10:00:00.000Z', last: '2026-12-01T10:00:00.000Z', revision: '2026-12-01T10:00:00.000Z', persistent: true, unexplained: [] };
+
 const control = (index: number) => ({ kind: 'text', label: { text: `Field ${index}` }, section: `Panel ${Math.floor(index / 50)}` }) as const;
 
 const pathOf = (title: string, index: number) => `${title} > ${control(index).section} > ${control(index).label.text}`;

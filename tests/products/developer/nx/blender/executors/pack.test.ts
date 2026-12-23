@@ -15,6 +15,17 @@ import { Zip } from 'effect/encoding';
 import { HttpRouter, HttpServer, HttpStaticServer } from 'effect/http';
 import { vi } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const entries = (archive: string) =>
+    FileSystem.FileSystem.use((fs) =>
+        fs.stream(archive).pipe(
+            Stream.pipeThroughChannel(Zip.decode()),
+            Stream.mapEffect(({ header, body }) => Stream.mkUint8Array(body).pipe(Effect.map((bytes) => [header.path, bytes] as const))),
+            Stream.runCollect,
+        ),
+    ).pipe(Effect.provide(layer));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
@@ -36,15 +47,6 @@ const lock = (workspace: Workspace, folder: string) =>
         const [command, args, options] = workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) });
         execFile(command, args, { ...options, signal }, (error) => resume(error === null ? Effect.void : Effect.fail(error)));
     });
-
-const entries = (archive: string) =>
-    FileSystem.FileSystem.use((fs) =>
-        fs.stream(archive).pipe(
-            Stream.pipeThroughChannel(Zip.decode()),
-            Stream.mapEffect(({ header, body }) => Stream.mkUint8Array(body).pipe(Effect.map((bytes) => [header.path, bytes] as const))),
-            Stream.runCollect,
-        ),
-    ).pipe(Effect.provide(layer));
 
 const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string> = {}) {
     vi.stubEnv('UV_CACHE_DIR', join(workspace.root, 'cache/uv'));

@@ -28,7 +28,6 @@ const Frame = Schema.fromJsonString(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
-
 const decodePreferences = Schema.decodeEffect(
     Schema.fromJsonString(
         Schema.Struct({
@@ -40,9 +39,9 @@ const decodePreferences = Schema.decodeEffect(
 );
 const decodeLoadReply = Schema.decodeUnknownEffect(Schema.Struct({ pluginSessionId: Schema.NonEmptyString }));
 const decodeDebugReply = Schema.decodeUnknownEffect(Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws=', Schema.String]) }));
-
 const decodePackage = Schema.decodeEffect(UxpManifest.Package);
 const decodeFrame = Schema.decodeEffect(Frame);
+
 const serve = Effect.fn('serve')(function* (folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const readPrefs = UxpPackage.adobeFolder.pipe(

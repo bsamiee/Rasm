@@ -4,11 +4,14 @@ import { Formatter, Option, Record, Result, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeChannels = Schema.decodeUnknownOption(Schema.Struct({ channels: Schema.Array(Schema.String) }));
+const containers = (graph: Parameters<Workspace['context']>[0]['graph'], project: string, target = 'test') => Option.exists(decodeChannels(graph.nodes[project]?.data.targets?.[target]?.options), ({ channels }) => channels.includes('containers'));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const member = (name: string, dependencies: object, targets: readonly string[] = ['install', 'test']) => ({ [`${name}/package.json`]: Formatter.formatJson({ name, private: true, ...dependencies, nx: { targets: Record.fromEntries(targets.map((target) => [target, { command: 'true' }] as const)) } }) });
-const decodeChannels = Schema.decodeUnknownOption(Schema.Struct({ channels: Schema.Array(Schema.String) }));
-const containers = (graph: Parameters<Workspace['context']>[0]['graph'], project: string, target = 'test') => Option.exists(decodeChannels(graph.nodes[project]?.data.targets?.[target]?.options), ({ channels }) => channels.includes('containers'));
 const inferredTest = (file: string, root: string) => {
     const [pattern, infer] = Option.getOrThrow(Option.fromUndefinedOr(docker.createNodes));
     return { ...docker, createNodes: [pattern, async (files, options, context) => [[file, { projects: { [root]: { targets: { test: { command: 'true' } } } } }] as const, ...(await infer(files, options, context))]] } satisfies typeof docker;

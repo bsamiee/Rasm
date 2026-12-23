@@ -40,7 +40,6 @@ type Row =
 const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.String, label: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
 
 class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean })) {}
-const decodeCommand = Schema.decodeUnknownOption(Command);
 
 const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<Action, Array.NonEmptyReadonlyArray<string>>> | undefined }) {
     const registry = yield* AtomRegistry.AtomRegistry;
@@ -178,6 +177,10 @@ class KeyMap extends Context.Service<KeyMap>()('@rasm/tui/keymap', { make }) {
         });
     };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeCommand = Schema.decodeUnknownOption(Command);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

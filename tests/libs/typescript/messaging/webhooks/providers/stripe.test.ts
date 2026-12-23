@@ -7,15 +7,21 @@ import { DateTime, Effect, Redacted, Schema, SchemaIssue } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.JsonObject);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeJson = Schema.decodeEffect(Json);
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const wire = '{"id":"evt_stripe_1","object":"event","api_version":"2026-01-01","created":1700000000,"data":{"object":{"id":"pi_1"}},"livemode":false,"pending_webhooks":1,"request":null,"type":"payment_intent.succeeded"}';
-const Json = Schema.fromJsonString(Schema.JsonObject);
-const decodeJson = Schema.decodeEffect(Json);
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

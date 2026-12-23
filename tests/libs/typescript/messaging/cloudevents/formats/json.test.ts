@@ -4,13 +4,16 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const context = { specversion: '1.0', id: 'A234-1234-1234', source: '/mycontext', type: 'com.example.someevent', time: '2018-04-05T17:31:00Z' } as const;
 const minimal = { specversion: '1.0', id: 'i', source: '/', type: 't' } as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const Json = Schema.fromJsonString(Schema.Json);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

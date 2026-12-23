@@ -6,13 +6,7 @@ import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const HEADER = 'rpc-deadline-ms';
-
-const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
-
-const connect = (server: Deadline['Service'], wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcError>, deadline: Duration.Duration) {
     const failed = yield* call.pipe(Effect.flip, Effect.forkChild);
@@ -21,6 +15,14 @@ const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcErro
     yield* TestClock.adjust(Duration.millis(1));
     assert.deepStrictEqual((yield* Fiber.join(failed)).reason, { _tag: 'DeadlineExceeded', duration: deadline });
 });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const HEADER = 'rpc-deadline-ms';
+
+const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
+
+const connect = (server: Deadline['Service'], wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

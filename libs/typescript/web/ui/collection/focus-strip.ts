@@ -8,6 +8,8 @@ import { Messages } from '#/messages';
 
 const DIGITS = { minimum: 1, maximum: 9 } as const;
 
+const Edges = { start: { direction: -1, pick: Array.head<string>, count: 'beforeCount', label: 'previousItems' }, end: { direction: 1, pick: Array.last<string>, count: 'afterCount', label: 'nextItems' } } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Gap = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
@@ -19,8 +21,6 @@ const Pointer = Schema.TaggedUnion({ Idle: {}, Resting: Point, Armed: {} });
 const lock = (pointer: typeof Pointer.Type) => (Pointer.guards.Armed(pointer) ? Pointer.cases.Idle.make({}) : pointer);
 
 const Sources = { keyboard: Function.flow(lock, Option.some), pointer: Option.liftPredicate(Pointer.guards.Armed) };
-
-const Edges = { start: { direction: -1, pick: Array.head<string>, count: 'beforeCount', label: 'previousItems' }, end: { direction: 1, pick: Array.last<string>, count: 'afterCount', label: 'nextItems' } } as const;
 
 class WindowRange extends Schema.Opaque<WindowRange>()(Schema.Struct(Struct.Record(['start', 'end', 'beforeCount', 'afterCount'], Schema.Natural))) {}
 

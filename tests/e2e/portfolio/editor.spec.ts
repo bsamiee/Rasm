@@ -6,7 +6,6 @@ import { portfolio } from '#/portfolio';
 
 const EDITING = '/?edit=true';
 const UNREVISED = { 'if-match': '"0"' } as const;
-const SPARE = { id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,6 +16,8 @@ const entries = (owner: Page) => editing(owner).getByRole('list', { name: 'Proje
 const chapters = (page: Page) => page.getByRole('heading', { level: 3 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const SPARE = { id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' } as const;
 
 const blank = portfolio.extend<{ readonly blank: void }>({ blank: [({ site: { reset } }, use) => reset().then(use), { auto: true }] });
 

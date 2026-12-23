@@ -218,7 +218,7 @@ it('leaves focus where it is when its hold ends after focus moved from the share
     await expect(page.getByRole('textbox', { name: 'Other' })).toBeFocused();
 });
 
-// --- [PAGES]
+// --- [ACCESSIBILITY]
 
 it('announces its text to screen readers on each action', async ({ page, extension, toast }) => {
     await toast.open({ body: '<ul></ul>' });
@@ -236,6 +236,8 @@ it('announces its text to screen readers on each action', async ({ page, extensi
 
     await expect(page.getByRole('listitem')).toHaveText([text, text]);
 });
+
+// --- [PAGE]
 
 it('shows on a page that painted and still parses behind a script that has not loaded', async ({ page, context, toast }) => {
     await context.route('https://page.test/held.js', Function.constVoid);

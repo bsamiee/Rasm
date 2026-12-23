@@ -3,7 +3,7 @@ import { Digits } from '@rasm/format/digits';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { Array, Effect, Option, Schema, SchemaIssue } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
 const decodeChange = Schema.decodeUnknownEffect(CharacterStyle.Partial);

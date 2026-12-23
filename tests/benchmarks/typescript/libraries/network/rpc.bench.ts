@@ -5,16 +5,14 @@ import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { assert, describe, it } from 'vitest';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SERIALIZATIONS = { ndjson: RpcSerialization.layerNdjson, 'schema-binary': RpcSerialization.layerSchemaBinary() };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Artifacts = RpcGroup.make(Rpc.make('stat', { payload: { path: Schema.String, revision: Schema.Int }, success: Schema.Struct({ path: Schema.String, size: Schema.Int, digest: Schema.String }) }));
 const Builds = RpcGroup.make(Rpc.make('notify', { payload: { stage: Schema.String }, success: Schema.Void }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const SERIALIZATIONS = { ndjson: RpcSerialization.layerNdjson, 'schema-binary': RpcSerialization.layerSchemaBinary() };
 
 const statOf = ({ path, revision }: { readonly path: string; readonly revision: number }) => ({ path, size: revision * 4096, digest: `sha256-${revision.toString(16).padStart(8, '0')}` });
 

@@ -12,13 +12,16 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const artifactApi = { resource: { serviceName: 'artifact-api' }, span: 'http.server.request', routes: ['/v1/artifacts', '/v1/artifacts/:id', '/v1/builds', '/v1/builds/:id/logs', '/v1/health'] };
-const PROTOCOLS = { 'http/protobuf': 'application/x-protobuf', 'http/json': 'application/json' };
 const ROTATION = { size: ByteSize.mebibytes(4), backups: 2 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const spanCount = (requests: readonly { readonly body: Uint8Array }[]) => Number.sumAll(requests.map(({ body }) => Buffer.from(body).toString('latin1').split(artifactApi.span).length - 1));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const artifactApi = { resource: { serviceName: 'artifact-api' }, span: 'http.server.request', routes: ['/v1/artifacts', '/v1/artifacts/:id', '/v1/builds', '/v1/builds/:id/logs', '/v1/health'] };
+const PROTOCOLS = { 'http/protobuf': 'application/x-protobuf', 'http/json': 'application/json' };
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

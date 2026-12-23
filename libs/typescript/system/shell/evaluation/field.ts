@@ -89,6 +89,12 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return Field.#edge(this.pieces.toReversed(), Array.lastNonEmpty).toReversed().join('');
     }
 
+    static #edge(pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] {
+        const leading = Array.takeWhile(pieces, isInert).map(Struct.get('text'));
+        const first = pieces[leading.length];
+        return first?._tag === 'Wild' ? Array.append(leading, cut(String.split(first.text, magic))) : leading;
+    }
+
     get isPathGlob(): boolean {
         return Option.exists(this.matching, Matching.$is('Paths'));
     }
@@ -118,26 +124,6 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             Option.map((text) => {
                 const root = `${text.replace(trailing, '')}/`;
                 return new Field({ pieces: [Piece.Text({ text: root }), Piece.Wild({ text: '**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(root)}**`, { dot: true })), unmatched: 'Kept' })) });
-            }),
-        );
-    }
-
-    static #edge(pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] {
-        const leading = Array.takeWhile(pieces, isInert).map(Struct.get('text'));
-        const first = pieces[leading.length];
-        return first?._tag === 'Wild' ? Array.append(leading, cut(String.split(first.text, magic))) : leading;
-    }
-
-    static #lead(pieces: readonly Piece[]): readonly [readonly Written[], readonly Piece[]] {
-        const [inert, rest] = Array.span(pieces, isInert);
-        return Array.head(rest).pipe(
-            Option.filter(Piece.$is('Wild')),
-            Option.match({
-                onNone: () => [inert, rest] as const,
-                onSome: ({ text }) => {
-                    const cut = Array.headNonEmpty(String.split(text, magic)).lastIndexOf('/') + 1;
-                    return [Array.append(inert, Piece.Wild({ text: text.slice(0, cut) })), [Piece.Wild({ text: text.slice(cut) }), ...rest.slice(1)]] as const;
-                },
             }),
         );
     }
@@ -181,6 +167,20 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const matching = Option.map(this.matching, Matching.$match({ Paths: ({ glob, unmatched }) => Matching.Paths({ glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(), unmatched }), Strings: (strings) => strings }));
         const pieces = text === '' ? rest : [Piece.Text({ text }), ...rest];
         return Option.exists(Array.head(this.pieces), Predicate.or(Piece.$is('Unknown'), Piece.$is('Secret'))) || Option.contains(this.text, '') ? this : new Field({ pieces, matching });
+    }
+
+    static #lead(pieces: readonly Piece[]): readonly [readonly Written[], readonly Piece[]] {
+        const [inert, rest] = Array.span(pieces, isInert);
+        return Array.head(rest).pipe(
+            Option.filter(Piece.$is('Wild')),
+            Option.match({
+                onNone: () => [inert, rest] as const,
+                onSome: ({ text }) => {
+                    const cut = Array.headNonEmpty(String.split(text, magic)).lastIndexOf('/') + 1;
+                    return [Array.append(inert, Piece.Wild({ text: text.slice(0, cut) })), [Piece.Wild({ text: text.slice(cut) }), ...rest.slice(1)]] as const;
+                },
+            }),
+        );
     }
 }
 

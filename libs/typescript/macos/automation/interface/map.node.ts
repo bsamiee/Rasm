@@ -24,7 +24,6 @@ type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'l
 type Storage = Effect.Services<ReturnType<typeof InterfaceMap.read>> | typeof Engine.Writes.Identifier;
 
 const Floor = Action.Route.Kind.pick(['accessibility', 'window']);
-const isFloor = Schema.is(Floor);
 const Remembered = Element.Observation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
 class Stats extends Schema.Opaque<Stats>()(
     Schema.Struct({
@@ -105,6 +104,8 @@ type Change = Data.TaggedEnum<{ Appeared: { readonly at: string }; Changed: { re
 const Change = Data.taggedEnum<Change>();
 
 class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; readonly containers: Readonly<Record<string, Entry>> }> {
+    static readonly Entry = Entry;
+    static readonly Coverage = Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural });
     static readonly empty = new InterfaceMap({ application: { builds: [], options: {}, cursors: {} }, containers: {} });
 
     // --- [LOOKUPS]
@@ -404,8 +405,6 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 
     // --- [STORAGE]
 
-    static readonly Entry = Entry;
-    static readonly Coverage = Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural });
     static readonly catalog = Catalog.make({ tables: [applications, containers] });
     static readonly Store = Context.Service<
         InterfaceMap,
@@ -447,6 +446,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isFloor = Schema.is(Floor);
 const isProven = Schema.is(Action.Outcome.fields.outcomes.value.success.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
 const isRemembered = Schema.is(Remembered);
 const isSameShape = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.omit(['label', 'options', 'opens'])));

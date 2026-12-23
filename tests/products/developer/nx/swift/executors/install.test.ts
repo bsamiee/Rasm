@@ -9,12 +9,15 @@ import { Array } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const located = (path: string): string => (existsSync(path) ? realpathSync(path) : join(located(dirname(path)), basename(path)));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
 
 const installing = (applications: string) => ({ run: ['sh', '-c', 'for setting; do case $setting in DSTROOT=*) bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS";; esac; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
-const located = (path: string): string => (existsSync(path) ? realpathSync(path) : join(located(dirname(path)), basename(path)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -43,11 +43,14 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;
     const { repository, fullName, provider, dopplerProject, configs, environments, ...origin } = yield* createRepositories({ owner, name, project, description });
 
-    // --- [ACCOUNTS]
+    // --- [UPDATES]
 
     const updatesBucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
     createR2BucketRules(`${name}-updates-lifecycle`, updatesBucket, { abortMultipartUpload: Duration.days(2) });
     const updatesCredentials = createR2Credentials(`${name}-updates-r2`, { buckets: [updatesBucket], access: ['Read', 'Write'], title: `${name} updates R2` });
+
+    // --- [IDENTITIES]
+
     const workloadIdentityFederation = createWorkloadIdentityFederation({
         ...origin,
         project,
@@ -59,7 +62,9 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         },
     });
     const organization = getZeroTrustOrganizationOutput({ accountId });
-    const createLoginItem = ({ accessKeyId, secretAccessKey, endpoint }: Pick<ReturnType<typeof createR2Credentials>, 'accessKeyId' | 'secretAccessKey' | 'endpoint'>) => ({ category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin });
+
+    // --- [CERTIFICATES]
+
     const authority = new PrivateKey(`${localDomain}-ca`, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
     const root = new SelfSignedCert(localDomain, { privateKeyPem: authority.privateKeyPem, isCaCertificate: true, subject: { commonName: localDomain }, allowedUses: ['cert_signing', 'crl_signing'], validityPeriodHours: Duration.toHours(Duration.days(3650)) });
     const leaf = new PrivateKey(localDomain, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
@@ -72,6 +77,10 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         validityPeriodHours: Duration.toHours(Duration.days(365)),
         earlyRenewalHours: Duration.toHours(Duration.days(30)),
     });
+
+    // --- [OUTPUTS]
+
+    const createLoginItem = ({ accessKeyId, secretAccessKey, endpoint }: Pick<ReturnType<typeof createR2Credentials>, 'accessKeyId' | 'secretAccessKey' | 'endpoint'>) => ({ category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin });
     const items = {
         PREVIEW_CA: { category: 'secure_note', noteValue: root.certPem },
         NIX_CACHE_R2_ACCESS_KEY: createLoginItem(buildCaches.nixCache),

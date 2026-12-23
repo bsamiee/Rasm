@@ -46,6 +46,7 @@ const HK_LANES = [
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Context = Parameters<typeof openNxSession>[1] & { readonly nxJson: NxJsonConfiguration; readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly files: ProjectFileMap }, NxError> };
+
 const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 const Platforms = Schema.Array(Schema.String);
 const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }) })) }) }));

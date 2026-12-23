@@ -12,6 +12,24 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Option, Record, String } from 'effect';
 import { assert, expect } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => {
+    const { status, stdout, stderr, error } = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' }));
+    assert(status !== null, error?.message ?? stderr);
+    return { status, stdout, stderr };
+};
+
+const listed = (workspace: Workspace, folder: string, program: string) => {
+    const { stdout, status, stderr } = compiled(workspace, folder, '-p', program, '--listFilesOnly');
+    assert.strictEqual(status, 0, stderr || stdout);
+    return Iterator.from(String.linesIterator(stdout))
+        .filter(String.isNonEmpty)
+        .map((file) => relative(workspace.root, file))
+        .filter(NxWorkspace.isWorkspacePath)
+        .toArray();
+};
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
@@ -67,22 +85,6 @@ const EXTERNALS = {
 } as const;
 
 const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
-
-const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => {
-    const { status, stdout, stderr, error } = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' }));
-    assert(status !== null, error?.message ?? stderr);
-    return { status, stdout, stderr };
-};
-
-const listed = (workspace: Workspace, folder: string, program: string) => {
-    const { stdout, status, stderr } = compiled(workspace, folder, '-p', program, '--listFilesOnly');
-    assert.strictEqual(status, 0, stderr || stdout);
-    return Iterator.from(String.linesIterator(stdout))
-        .filter(String.isNonEmpty)
-        .map((file) => relative(workspace.root, file))
-        .filter(NxWorkspace.isWorkspacePath)
-        .toArray();
-};
 
 const graphed = async (workspace: Workspace): Promise<ProjectGraph> => ({ ...(await workspace.graph(plugin)), externalNodes: TYPESCRIPT });
 

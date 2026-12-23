@@ -6,14 +6,16 @@ import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { scriptedSpawner } from '#/scripted-spawner';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const stages = (command: ChildProcess.Command): readonly Pick<ChildProcess.CommandOptions, 'env' | 'extendEnv'>[] => (ChildProcess.isPipedCommand(command) ? [...stages(command.left), ...stages(command.right)] : [{ env: command.options.env, extendEnv: command.options.extendEnv }]);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const TRACEPARENT = '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01';
 const EXTERNAL = Option.getOrThrow(HttpTraceContext.w3c(Headers.fromRecordUnsafe({ traceparent: TRACEPARENT })));
 const BAGGAGE = Context.make(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader('tenant=acme'));
 const TRACED = Context.add(BAGGAGE, Tracer.ParentSpan, EXTERNAL);
-
-const stages = (command: ChildProcess.Command): readonly Pick<ChildProcess.CommandOptions, 'env' | 'extendEnv'>[] => (ChildProcess.isPipedCommand(command) ? [...stages(command.left), ...stages(command.right)] : [{ env: command.options.env, extendEnv: command.options.extendEnv }]);
 
 const environments = Effect.fnUntraced(function* (execution: ReturnType<typeof spawn>) {
     const { commands, service } = yield* scriptedSpawner();

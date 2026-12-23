@@ -65,7 +65,6 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-
 const nonEmpty = Option.liftPredicate(String.isNonEmpty);
 const renderValue: (value: unknown, describe: typeof ReasonError.describe) => Option.Option<string> = Match.fn((value: unknown, describe: typeof ReasonError.describe) => ({ value, description: describe(value) })).pipe(
     Match.when({ description: Predicate.isString }, ({ description }) => nonEmpty(description)),

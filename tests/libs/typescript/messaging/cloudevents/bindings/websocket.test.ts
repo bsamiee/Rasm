@@ -9,14 +9,20 @@ import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
 import { Array, Effect, Option, Queue, Schema, Stream } from 'effect';
 import { Socket } from 'effect/socket';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Json);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const parseFrame = Schema.decodeUnknownSync(Json);
+const encodeFrame = Schema.encodeSync(Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const data = { quantity: 12, sku: 'SKU-3' };
 const envelope = { specversion: '1.0', ...attributes, datacontenttype: 'application/json', data };
-const Json = Schema.fromJsonString(Schema.Json);
-const parseFrame = Schema.decodeUnknownSync(Json);
-const encodeFrame = Schema.encodeSync(Json);
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 
 const open = Effect.fnUntraced(function* (pull: Socket.Reader['pull']) {

@@ -30,17 +30,17 @@ interface SessionState {
     readonly stop: 'entry' | 'breakpoint' | 'step' | 'pause';
     readonly error: Stopped['error'];
 }
-interface Handler {
-    readonly handleDebugProtocolMessage: (reason: number, message: unknown) => boolean;
-}
 type BreakpointSet = ReturnType<typeof buildBreakpointSet>;
 type LineMap = ReturnType<typeof buildLineMap>;
-type Listener = Record<'OnESTKBreak' | 'OnESTKPrint' | 'OnESTKExit' | 'OnESTKEngineName' | 'OnESTKLaunchConnectRequest' | 'OnESTKBreakConnectRequest', (body: unknown) => void>;
 type HostMessage = Data.TaggedEnum<{ Break: { readonly body: unknown }; Print: { readonly body: unknown }; Renamed: { readonly body: unknown }; Ended: { readonly program: string; readonly result: Option.Option<typeof Evaluated.Type> } }>;
 const HostMessage = Data.taggedEnum<HostMessage>();
 
 // --- [CORE]
 
+interface Handler {
+    readonly handleDebugProtocolMessage: (reason: number, message: unknown) => boolean;
+}
+type Listener = Record<'OnESTKBreak' | 'OnESTKPrint' | 'OnESTKExit' | 'OnESTKEngineName' | 'OnESTKLaunchConnectRequest' | 'OnESTKBreakConnectRequest', (body: unknown) => void>;
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
 const CoreModule = Schema.Struct({ RegisterConnectionHandler: fn<(handler: Handler) => void>(), UnregisterConnectionHandler: fn<(handler: Handler) => void>(), ResolveApplicationSpecifier: fn<(partial: string) => string>(), IsApplicationRunning: fn<(specifier: string) => boolean>() });
 const ProtocolModule = Schema.Struct({
@@ -452,7 +452,6 @@ class ExtendScriptDebugSession extends DebugSession {
 
 const isDirectMessage = Schema.is(Schema.Struct({ sender: Schema.String, body: Schema.String }));
 const decodeOutput = Schema.decodeUnknownEffect(xmlNode({ '@engine': XmlName }, { '@engine': Option.none() }));
-
 const decodeStop = Schema.decodeUnknownEffect(Stopped);
 const decodeRename = Schema.decodeUnknownEffect(Renamed);
 

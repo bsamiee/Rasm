@@ -8,6 +8,10 @@ import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "packages/*"] }' };
@@ -17,7 +21,6 @@ const it = test.extend('counter', ({ scratch }) => {
     const file = join(scratch('vitest-config-'), 'loads');
     return { source: `import { appendFileSync } from 'node:fs';\n\nappendFileSync(${Formatter.formatJson(file)}, '+');\n\n`, loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0) };
 });
-const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
 const released = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Record.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
 const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph: released(graph), project, target: 'test' }).then(({ files }) => files);
 

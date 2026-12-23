@@ -19,10 +19,6 @@ const CONDITIONAL = new Set(['media', 'supports', 'container', 'starting-style']
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const union = <A>(): Reducer.Reducer<HashSet.HashSet<A>> => Reducer.make<HashSet.HashSet<A>>(HashSet.union, HashSet.empty());
-
-const registries = Struct.makeReducer({ customProperties: union<string>(), typedProperties: union<string>(), customMedia: union<string>(), containerTypes: union<string>(), layers: union<readonly string[]>(), layerScopes: union<readonly string[]>() });
-
 class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number }> {
     static readonly #held = new WeakMap<Root, Sheet>();
     static readonly #calls = Function.memoize(({ nodes }: Sheet) =>
@@ -251,6 +247,10 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const union = <A>(): Reducer.Reducer<HashSet.HashSet<A>> => Reducer.make<HashSet.HashSet<A>>(HashSet.union, HashSet.empty());
+
+const registries = Struct.makeReducer({ customProperties: union<string>(), typedProperties: union<string>(), customMedia: union<string>(), containerTypes: union<string>(), layers: union<readonly string[]>(), layerScopes: union<readonly string[]>() });
 
 const parsed = <A>(value: A | false): Option.Option<A> => Option.liftPredicate(value, (held): held is A => held !== false);
 

@@ -8,10 +8,6 @@ import { UxpManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ADOBE: Partial<Record<NodeJS.Platform, (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
-    darwin: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')),
-    win32: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
-};
 const LOCAL: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,7 +20,6 @@ const PluginsInfo = Object.assign(
     ),
     { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },
 );
-
 const Machine = Context.Reference<{ readonly platform: NodeJS.Platform; readonly home: string }>('@rasm/uxp/package.node/Machine', { defaultValue: () => ({ platform, home: homedir() }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,7 +30,10 @@ const installId = Schema.decodeEffect(
         Schema.makeFilter((id) => id !== '.' && id !== '..'),
     ),
 );
-
+const ADOBE: Partial<Record<NodeJS.Platform, (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
+    darwin: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')),
+    win32: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
+};
 const adobeFolder = Effect.flatMap(Machine, (machine) => Effect.fromOption(Option.fromNullishOr(ADOBE[machine.platform]), () => new Cause.NoSuchElementError(`${machine.platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)).pipe(Effect.flatMap((folder) => folder(machine.home))));
 const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
 const readRegistry = Effect.fnUntraced(function* (file: string) {

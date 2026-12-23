@@ -8,13 +8,16 @@ import { openAtelierSession } from '#/session';
 const LAYERS = 100;
 const SPREAD = { pages: 50, rows: 10 } as const;
 const SPREAD_ITEMS = SPREAD.pages * SPREAD.rows;
-const TERMS = ['architecture', 'editorial', 'typography'];
-const FRAME_TEXT = Array.makeBy(10, () => [...TERMS, 'baseline', 'grid', 'layout', 'معماری', 'طراحی', 'صفحه‌آرایی', 'حروفچینی']).flat();
 const PATHS = { columns: 80, rows: 50 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Done = Schema.Literal(true);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const TERMS = ['architecture', 'editorial', 'typography'];
+const FRAME_TEXT = Array.makeBy(10, () => [...TERMS, 'baseline', 'grid', 'layout', 'معماری', 'طراحی', 'صفحه‌آرایی', 'حروفچینی']).flat();
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

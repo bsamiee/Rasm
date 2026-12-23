@@ -9,9 +9,18 @@ import { HttpClient, HttpClientRequest, HttpClientResponse, HttpTraceContext } f
 import { TestConsole } from 'effect/testing';
 import { vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Line = Schema.fromJsonString(Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const printed = Effect.flatMap(
+    TestConsole.errorLines,
+    Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line)),
+);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const environment = (variables: Readonly<Record<string, string | undefined>>) =>
     Effect.sync(() => {
@@ -44,11 +53,6 @@ const captureRequests = Effect.gen(function* () {
     );
     return { requests, client };
 });
-
-const printed = Effect.flatMap(
-    TestConsole.errorLines,
-    Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line)),
-);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

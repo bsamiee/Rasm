@@ -14,6 +14,10 @@ import { Socket } from 'effect/socket';
 import { PeerRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const firstLine = (handle: ChildProcessSpawner.ChildProcessHandle) => handle.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const listener = Array.make('sh', '-c', 'set -- $SSH_CONNECTION; echo "$4"');
@@ -21,7 +25,6 @@ const connection = Array.make('sh', '-c', 'echo "$SSH_CONNECTION"');
 const callers = Array.range(1, 8);
 const handshake = Duration.seconds(5);
 
-const firstLine = (handle: ChildProcessSpawner.ChildProcessHandle) => handle.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption));
 const silent = make({ host: '127.0.0.1', port: 0 }).pipe(
     Effect.map(Struct.get('address')),
     Effect.filterOrFail(NetAddress.isInetAddress),

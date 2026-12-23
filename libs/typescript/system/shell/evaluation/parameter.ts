@@ -36,7 +36,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         return Content.$match(this.content, { Unset: () => Option.some(true), Unknown: () => Option.none(), Scalar: ({ text }) => Option.some(colon && text === ''), List: ({ items }) => Option.some(colon && items.length === 0) });
     }
 
-    // --- [HOLDING]
+    // --- [WRITING]
 
     adopt(other: Parameter): Parameter {
         return this.#hold(other.content);
@@ -123,7 +123,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         });
     }
 
-    // --- [REWRITING]
+    // --- [TRANSFORMING]
 
     remove(pattern: Field, cut: (step: number, length: number) => readonly [start: number, end: number]): Parameter {
         return this.map((text) => {

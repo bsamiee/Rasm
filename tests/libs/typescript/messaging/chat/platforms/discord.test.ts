@@ -13,10 +13,13 @@ import { Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Persistence } from 'effect/persistence';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const crypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
-const Json = Schema.fromJsonString(Schema.Json);
 
 const signedInteraction = Effect.fnUntraced(function* (privateKey: Signature.PrivateKey<Signature.Ed25519>, payload: unknown) {
     const endpoint = Endpoint.make({ protocol: Scheme.discord, payload: Schema.Unknown });

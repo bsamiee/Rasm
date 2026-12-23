@@ -39,8 +39,8 @@ const Source = Context.Reference<
         Error
     >
 >('@rasm/automation-tools/handle/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
-
 const Aimed = Data.taggedEnum<Aimed>();
+
 class InterfaceIndex extends Data.Class<{
     readonly instance: Instance['instance'];
     readonly tree: typeof Element.InterfaceTree.Type;
@@ -283,22 +283,6 @@ const menu = ({ containers }: Node) => InterfaceIndex.Kinds.menu(Array.lastNonEm
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(' > ')) }) as const;
 const sameLast = (trail: readonly string[], title: Option.Option<string>) => Option.exists(title, (text) => Option.exists(Array.last(trail), (previous) => Query.default.equivalence(previous, text)));
-const dedupeMenuContainers = (matched: readonly Node[]) => {
-    const openers = matched.filter(InterfaceIndex.isMenuOpener);
-    return Array.isReadonlyArrayEmpty(openers)
-        ? matched
-        : matched.filter(
-              (each) =>
-                  !each.live ||
-                  each.element._tag !== 'container' ||
-                  !InterfaceIndex.Kinds.menu(each.element.kind) ||
-                  !openers.some(
-                      (opener) =>
-                          opener.element.opens === each.element.ref ||
-                          (each.containers.length >= 2 && Option.exists(Array.get(each.containers, each.containers.length - 2), ({ ref }) => ref === Array.lastNonEmpty(opener.containers).ref) && Option.exists(opener.name, (opened) => Option.exists(each.name, (title) => Query.default.equivalence(opened, title)))),
-                  ),
-          );
-};
 const under = (segments: readonly string[]) => {
     const tests = segments.map((segment) => Query.default.containsWords(segment));
     return (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => Option.filter(Array.head(left), (test) => test(held)).pipe(Option.match({ onNone: () => left, onSome: () => Array.drop(left, 1) })), tests));
@@ -409,6 +393,22 @@ const refuse = (read: InterfaceIndex, { subject, locator, known }: { readonly su
             }),
         onNonEmpty: (open) => AutomationError.of({ _tag: 'Absent' }, subject, { values: open.map(({ kind, title, ref }) => caption(kind, label(title), Option.some(ref))) }),
     });
+const dedupeMenuContainers = (matched: readonly Node[]) => {
+    const openers = matched.filter(InterfaceIndex.isMenuOpener);
+    return Array.isReadonlyArrayEmpty(openers)
+        ? matched
+        : matched.filter(
+              (each) =>
+                  !each.live ||
+                  each.element._tag !== 'container' ||
+                  !InterfaceIndex.Kinds.menu(each.element.kind) ||
+                  !openers.some(
+                      (opener) =>
+                          opener.element.opens === each.element.ref ||
+                          (each.containers.length >= 2 && Option.exists(Array.get(each.containers, each.containers.length - 2), ({ ref }) => ref === Array.lastNonEmpty(opener.containers).ref) && Option.exists(opener.name, (opened) => Option.exists(each.name, (title) => Query.default.equivalence(opened, title)))),
+                  ),
+          );
+};
 const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option<ReturnType<typeof remember>>): Result.Result<Node, AutomationError | SearchError> => {
     const { nodes, byRef, located } = walk(read);
     const miss = (candidates: readonly Node[], { subject = 'control, option, or container', ...rest }: Partial<Pick<SearchError, 'subject' | 'reason'>>) =>

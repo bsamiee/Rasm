@@ -5,13 +5,15 @@ import { layoutShift } from '@rasm/testing/playwright/layout-shift';
 import { Formatter, Result } from 'effect';
 import { ToastPage } from '#/toast-page';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 
 const paint = (element: Element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color] as const;
 
 const deviceSize = (element: Element) => [element.getBoundingClientRect().width, element.getBoundingClientRect().height].map((length) => Math.round(length * devicePixelRatio));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = ToastPage.test.extend<{ readonly setMinimumFontSize: (pixels: unknown) => Promise<void> }>({
     setMinimumFontSize: async ({ context, page }, use) => {
@@ -272,6 +274,8 @@ it('shifts no page content as it shows and leaves', async ({ page, toast }) => {
 
     expect(shift).toBe(0);
 });
+
+// --- [ACCESSIBILITY]
 
 it('has no WCAG 2.2 AA violation while it shows a share button', async ({ page, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });

@@ -52,7 +52,6 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/s
 const isContainer = Schema.is(HostObject({ getAllProgressCategories: HostObject.Callable }));
 const isFormats = Schema.is(Schema.Array(Schema.String));
 const isListed = Schema.is(Schema.Array(Schema.Unknown));
-
 const isJobGroup = Schema.is(JobGroup)<object>;
 const isJob = Schema.is(Job)<object>;
 const isCollection = Schema.is(UxpHost.Collection);

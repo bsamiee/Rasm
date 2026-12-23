@@ -15,13 +15,8 @@ import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
 import type { BuildOptions } from 'vite';
 import { assert, expect, vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { it } = Workspace;
-
-const PAGE = { 'apps/web/index.html': '<!doctype html>\n' };
-
-const library = (options: Omit<BuildOptions, 'lib'> = {}) => Formatter.formatJson({ lib: { entry: 'index.ts', formats: ['es'] }, ...options } satisfies BuildOptions);
 const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
     workspace
         .context(task)
@@ -32,6 +27,14 @@ const ready = ({ root }: Workspace, graph: ProjectGraph, target: string, overrid
     assert(task);
     return getReadyWhen(task, graph, readProjectsConfigurationFromProjectGraph(graph).projects, root, process.env);
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { it } = Workspace;
+
+const PAGE = { 'apps/web/index.html': '<!doctype html>\n' };
+
+const library = (options: Omit<BuildOptions, 'lib'> = {}) => Formatter.formatJson({ lib: { entry: 'index.ts', formats: ['es'] }, ...options } satisfies BuildOptions);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

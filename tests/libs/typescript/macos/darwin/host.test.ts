@@ -7,9 +7,11 @@ import { Notifications } from '@rasm/darwin/notifications';
 import { Duration, Effect, Layer, Option, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePointer = Schema.decodeUnknownSync(Schema.BigInt);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const powered = Effect.fnUntraced(function* (estimate: number, adapter?: Parameters<CoreFoundation['Service']['createValue']>[0]) {
     const [{ functions }, cf, stack, host] = yield* Effect.all([Ffi, CoreFoundation, Ffi.scopedStack, Host]);

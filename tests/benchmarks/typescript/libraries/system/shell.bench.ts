@@ -7,7 +7,7 @@ import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
 import { assert, describe, it } from 'vitest';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ENVIRONMENT = { HOME: '/Users/bench', PATH: '/usr/bin:/bin', WORKSPACE: '/workspace/rasm' };
 

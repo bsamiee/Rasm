@@ -10,6 +10,13 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
+    static readonly #is = Schema.is(ObjectStorageError);
+    static readonly #severity = { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn', AccessDenied: 'Error', Unavailable: 'Error' } as const satisfies Record<
+        ObjectStorageError['reason']['_tag'],
+        LogLevel.Severity
+    >;
+    static readonly #retryAfter = (reason: ObjectStorageError['reason']) => ObjectStorageError.fields.reason.matchOrElse(reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Headers.formatRetryAfter) }, Option.none);
+
     static readonly of =
         (reason: ObjectStorageError['reason'], operation: ObjectStorageError['operation'], key?: string) =>
         (cause?: unknown): ObjectStorageError =>
@@ -40,13 +47,6 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
                     }),
                 );
     };
-
-    static readonly #is = Schema.is(ObjectStorageError);
-    static readonly #severity = { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn', AccessDenied: 'Error', Unavailable: 'Error' } as const satisfies Record<
-        ObjectStorageError['reason']['_tag'],
-        LogLevel.Severity
-    >;
-    static readonly #retryAfter = (reason: ObjectStorageError['reason']) => ObjectStorageError.fields.reason.matchOrElse(reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Headers.formatRetryAfter) }, Option.none);
 
     override get [ErrorReporter.ignore]() {
         return this[ErrorReporter.severity] === 'Info';

@@ -12,29 +12,7 @@ import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'ef
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const { it } = Workspace;
-const { TYPE_BOOL, TYPE_DOUBLE, TYPE_FIXED64, TYPE_INT32, TYPE_MESSAGE, TYPE_SFIXED64, TYPE_STRING } = ProtobufDescriptorProto.FieldDescriptorProto_Type;
-const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptorProto.FieldDescriptorProto_Label;
-const OTEL_ENV_KEYS: readonly string[] = [
-    'OTEL_SDK_DISABLED',
-    'OTEL_METRICS_EXPORTER',
-    'OTEL_EXPORTER_OTLP_ENDPOINT',
-    'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
-    'OTEL_EXPORTER_OTLP_PROTOCOL',
-    'OTEL_EXPORTER_OTLP_METRICS_PROTOCOL',
-    'OTEL_EXPORTER_OTLP_COMPRESSION',
-    'OTEL_EXPORTER_OTLP_METRICS_COMPRESSION',
-    'OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE',
-    'OTEL_EXPORTER_OTLP_TIMEOUT',
-    'OTEL_EXPORTER_OTLP_METRICS_TIMEOUT',
-    'OTEL_METRIC_EXPORT_TIMEOUT',
-    'OTEL_RESOURCE_ATTRIBUTES',
-    'OTEL_SERVICE_NAME',
-    'OTEL_SERVICE_VERSION',
-    'GITHUB_STEP_SUMMARY',
-];
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const KeyValue = Schema.Struct({ key: Schema.String, value: Schema.optionalKey(Schema.Struct({ stringValue: Schema.String })) });
 
@@ -62,6 +40,34 @@ const MetricsData = Schema.Struct({
         }),
     ),
 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const attributesOf = (items: readonly (typeof KeyValue.Type)[]): Record.ReadonlyRecord<string, string> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? ''] as const));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { it } = Workspace;
+const { TYPE_BOOL, TYPE_DOUBLE, TYPE_FIXED64, TYPE_INT32, TYPE_MESSAGE, TYPE_SFIXED64, TYPE_STRING } = ProtobufDescriptorProto.FieldDescriptorProto_Type;
+const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptorProto.FieldDescriptorProto_Label;
+const OTEL_ENV_KEYS: readonly string[] = [
+    'OTEL_SDK_DISABLED',
+    'OTEL_METRICS_EXPORTER',
+    'OTEL_EXPORTER_OTLP_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_PROTOCOL',
+    'OTEL_EXPORTER_OTLP_METRICS_PROTOCOL',
+    'OTEL_EXPORTER_OTLP_COMPRESSION',
+    'OTEL_EXPORTER_OTLP_METRICS_COMPRESSION',
+    'OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE',
+    'OTEL_EXPORTER_OTLP_TIMEOUT',
+    'OTEL_EXPORTER_OTLP_METRICS_TIMEOUT',
+    'OTEL_METRIC_EXPORT_TIMEOUT',
+    'OTEL_RESOURCE_ATTRIBUTES',
+    'OTEL_SERVICE_NAME',
+    'OTEL_SERVICE_VERSION',
+    'GITHUB_STEP_SUMMARY',
+];
 
 const metricsRegistry = ProtobufDescriptor.make([
     {
@@ -162,8 +168,6 @@ const decodeMetrics = (body: Uint8Array) => {
     const message = Option.getOrThrow(Option.fromUndefinedOr(Result.getOrThrow(metricsRegistry).getMessage('opentelemetry.proto.metrics.v1.MetricsData')));
     return ProtobufMessage.decode(message)(body).pipe(Result.getOrThrow, Schema.decodeUnknownSync(MetricsData));
 };
-
-const attributesOf = (items: readonly (typeof KeyValue.Type)[]): Record.ReadonlyRecord<string, string> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? ''] as const));
 
 const makeTask = (target: Task['target'], status: TaskResult['status'], details: Pick<Task, 'cache' | 'continuous' | 'startTime' | 'endTime'>): TaskResult => ({
     status,

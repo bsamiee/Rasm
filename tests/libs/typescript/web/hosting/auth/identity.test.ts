@@ -12,12 +12,15 @@ import { Cookies, FetchHttpClient, Headers, HttpRouter, HttpServer, HttpServerRe
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api';
 import { TestClock } from 'effect/testing';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const JSON_UNKNOWN = Schema.fromJsonString(Schema.Unknown);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ACCESS = { _tag: 'CloudflareAccess', teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-rasm-hosting-test' } as const;
 const CERTS = new URL('/cdn-cgi/access/certs', ACCESS.teamDomain).href;
 const NOW_SECONDS = 1_750_000_000;
-const JSON_UNKNOWN = Schema.fromJsonString(Schema.Unknown);
 const RSA_PRIMARY = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const RSA_OTHER = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const JWK = { ...RSA_PRIMARY.publicKey.export({ format: 'jwk' }), kid: 'cf-access-test-key-1', alg: 'RS256', use: 'sig' };

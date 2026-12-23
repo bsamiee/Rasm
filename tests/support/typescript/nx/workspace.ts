@@ -66,23 +66,6 @@ class Workspace {
         return state.move();
     }
 
-    static readonly it = test
-        .extend('workspace', ({ onTestFinished }) => {
-            const workspace = new Workspace();
-            onTestFinished(() => workspace[Symbol.dispose]());
-            return workspace;
-        })
-        .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => {
-            const workspace = new Workspace();
-            onCleanup(() => workspace[Symbol.dispose]());
-            return workspace;
-        })
-        .extend('scratch', ({}, { onCleanup }) => {
-            const made = new DisposableStack();
-            onCleanup(() => made.dispose());
-            return (prefix: string) => made.use(mkdtempDisposableSync(join(TEMP_ROOT, prefix))).path;
-        });
-
     [Symbol.dispose]() {
         this.#held.dispose();
     }
@@ -282,6 +265,25 @@ class Workspace {
             return actions;
         }).pipe(Effect.runPromise);
     }
+
+    // --- [FIXTURES]
+
+    static readonly it = test
+        .extend('workspace', ({ onTestFinished }) => {
+            const workspace = new Workspace();
+            onTestFinished(() => workspace[Symbol.dispose]());
+            return workspace;
+        })
+        .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => {
+            const workspace = new Workspace();
+            onCleanup(() => workspace[Symbol.dispose]());
+            return workspace;
+        })
+        .extend('scratch', ({}, { onCleanup }) => {
+            const made = new DisposableStack();
+            onCleanup(() => made.dispose());
+            return (prefix: string) => made.use(mkdtempDisposableSync(join(TEMP_ROOT, prefix))).path;
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

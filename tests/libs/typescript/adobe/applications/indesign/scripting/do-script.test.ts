@@ -43,6 +43,7 @@ const decodeReply = Schema.decodeEffect(Completion.UriComponent);
 
 const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
 const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
+
 class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.test/HostLibrary') {}
 
 const rolledBack =

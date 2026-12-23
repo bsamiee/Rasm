@@ -7,6 +7,12 @@ import { Html, HtmlCommand, HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeNonEmpty = Schema.decodeUnknownSync(Schema.NonEmptyString);
+
+const attribute = (node: TestHost.TestNode, name: string) => decodeNonEmpty(node.attrs?.[name]);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const CustomField = Html.component({ name: 'CustomField', model: Schema.Null, message: Schema.Never }).make({
@@ -26,10 +32,6 @@ const FocusedNotes = Html.component({ name: 'FocusedNotes', model: Schema.Null, 
     update: ($) => $.model,
     view: (h) => FormField.Parts(h, { props: { label: 'Notes' }, view: (field) => field.root(h.div).children(field.label(h.label), field.control(h.textarea).ref(NotesRef)) }),
 });
-
-const decodeNonEmpty = Schema.decodeUnknownSync(Schema.NonEmptyString);
-
-const attribute = (node: TestHost.TestNode, name: string) => decodeNonEmpty(node.attrs?.[name]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

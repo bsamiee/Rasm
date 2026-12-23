@@ -10,6 +10,14 @@ import { Formatter } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/import-closure';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
+    workspace
+        .context(task)
+        .taskGraph?.dependencies[`${task.project}:${task.target}`]?.map(({ id }) => id)
+        .toSorted();
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
@@ -24,12 +32,6 @@ const stacks = (root: string, manifest: { readonly name: string; readonly bin: s
 });
 
 const recorded = (manifest: Parameters<typeof stacks>[1]) => ({ ...WORKSPACES, ...stacks('packages/infra', manifest, "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('ran.json', import.meta.url), JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }));\n") });
-
-const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
-    workspace
-        .context(task)
-        .taskGraph?.dependencies[`${task.project}:${task.target}`]?.map(({ id }) => id)
-        .toSorted();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

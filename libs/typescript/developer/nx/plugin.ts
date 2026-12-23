@@ -254,6 +254,7 @@ const readTsconfigEmit = (workspaceRoot: string, root: string, jsonCache: RawTsc
     const [sources, installed] = Array.partition(existsSync(config) ? Array.dedupe([...visited, ...visited.flatMap((at) => (chains.get(at) ?? []).map(([f]) => f))]) : [config], (f) => Result.liftPredicate(NxWorkspace.relativize(workspaceRoot, f), NxWorkspace.isWorkspacePath, () => f));
     return { emitting, sources: sources.map(escapeGlob), installed };
 };
+
 const configInputs = (spec: { readonly workspaceRoot: string; readonly root: string; readonly input: string; readonly loaded: readonly string[]; readonly packages: readonly string[]; readonly folders?: readonly string[]; readonly codegen?: string; readonly jsonCache?: RawTsconfigJsonCache }) => {
     const { workspaceRoot, root, input, loaded, packages, folders = [root], codegen, jsonCache = new Map() } = spec;
     const probes = folders.filter(NxWorkspace.isWorkspacePath).map((f) =>
@@ -270,6 +271,7 @@ const configInputs = (spec: { readonly workspaceRoot: string; readonly root: str
     const inputs = [`^${input}`, ...loaded.filter(outside).map((at) => NxWorkspace.fileset(at)), ...tsJson, ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/*', transitive: true }]), { externalDependencies: [...packages] }];
     return { dependsOn: codegen === undefined ? [] : [codegen, `^${codegen}`], inputs, tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(NxWorkspace.isWorkspacePath) };
 };
+
 const imports = (input: { readonly workspaceRoot: string; readonly file?: string; readonly files?: readonly string[]; readonly specifiers?: readonly string[]; readonly follow?: boolean | ((at: string) => boolean); readonly generated?: { readonly root: string; readonly names: readonly string[] } }): ImportResult => {
     const { imports: state, realpaths } = memory();
     const manifestOf = (s: string, from: string) => state.manifests.getOrInsertComputed(from, () => new Map()).getOrInsertComputed(s, () => NxWorkspace.findManifest(s, from));

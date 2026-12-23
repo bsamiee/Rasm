@@ -95,6 +95,12 @@ class Paragraph extends Data.Class<{
 }> {
     static readonly Styled = Styled;
     static readonly Item = Item;
+
+    readonly #plan = compile(this, this.breaks.breaks);
+    readonly #breakOffsets = new Set(this.breaks.breaks.map(Struct.get('offset')));
+    readonly #sources = Array.makeBy(this.source.length + 1, (at) => this.offset(at));
+    readonly #initial = Option.map(Array.findFirst(this.items, Item.$is('Initial')), ({ shaping, sink }) => ({ width: ShapedText.of(shaping.font, shaping.run, shaping.style).advance(), sink }));
+
     static readonly of = Effect.fn('Paragraph.of')(function* (source: string, style: ParagraphStyle, runs: Array.NonEmptyReadonlyArray<Styled>) {
         const parts = source.split(SPACES);
         const spaced = edited(parts.map((part, index) => ({ length: part.length, text: index % 2 === 0 ? part : WHITE_SPACE[style.whiteSpace.collapse].replace(part, Option.all([Option.fromUndefinedOr([...(parts.at(index - 1) ?? '')].at(-1)), Option.fromUndefinedOr([...(parts.at(index + 1) ?? '')].at(0))])) })));
@@ -201,11 +207,6 @@ class Paragraph extends Data.Class<{
             ),
         });
     });
-
-    readonly #plan = compile(this, this.breaks.breaks);
-    readonly #breakOffsets = new Set(this.breaks.breaks.map(Struct.get('offset')));
-    readonly #sources = Array.makeBy(this.source.length + 1, (at) => this.offset(at));
-    readonly #initial = Option.map(Array.findFirst(this.items, Item.$is('Initial')), ({ shaping, sink }) => ({ width: ShapedText.of(shaping.font, shaping.run, shaping.style).advance(), sink }));
 
     compose(widths: Widths) {
         return this.#set(this.#plan.fit(this.#measure(widths)));

@@ -4,7 +4,7 @@ import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { type AtRule, type ChildNode, parse } from 'postcss';
 import { build } from 'vite';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rules = (nodes: readonly ChildNode[], name: string) => nodes.filter((node): node is AtRule => node.type === 'atrule' && node.name === name);
 

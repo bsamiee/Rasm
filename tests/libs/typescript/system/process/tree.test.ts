@@ -6,6 +6,10 @@ import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Function, Numb
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { scriptedSpawner } from '#/scripted-spawner';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeRusage = Schema.encodeEffect(Schema.fromJsonString(Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const EARLIER = DateTime.makeUnsafe('2026-01-01T00:00:10.000Z');
@@ -52,8 +56,6 @@ const withoutOsascript =
         ChildProcess.isStandardCommand(command) && command.command === 'osascript' ? failing('ChildProcess', 'spawn', 'NotFound') : Effect.succeed(reply);
 
 const exiting = ({ code, stderr }: { readonly code: number; readonly stderr?: string | undefined }) => withoutOsascript({ stderr, exitStatus: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(code) } });
-
-const encodeRusage = Schema.encodeEffect(Schema.fromJsonString(Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) })));
 
 const rusage = (user: bigint, system: bigint) => new Uint8Array(new BigUint64Array([0n, 0n, user, system, ...Array.replicate(0n, 8)]).buffer);
 

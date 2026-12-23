@@ -2,11 +2,13 @@ import { type BrowserContext, expect, type Page } from '@playwright/test';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { ToastPage } from '#/toast-page';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = ToastPage.test;
-
-const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

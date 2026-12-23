@@ -8,7 +8,7 @@ import type { Node } from 'sh-syntax';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const find =
     (script: Script) =>

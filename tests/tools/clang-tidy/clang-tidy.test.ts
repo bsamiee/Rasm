@@ -7,12 +7,6 @@ import { Effect, FileSystem, Path, Schema, Stream } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
-
-const runtimeBinding = process.platform === 'win32' ? { header: 'windows.h', lookup: 'GetProcAddress', handle: 'HMODULE' } : { header: 'dlfcn.h', lookup: 'dlsym', handle: 'void*' };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeFixes = Schema.decodeUnknownEffect(Schema.Struct({ Diagnostics: Schema.Array(Schema.Struct({ DiagnosticName: Schema.String, DiagnosticMessage: Schema.Struct({ FileOffset: Schema.Int }) })) }));
@@ -20,6 +14,8 @@ const decodeFixes = Schema.decodeUnknownEffect(Schema.Struct({ Diagnostics: Sche
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [CASES]
+
+const runtimeBinding = process.platform === 'win32' ? { header: 'windows.h', lookup: 'GetProcAddress', handle: 'HMODULE' } : { header: 'dlfcn.h', lookup: 'dlsym', handle: 'void*' };
 
 const CHECKS = [
     {
@@ -876,6 +872,8 @@ auto upcast(Circle& circle) -> Shape& { return static_cast<Shape&>(circle); }
 ];
 
 // --- [ANALYSIS]
+
+const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
 
 const MACOS_SDK = Effect.gen(function* () {
     const xcrun = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).spawn(ChildProcess.make('xcrun', ['--sdk', 'macosx', '--show-sdk-path']));

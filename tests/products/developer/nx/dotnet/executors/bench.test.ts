@@ -7,6 +7,11 @@ import { Array, Formatter, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const lines = (file: string) => readFileSync(file, 'utf-8').trim().split('\n').filter(Boolean);
+const published = (file: string) => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(file, 'utf-8'));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RHINO = {
@@ -43,8 +48,6 @@ const bdnReport = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: num
             },
         ],
     });
-const lines = (file: string) => readFileSync(file, 'utf-8').trim().split('\n').filter(Boolean);
-const published = (file: string) => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(file, 'utf-8'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

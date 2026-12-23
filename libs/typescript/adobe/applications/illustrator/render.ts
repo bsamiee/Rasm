@@ -12,8 +12,8 @@ const Rect = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.F
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeBounds = Schema.decodeUnknownOption(Schema.Union([Schema.Struct({ bounds: Rect }).pipe(Schema.encodeKeys({ bounds: 'artboardRect' })), Schema.Struct({ bounds: Rect }).pipe(Schema.encodeKeys({ bounds: 'visibleBounds' }))]));
-
 const decodeDocument = Schema.decodeUnknownOption(Illustrator.Document);
+
 const render = Effect.fnUntraced(function* (target: Specifier, written: File) {
     const { containment, ImageCaptureOptions } = yield* Illustrator;
     const [found, first] = yield* Effect.all([containment.resolve(target), containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))]);

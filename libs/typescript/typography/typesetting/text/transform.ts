@@ -26,6 +26,8 @@ const KANA = new Map(
 type Piece = { readonly source: Span; readonly text: string };
 type Unit = { readonly text: string; readonly span: Span; readonly locale: Locale; readonly capitals: readonly { readonly unit: Span; readonly word: Span }[] };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const TextTransform = {
     of: (text: string, runs: readonly { readonly span: Span; readonly style: Pick<CharacterStyle, 'transform' | 'language'> }[]) => {
         const units = Array.match(
@@ -80,8 +82,6 @@ const TextTransform = {
         return { text: pieces.map(Struct.get('text')).join(''), offset: (at: number) => positions[at] ?? at };
     },
 } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decomposed = (point: number) => String.fromCodePoint(point).normalize('NFKD');
 const decomposes = (point: number) => decomposed(point) !== String.fromCodePoint(point);

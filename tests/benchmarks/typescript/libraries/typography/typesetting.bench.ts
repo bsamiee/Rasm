@@ -21,16 +21,6 @@ import { passage } from '#/passage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const FONTS = Record.map(
-    {
-        inter: import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
-        serif: import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2'),
-        naskh: import.meta.resolve('@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2'),
-        nastaliq: import.meta.resolve('@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2'),
-    },
-    (file) => readFileSync(new URL(file)),
-);
-const FACES = Layer.provideMerge(Face.layer(Record.size(FONTS)), Digest.layerWebCrypto);
 const MEASURE = 280;
 const STYLE = CharacterStyle.make({ size: 12, weight: 540, features: { liga: 1, kern: 1 } });
 const ARABIC_LETTER = /[\p{Script=Arabic}&&\p{L}]/v;
@@ -53,6 +43,17 @@ const assertComposed = (paragraphs: readonly (readonly Line[])[], texts: readonl
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const FONTS = Record.map(
+    {
+        inter: import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
+        serif: import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2'),
+        naskh: import.meta.resolve('@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2'),
+        nastaliq: import.meta.resolve('@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2'),
+    },
+    (file) => readFileSync(new URL(file)),
+);
+const FACES = Layer.provideMerge(Face.layer(Record.size(FONTS)), Digest.layerWebCrypto);
 
 const opened = Effect.all(Record.map(FONTS, (data) => Face.open(Face.Source.make({ data })))).pipe(Effect.provide(FACES));
 

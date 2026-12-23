@@ -14,6 +14,15 @@ import { Cause, Effect, Exit, Fiber, Layer, Schema, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TestClock } from 'effect/testing';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeReply = Schema.encodeEffect(Json);
+const decodeRequest = Schema.decodeSync(Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } = sdk.enumerations.darwin_vision_status;
@@ -28,9 +37,6 @@ const LINE = { text: 'Cell', quad: QUAD, words: [{ text: 'Cell', quad: QUAD }], 
 const TEXT = { transcript: 'Cell', bounds: BOUNDS, lines: [LINE] };
 const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], lists: [], barcodes: [] };
 
-const Json = Schema.fromJsonString(Schema.Unknown);
-const encodeReply = Schema.encodeEffect(Json);
-const decodeRequest = Schema.decodeSync(Json);
 const textRequest = { languages: [ENGLISH], words: [], level: 'Fast' } as const;
 
 const answering = Effect.fnUntraced(function* (reply: unknown, statuses: readonly number[] = [darwin_vision_status_ready], posts: Stream.Stream<string> = Stream.fromIterable(statuses.map(String))) {

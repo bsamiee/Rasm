@@ -3,6 +3,10 @@ import { Array, Function, Number, Record, Result, Schema } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Permutation<U extends string, K extends U = U> = [U] extends [never] ? readonly [] : K extends K ? readonly [K, ...Permutation<Exclude<U, K>>] : never;
@@ -20,8 +24,6 @@ const integer = <A extends RasterArray>(array: Samples<A>) => {
 const float = <A extends RasterArray>(array: Samples<A>) => ({ array, scale: 1, quantize: Function.identity<number> });
 
 const SAMPLES = { Uint8Array: integer<Uint8Array>(Uint8Array), Uint8ClampedArray: integer<Uint8ClampedArray>(Uint8ClampedArray), Uint16Array: integer<Uint16Array>(Uint16Array), Float16Array: float<Float16Array>(Float16Array), Float32Array: float<Float32Array>(Float32Array) };
-
-const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
 
 const Rgb = Schema.Literals(['r', 'g', 'b']);
 const Rgba = Schema.Literals([...Rgb.literals, 'a']);

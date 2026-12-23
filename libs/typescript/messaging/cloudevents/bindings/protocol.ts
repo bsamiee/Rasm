@@ -40,9 +40,9 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
 
     static readonly Mode = Schema.Literals(['Binary', 'Structured', 'Batched', 'Unknown']);
 
-    // --- [HEADERS]
-
     readonly #prefixes = this.prefixes.map((prefix) => this.normalize(prefix));
+
+    // --- [HEADERS]
 
     #contentType(headers: Record.ReadonlyRecord<string, unknown>) {
         return Record.findFirst(headers, (value, key) => value !== undefined && this.normalize(key) === 'content-type').pipe(

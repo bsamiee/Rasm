@@ -44,8 +44,6 @@ type Expansion = Data.TaggedEnum<{ Expanded: { readonly fields: readonly Field[]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CONTEXT]
-
 const place = {
     Operand: (): Site => ({ braces: false, split: false, single: true, sole: false, tilde: true, colons: false, named: false, heredoc: Option.none(), glob: Option.none() }),
     Argument: ({ options, variant }: Dialect): Site => ({ ...place.Operand(), braces: options.braceexpand, split: true, single: false, named: variant === LangVariant.LangBash && !options.posix, glob: Option.some('Paths') }),

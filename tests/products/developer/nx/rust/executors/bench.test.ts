@@ -10,6 +10,10 @@ import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const COUNTED = { name: 'kernel', digest: 'checked', threads: 'one', instructions: [100], cycles: [100], p_cycles: [98] };
@@ -25,7 +29,6 @@ const SOURCES = {
     'reports/benchmark.json': '{"group_id":"kernel","function_id":"easy","value_str":null,"throughput":null,"full_id":"kernel/easy","directory_name":"kernel/easy","title":"kernel/easy"}',
     'reports/sample.json': '{"sampling_mode":"Linear","iters":[2.0,4.0,8.0],"times":[20.0,44.0,96.0]}',
 };
-const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
 
 const it = test.extend('measured', async ({ workspace, cargo }) => {
     const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'], { encoding: 'utf-8' })).trim();

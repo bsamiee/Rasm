@@ -17,9 +17,25 @@ type Properties<Host, Computed extends string = never> = Partial<Record.Readonly
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isPlain = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && Object.prototype.toString.call(value) === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype;
+const unavailable = Match.fn((object: InDesignDOMObject<unknown>, field: string, access: 'read' | 'write') => ({ object, field, access })).pipe(
+    Match.when(
+        {
+            object: { constructorName: Match.is(...(['FindChangeDropShadowSetting', 'FindChangeInnerShadowSetting'] as const satisfies readonly (FindChangeDropShadowSetting | FindChangeInnerShadowSetting)['constructorName'][])) },
+            field: Match.is(...(['angle', 'distance', 'xOffset', 'yOffset', PROPERTIES] as const satisfies readonly (keyof FindChangeDropShadowSetting & keyof FindChangeInnerShadowSetting)[])),
+        },
+        () => 'InDesign crashes on any read or write of it in a Find/Change shadow setting',
+    ),
+    Match.when({ object: InDesign.owning('handler'), field: Match.is('handler' satisfies keyof EventListener, PROPERTIES), access: 'read' }, () => 'InDesign crashes reading it once the script that added the listener ended'),
+    Match.when(
+        { object: (each: InDesignDOMObject<unknown>) => InDesign.owning('invoke')(each) && each.id - 26_996 in InDesign.stylisticSets, field: Match.is(...(['enabled', 'checked', PROPERTIES] as const satisfies readonly (keyof MenuAction)[])), access: 'read' },
+        () => 'InDesign crashes reading it on a Stylistic Set menu action',
+    ),
+    Match.option,
+);
+
 // --- [READS]
 
-const isPlain = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && Object.prototype.toString.call(value) === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype;
 const encoding: Parameters<typeof encode>[1] = {
     describe: Match.type<object>().pipe(
         Match.when(InDesign.enumerator, String),
@@ -86,24 +102,6 @@ const isObjectModelError = Schema.is(ObjectModelError);
 const read = <S extends Schema.Top>(schema: S, subject: string, value: () => unknown) =>
     Effect.try({ try: () => encoded(value()), catch: (cause) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
 
-const unavailable = Match.fn((object: InDesignDOMObject<unknown>, field: string, access: 'read' | 'write') => ({ object, field, access })).pipe(
-    Match.when(
-        {
-            object: { constructorName: Match.is(...(['FindChangeDropShadowSetting', 'FindChangeInnerShadowSetting'] as const satisfies readonly (FindChangeDropShadowSetting | FindChangeInnerShadowSetting)['constructorName'][])) },
-            field: Match.is(...(['angle', 'distance', 'xOffset', 'yOffset', PROPERTIES] as const satisfies readonly (keyof FindChangeDropShadowSetting & keyof FindChangeInnerShadowSetting)[])),
-        },
-        () => 'InDesign crashes on any read or write of it in a Find/Change shadow setting',
-    ),
-    Match.when({ object: InDesign.owning('handler'), field: Match.is('handler' satisfies keyof EventListener, PROPERTIES), access: 'read' }, () => 'InDesign crashes reading it once the script that added the listener ended'),
-    Match.when(
-        { object: (each: InDesignDOMObject<unknown>) => InDesign.owning('invoke')(each) && each.id - 26_996 in InDesign.stylisticSets, field: Match.is(...(['enabled', 'checked', PROPERTIES] as const satisfies readonly (keyof MenuAction)[])), access: 'read' },
-        () => 'InDesign crashes reading it on a Stylistic Set menu action',
-    ),
-    Match.option,
-);
-
-const decodeOptionalString = Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String));
-
 // --- [WRITES]
 
 const member = Effect.fnUntraced(function* (kind: string, name: string) {
@@ -162,6 +160,8 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
 });
 
 // --- [ACCESS]
+
+const decodeOptionalString = Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String));
 
 const Properties = {
     encoded,

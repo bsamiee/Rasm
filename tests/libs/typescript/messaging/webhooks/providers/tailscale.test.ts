@@ -7,11 +7,14 @@ import { Sender } from '@rasm/webhooks/sender';
 import { Array, DateTime, Effect, Function, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
 import { webHandlerClient } from '#/web-handler-client';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const secret = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
 const envelope = { timestamp: '2022-09-21T13:59:02.949217-04:00', version: 1, tailnet: 'example.com', message: 'Documented event' };
 const samples = {
