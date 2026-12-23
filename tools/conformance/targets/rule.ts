@@ -4,7 +4,7 @@ import { type ExecutorContext, readNxJson, readProjectsConfigurationFromProjectG
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Ajv } from 'ajv';
-import { Array, Formatter, Option, Record, Result, Struct } from 'effect';
+import { Array, Formatter, Option, Predicate, Record, Result, Struct } from 'effect';
 import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,7 +19,7 @@ const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(projectSchema);
 const rule = createConformanceRule({
     name: 'targets',
     category: 'consistency',
-    description: 'Validates project schemas, executor options, explicit task dependencies, and scheduling or caching of continuous tasks and release publishing.',
+    description: 'Validates project schemas, executor options, explicit task dependencies, commands no executor runs, and scheduling or caching of continuous tasks and release publishing.',
     implementation: ({ tree, projectGraph }) => {
         const executorContext: ExecutorContext = { root: tree.root, cwd: tree.root, isVerbose: false, projectGraph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(projectGraph), nxJsonConfiguration: readNxJson(tree) ?? {} };
         const nodes = Record.values(projectGraph.nodes);
@@ -75,6 +75,9 @@ const rule = createConformanceRule({
                     return stated.projects !== undefined && resolved.length === 0 && (!Array.isArray(platforms) || platforms.includes(platform));
                 })
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
+            ...targets
+                .filter(({ configuration }) => configuration.executor === 'nx:noop' && [configuration, configuration.options, ...Record.values(configuration.configurations ?? {})].some(Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))))
+                .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} runs nx:noop and states commands it never runs, give them an executor or drop them` })),
             ...targets.filter(({ configuration }) => configuration.continuous === true && configuration.cache === true).map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} sets both continuous: true and cache: true, drop cache on a continuous target` })),
             ...continuousViolations,
             ...targets
