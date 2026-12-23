@@ -91,6 +91,7 @@ const plugin = Plugin({
                                                   dependsOn: [pack],
                                                   files: ['**/[!.]*.zip'],
                                                   options: { ...versionActionsOptions, deployTarget: deploy },
+                                                  credentials: [options.credential, options.publisher],
                                                   description: 'Uploads the Chrome extension archive to the Chrome Web Store API and submits it for review',
                                                   help: `${context.exec()} nx run --help`,
                                               }),

@@ -22,11 +22,14 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
                 ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
-                platforms: Schema.Array(Schema.String).pipe(
-                    Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
-                        decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
-                        encode: SchemaGetter.passthroughSubtype(),
-                    }),
+                ...Struct.Record(
+                    ['platforms', 'nativeRuntimes'],
+                    Schema.Array(Schema.String).pipe(
+                        Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
+                            decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
+                            encode: SchemaGetter.passthroughSubtype(),
+                        }),
+                    ),
                 ),
                 projectType: Schema.Literals(['application', 'library']),
                 benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), arguments: Schema.Array(Schema.String) })),

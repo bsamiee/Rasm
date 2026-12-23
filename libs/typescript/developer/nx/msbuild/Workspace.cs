@@ -60,6 +60,7 @@ internal sealed record Node(
     ImmutableArray<string> Platforms,
     ImmutableArray<Implicit> Implicit,
     ImmutableArray<string> NativeAssets,
+    ImmutableArray<string> NativeRuntimes,
     ImmutableArray<string> TestPackages,
     ImmutableArray<string> Environment,
     ImmutableArray<string> Runtime,
@@ -294,14 +295,11 @@ internal static partial class Workspace {
                from type in types
                from item in toSeq(instance.GetItems(type))
                select item.GetMetadataValue("FullPath");
-        Seq<string> nativeAssets =
-            from instance in instances
-            let runtime = instance.GetPropertyValue("_NativeRuntimeIdentifier")
-            from asset in toSeq(instance.GetItems("NativeAsset"))
-            where asset.GetMetadataValue("RuntimeIdentifier").Equals(runtime, StringComparison.OrdinalIgnoreCase)
-            let fullPath = asset.GetMetadataValue("FullPath")
-            where Under(fullPath, root)
-            select Relative(root, fullPath);
+        Seq<(string Runtime, bool Loaded, string Path)> natives =
+            (from instance in instances
+             from asset in toSeq(instance.GetItems("NativeAsset"))
+             let runtime = asset.GetMetadataValue("RuntimeIdentifier")
+             select (runtime, runtime.Equals(instance.GetPropertyValue("_NativeRuntimeIdentifier"), StringComparison.OrdinalIgnoreCase), asset.GetMetadataValue("FullPath"))).Strict();
         Seq<string> content = Items(Seq("EmbeddedResource", "Content", "None"));
         static bool Kept(ProjectItemInstance item, string metadata) => !item.GetMetadataValue(metadata).Equals("false", StringComparison.OrdinalIgnoreCase);
         ImmutableArray<string> Stated(string type)
@@ -412,7 +410,8 @@ internal static partial class Workspace {
                     .Map(static item => new Implicit(item.EvaluatedInclude, Kept(item, "ReferenceOutputAssembly"), Kept(item, "Private")))
                     .Distinct()
                     .OrderBy(static named => named.Name, StringComparer.Ordinal)],
-                [.. nativeAssets.Distinct().Order(StringComparer.Ordinal)],
+                [.. natives.Filter(asset => asset.Loaded && Under(asset.Path, root)).Map(asset => Relative(root, asset.Path)).Distinct().Order(StringComparer.Ordinal)],
+                [.. natives.Map(static asset => asset.Runtime).Distinct().Order(StringComparer.Ordinal)],
                 Stated("NxTestPackage"),
                 Stated("NxEnvironmentInput"),
                 Stated("NxRuntimeInput"),

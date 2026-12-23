@@ -51,16 +51,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [IDENTITIES]
 
-    const workloadIdentityFederation = createWorkloadIdentityFederation({
-        ...origin,
-        project,
-        provider,
-        repository,
-        environments: {
-            release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId, SPARKLE_REMOTE: interpolate`:s3:${updatesBucket.name}`, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin } },
-            deploy: { ...environments.deploy, variables: {} },
-        },
-    });
+    const workloadIdentityFederation = createWorkloadIdentityFederation({ ...origin, project, provider, repository, environments: { release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } }, deploy: { ...environments.deploy, variables: {} } } });
     const organization = getZeroTrustOrganizationOutput({ accountId });
 
     // --- [CERTIFICATES]
@@ -101,7 +92,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
         release: {
             secrets: Record.collect(
-                { RCLONE_S3_ACCESS_KEY_ID: updatesCredentials.accessKeyId, RCLONE_S3_SECRET_ACCESS_KEY: updatesCredentials.secretAccessKey },
+                { RCLONE_S3_ACCESS_KEY_ID: updatesCredentials.accessKeyId, RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updatesCredentials.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updatesBucket.name}` },
                 (secretName, value) => new doppler.Secret(`${name}-updates-${secretName}`, { project: dopplerProject, config: configs.release.config, name: secretName, value }).name,
             ),
             feed: new R2CustomDomain(feedHostname, { accountId, bucketName: updatesBucket.name, domain: feedHostname, enabled: true, zoneId }).domain,
