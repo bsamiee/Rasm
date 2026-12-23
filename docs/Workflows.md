@@ -25,18 +25,18 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 ## [02]-[RELEASE]
 
-[Release](../.github/workflows/release.yml) versions and delivers projects tagged `release` from Linux.
+[Release](../.github/workflows/release.yml) versions and delivers projects tagged `release` in one Linux job.
 
 - Dispatch from `main` with a version or conventional-commit bump and project filters. Dry runs report the next versions
 - Empty filters select every project Linux delivers. A named project that needs another system fails before any tag
-- Versioning commits and tags against current `main`. Reruns recover their original commit for publication
+- Versioning commits and tags against current `main`, and delivery builds that commit. Reruns recover it for publication
 - Packages publish after the packages they depend on. Planning fails before any tag when they wait on each other
 - Chromium installs only when a selected extension captures store media
 - Unreal plugins build per engine on the self-hosted Unreal runner. Failed jobs upload the CMake logs, AutomationTool logs and crashes of their engine
-- Registry jobs use workload identity or release credentials, and a missing credential fails the run
+- Publishing uses workload identity or release credentials, and a missing credential fails the run
 - Attachments compare digests, so archives must have the same bytes when a rerun packs them again
-- Finalize attests uploaded asset digests and publishes drafts after the delivery jobs succeed
-- Drafts stay unpublished when a delivery job fails, times out or is cancelled. Rerun its jobs in the same run to finish the release
+- Finalize attests uploaded asset digests and publishes drafts after every archive is attached and published
+- Drafts stay unpublished when a job fails, times out or is cancelled. Rerun it in the same run to finish the release
 
 Use [Release planning](../.github/release.ts) for tag routing and job selection.
 

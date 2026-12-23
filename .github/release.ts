@@ -106,6 +106,7 @@ const tagRelease = Effect.fnUntraced(function* ({ nxJsonConfiguration, projectGr
     const commit = yield* command('git', ['commit-tree', tree, '-p', head, '-F', '-'], message);
     yield* Effect.forEach(notes, (note) => command('git', ['tag', '--annotate', '--cleanup=verbatim', '--file=-', '--', note.tag, commit], writeNote(note)), { discard: true });
     yield* git('push', '--atomic', `--force-with-lease=${GITHUB_REF}:${head}`, 'origin', `${commit}:${GITHUB_REF}`, ...tags.map((tag) => `refs/tags/${tag}`));
+    yield* git('checkout', '--detach', commit);
     return commit;
 });
 
@@ -155,7 +156,7 @@ const publish = Effect.fnUntraced(function* (client: ReleaseClient, context: Con
                 (engine, members) => ({ engine, projects: list(members) }),
             ),
         }),
-        ...(releases.length > 0 && { releases: releases.map(({ project, tag, targets, engines }) => ({ project, tag, targets, job: engines.length > 0 ? 'unreal' : 'deliver' })) }),
+        ...(releases.length > 0 && { releases: releases.map(({ project, tag, targets, engines }) => ({ project, tag, targets, job: engines.length > 0 ? 'unreal' : 'release' })) }),
     });
 });
 

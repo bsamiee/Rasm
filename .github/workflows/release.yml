@@ -44,21 +44,21 @@ defaults:
 
 jobs:
 
-    # --- [VERSION]
+    # --- [RELEASE]
 
-    version:
-        name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and tag') }}
+    release:
+        name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and deliver') }}
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
-        timeout-minutes: 30
+        timeout-minutes: 120
         environment: &release
             name: release
             deployment: false
         permissions:
-            contents: write # Release commit, tags, and draft releases
+            contents: write # Release commit, tags, drafts and assets
+            id-token: write # npm, NuGet, crates.io, PyPI and Chrome Web Store trusted publishing
         outputs:
             commit: ${{ steps.release.outputs.commit }}
-            deliver: ${{ steps.release.outputs.deliver }}
             releases: ${{ steps.release.outputs.releases }}
             unreal: ${{ steps.release.outputs.unreal }}
         steps:
@@ -78,8 +78,7 @@ jobs:
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
                   git checkout --detach "${commit:-${GITHUB_SHA}}"
-            - &setup
-              name: Set up Nix
+            - name: Set up Nix
               timeout-minutes: *net-timeout
               uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
@@ -91,7 +90,7 @@ jobs:
             # --- [VERSIONING]
 
             - id: release
-              name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag, and plan publishing') }}
+              name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag, and draft releases') }}
               env:
                   DRY_RUN: ${{ inputs.dry-run }}
                   FIRST_RELEASE: ${{ inputs.first-release }}
@@ -105,73 +104,28 @@ jobs:
                   SPECIFIER: ${{ inputs.specifier }}
               run: node .github/release.ts
 
-            # --- [REPORTS]
-
             - name: Write job summary
               env:
                   COMMIT: ${{ steps.release.outputs.commit }}
                   ROWS: ${{ steps.release.outputs.releases || steps.release.outputs.versions || '[]' }}
               run: jq -r -L .github 'include "delivery"; version_summary($ENV.COMMIT)' <<< "${ROWS}" >> "${GITHUB_STEP_SUMMARY}"
-            - &reports
-              name: Upload reports
-              if: ${{ failure() }}
-              uses: actions/upload-artifact@v7.0.2
-              with:
-                  if-no-files-found: ignore
-                  include-hidden-files: true
-                  name: ${{ github.job }}-reports
-                  overwrite: true
-                  path: |-
-                      .cache/.build/cmake/*/*.log
-                      .cache/.build/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
-                      .cache/.build/vcpkg/*/buildtrees/**/*.log
-                      .artifacts/playwright
 
-    # --- [DELIVER]
+            # --- [DELIVERY]
 
-    deliver:
-        name: Packages and extensions
-        needs: version
-        if: ${{ needs.version.outputs.deliver != '' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
-        timeout-minutes: 90
-        environment: *release
-        permissions:
-            contents: write # Release asset uploads
-            id-token: write # npm, NuGet, crates.io, PyPI and Chrome Web Store trusted publishing
-        env:
-            ATTACH: ${{ fromJSON(needs.version.outputs.deliver).attach }}
-            PUBLISH: ${{ fromJSON(needs.version.outputs.deliver).publish }}
-        steps:
-
-            # --- [SETUP]
-
-            - &checkout
-              name: Check out release commit
-              timeout-minutes: *net-timeout
-              uses: actions/checkout@v7.0.1
-              with:
-                  fetch-tags: true
-                  filter: blob:none
-                  persist-credentials: false
-                  ref: ${{ needs.version.outputs.commit }}
-            - *setup
-            - *install
             - name: Install Chromium for extension media
-              if: ${{ contains(fromJSON(needs.version.outputs.deliver).technologies, 'playwright') }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').technologies, 'playwright') }}
               run: playwright install --with-deps --no-shell chromium
-
-            # --- [PUBLISH]
-
-            - &attach
-              name: Attach archives
-              if: ${{ env.ATTACH != '' }}
+            - name: Attach archives
+              if: ${{ fromJSON(steps.release.outputs.deliver || '{}').attach }}
               env:
+                  ATTACH: ${{ fromJSON(steps.release.outputs.deliver || '{}').attach }}
                   GH_TOKEN: ${{ github.token }}
-              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
+              run: |-
+                  dev-setup pnpm
+                  nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
             - id: google
               name: Get Chrome Web Store token
-              if: ${{ contains(fromJSON(needs.version.outputs.deliver).credentials, 'CHROME_WEB_STORE_TOKEN') }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').credentials, 'CHROME_WEB_STORE_TOKEN') }}
               timeout-minutes: *net-timeout
               uses: google-github-actions/auth@v3.1.0
               with:
@@ -183,25 +137,26 @@ jobs:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
             - id: nuget
               name: Get NuGet API key
-              if: ${{ contains(fromJSON(needs.version.outputs.deliver).credentials, 'NUGET_API_KEY') }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').credentials, 'NUGET_API_KEY') }}
               timeout-minutes: *net-timeout
               uses: NuGet/login@v1.2.0
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
               name: Get crates.io token
-              if: ${{ contains(fromJSON(needs.version.outputs.deliver).credentials, 'CARGO_REGISTRY_TOKEN') }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').credentials, 'CARGO_REGISTRY_TOKEN') }}
               timeout-minutes: *net-timeout
               uses: rust-lang/crates-io-auth-action@v1.0.6
             - name: Publish packages and extensions
-              if: ${{ env.PUBLISH != '' }}
+              if: ${{ fromJSON(steps.release.outputs.deliver || '{}').publish }}
               env:
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
                   CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
-                  CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.deliver).credentials) }}
+                  CREDENTIALS: ${{ toJSON(fromJSON(steps.release.outputs.deliver || '{}').credentials) }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+                  PUBLISH: ${{ fromJSON(steps.release.outputs.deliver || '{}').publish }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
               run: |-
                   jq -n -L .github 'include "delivery"; credentials'
@@ -209,18 +164,30 @@ jobs:
 
             # --- [REPORTS]
 
-            - *reports
+            - name: Upload reports
+              if: ${{ failure() }}
+              uses: actions/upload-artifact@v7.0.2
+              with:
+                  if-no-files-found: ignore
+                  include-hidden-files: true
+                  name: release-reports
+                  overwrite: true
+                  path: |-
+                      .cache/.build/cmake/*/*.log
+                      .cache/.build/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
+                      .cache/.build/vcpkg/*/buildtrees/**/*.log
+                      .artifacts/playwright
 
     # --- [UNREAL]
 
     unreal:
         name: Unreal ${{ matrix.engine }} plugins
-        needs: version
-        if: ${{ needs.version.outputs.unreal != '' }}
+        needs: release
+        if: ${{ needs.release.outputs.unreal != '' }}
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.version.outputs.unreal) }}
+                include: ${{ fromJSON(needs.release.outputs.unreal) }}
         runs-on: ${{ fromJSON(vars.UNREAL_RUNNER).labels }}
         timeout-minutes: 120
         environment: *release
@@ -243,7 +210,14 @@ jobs:
 
             # --- [SETUP]
 
-            - *checkout
+            - name: Check out release commit
+              timeout-minutes: *net-timeout
+              uses: actions/checkout@v7.0.1
+              with:
+                  fetch-tags: true
+                  filter: blob:none
+                  persist-credentials: false
+                  ref: ${{ needs.release.outputs.commit }}
             - name: Set up Nix
               timeout-minutes: *net-timeout
               uses: *nix-env
@@ -256,7 +230,10 @@ jobs:
 
             # --- [PUBLISH]
 
-            - *attach
+            - name: Attach archives
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
 
             # --- [REPORTS]
 
@@ -279,8 +256,8 @@ jobs:
 
     finalize:
         name: Publish releases
-        needs: [version, deliver, unreal]
-        if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.version.outputs.releases != '' }}
+        needs: [release, unreal]
+        if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.release.outputs.releases != '' }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *release
@@ -291,7 +268,7 @@ jobs:
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
-            RELEASES: ${{ needs.version.outputs.releases }}
+            RELEASES: ${{ needs.release.outputs.releases }}
         steps:
 
             # --- [SETUP]
