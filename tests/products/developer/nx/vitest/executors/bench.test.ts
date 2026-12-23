@@ -11,7 +11,6 @@ import { test } from '#/vitest-workspace';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "benchmarks/*"] }' };
-const RESTORED = { npm: 'exit 0', npx: 'exit 0' };
 const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -29,11 +28,11 @@ test('runs the benchmarks of the selected package alone, named by their file and
             'benchmarks/b/package.json': '{ "name": "b", "private": true, "type": "module", "devDependencies": { "vitest": "*" } }',
             'benchmarks/b/b.browser.bench.ts': "throw new Error('sibling browser benchmark ran');\n",
         })
-        .commands(RESTORED)
         .graph(plugin, OUTPUT);
-    workspace.committed();
+    const task = { graph, project: 'a', target: 'bench' };
+    workspace.nested(task).committed();
 
-    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' }, { noiseFloorNs: 1e9 })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, task, { noiseFloorNs: 1e9, alpha: 0.5, tailRatio: 0 })).resolves.toMatchObject({ success: true });
 
     const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ base: Suite, head: Suite })))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8'));
     const expected = ['nested/a.bench.ts > adds > adds > sum 2'];
@@ -49,9 +48,9 @@ test('fails with the error a benchmark throws', async ({ workspace }) => {
             'libs/a/vitest.config.ts': 'export default {};\n',
             'libs/a/broken.bench.ts': `import { it } from 'vitest';\n\nit('throws', ({ bench }) => bench('boom', () => { throw new Error('boom'); }).run({ iterations: 2, time: 0, warmupIterations: 0, warmupTime: 0 }));\n`,
         })
-        .commands(RESTORED)
         .graph(plugin);
-    workspace.committed();
+    const task = { graph, project: 'a', target: 'bench' };
+    workspace.nested(task).committed();
 
-    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(matchError(/boom/v));
+    await expect(workspace.execute(bench, task)).rejects.toSatisfy(matchError(/boom/v));
 });

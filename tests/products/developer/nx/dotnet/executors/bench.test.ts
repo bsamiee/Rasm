@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-dotnet';
 import { bench } from '@rasm/nx-dotnet/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Formatter, Predicate, Record, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,15 +72,11 @@ describe('@rasm/nx-dotnet:bench executor', () => {
                 'cp samples.json "$ARTIFACTS_DIR/results/Rhino-samples-runtime.json"',
                 'cp samples.json "$ARTIFACTS_DIR/results/Rhino.runtime.json"',
                 '[ -f missing-trace ] || printf trace > "$ARTIFACTS_DIR/results/Rhino.nettrace"',
-                'case "$PWD" in "$FIXTURE_HEAD") echo head ;; *) echo base ;; esac >> "$FIXTURE_ORDER"',
+                `case "$PWD" in '${join(workspace.root, folder)}') echo head ;; *) echo base ;; esac >> '${processOrder}'`,
             ].join('\n'),
-            ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, [`case "$*" in store*) echo "$FIXTURE_STORE"; exit 0 ;; *--version) exit 0 ;; esac`, `printf '%s|${name} %s\\n' "$PWD" "$*" >> "$FIXTURE_PREPARED"`].join('\n')] as const),
         });
-        vi.stubEnv('FIXTURE_HEAD', join(workspace.root, folder));
-        vi.stubEnv('FIXTURE_ORDER', processOrder);
-        vi.stubEnv('FIXTURE_PREPARED', prepared);
-        vi.stubEnv('FIXTURE_STORE', join(workspace.root, 'store'));
         const task = { graph, project, target: 'bench' };
+        workspace.nested(task, `printf '%s|%s\\n' "$PWD" "$*" >> '${prepared}'`);
         const { outputDir } = await workspace.targetOptions(bench.options, task);
         return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputDir, 'suite.json') };
     });

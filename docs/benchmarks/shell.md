@@ -16,7 +16,7 @@ tests/benchmarks/shell/commands/
 - Rows take `<command>/<operation>` (`orchestrate-guard/pre-invocation`), with `/<axis>=<value>` for a parameter
 - Rows check output in `verify` before timing, against a manifest version, a JSON-RPC response, or a state file
 - Suite builds `derang` in each tree before measuring (`cargo build --profile dist`), as Nx `dependsOn` selects no configuration of a dependency task
-- Merge-base checkouts install their Python environment with `uv sync --locked --offline` once Nx restores them
+- Base checkouts install their Python environment with `uv sync --locked --all-packages` before the first round
 - Codegen, signing, and release steps take no row, as network and compilers own their time
 
 ## [02]-[RUNS]

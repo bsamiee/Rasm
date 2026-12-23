@@ -66,7 +66,7 @@
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }],
-        "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }],
+        "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }, { "runtime": "node -p \"process.platform === 'linux' || os.release()\"" }],
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {

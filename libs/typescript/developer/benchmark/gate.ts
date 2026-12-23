@@ -1,8 +1,7 @@
 import { availableParallelism, cpus } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
-import process, { arch, platform } from 'node:process';
-import { run } from '@rasm/process/child/run';
-import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Iterable, Number, Option, pipe, Record, Result, Schema, Struct } from 'effect';
+import { basename, dirname, join } from 'node:path';
+import { arch, platform } from 'node:process';
+import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Iterable, Number, pipe, Record, Schema, Struct } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
 import { Suite } from '#/suite';
@@ -24,30 +23,9 @@ const BenchGate = {
         ),
         ...Record.map(defaults, (fallback, name) => pipe(Policy.thresholds[name], ({ schema, description }) => schema.annotate({ description, default: fallback }).pipe(Schema.withDecodingDefaultKey<(typeof Policy.thresholds)[K]['schema']>(Effect.succeed(fallback))))),
     }),
-    base: Effect.fnUntraced(function* <E = never, R = never>({ root, ref, prepare }: { readonly root: string; readonly ref: string; readonly prepare?: ((tree: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<unknown, E, R>) | undefined }) {
-        const fs = yield* FileSystem.FileSystem;
-        const sha = (yield* run(['git', 'merge-base', '--', 'HEAD', ref], { cwd: root })).stdout.trim();
-        const tree = join(yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' })), basename(root));
-        yield* Effect.acquireRelease(run(['git', 'worktree', 'add', '--quiet', '--detach', tree, sha], { cwd: root }), () => Effect.orDie(run(['git', 'worktree', 'remove', '--force', tree], { cwd: root })));
-        yield* Effect.forEach(Array.difference(yield* fs.readDirectory(root), yield* fs.readDirectory(tree)), (name) => Effect.option(fs.readLink(join(root, name))).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (target) => fs.symlink(resolve(root, target), join(tree, name)) }))), {
-            discard: true,
-        });
-        const environment = Record.filterMap(process.env, (value = '') => (!value.includes(delimiter) && `${value}${sep}`.startsWith(`${root}${sep}`) ? Result.succeed(join(tree, relative(root, value))) : Result.failVoid));
-        yield* prepare?.(tree, environment) ?? Effect.void;
-        return { sha, tree, environment };
-    }),
-    paired: Effect.fnUntraced(function* <E, R>({ base, head, required, baseCommit }: Readonly<Record<'base' | 'head', (index: number) => Effect.Effect<Suite, E, R>>> & { readonly required: (round: Suite) => number; readonly baseCommit?: string | undefined }) {
-        const measure = (pair: number) => (pair % 2 === 0 ? Effect.all([base(pair), head(pair)]) : Effect.map(Effect.all([head(pair), base(pair)]), ([right, left]) => [left, right] as const));
-        const first = yield* measure(0);
-        const rest = first.every((round) => round.erroredEntries().length === 0) ? yield* Effect.forEach(Iterable.drop(Iterable.makeBy(Function.identity, { length: required(first[1]) }), 1), measure) : [];
-        const [baseRounds, headRounds] = Array.unzip(Array.make(first, ...rest));
-        const [mergedBase, mergedHead] = yield* Effect.all([Suite.merge(baseRounds), Suite.merge(headRounds)]);
-        return { base: baseCommit === undefined ? mergedBase : new Suite({ ...mergedBase, host: { platform, arch, ...mergedBase.host, commit: baseCommit } }), head: mergedHead };
-    }),
     open: Effect.fnUntraced(function* (spec: { readonly ecosystem: string; readonly suite: string } & Partial<Record<'gpu' | 'toolchain' | 'artifact', string | undefined>> & ConstructorParameters<typeof Policy>[0]) {
         const { ecosystem, suite, gpu, toolchain, artifact, ...thresholds } = spec;
         const policy = yield* Policy.makeEffect(thresholds).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Refused', detail: 'benchmark thresholds fall outside their bounds' }, suite)));
-        const required = (round: Suite) => policy.required(round);
         const stated = { ...(gpu !== undefined && { gpu }), ...(toolchain !== undefined && { toolchain }) };
         const validate = Effect.fnUntraced(function* (measured: Suite) {
             const cpuModel = cpus()[0]?.model;
@@ -80,11 +58,19 @@ const BenchGate = {
             return yield* Policy.accept(evaluation, suite);
         });
         return {
-            required,
-            compare,
             publish: (measured: Suite) => Effect.tap(validate(measured), (head) => report({ head })),
-            paired: <E, R>({ minimum, ...sides }: Omit<Parameters<typeof BenchGate.paired<E, R>>[0], 'required'> & { readonly minimum?: number | undefined }) =>
-                BenchGate.paired({ ...sides, required: minimum === undefined ? required : (round) => Number.max(minimum, required(round)) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
+            paired: Effect.fnUntraced(function* <S, E, R>({ base, head, minimum = 1, measure }: { readonly base: S & { readonly sha: string }; readonly head: S; readonly minimum?: number | undefined; readonly measure: (side: S, label: string) => Effect.Effect<Suite, E, R> }) {
+                const visit = (pair: number) => {
+                    const prior = measure(base, `base-${pair}`);
+                    const next = measure(head, `head-${pair}`);
+                    return pair % 2 === 0 ? Effect.all([prior, next]) : Effect.map(Effect.all([next, prior]), ([right, left]) => [left, right] as const);
+                };
+                const first = yield* visit(0);
+                const rest = first.every((round) => round.erroredEntries().length === 0) ? yield* Effect.forEach(Iterable.drop(Iterable.makeBy(Function.identity, { length: Number.max(minimum, policy.required(first[1])) }), 1), visit) : [];
+                const [baseRounds, headRounds] = Array.unzip(Array.make(first, ...rest));
+                const [prior, measured] = yield* Effect.all([Suite.merge(baseRounds), Suite.merge(headRounds)]);
+                return yield* compare(new Suite({ ...prior, host: { platform, arch, ...prior.host, commit: base.sha } }), measured);
+            }),
         };
     }),
 };
