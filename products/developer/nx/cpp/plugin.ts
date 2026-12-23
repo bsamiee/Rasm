@@ -1,7 +1,7 @@
 import { basename, dirname, join, posix } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
+import { findProjectForPath, getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -191,6 +191,13 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                                 .filter(NxWorkspace.isContained)
                                 .map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
                             ...(discovered ? [...NxWorkspace.ancestors(root).map((at) => NxWorkspace.fileset(at, '.clang-tidy')), NxWorkspace.fileset(root, '**', '.clang-tidy')] : ['!{projectRoot}/**/.clang-tidy', '!{workspaceRoot}/**/.clang-tidy']),
+                            ...Array.dedupe(
+                                launched.map(({ launcher }) =>
+                                    Array.takeWhile(launcher.split(';'), (word) => !word.startsWith('-'))
+                                        .map(quoteShellArg)
+                                        .join(' '),
+                                ),
+                            ).map((command) => ({ runtime: `${command} --version` })),
                         ],
                     },
                     { merge: root === tree },

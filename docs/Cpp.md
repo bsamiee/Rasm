@@ -363,6 +363,9 @@ CMake’s File API lists binaries for dependents under `artifacts`. The separate
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read
 - `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each folder's `module.modulemap`
+- On macOS, install the engine under Develop in Epic Games Launcher. Set `EngineAssociation` in the host `.uproject` to the installed release
+- The Mac uses `LauncherInstalled.dat` for Launcher engines and `Install.ini` for registered builds under `~/Library/Application Support/Epic`
+- Forge sets `UE_PYTHONPATH` for the Python editor plug-in. Derang attaches to the debugpy listener by address and to native editor code with LLDB
 - Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to the `root` of a C++ project and a `configuration` preset
 - Omitted presets default to `unreal`
 - `@rasm/nx-unreal` adds cached target `install--<preset>-<engine release>` to that project, and plug-ins stating the project share its prefix
