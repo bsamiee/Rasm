@@ -15,7 +15,7 @@ import ts from 'typescript';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
+const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'nx', 'typescript']);
 const DECLARATION = /\.d\.[cm]?ts$/v;
 const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 const SCRIPT = /\.[cm]?ts$/v;

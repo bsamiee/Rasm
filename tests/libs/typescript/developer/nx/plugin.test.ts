@@ -8,7 +8,7 @@ import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Cause, Effect, Formatter, MutableRef, Predicate, Record, Schema } from 'effect';
+import { Cause, Effect, Formatter, MutableRef, Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -409,16 +409,32 @@ describe('inferred projects', () => {
         expect([outside.nodes['loose'], inside.nodes['loose']?.data.metadata?.description]).toStrictEqual([undefined, 'inferred']);
     });
 
-    it.for(['@acme/nx-custom', 'acme-nx-custom', 'custom', 'other, custom'])('stop where NX_DISABLE_PLUGINS is %s', async (disabled, { workspace }) => {
+    it.for(['@acme/nx-custom', 'acme-nx-custom', 'custom', 'other, custom'])('run where NX_ENABLED_PLUGINS is %s', async (enabled, { workspace }) => {
         const plugin = Plugin({ name: '@acme/nx-custom', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app: {} } }) });
         workspace.write(provider);
 
-        vi.stubEnv('NX_DISABLE_PLUGINS', 'cust,nx-custom-other');
-        const enabled = await inferred(plugin, workspace.root, 'app/package.json');
-        vi.stubEnv('NX_DISABLE_PLUGINS', disabled);
+        vi.stubEnv('NX_ENABLED_PLUGINS', 'cust,nx-custom-other');
         const stopped = await inferred(plugin, workspace.root, 'app/package.json');
+        vi.stubEnv('NX_ENABLED_PLUGINS', enabled);
+        const running = await inferred(plugin, workspace.root, 'app/package.json');
 
-        expect([enabled, stopped]).toStrictEqual([{}, undefined]);
+        expect([stopped, running]).toStrictEqual([undefined, {}]);
+    });
+
+    it('leave out the rows other systems run, and release a project where its release rows run', async ({ workspace }) => {
+        const elsewhere = NxWorkspace.Platform.literals.filter((platform) => platform !== process.platform);
+        const row = (verb: string, platforms: typeof elsewhere, release = false): Plugin['TargetRow'] => ({ verb, release, platforms, target: { command: 'true' } });
+        const plugin = Plugin({
+            name: 'systems',
+            module: import.meta.url,
+            glob: '**/package.json',
+            options: Schema.Struct({}),
+            nodes: () => (file) => ({ projects: { [dirname(file)]: { release: { version: {} }, targets: [row('build', elsewhere), row('pack', dirname(file) === 'far' ? elsewhere : [...NxWorkspace.Platform.literals], true)] } } }),
+        });
+
+        const { nodes } = await workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "repo", "private": true, "workspaces": ["near", "far"] }', 'near/package.json': '{ "name": "near", "private": true }', 'far/package.json': '{ "name": "far", "private": true }' }).graph(plugin);
+
+        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Object.keys(targets).toSorted()])).toStrictEqual({ near: [true, ['attach', 'pack']], far: [false, []] });
     });
 });
 

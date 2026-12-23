@@ -620,6 +620,7 @@ const plugin = Plugin({
                               {
                                   verb: 'pack',
                                   release: true,
+                                  platforms: member.platforms,
                                   technology: 'npm',
                                   target: {
                                       executor: executor('pack'),
@@ -643,7 +644,7 @@ const plugin = Plugin({
                                   technology: manager,
                                   dependsOn: [targetName('pack')],
                                   files: ['**/*.tgz'],
-                                  options: { commands: [[publishBin, 'publish', '--tag', '{args.distTag}', '{args.file}']], preview: [[publishBin, 'publish', '--dry-run', '--tag', '{args.distTag}', '{args.file}']], credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'] },
+                                  options: { commands: [[publishBin, 'publish', '--tag', '{args.distTag}', '{args.file}']], preview: [[publishBin, 'publish', '--dry-run', '--tag', '{args.distTag}', '{args.file}']] },
                                   description: 'Publishes the packed tarball to the registry under the dist-tag of the release version',
                                   help: `${publishBin} publish --help`,
                               }),

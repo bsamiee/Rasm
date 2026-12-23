@@ -52,7 +52,6 @@ describe('release-publish executor', () => {
     test.for([
         { case: 'HEAD holds a release tag', stated: { options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0|lib@1.0.0|latest'] },
         { case: 'HEAD holds no tag of the project', stated: { tags: ['other@1.0.0'], options: { commands: [pushed] } }, published: [] },
-        { case: 'a credential is unset or empty', stated: { options: { commands: [pushed], credentials: ['PUBLISH_TOKEN', 'UNSET_TOKEN', 'BLANK_TOKEN'] } }, published: [] },
         { case: 'a dry run lacks a tag and credentials', stated: { tags: [], options: { commands: [pushed], preview: [String.raw`printf '%s|%s\n' preview {args.file} >> published.txt`], credentials: ['UNSET_TOKEN'], dryRun: true } }, published: ['preview|.artifacts/lib/lib-1.0.0.tgz'] },
         { case: 'a prerelease tag', stated: { tags: ['lib@1.0.0-beta.2'], release: { ...independent, releaseTag: { strictPreid: false } }, options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0-beta.2|lib@1.0.0-beta.2|beta'] },
         { case: 'a file name holding shell syntax in a shell command', stated: { files: { [hostile]: 'archive' }, options: { commands: [String.raw`printf '%s\n' {args.file} >> published.txt`] } }, published: [hostile] },
@@ -65,10 +64,10 @@ describe('release-publish executor', () => {
         await expect(publish(stated)).resolves.toStrictEqual({ failure: undefined, published, touched: false });
     });
 
-    test('names each unset or empty credential it skipped for', async ({ publish, log }) => {
-        await publish({ options: { commands: [pushed], credentials: ['PUBLISH_TOKEN', 'UNSET_TOKEN', 'BLANK_TOKEN'] } });
+    test('fails a tagged release whose credentials are unset or empty, naming each', async ({ publish }) => {
+        const outcome = await publish({ options: { commands: [pushed], credentials: ['PUBLISH_TOKEN', 'UNSET_TOKEN', 'BLANK_TOKEN'] } });
 
-        expect(log).toHaveBeenCalledWith('skipped lib: UNSET_TOKEN, BLANK_TOKEN not set');
+        expect([outcome.published, matchError(/lib: refused \(UNSET_TOKEN, BLANK_TOKEN not set\)/v)(outcome.failure)]).toStrictEqual([[], true]);
     });
 
     test('gives its commands a scratch folder that is gone once they finish', async ({ publish }) => {

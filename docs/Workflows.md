@@ -7,60 +7,56 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 [Deploy](../.github/workflows/deploy.yml) applies cloud stacks from `main`.
 
 - Non-Markdown pushes, the daily run and manual applies share one queue. A new pending apply replaces the previous pending apply
-- Pushes apply stacks affected since the newest successful push or daily run
-- Nx compares both revisions, so a lockfile change selects the stacks reading the changed packages
-- Paths that changed and changed back select their stacks too, as a failed run can apply part of a change
-- Daily runs select every stack, and so do pushes with no successful run to compare
-- Pushes select every stack after a force push drops a commit deployed or tried since, as its changes can still be live
+- Pushes compare with the run before them, dropped and cancelled runs aside, and apply the stacks whose inputs changed
+- They apply every stack where that run failed or a force push dropped its commit, as a change nobody sees any more can still be live
+- Runs that select no stack end after about a minute, the time the shell and the graph take
+- Daily runs apply every stack
 - Manual runs select every stack or the projects and patterns they name, fail when nothing matches, and never become the base of a later push
 - Daily runs copy new 1Password values to Doppler and GitHub, and restore declared settings changed by hand
 - Manual dispatch previews by default. Previews use a separate queue
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
-- Infrastructure applies first. When a registered webhook path changes, Deploy publishes the new receiver path, switches the endpoint and redeploys the Worker with the replacement secret
+- Infrastructure applies before the apps, which read its outputs. Tailscale repeats a webhook event for 24 hours, so a moved path loses none while its app deploys
+- `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `ci-deploy` holds
 - Google workload identity uses environment `deploy`
 - Daily runs push and pin the flake packages `codegen` targets name for a fixed system, as the Nix cache drops unpinned paths after 30 days
-- Cloud previews and applies refresh provider state once per stack in a job, so the second infrastructure pass of a webhook change skips it
-- The summary has a row per pass with the checkout SHA and locked Forge revision
+- Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
 
 ## [02]-[RELEASE]
 
-[Release](../.github/workflows/release.yml) versions and delivers projects tagged `release` in one Linux job.
-
-- Dispatch from `main` with a version or conventional-commit bump and project filters. Dry runs report the next versions
-- Empty filters select every project Linux delivers. A named project that needs another system fails before any tag
-- Versioning commits and tags against current `main`, and delivery builds that commit. Reruns recover it for publication
-- Packages publish after the packages they depend on. Planning fails before any tag when they wait on each other
-- Chromium installs only when a selected extension captures store media
-- Unreal plugins build per engine on the self-hosted Unreal runner. Failed jobs upload the CMake logs, AutomationTool logs and crashes of their engine
-- Publishing uses workload identity or release credentials, and a missing credential fails the run
-- Attachments compare digests, so archives must have the same bytes when a rerun packs them again
-- Finalize attests uploaded asset digests and publishes drafts after every archive is attached and published
-- Drafts stay unpublished when a job fails, times out or is cancelled. Rerun it in the same run to finish the release
-
-Use [Release planning](../.github/release.ts) for tag routing and job selection.
-
-### [02.1]-[APPLE]
-
-Mac apps and packages holding native Apple code release from a Mac with Xcode and the Developer ID identity, where `nx release` reads the whole graph:
+Releases take two commands on any system. `nx release` versions, commits, tags, pushes and writes the GitHub releases. The tagged projects then attach their archives and publish their packages:
 
 ```sh
 nx release --projects=<projects> --skip-publish
-doppler run --config release -- nx run-many -t attach nx-release-publish -c release -p <projects>
+nx run-many -t attach nx-release-publish -c release -p "$(git tag --points-at HEAD | sed 's/@[^@]*$//' | paste -sd,)"
 ```
 
-- `nx release` versions, commits, tags, pushes and writes the GitHub release
-- `attach` uploads archives to that release, and `nx-release-publish` publishes packages and Sparkle feeds
-- Dependencies without a tag at `HEAD` skip their publish
-- Targets state the systems they run on in `metadata.platforms`, and their projects deliver where every prerequisite runs
-- Sign in to npm, NuGet and Yak before publishing a package there, as trusted publishing accepts GitHub runners alone
+- Projects carry the tag `release` where the running system can pack them, so each system versions what it delivers and no other project
+- `nx release` versions the dependents of a named project too, which is why the second command reads the tags
+- `attach` skips archives whose digest the release holds and fails on another digest under the same name
+- `nx-release-publish` skips projects without a tag at `HEAD` and versions the registry holds, and fails where a credential is missing
+- Both can run again on the tagged commit
+
+### [02.1]-[LINUX]
+
+[Release](../.github/workflows/release.yml) runs the two commands as two jobs, each on dispatch from `main`:
+
+- Inputs name a version or bump, a prerelease label and project filters. Dry runs print the versions and notes
+- Pushes to `main` during versioning refuse the release push before anything is published. Rerun the job, which starts from the new `main`
+- Reruns of a failed delivery keep the released commit and its projects
+- npm, NuGet, crates.io, PyPI and the Chrome Web Store take workload identity, Blender Extensions and Yak their tokens from environment `release`
+- Chromium installs only when a released extension captures store media
+
+### [02.2]-[OTHER_SYSTEMS]
+
+Mac apps, packages holding native Apple code and Unreal plugins release from a machine with their toolchain, signed in to npm, NuGet or Yak where a package goes there. Prefix the second command with `doppler run --config release --` for signing, notarizing and Sparkle feeds.
 
 Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhino. Rhino saves open toolbars on quit and can overwrite the replacement `.rui`.
 
 ## [03]-[RUNNERS]
 
-- Jobs run on Linux and take tools from their flake shell through Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml)
-- Deploy reads and writes the Nx task cache, and Release uses its own builds
+- Jobs run on GitHub's Linux runners and take tools from their flake shell through Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml)
+- Deploy reads and writes the Nx task cache, and Release builds without it
 - Run native, browser, Blender, and Rhino suites through `nx test` and `nx test-host` in the environment each suite declares
 
 ## [04]-[MAINTENANCE]

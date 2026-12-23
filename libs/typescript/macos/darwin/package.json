@@ -118,27 +118,8 @@
                     "{projectRoot}/sdk"
                 ],
                 "metadata": {
-                    "platforms": [
-                        "darwin"
-                    ],
                     "description": "Replaces the sdk folder with the release DarwinExports library, stripped and ad hoc signed"
                 }
-            },
-            "pack": {
-                "options": {
-                    "assets": {
-                        "include": "libs/swift/macos/DarwinExports/include"
-                    }
-                },
-                "inputs": [
-                    "...",
-                    {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExportsABI"
-                        ]
-                    }
-                ]
             },
             "upgrade": {
                 "executor": "@rasm/nx:upgrade",
