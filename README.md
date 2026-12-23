@@ -162,7 +162,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
 
 Root workspace commands:
-- `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
+- `nx sync` -> updates executor schemas, plugin marketplaces, tsconfig `references`, and on macOS Xcode package schemes (never `--skip-sync`)
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> moves package, infrastructure, Forge, and GitHub Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release

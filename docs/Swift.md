@@ -235,6 +235,7 @@ Inference rules:
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
+- Targets of the workspace name that generator, so a Mac updates its files ahead of each target reading them, and Linux infers no such target
 - Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency
 - Package `build` defaults to release where `package.json` `files` publishes a product or a product is a dynamic library, which dependents receive
 - Package `build` declares each product file as an output where every product is an executable or dynamic library and no target holds resources
