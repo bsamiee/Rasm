@@ -44,20 +44,18 @@ def stacks($program; $requested):
     (select(. == [] and $requested != "") | error("No stack matches \($requested)")),
     "projects=\(join(","))", (.[] | select(. == $program) | "infra=\(.)"), "apps=\(. - [$program] | join(","))", "title=Preview \(length | count("stack"))";
 
-def stack_summary($projects):
+def stack_summary($projects; $checkout; $platform):
     map(.project) as $reached
     | if $projects == [] then "### No stacks selected"
-    else "### Stacks", "",
+    else "### Stacks at `\($checkout[:12])` with platform `\($platform[:12])`", "",
         table(["Time"]; (.[] | {
             Stack: "`\(.stack)`",
             Project: .project,
-            Checkout: .checkout[:12],
-            Platform: .platform[:12],
             Result: (if .result == "failed" then "Failed" else {"preview": "Previewed", "up": "Applied", "destroy": "Destroyed"}[.operation] end),
             Changes: (.summary.resourceChanges // {} | to_entries | map("\(.value) \(.key)") | join(", ")),
             Time: ((.summary.durationSeconds | values | duration) // ""),
             Pulumi: (if .url then "[Open](\(.url))" else "" end)
-        }), (($projects - $reached)[] | {Stack: "", Project: ., Checkout: "", Platform: "", Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
+        }), (($projects - $reached)[] | {Stack: "", Project: ., Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
     end;
 
 # --- [RELEASES]
@@ -75,16 +73,9 @@ def version_summary($commit):
                 table([]; .[] | {
                     Release: (.tag | release_link),
                     Job: "`\(.job)`",
-                    Delivers: ([(select(.attach) | "Archive"), (select(.publish) | "Package"), (select(.retained) | "Retained build")] | join(", ") | select(. != "") // "Release notes")
+                    Delivers: ({attach: "Archive", "nx-release-publish": "Package"} as $names | .targets | map($names[.]) | join(", ") | select(. != "") // "Release notes")
                 })))
     end;
-
-def retained_packages($name):
-    .artifacts
-    | (arrays // error("Missing artifact list"))
-    | (select(length == 0) | "status=missing")
-        // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=found")
-        // error("Expected one unexpired archive of retained packages");
 
 def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select($ENV[.] | length == 0)] | select(. != []) | error("Publishing requires \(join(", "))");
 

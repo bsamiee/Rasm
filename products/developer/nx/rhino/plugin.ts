@@ -57,6 +57,7 @@ const plugin = Plugin({
                                                             verb: 'pack',
                                                             technology: 'yak',
                                                             release: released,
+                                                            platforms: platforms.length === 1 ? platforms : [],
                                                             target: {
                                                                 executor: context.executor('pack'),
                                                                 cache: false,

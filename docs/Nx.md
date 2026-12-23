@@ -20,6 +20,9 @@ Workspace configuration and operations for Nx plugins.
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
 - Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
+- Rows state the systems able to run them in `platforms` and the variables publishing needs in `credentials`, as project `platforms` say where a product runs
+- `Release.deliveries` of `@rasm/nx/release` reads both over every prerequisite of `attach` and `nx-release-publish`, so a release knows where each project delivers
+- Publish rows wait on the publishing of their dependencies
 - Track files a plugin reads while inferring targets. Use glob listings when the target depends on which paths exist
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
@@ -85,7 +88,7 @@ Workspace configuration and operations for Nx plugins.
 - Results of a batch enter the cache on arrival and stay finished when the batch stops
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
-- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight. `fileParallelism: false` orders files of one suite alone
+- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
@@ -99,7 +102,7 @@ Workspace configuration and operations for Nx plugins.
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
-- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash fonts and Playwright’s package with its patch
+- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash the font configuration, Playwright’s patched package and, off Linux, the OS release
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 

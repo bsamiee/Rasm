@@ -664,13 +664,7 @@ const plugin = Plugin({
                         Option.toArray,
                     ),
                     ...Option.toArray(harness).map(({ entry, modes }) =>
-                        Plugin.bench(context, {
-                            executor: context.nxExecutor('run'),
-                            description: `Measures the suites of benchmark harness ${entry} against the merge base`,
-                            help: `node ${entry} --help`,
-                            options: { commands: [['node', entry]], cwd: root },
-                            configurations: Record.fromIterableWith(modes, (mode) => [mode, { commands: [['node', entry, `--mode=${mode}`]] }]),
-                        }),
+                        Plugin.bench(context, { description: `Measures the suites of benchmark harness ${entry} against the merge base`, help: `node ${entry} --help`, options: { entry, cwd: root }, configurations: Record.fromIterableWith(modes, (mode) => [mode, { mode }]) }),
                     ),
                 ];
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];

@@ -5,12 +5,13 @@ import { join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { Array, Cause, Duration, Effect, Formatter, Layer, ManagedRuntime, Number, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Duration, Effect, Formatter, Layer, LayerRef, Number, Option, Predicate, Record, Result, Schema, Scope, Struct, UndefinedOr } from 'effect';
 import { Rpc, RpcClient, RpcGroup, RpcServer } from 'effect/rpc';
 import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const POOL_IDLE = Duration.millis(500);
 const POOL_MAX = Number.clamp(availableParallelism(), { minimum: 2, maximum: 4 });
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,7 +37,7 @@ const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
         Effect.mapError((error) => new Cause.UnknownError(Predicate.isObject(error) && 'message' in error && Predicate.isString(error.message) ? Object.assign(new Error(error.message), 'stack' in error && Predicate.isString(error.stack) ? { stack: error.stack } : {}) : error, source?.file ?? worker)),
         Effect.scoped,
     );
-    const answer = yield* Effect.provideContext(call, yield* pooled.contextEffect);
+    const answer = yield* Effect.provide(call, pooled.get);
     return { ...(yield* Schema.decodeUnknownEffect(reply)(answer.value)), loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => NxWorkspace.relativize(source.workspaceRoot, at))]).filter(NxWorkspace.isWorkspacePath) };
 });
 
@@ -100,9 +101,11 @@ const runWorker = Effect.fnUntraced(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const options = { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } };
-const pooled = RpcClient.layerProtocolWorker({ minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: Duration.millis(500) }).pipe(
+const pooled = RpcClient.layerProtocolWorker({ minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: POOL_IDLE }).pipe(
     Layer.provide(Layer.unwrap(Effect.promise(() => import('@effect/platform-node/NodeWorker')).pipe(Effect.map(({ layer }) => layer(() => new Worker(new URL(import.meta.url), options)))))),
-    ManagedRuntime.make,
+    (layer) => LayerRef.make(layer, { idleTimeToLive: POOL_IDLE }),
+    Scope.provide(Scope.makeUnsafe()),
+    Effect.runSync,
 );
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

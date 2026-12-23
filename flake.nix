@@ -62,7 +62,6 @@
             # --- [TOOLCHAINS]
 
             inherit (config.devShells.default) versions;
-            javaJdk = pkgs.jdk25;
 
             sysroot = pkgs.local.llvm23-sysroot;
             inherit (sysroot) llvmPackages;
@@ -223,9 +222,9 @@
               java = {
                 requires = [ "base" ];
                 java = {
-                  jdk = javaJdk;
+                  jdk = pkgs.jdk25;
                   tools = [
-                    (pkgs.pmd.override { jdk8.jre = javaJdk; })
+                    pkgs.pmd
                     pkgs.google-java-format
                   ];
                 };
@@ -259,6 +258,7 @@
                     PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                       [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
                     );
+                    TOOLCHAIN_LTO_CACHE_DIR = "@cache@/llvm/lto";
                   }
                   // lib.optionalAttrs isDarwin {
                     XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
@@ -266,10 +266,6 @@
                 };
 
               cpp-format = {
-                cpp = {
-                  vcpkg = false;
-                  environmentPackages = [ pkgs.local.clang-tools ];
-                };
                 packages = [ pkgs.gersemi ];
                 variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
               };
@@ -284,7 +280,6 @@
                     pkgs.sqlite
                   ];
                 };
-                variables.CLANG_NO_DEFAULT_CONFIG = "1";
               };
 
               cpp = {
@@ -322,23 +317,7 @@
 
               dotnet = {
                 requires = [ "fonts" ];
-                dotnet = lib.optionalAttrs isLinux {
-                  sdk = pkgs.local.dotnet-sdk.override (previous: {
-                    buildEnv =
-                      args:
-                      previous.buildEnv (
-                        args
-                        // {
-                          postBuild = args.postBuild + ''
-                            chmod u+w "$out/share/dotnet/dotnet"
-                            ${lib.getExe pkgs.patchelf} --force-rpath --add-rpath ${
-                              lib.makeLibraryPath [ pkgs.fontconfig ]
-                            } "$out/share/dotnet/dotnet"
-                          '';
-                        }
-                      );
-                  });
-                };
+                dotnet = { };
                 packages = [
                   pkgs.local.yak
                   pkgs.local.svg_to_ico
@@ -351,7 +330,7 @@
                   NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
-                  RhinoMacAssemblies = "${config.packages.rhino-mac-assemblies}";
+                  RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
@@ -383,31 +362,16 @@
 
               # --- [APPLE]
 
-              swift =
-                let
-                  inherit (config.devShells.default.languages.node.package) version;
-                  release = "node-v${version}-darwin-arm64";
-                  nodeSea =
-                    pkgs.runCommand "node-sea-${version}"
-                      {
-                        src = pkgs.fetchurl {
-                          url = "https://nodejs.org/dist/v${version}/${release}.tar.gz";
-                          hash = "sha256-+vcg1/P4Ad3P5gQY1lNMJfrf2Pyrj8S1+E4rOQiwNbw=";
-                        };
-                      }
-                      ''
-                        mkdir -p "$out"
-                        tar -xzf "$src" -C "$out" --strip-components=1 ${release}/bin/node
-                      '';
-                in
-                {
-                  requires = [ "base" ];
-                  swift = { };
-                  variables = {
-                    NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
-                  }
-                  // lib.optionalAttrs isDarwin { NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node"; };
+              swift = {
+                requires = [ "base" ];
+                swift = { };
+                variables = {
+                  NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
+                }
+                // lib.optionalAttrs isDarwin {
+                  NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
                 };
+              };
 
               apple = {
                 requires = [
@@ -418,6 +382,8 @@
                 packages = lib.optionals isDarwin [
                   pkgs.local.swiftlint
                   pkgs.local.app-store-connect
+                  pkgs.local.rclone
+                  pkgs.local.sparkle-tools
                 ];
               };
 
@@ -474,6 +440,7 @@
                         binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=${lib.escapeShellArg applications.blender}
                         [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
                       '';
+                      files = [ applications.blender ];
                     }
                   else
                     pkgs.local.blender-daily-linux.buildHash or null;
@@ -529,17 +496,12 @@
                 ];
               };
 
-              release = {
-                requires = [
-                  "python"
-                  "blender-ext"
-                  "dotnet"
-                  "cpp"
-                ];
-                packages = lib.optional isDarwin pkgs.local.sparkle-tools;
-              };
-
-              publish.packages = [ pkgs.local.rclone ];
+              release.requires = [
+                "python"
+                "blender-ext"
+                "dotnet"
+                "cpp"
+              ];
 
               # --- [DEBUGGING]
 
@@ -591,10 +553,6 @@
                 "interactive"
                 "blender"
               ];
-              ci-release = [
-                "release"
-                "publish"
-              ];
               metal = [
                 "dotnet"
                 "dotnet-diagnostics"
@@ -615,6 +573,7 @@
               nuget-local = pkgs.symlinkJoin {
                 name = "nuget-local";
                 paths = [
+                  pkgs.local.clangsharp.feed
                   pkgs.local.language-ext
                   pkgs.local.rhino-sdk-dotnet
                 ];
@@ -622,15 +581,6 @@
               mono-windows-forms = pkgs.runCommand "mono-windows-forms-${pkgs.mono.version}" { } ''
                 install -D -m 444 -t "$out" ${pkgs.mono}/lib/mono/gac/System.Windows.Forms/*/System.Windows.Forms.dll
               '';
-              rhino-mac-assemblies =
-                let
-                  inherit (lib.importJSON "${inputs.platform}/modules/packages/pins.json") rhino-mac;
-                in
-                pkgs.runCommand "rhino-mac-assemblies-${rhino-mac.version}" { nativeBuildInputs = [ pkgs._7zz ]; }
-                  ''
-                    7zz e -bso0 -o"$out" ${pkgs.fetchurl { inherit (rhino-mac) url hash; }} \
-                      '*/Rhino ${lib.versions.major rhino-mac.version}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources/System.Drawing.Common.dll'
-                  '';
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
