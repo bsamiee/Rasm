@@ -14,7 +14,7 @@ on:
                 description: Prerelease label (alpha, beta, rc)
                 type: string
             projects:
-                description: Projects or patterns, empty for every project tagged release
+                description: Projects or patterns, empty for every project Linux delivers
                 type: string
             first-release:
                 description: Release projects with no tag yet
@@ -44,22 +44,21 @@ defaults:
 
 jobs:
 
-    # --- [VERSION]
+    # --- [RELEASE]
 
-    version:
-        name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and tag') }}
+    release:
+        name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and deliver') }}
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
-        timeout-minutes: 30
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        timeout-minutes: 120
         environment: &release
             name: release
             deployment: false
         permissions:
-            contents: write # Release commit, tags, and draft releases
+            contents: write # Release commit, tags, drafts and assets
+            id-token: write # npm, NuGet, crates.io, PyPI and Chrome Web Store trusted publishing
         outputs:
-            browser: ${{ steps.release.outputs.browser }}
             commit: ${{ steps.release.outputs.commit }}
-            packages: ${{ steps.release.outputs.packages }}
             releases: ${{ steps.release.outputs.releases }}
             unreal: ${{ steps.release.outputs.unreal }}
         steps:
@@ -79,23 +78,19 @@ jobs:
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
                   git checkout --detach "${commit:-${GITHUB_SHA}}"
-            - name: Select newest Xcode
-              uses: $/.github/actions/apple-toolchain
-              with:
-                  metal: 'false'
-            - &setup-release
-              name: Set up Nix
+            - name: Set up Nix
               timeout-minutes: *net-timeout
               uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
                   dev-shell: ci-release
-            - name: Install workspace dependencies
-              run: dev-setup pnpm
+            - &install
+              name: Install workspace dependencies
+              run: dev-setup vcpkg pnpm
 
             # --- [VERSIONING]
 
             - id: release
-              name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag, and plan publishing') }}
+              name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag, and draft releases') }}
               env:
                   DRY_RUN: ${{ inputs.dry-run }}
                   FIRST_RELEASE: ${{ inputs.first-release }}
@@ -109,79 +104,28 @@ jobs:
                   SPECIFIER: ${{ inputs.specifier }}
               run: node .github/release.ts
 
-            # --- [REPORTS]
-
             - name: Write job summary
               env:
                   COMMIT: ${{ steps.release.outputs.commit }}
                   ROWS: ${{ steps.release.outputs.releases || steps.release.outputs.versions || '[]' }}
               run: jq -r -L .github 'include "delivery"; version_summary($ENV.COMMIT)' <<< "${ROWS}" >> "${GITHUB_STEP_SUMMARY}"
-            - &reports
-              name: Upload reports
-              if: ${{ failure() }}
-              uses: actions/upload-artifact@v7.0.2
-              with:
-                  if-no-files-found: ignore
-                  include-hidden-files: true
-                  name: ${{ github.job }}-${{ strategy.job-index }}-reports
-                  overwrite: true
-                  path: |-
-                      .cache/.build/cmake/*/*.log
-                      .cache/.build/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
-                      .cache/.build/vcpkg/*/buildtrees/**/*.log
-                      .artifacts/swift/**/*.xcresult
-                      .artifacts/playwright
 
-    # --- [BROWSER]
+            # --- [DELIVERY]
 
-    browser:
-        name: Chrome extensions
-        needs: version
-        if: ${{ needs.version.outputs.browser != '' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
-        timeout-minutes: 60
-        environment: *release
-        permissions:
-            contents: write # Release asset uploads
-            id-token: write # Chrome Web Store workload identity federation
-        env:
-            ATTACH: ${{ fromJSON(needs.version.outputs.browser).attach }}
-            PUBLISH: ${{ fromJSON(needs.version.outputs.browser).publish }}
-        steps:
-
-            # --- [SETUP]
-
-            - &checkout
-              name: Check out release commit
-              timeout-minutes: *net-timeout
-              uses: actions/checkout@v7.0.1
-              with:
-                  fetch-tags: true
-                  filter: blob:none
-                  persist-credentials: false
-                  ref: ${{ needs.version.outputs.commit }}
-            - name: Set up Nix
-              timeout-minutes: *net-timeout
-              uses: *nix-env
-              with:
-                  dev-shell: ci-browser
-            - name: Install workspace dependencies
-              run: dev-setup pnpm
             - name: Install Chromium for extension media
-              if: ${{ fromJSON(needs.version.outputs.browser).media }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').technologies, 'playwright') }}
               run: playwright install --with-deps --no-shell chromium
-
-            # --- [PUBLISH]
-
-            - &attach
-              name: Attach archives
-              if: ${{ env.ATTACH != '' }}
+            - name: Attach archives
+              if: ${{ fromJSON(steps.release.outputs.deliver || '{}').attach }}
               env:
+                  ATTACH: ${{ fromJSON(steps.release.outputs.deliver || '{}').attach }}
                   GH_TOKEN: ${{ github.token }}
-              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
+              run: |-
+                  dev-setup pnpm
+                  nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
             - id: google
               name: Get Chrome Web Store token
-              if: ${{ env.PUBLISH != '' }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').credentials, 'CHROME_WEB_STORE_TOKEN') }}
               timeout-minutes: *net-timeout
               uses: google-github-actions/auth@v3.1.0
               with:
@@ -191,199 +135,59 @@ jobs:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   token_format: access_token
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - name: Publish to Chrome Web Store
-              if: ${{ env.PUBLISH != '' }}
-              env:
-                  CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
-                  CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
-              run: nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects="${PUBLISH}"
-
-            # --- [REPORTS]
-
-            - *reports
-
-    # --- [PACKAGES]
-
-    packages:
-        name: Packages and apps ${{ matrix.name }}
-        needs: version
-        if: ${{ needs.version.outputs.packages != '' }}
-        strategy:
-            fail-fast: ${{ fromJSON(needs.version.outputs.packages).ordered }}
-            max-parallel: ${{ case(fromJSON(needs.version.outputs.packages).ordered, 1, 2) }}
-            matrix:
-                include: ${{ fromJSON(needs.version.outputs.packages).rows }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
-        timeout-minutes: 120
-        environment: *release
-        permissions:
-            actions: read # Retained package artifacts of earlier attempts
-            contents: write # Release asset uploads
-            id-token: write # NuGet and crates.io trusted publishing
-        env:
-            ATTACH: ${{ matrix.attach }}
-            PUBLISH: ${{ matrix.publish }}
-            RETAINED_ARCHIVE: retained-packages-${{ matrix.name }}-${{ needs.version.outputs.commit }}.tar
-            RETAINED_ATTACH: ${{ matrix.retained.attach }}
-            RETAINED_PACK: ${{ matrix.retained.projects }}
-        steps:
-
-            # --- [SETUP]
-
-            - *checkout
-            - name: Select newest Xcode
-              if: ${{ matrix.system == 'aarch64-darwin' }}
-              uses: $/.github/actions/apple-toolchain
-            - *setup-release
-            - name: Install workspace dependencies
-              env:
-                  CMAKE: ${{ matrix.cmake }}
-              run: |-
-                  case ${CMAKE} in
-                      true) dev-setup vcpkg pnpm ;;
-                      *) dev-setup pnpm ;;
-                  esac
-            - name: Configure Xcode CMake presets
-              if: ${{ matrix.cmake }}
-              run: nx run-many --targets=configure --configuration=xcode
-
-            # --- [ARTIFACT_RECOVERY]
-
-            - id: retained
-              name: Find retained packages
-              if: ${{ env.RETAINED_PACK != '' && github.run_attempt > 1 }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |-
-                  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${RETAINED_ARCHIVE}" |
-                      jq -er -L .github 'include "delivery"; retained_packages($ENV.RETAINED_ARCHIVE)' >> "${GITHUB_OUTPUT}"
-            - name: Recover retained packages
-              if: ${{ steps.retained.outputs.status == 'found' }}
-              uses: actions/download-artifact@v8.0.2
-              with:
-                  github-token: ${{ github.token }}
-                  name: ${{ env.RETAINED_ARCHIVE }}
-                  path: ${{ runner.temp }}
-                  skip-decompress: true
-            - name: Unpack retained packages
-              if: ${{ steps.retained.outputs.status == 'found' }}
-              run: tar -xf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}"
-
-            # --- [SIGNING]
-
-            - id: development
-              name: Import Apple Development certificate
-              if: &needs-signing >-
-                  ${{ matrix.codesign && (env.ATTACH != ''
-                  || (steps.retained.outputs.status != 'found' && matrix.retained.notarize)) }}
-              uses: apple-actions/import-codesign-certs@v7.2.0
-              with:
-                  p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
-                  p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
-            - name: Import Developer ID certificate
-              if: *needs-signing
-              uses: apple-actions/import-codesign-certs@v7.2.0
-              with:
-                  create-keychain: false
-                  keychain-password: ${{ steps.development.outputs.keychain-password }}
-                  p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
-                  p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
-
-            # --- [RETAINED_BUILDS]
-
-            - name: Build retained packages
-              if: &build-retained ${{ env.RETAINED_PACK != '' && steps.retained.outputs.status != 'found' }}
-              env:
-                  ASC_API_ISSUER_ID: &notary-issuer ${{ case(matrix.codesign, secrets.ASC_API_ISSUER_ID, '') }}
-                  ASC_API_KEY_ID: &notary-id ${{ case(matrix.codesign, secrets.ASC_API_KEY_ID, '') }}
-                  ASC_API_KEY_P8: &notary-key ${{ case(matrix.codesign, secrets.ASC_API_KEY_P8, '') }}
-              run: nx run-many --targets=pack --configuration=release --projects="${RETAINED_PACK}"
-            - name: Archive retained packages
-              if: *build-retained
-              env:
-                  PACK_OUTPUTS: ${{ toJSON(matrix.retained.outputs) }}
-              run: |-
-                  shopt -s dotglob globstar lastpipe
-                  jq --raw-output0 '.[]' <<< "${PACK_OUTPUTS}" | mapfile -d '' -t patterns
-                  paths=()
-                  for pattern in "${patterns[@]}"; do
-                      compgen -V matches -G "${pattern}"
-                      paths+=("${matches[@]}")
-                  done
-                  tar -cf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}" -- "${paths[@]}"
-            - name: Upload retained packages
-              if: *build-retained
-              uses: actions/upload-artifact@v7.0.2
-              with:
-                  archive: false
-                  if-no-files-found: error
-                  path: ${{ runner.temp }}/${{ env.RETAINED_ARCHIVE }}
-                  retention-days: 30
-
-            # --- [PUBLISH]
-
-            - name: Attach archives
-              if: ${{ env.ATTACH != '' }}
-              env:
-                  ASC_API_ISSUER_ID: *notary-issuer
-                  ASC_API_KEY_ID: *notary-id
-                  ASC_API_KEY_P8: *notary-key
-                  GH_TOKEN: ${{ github.token }}
-              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
-            - name: Attach retained archives
-              if: ${{ env.RETAINED_ATTACH != '' }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: nx run-many --targets=attach --configuration=release --excludeTaskDependencies --projects="${RETAINED_ATTACH}"
             - id: nuget
               name: Get NuGet API key
-              if: ${{ matrix.oidc.nuget }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').credentials, 'NUGET_API_KEY') }}
               timeout-minutes: *net-timeout
               uses: NuGet/login@v1.2.0
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
               name: Get crates.io token
-              if: ${{ matrix.oidc.crates }}
+              if: ${{ contains(fromJSON(steps.release.outputs.deliver || '{}').credentials, 'CARGO_REGISTRY_TOKEN') }}
               timeout-minutes: *net-timeout
               uses: rust-lang/crates-io-auth-action@v1.0.6
-            - name: Check registry credentials
-              if: ${{ env.PUBLISH != '' }}
-              env: &registry
-                  ASC_API_ISSUER_ID: *notary-issuer
-                  ASC_API_KEY_ID: *notary-id
-                  ASC_API_KEY_P8: *notary-key
+            - name: Publish packages and extensions
+              if: ${{ fromJSON(steps.release.outputs.deliver || '{}').publish }}
+              env:
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
-                  CREDENTIALS: ${{ toJSON(matrix.credentials) }}
+                  CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
+                  CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
+                  CREDENTIALS: ${{ toJSON(fromJSON(steps.release.outputs.deliver || '{}').credentials) }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
-                  RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
-                  RCLONE_S3_ENDPOINT: ${{ vars.RCLONE_S3_ENDPOINT }}
-                  RCLONE_S3_PROVIDER: ${{ vars.RCLONE_S3_PROVIDER }}
-                  RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
-                  SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-                  SPARKLE_REMOTE: ${{ vars.SPARKLE_REMOTE }}
+                  PUBLISH: ${{ fromJSON(steps.release.outputs.deliver || '{}').publish }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
-              run: jq -n -L .github 'include "delivery"; credentials'
-            - name: Publish packages and Sparkle feeds
-              if: ${{ env.PUBLISH != '' }}
-              env: *registry
-              run: nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects="${PUBLISH}"
+              run: |-
+                  jq -n -L .github 'include "delivery"; credentials'
+                  nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects="${PUBLISH}"
 
             # --- [REPORTS]
 
-            - *reports
+            - name: Upload reports
+              if: ${{ failure() }}
+              uses: actions/upload-artifact@v7.0.2
+              with:
+                  if-no-files-found: ignore
+                  include-hidden-files: true
+                  name: release-reports
+                  overwrite: true
+                  path: |-
+                      .cache/.build/cmake/*/*.log
+                      .cache/.build/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
+                      .cache/.build/vcpkg/*/buildtrees/**/*.log
+                      .artifacts/playwright
 
     # --- [UNREAL]
 
     unreal:
         name: Unreal ${{ matrix.engine }} plugins
-        needs: version
-        if: ${{ needs.version.outputs.unreal != '' }}
+        needs: release
+        if: ${{ needs.release.outputs.unreal != '' }}
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.version.outputs.unreal) }}
+                include: ${{ fromJSON(needs.release.outputs.unreal) }}
         runs-on: ${{ fromJSON(vars.UNREAL_RUNNER).labels }}
         timeout-minutes: 120
         environment: *release
@@ -406,7 +210,14 @@ jobs:
 
             # --- [SETUP]
 
-            - *checkout
+            - name: Check out release commit
+              timeout-minutes: *net-timeout
+              uses: actions/checkout@v7.0.1
+              with:
+                  fetch-tags: true
+                  filter: blob:none
+                  persist-credentials: false
+                  ref: ${{ needs.release.outputs.commit }}
             - name: Set up Nix
               timeout-minutes: *net-timeout
               uses: *nix-env
@@ -415,12 +226,14 @@ jobs:
               with:
                   dev-shell: ci-unreal
                   install: skip
-            - name: Install workspace dependencies
-              run: dev-setup vcpkg pnpm
+            - *install
 
             # --- [PUBLISH]
 
-            - *attach
+            - name: Attach archives
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
 
             # --- [REPORTS]
 
@@ -443,8 +256,8 @@ jobs:
 
     finalize:
         name: Publish releases
-        needs: [version, browser, packages, unreal]
-        if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.version.outputs.releases != '' }}
+        needs: [release, unreal]
+        if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.release.outputs.releases != '' }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *release
@@ -455,7 +268,7 @@ jobs:
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
-            RELEASES: ${{ needs.version.outputs.releases }}
+            RELEASES: ${{ needs.release.outputs.releases }}
         steps:
 
             # --- [SETUP]
