@@ -4,6 +4,7 @@ import { execPath } from 'node:process';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -40,6 +41,16 @@ describe('run executor', () => {
         const failure = await ran((recorded) => ({ commands: [{ command: recorded('conditional.txt'), when, env: { SCOPE: 'probe' } }, recorded('after.txt')] }));
 
         expect([failure, ...['conditional.txt', 'after.txt'].map((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, runs, true]);
+    });
+
+    test('runs a command holding {args.file} once per dependency output its target hashes, as an absolute path', async ({ workspace }) => {
+        const commands = [[execPath, '--eval', "fs.appendFileSync('read.txt', `${process.argv[1]}\\n`)", '{args.file}'], exiting(0)];
+        const targets = { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out'] }, run: { executor: '@rasm/nx:run', dependsOn: ['emit'], inputs: [{ dependentTasksOutputFiles: '**/*.txt' }], options: { commands } } };
+        const graph = await workspace.write({ '.gitignore': 'out/\n', 'package.json': Formatter.formatJson({ name: 'repo', nx: { targets } }), 'out/b.txt': '', 'out/a.txt': '', 'out/c.bin': '' }).graph({});
+
+        await workspace.execute(runCommands, { graph, project: 'repo', target: 'run' });
+
+        expect(readFileSync(join(workspace.root, 'read.txt'), 'utf-8')).toBe(['out/a.txt', 'out/b.txt'].map((file) => `${join(workspace.root, file)}\n`).join(''));
     });
 
     test('creates the folders its commands write to before running them', async ({ workspace, ran }) => {

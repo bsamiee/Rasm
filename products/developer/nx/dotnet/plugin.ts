@@ -231,7 +231,6 @@ const plugin = Plugin({
                                                     ? [
                                                           {
                                                               verb: 'fix',
-                                                              merge: true,
                                                               target: {
                                                                   executor: context.nxExecutor('run'),
                                                                   weight: context.cores,

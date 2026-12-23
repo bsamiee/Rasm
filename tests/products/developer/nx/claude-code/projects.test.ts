@@ -13,7 +13,7 @@ const PACKAGE = { 'plugins/delegate/package.json': '{ "name": "@acme/delegate", 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
-    { plugin: 'a plugin its manifest versions', project: 'delegate', files: { 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }' }, tags: ['release'], targets: ['attach', 'check', 'clean', 'install', 'pack'] },
+    { plugin: 'a plugin its manifest versions', project: 'delegate', files: { 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }' }, tags: ['release'], targets: ['attach', 'check', 'check--claude-code', 'clean', 'install', 'pack'] },
     {
         plugin: 'a versioned plugin Vite bundles, whose sources are no valid plugin yet',
         project: 'delegate',
@@ -21,7 +21,7 @@ it.for([
         tags: ['release'],
         targets: ['attach', 'clean', 'install', 'pack'],
     },
-    { plugin: 'a workspace package with an unversioned plugin', project: '@acme/delegate', files: { ...PACKAGE, 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate" }' }, tags: [], targets: ['check', 'install'] },
+    { plugin: 'a workspace package with an unversioned plugin', project: '@acme/delegate', files: { ...PACKAGE, 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate" }' }, tags: [], targets: ['check', 'check--claude-code', 'install'] },
 ])('gives $plugin the targets $targets', async ({ project, files, tags, targets }, { workspace }) => {
     const graph = await workspace.write(files).graph(plugin);
 

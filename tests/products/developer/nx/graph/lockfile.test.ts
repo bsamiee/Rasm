@@ -9,6 +9,7 @@ import { describe, expect } from 'vitest';
 const { it } = Workspace;
 
 const FILE = 'pnpm-lock.yaml';
+const MANIFEST = { name: 'repo', version: '1.0.0' };
 const NX_JSON = { pluginsConfig: { '@nx/js': { projectsAffectedByDependencyUpdates: 'auto' as const } } };
 const ALL = { externals: [], changedExternalTypes: ['npm'], projects: [] };
 
@@ -21,10 +22,10 @@ const lockFile = ({ app = [direct('tool', '1.0.0'), direct('ui', '1.0.0(peer@1.0
         `snapshots:\n\n  consumer@1.0.0:\n    dependencies:\n      helper: ${helper}\n\n${[`extra@${extra}`, 'helper@1.0.0', 'helper@2.0.0', 'peer@1.0.0', 'peer@2.0.0', 'tool@1.0.0', 'tool@2.0.0'].map((key) => `  ${key}: {}\n`).join('\n')}\n${['1.0.0', '2.0.0'].map((version) => `  ui@1.0.0(peer@${version}):\n    dependencies:\n      peer: ${version}\n`).join('\n')}`,
     ].join('\n');
 
-const select = (workspace: Workspace, head: string, read = (_: string, revision?: string) => (revision === 'base' ? lockFile() : head)) => {
+const select = (workspace: Workspace, head: string, read = (_: string, revision: string | void) => (revision === 'base' ? lockFile() : head)) => {
     workspace.write({ [FILE]: head, 'node_modules/.modules.yaml': '' });
-    const externalNodes = getLockFileNodesForName(FILE, head, head, {}).nodes;
-    return lockFileDependencyChanges(calculateFileChanges([FILE], { base: 'base', head: 'head' }, read), {}, NX_JSON, {}, { nodes: {}, dependencies: {}, externalNodes });
+    const externalNodes = getLockFileNodesForName(FILE, head, head, MANIFEST).nodes;
+    return lockFileDependencyChanges(calculateFileChanges([FILE], { base: 'base', head: 'head' }, read), {}, NX_JSON, MANIFEST, { nodes: {}, dependencies: {}, externalNodes });
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -1,16 +1,8 @@
 import { resolve } from 'node:path';
 import { Array, Console, Effect, FileSystem, Schema } from 'effect';
-import type { ExecutorCommand } from '#/command';
+import { ExecutorCommand } from '#/command';
 import { executor } from '#/executor';
 import { ExecutorStep } from '#/step';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const FILE_TOKEN = '{args.file}';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readsFile = (entry: typeof ExecutorStep.Entry.Type): entry is ExecutorCommand => 'command' in entry && entry.command.some((word) => word.includes(FILE_TOKEN));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -28,8 +20,7 @@ const runCommands = executor(
         const fs = yield* FileSystem.FileSystem;
         const perform = (entry: (typeof commands)[number]) => ExecutorStep.perform(entry, { ...options, root: context.root, context });
         yield* Effect.forEach(Array.dedupe(directories), (dir) => (options.dryRun ? Console.log(`would create: ${dir}`) : fs.makeDirectory(resolve(context.root, dir), { recursive: true })), { concurrency: 'unbounded', discard: true });
-        const files = commands.some(readsFile) ? yield* context.files : [];
-        const entries = commands.flatMap((entry): readonly (typeof entry)[] => (readsFile(entry) ? files.map((file) => ({ ...entry, command: Array.map(entry.command, (word) => word.replaceAll(FILE_TOKEN, resolve(context.root, file))) })) : [entry]));
+        const entries = yield* ExecutorCommand.expand(commands, context);
         const order = { concurrency: parallel ? 'unbounded' : 1, discard: true } as const;
         yield* keepGoing || context.launch.channels !== undefined ? Effect.validate(entries, perform, order) : Effect.forEach(entries, perform, order);
     },
