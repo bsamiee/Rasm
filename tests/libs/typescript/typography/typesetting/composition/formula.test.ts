@@ -7,11 +7,11 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Layer, Option, Order, Record } from 'effect';
 import { Digest } from 'effect/crypto';
-import { MathConstant } from 'harfbuzzjs/font';
+import { Font } from 'harfbuzzjs/font';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const MATH_CONSTANTS: Partial<Record.ReadonlyRecord<keyof typeof MathConstant, number>> = {
+const MATH_CONSTANTS: Partial<Record.ReadonlyRecord<keyof typeof Font.MathConstant, number>> = {
     SCRIPT_PERCENT_SCALE_DOWN: 50,
     SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: 25,
     AXIS_HEIGHT: 250,
@@ -52,7 +52,7 @@ const MATH_FONT = syntheticFont(
             { name: 'radical', unicode: 0x22_1a, advance: 750, right: 750, top: 875, bottom: -125 },
         ],
     },
-    { tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] } },
+    { tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(Font.MathConstant).flatMap(([name, index]) => (index <= Font.MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === Font.MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] } },
 );
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const MATH_TABLE = Face.open(Face.Source.make({ data: MATH_FONT })).pipe(Effect.flatMap((face) => Effect.fromOption(MathTable.of(face))));

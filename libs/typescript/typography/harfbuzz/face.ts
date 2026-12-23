@@ -1,7 +1,7 @@
 import { Array, Number, Option } from 'effect';
-import { exports, hb_untag, language_from_string, language_to_string, string_to_ascii_ptr } from '#/engine/helpers';
+import { exports, hb_untag, language_from_string, language_to_string } from '#/engine/helpers';
 import { type Blob, Face as EngineFace } from '#/engine/index';
-import { Memory, tagFromString } from '#/memory';
+import { Memory } from '#/memory';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const wasm = Memory.calls(exports, [
     'hb_ot_var_named_instance_get_design_coords',
     'hb_ot_var_named_instance_get_postscript_name_id',
     'hb_ot_var_named_instance_get_subfamily_name_id',
-    'hb_script_from_string',
+    'hb_script_from_iso15924_tag',
     'hb_set_create',
     'hb_set_destroy',
 ]);
@@ -62,7 +62,7 @@ class Face extends EngineFace {
     }
 
     override referenceTable(table: string): Uint8Array | undefined {
-        return Memory.bytes(wasm, wasm.hb_face_reference_table(this.ptr, tagFromString(table)));
+        return Memory.bytes(wasm, wasm.hb_face_reference_table(this.ptr, Memory.tag(table)));
     }
 
     metaTags(): string[] {
@@ -70,7 +70,7 @@ class Face extends EngineFace {
     }
 
     meta(tag: string): Uint8Array | undefined {
-        return Memory.bytes(wasm, wasm.hb_ot_meta_reference_entry(this.ptr, tagFromString(tag)));
+        return Memory.bytes(wasm, wasm.hb_ot_meta_reference_entry(this.ptr, Memory.tag(tag)));
     }
 
     getNameRecordLanguage(platform: number, language: number): string | undefined {
@@ -101,9 +101,9 @@ class Face extends EngineFace {
     selectTableScript(table: LayoutTable, scripts: readonly string[]): { readonly index: number; readonly tag: string; readonly requested: boolean } | undefined {
         return Memory.words(wasm, 2 + scripts.length, (pointer, view) => {
             scripts.forEach((script, index) => {
-                view().setUint32(8 + index * 4, tagFromString(script), true);
+                view().setUint32(8 + index * 4, Memory.tag(script), true);
             });
-            const requested = wasm.hb_ot_layout_table_select_script(this.ptr, tagFromString(table), scripts.length, pointer + 8, pointer, pointer + 4) !== 0;
+            const requested = wasm.hb_ot_layout_table_select_script(this.ptr, Memory.tag(table), scripts.length, pointer + 8, pointer, pointer + 4) !== 0;
             const index = view().getUint32(0, true);
             return index === NONE ? undefined : { index, tag: hb_untag(view().getUint32(4, true)), requested };
         });
@@ -111,7 +111,7 @@ class Face extends EngineFace {
 
     lookupGlyphs(table: LayoutTable, lookup: number): Readonly<Record<'before' | 'input' | 'after' | 'output', Uint32Array>> {
         const none = new Uint32Array();
-        const [before = none, input = none, after = none, output = none] = collected(4, (...sets) => wasm.hb_ot_layout_lookup_collect_glyphs(this.ptr, tagFromString(table), lookup, ...sets));
+        const [before = none, input = none, after = none, output = none] = collected(4, (...sets) => wasm.hb_ot_layout_lookup_collect_glyphs(this.ptr, Memory.tag(table), lookup, ...sets));
         return { before, input, after, output };
     }
 
@@ -120,11 +120,11 @@ class Face extends EngineFace {
     }
 
     featureCharacters(table: LayoutTable, feature: number): Uint32Array {
-        return Uint32Array.from(Memory.rows(wasm, wasm.hb_ot_layout_feature_get_characters, [this.ptr, tagFromString(table), feature]).flat());
+        return Uint32Array.from(Memory.rows(wasm, wasm.hb_ot_layout_feature_get_characters, [this.ptr, Memory.tag(table), feature]).flat());
     }
 
     extenderGlyphs(script: string, language?: string): Uint32Array {
-        return Uint32Array.from(Memory.rows(wasm, wasm.hb_ot_layout_get_extender_glyphs, [this.ptr, ...locale(script, language)]).flat());
+        return Uint32Array.from(Memory.rows(wasm, wasm.hb_ot_layout_get_extender_glyphs, [this.ptr, wasm.hb_script_from_iso15924_tag(Memory.tag(script)), language === undefined ? 0 : language_from_string(language)]).flat());
     }
 
     aatFeatures(): readonly { readonly type: number; readonly nameId: number; readonly selectors: readonly { readonly nameId: number; readonly enable: number; readonly disable: number; readonly featureTags: readonly string[] }[]; readonly defaultIndex: number | undefined }[] {
@@ -178,13 +178,6 @@ const collected = (count: number, collect: (...sets: readonly number[]) => numbe
     });
 };
 
-const locale = (script: string, language?: string): readonly [script: number, language: number] => {
-    const { ptr, length, free } = string_to_ascii_ptr(script);
-    const held = wasm.hb_script_from_string(ptr, length);
-    free();
-    return [held, language === undefined ? 0 : language_from_string(language)];
-};
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Face, locale };
+export { Face };
