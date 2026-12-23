@@ -256,7 +256,9 @@ Clang tooling:
 - Preset `condition` on `${hostSystemName}` sets project `metadata.platforms`
 - Link, compile, object, and order dependencies draw edges, and imported port targets draw an edge to their port
 - Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
-- Nx groups compatible tasks by tree, preset, and arguments. One lock covers the binary directory through configure, the combined build, and any tests, install or packaging steps. An explicit `configure` always runs CMake
+- Nx groups compatible tasks by tree, preset, and arguments. One lock covers the binary directory through configure, the combined build, and any tests, install or packaging steps. A step without a build or follow-up command always runs CMake
+- Configure steps run `cmake --fresh` after a failed run or a change to a preset's lineage, environment, or CMake inputs, toolchain files included
+- Every other configured tree keeps its cache, earlier `-D` arguments included
 - On a configured Ninja tree, Ninja updates `build.ninja` before the executor selects targets. A new File API index replaces the earlier target list
 - Graph creation warns with the paths of a stale tree (an input vanished, changed, or newly globbed), installed ports excluded
 
@@ -286,7 +288,6 @@ Executables are classified once from the link graph:
 
 ```sh
 nx run rasm:configure
-nx run rasm:configure -- --fresh
 nx build <project> -c xcode
 nx check <project>
 nx fix <project>
@@ -358,7 +359,7 @@ Add a dependency:
 Change a setting:
 1. Edit the one file that owns the setting, and no second file
 2. Add a file a port build reads to `VCPKG_HASH_ADDITIONAL_FILES`, and an environment variable it reads to `VCPKG_ENV_PASSTHROUGH`
-3. Run `nx run rasm:configure -- --fresh` after a toolchain edit or a cache variable removed from a preset, else `nx run rasm:configure`
+3. Run `nx run rasm:configure`
 
 Add a configuration:
 1. Add a configure preset inheriting a family, and `tidy` or `tidy-fix` for a lint preset
@@ -390,7 +391,6 @@ Cases that cost sessions time:
 - Member missing from a configuration -> read its gate: a feature that preset leaves out, or a target an earlier member skipped
 - Configuration on one machine alone -> read `CMakeUserPresets.json`, which Git ignores and the plugin graphs
 - Configure outside the flake shell -> run inside it, where `CMAKE_SYSTEM_ENVIRONMENT_ID` and every tool path come from
-- Toolchain flag edit absent from compile commands -> configure with `--fresh`, since `_INIT` flags seed a tree's cache once
 - Preset `errors.uninitialized` added -> keep unset-variable checks in `package.cmake`, since ports and generated package configs fail it
 - C++ in a `.h` header failing a lint tree -> move it to `.hpp`, since header units compile `.h` files as C
 - Toolchain flags applied twice -> keep `include_guard(GLOBAL)`, since vcpkg includes a chainloaded file twice in one scope

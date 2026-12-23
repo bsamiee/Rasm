@@ -763,9 +763,9 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 }),
             });
             const { index } = yield* locate(binaryDir);
-            const { folder, projects, targets, tidy, installPrefix } = yield* Option.match(
-                Option.filter(current, (held) => held.index === index),
-                {
+            const { folder, projects, targets, tidy, installPrefix } = yield* current.pipe(
+                Option.filter((held) => held.index === index),
+                Option.match({
                     onSome: Effect.succeed,
                     onNone: () =>
                         this.reply(binaryDir).pipe(
@@ -777,7 +777,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             ),
                             Effect.tap((latest) => writeRecord({ stamp: stampOf(latest) })),
                         ),
-                },
+                }),
             );
             return {
                 installPrefix,
