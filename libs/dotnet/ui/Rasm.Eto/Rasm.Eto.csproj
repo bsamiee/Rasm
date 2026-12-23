@@ -17,11 +17,11 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Wacton.Unicolour" />

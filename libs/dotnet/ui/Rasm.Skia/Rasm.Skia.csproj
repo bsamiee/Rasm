@@ -25,11 +25,11 @@
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="MessageFormat" />
         <PackageReference Include="Meziantou.Framework.Unicode" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NCalc.Core" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="ProjNET" />
         <PackageReference Include="QuikGraph" />

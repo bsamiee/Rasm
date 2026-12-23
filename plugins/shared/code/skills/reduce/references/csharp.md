@@ -159,7 +159,7 @@ Host rules apply where a compiler or generator refuses a form:
 - Extension blocks compile only inside a top-level, non-generic static class (CS9283), never nested in their concept's type or generic over it
 - `file` applies to types alone (CS0106), and members their own file alone reads stay `private`
 - `union` declarations need `IUnion` and `UnionAttribute` (CS0518, CS0656), held in .NET 11 reference pack and absent from .NET 10
-- PolySharp 1.17.1 supplies both types for .NET 10 and `netstandard2.0`. Thinktecture `[RegularUnion]` models a hierarchy of declared cases
+- Meziantou.Polyfill supplies both types for .NET 10 and `netstandard2.0`. Thinktecture `[RegularUnion]` models a hierarchy of declared cases
 - Types a validating factory gates keep a private constructor, as primary constructors compile `public`, `protected` on abstract types
 - Thinktecture types refuse primary constructors (TTRESG043), as their generator owns a private one
 
