@@ -220,7 +220,13 @@ const plugin = Plugin({
                   const [{ machine }, { NewerToolsError, SwiftPackage }, { bench }] = yield* Effect.all([Effect.promise(() => import('node:os')), Effect.promise(() => import('#/swift-package')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
                   const [reader, bundledGlob] = yield* Effect.all([SwiftPackage.open({ workspaceRoot, manifests, cacheRoot }), glob(['**/{Info.plist,*.entitlements}'])], { concurrency: 'unbounded' });
                   const scratchOf = SwiftPackage.scratch(cacheRoot);
-                  const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, ...((verb === 'test' || verb === 'test-host') && { toolchain: SwiftPackage.home }), target: { executor: executor('run'), cache: true, ...target } });
+                  const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({
+                      verb,
+                      technology,
+                      ...((verb === 'test' || verb === 'test-host') && { toolchain: SwiftPackage.home }),
+                      merge: verb === 'check',
+                      target: { executor: executor('run'), cache: true, ...target },
+                  });
                   const iconography = yield* UndefinedOr.match(NxWorkspace.findManifest('@rasm/iconography/platforms/apple.node', import.meta.url), {
                       onUndefined: () => Effect.succeed(Array.empty<string>()),
                       onDefined: (manifest) =>
@@ -236,7 +242,6 @@ const plugin = Plugin({
                   const xcodeCache = join(cacheRoot, 'xcode');
                   const derivedData = join(xcodeCache, 'DerivedData');
                   const sourcePackages = join(xcodeCache, 'SourcePackages');
-                  const exclusive = ['lockf', '-kn', '.'] as const;
                   const bundled = bundledGlob[0] ?? [];
                   const idleReport = { containers: Array.empty<AnalyzedContainer>(), failures: Record.empty<string, string>() };
                   const xcodeReport = yield* Array.isReadonlyArrayEmpty(containerFiles)
@@ -497,7 +502,7 @@ const plugin = Plugin({
                                             ],
                                             options: { sdk: 'macosx', runs: [], checks: lint() },
                                         }),
-                                        { verb: 'fix', technology: 'swift', target: { executor: executor('run'), options: { sdk: 'macosx', runs: lint('--fix', '--warnings-as-errors=-*') } } },
+                                        { verb: 'fix', technology: 'swift', merge: true, target: { executor: executor('run'), options: { sdk: 'macosx', runs: lint('--fix', '--warnings-as-errors=-*') } } },
                                     ];
                           };
                           const mainTarget = targets.find((t) => t.name === title);
@@ -642,18 +647,7 @@ const plugin = Plugin({
                           const cacheFlags = ['-derivedDataPath', derivedData, '-clonedSourcePackagesDirPath', sourcePackages] as const;
                           const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
-                          const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => [
-                              ...exclusive,
-                              'xcodebuild',
-                              action,
-                              ...flags,
-                              ...cacheFlags,
-                              '-onlyUsePackageVersionsFromResolvedFile',
-                              '-IDEBuildingContinueBuildingAfterErrors=YES',
-                              '-scheme',
-                              scheme,
-                              ...extra,
-                          ];
+                          const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, ...cacheFlags, '-onlyUsePackageVersionsFromResolvedFile', '-IDEBuildingContinueBuildingAfterErrors=YES', '-scheme', scheme, ...extra];
                           const productsOf = (scheme: string, variant: readonly string[]) => join(xcodeCache, 'Products', `${[scheme, ...variant].join('-')}.xctestproducts`);
                           const invocationsOf = (configuration: string) => join(derivedData, 'Logs', `${configuration}.log`);
                           const configurationOf = (action: keyof AnalyzedScheme['configurations']) => schemes[0]?.configurations[action] ?? 'Debug';
@@ -731,7 +725,7 @@ const plugin = Plugin({
                           const portableDefaults = Array.match(portable(defaults), { onNonEmpty: Function.identity, onEmpty: () => Record.values(plans).flat() });
                           const buildTests = (scheme: string, added: readonly string[] = [], ...variant: readonly string[]) => invoke('build-for-testing', scheme, ...destination, '-testProductsPath', productsOf(scheme, variant), ...added);
                           const runTests = (rows: readonly (typeof tests)[number][], ...variant: readonly string[]) => ({
-                              checks: rows.map(({ scheme, plan, selection }): Array.NonEmptyReadonlyArray<string> => [...exclusive, 'xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(scheme, variant), ...plan.flatMap((p) => ['-testPlan', p]), ...selection]),
+                              checks: rows.map(({ scheme, plan, selection }): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(scheme, variant), ...plan.flatMap((p) => ['-testPlan', p]), ...selection]),
                               ...(resolvedOutput !== undefined && { results: rows.map(({ bundle }) => join(resolvedOutput, 'results', `${[...bundle, ...variant].join('-')}.xcresult`)), stage: join(xcodeCache, 'Results') }),
                           });
                           const configureTests = (rows: readonly (typeof tests)[number][], added: readonly string[] = [], ...variant: readonly string[]) => ({
@@ -881,7 +875,7 @@ const plugin = Plugin({
                                       parallelism: false,
                                       inputs: buildInputs,
                                       ...(otherPackageNames.length > 0 && { dependsOn: [{ projects: otherPackageNames, target: upgradeTarget, params: 'forward' as const }] }),
-                                      options: { commands: [{ executor: executor('upgrade'), options: { containers: [{ lock, ...(seed !== undefined && { seed }), resolve: [...exclusive, 'xcodebuild', '-resolvePackageDependencies', ...flags, ...cacheFlags, '-scheme', scheme] }] } }] },
+                                      options: { commands: [{ executor: executor('upgrade'), options: { containers: [{ lock, ...(seed !== undefined && { seed }), resolve: ['xcodebuild', '-resolvePackageDependencies', ...flags, ...cacheFlags, '-scheme', scheme] }] } }] },
                                       description: seed === undefined ? `Moves Package.resolved of ${name} to the newest releases its requirements allow` : `Links Package.resolved of ${name} to ${seed}, then resolves its packages`,
                                       help: 'xcodebuild -resolvePackageDependencies -help',
                                   }),
@@ -956,7 +950,7 @@ const plugin = Plugin({
                                   parallelism: false,
                                   commands: [invoke('clean', scheme)],
                                   patterns: [Glob.escape(join(xcodeCache, 'Products')), ...(resolvedOutput !== undefined && archived.length > 0 ? [Glob.escape(join(resolvedOutput, 'installation'))] : [])],
-                                  cacheCommands: [{ command: [...exclusive, 'rm', '-rf', xcodeCache], when: ['test', '-d', xcodeCache] }],
+                                  cachePatterns: [Glob.escape(xcodeCache)],
                                   metadata: { description: `Removes the build folders of every scheme of ${built} and its installation folder, and under configuration cache the DerivedData, package checkouts, and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
                               })),
                               Option.getOrUndefined,

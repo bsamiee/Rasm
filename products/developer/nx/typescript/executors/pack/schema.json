@@ -3,9 +3,12 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative folder that receives the packed tarball, cleared of earlier tarballs first" },
+        "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative tarball, replaced in one rename by the finished archive" },
+        "published": { "type": "object", "description": "Manifest fields the archive states otherwise than package.json, each reference resolved, which key the archive", "default": {} },
+        "assets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Package-relative folders archived whole, each from the workspace-relative folder it names", "default": {} },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
+    "required": ["outputPath"],
     "additionalProperties": true,
     "description": "Packs a workspace package into a tarball using the workspace package manager"
 }

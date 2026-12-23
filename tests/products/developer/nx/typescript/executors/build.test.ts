@@ -10,6 +10,7 @@ import { expect } from 'vitest';
 
 const { it } = Workspace;
 
+const STATE = /\.tsbuildinfo(?:\.json)?$/v;
 const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export const value = 1;' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -48,20 +49,19 @@ it.for([
         files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true,"outDir":"dist/core"}}', 'libs/lib/core.ts': 'export {};' },
         emitted: 'libs/lib/dist/core/core.js',
     },
-    { program: 'noEmit program checks incrementally', target: 'check', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' }, emitted: '.cache/tsc/libs/lib/tsconfig.tsbuildinfo' },
-])('declares every file $target writes when $program', async ({ files, target, emitted }, { workspace }) => {
+])('declares every file $target writes beside private build information when $program', async ({ files, target, emitted }, { workspace }) => {
     workspace.install(Workspace.typescript).write({ ...LIB, ...files });
     const graph = await workspace.graph(plugin);
     const before = workspace.files('node_modules', 'tmp');
 
     const { success } = await workspace.execute(build, { graph, project: 'lib', target });
 
-    const written = workspace.files('node_modules', 'tmp').difference(before);
+    const written = [...workspace.files('node_modules', 'tmp').difference(before)].filter((file) => !STATE.test(file));
     const cached = workspace.cached({ graph, project: 'lib', target });
 
     expect(success).toBe(true);
-    expect([...written]).toContain(emitted);
-    expect([...written.difference(cached)]).toStrictEqual([]);
+    expect(written).toContain(emitted);
+    expect(written.filter((file) => !cached.has(file))).toStrictEqual([]);
     expect([...cached.intersection(before)]).toStrictEqual([]);
 });
 
@@ -74,10 +74,10 @@ it('removes from its outDir the outputs of a source deleted since the last build
 
     const rebuilt = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build' });
 
-    expect([built.success, rebuilt.success, retired, readdirSync(directory).toSorted(), readFileSync(join(directory, 'native.node'), 'utf-8')]).toStrictEqual([true, true, 'export declare const prior = 71;\n', ['index.d.ts', 'index.js', 'index.js.map', 'native.node', 'tsconfig.tsbuildinfo'], 'compiled separately']);
+    expect([built.success, rebuilt.success, retired, readdirSync(directory).toSorted(), readFileSync(join(directory, 'native.node'), 'utf-8')]).toStrictEqual([true, true, 'export declare const prior = 71;\n', ['index.d.ts', 'index.js', 'index.js.map', 'native.node'], 'compiled separately']);
 });
 
-it('checks a program its tsconfig sets noEmit for without writing a file or inferring a build', async ({ workspace }) => {
+it('checks a program its tsconfig sets noEmit for, writing its build information alone and inferring no build', async ({ workspace }) => {
     workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"noEmit":true}}' });
     const graph = await workspace.graph(plugin);
 
@@ -85,10 +85,10 @@ it('checks a program its tsconfig sets noEmit for without writing a file or infe
 
     const before = workspace.files('node_modules', 'tmp');
 
-    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check' });
+    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--typescript' });
 
     expect(success).toBe(true);
-    expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual([]);
+    expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['.cache/tsc/libs/lib/tsconfig.tsbuildinfo']);
 });
 
 it('checks the program a workspace root solution references beside it, and no program of another project', async ({ workspace }) => {
@@ -105,7 +105,7 @@ it('checks the program a workspace root solution references beside it, and no pr
     const graph = await workspace.graph(plugin);
     const before = workspace.files('node_modules', 'tmp');
 
-    const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check' });
+    const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check--typescript' });
 
     expect(success).toBe(true);
     expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['.cache/tsc/tsconfig.node.tsbuildinfo']);
@@ -115,7 +115,7 @@ it('runs a referenced tsconfig whose name holds shell syntax as that file', asyn
     workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig $(touch pwned).json"}]}', 'libs/lib/tsconfig $(touch pwned).json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' });
     const graph = await workspace.graph(plugin);
 
-    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check' });
+    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--typescript' });
 
     expect(success).toBe(true);
     expect(existsSync(join(workspace.root, 'libs/lib/pwned'))).toBe(false);

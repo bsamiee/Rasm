@@ -1,1 +1,13 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "lib": ["es5"] }, "include": ["**/*.es5.ts"], "references": [{ "path": "../../platform/extendscript/tsconfig.extendscript.json" }] }
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": { "emitDeclarationOnly": true, "lib": ["es5"] },
+    "include": ["**/*.es5.ts"],
+    "references": [
+        { "path": "../../platform/uxp/tsconfig.lib.json" },
+        { "path": "../../../data/search" },
+        { "path": "../../platform/object-model/tsconfig.extendscript.json" },
+        { "path": "../../../macos/automation/tsconfig.lib.json" },
+        { "path": "../../platform/extendscript/tsconfig.extendscript.json" },
+        { "path": "../../platform/installation" }
+    ]
+}

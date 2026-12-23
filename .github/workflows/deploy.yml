@@ -2,7 +2,7 @@
 
 name: Deploy
 description: Previews or applies cloud stacks from main
-run-name: ${{ case(inputs.preview == true, 'Preview all stacks', github.event_name == 'push', 'Apply stacks changed since the last deploy', 'Apply all stacks') }}
+run-name: ${{ case(github.event_name == 'push', 'Apply stacks changed since the last deploy', format('{0} {1}', case(inputs.preview == true, 'Preview', 'Apply'), inputs.projects || 'all stacks')) }}
 
 on:
     push:
@@ -16,6 +16,9 @@ on:
                 description: Preview changes without applying them
                 type: boolean
                 default: true
+            projects:
+                description: Projects or patterns, empty for every stack
+                type: string
 
 concurrency: ${{ case(inputs.preview == true, 'preview-infra', github.ref == 'refs/heads/main', 'deploy-infra', github.run_id) }}
 
@@ -57,7 +60,7 @@ jobs:
                   persist-credentials: false
                   ref: ${{ github.ref }}
             - name: Set up Nix
-              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
                   dev-shell: ci-deploy
             - name: Set up the deployment graph
@@ -71,42 +74,40 @@ jobs:
             # --- [STACK_SELECTION]
 
             - id: cloud
-              name: ${{ case(github.event_name == 'push', 'Select changed stacks', 'Select all stacks') }}
+              name: ${{ case(github.event_name == 'push', 'Select changed stacks', 'Select requested stacks') }}
               env:
                   GH_TOKEN: ${{ github.token }}
+                  PROJECTS: ${{ inputs.projects }}
               run: |-
-                  projects=(nx show projects -t deploy --json)
-                  history="$(git rev-list --first-parent HEAD)"
-                  deployed="$(gh run list --workflow "${GITHUB_WORKFLOW}" --event push --status success --limit 100 --json headSha --jq '.[].headSha')"
-                  if [[ "${GITHUB_EVENT_NAME}" == push ]] && base="$(grep -m1 -xF -e "${deployed}" <<< "${history}")"; then
-                      git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u | "${projects[@]}" --affected --stdin
-                  else
-                      "${projects[@]}"
-                  fi | jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM)' >> "${GITHUB_OUTPUT}"
+                  selection=(--projects="${PROJECTS:-*}") touched=
+                  if [[ "${GITHUB_EVENT_NAME}" == push ]] &&
+                      runs="$(gh run list --workflow "${GITHUB_WORKFLOW}" --branch "${GITHUB_REF_NAME}" --limit 100 --json conclusion,event,headSha | jq -er -L .github 'include "delivery"; runs_since_deploy')" &&
+                      dropped="$(git rev-list --max-count=1 --stdin <<< "${runs}"$'\n^HEAD')" && [[ -z "${dropped}" ]]; then
+                      base="${runs##*$'\n'}"
+                      touched="$(git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u)"
+                      changed="$(git -c core.quotePath=false diff --no-renames --name-only "${base}" HEAD | sort)"
+                      selection=(--affected --stdin)
+                      [[ "${touched}" != "${changed}" ]] || selection=(--affected --base="${base}" --head=HEAD)
+                  fi
+                  nx show projects -t deploy --json "${selection[@]}" <<< "${touched}" |
+                      jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM; $ENV.PROJECTS)' >> "${GITHUB_OUTPUT}"
 
             # --- [DEPLOYMENT]
 
             - name: Authenticate to Google Cloud
-              if: ${{ steps.cloud.outputs.projects != '' }}
+              if: ${{ steps.cloud.outputs.infra != '' }}
               uses: google-github-actions/auth@v3.1.0
               with:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - parallel:
-                  - name: Apply infrastructure
-                    id: infrastructure
-                    if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
-                    env:
-                        INFRA: ${{ steps.cloud.outputs.infra }}
-                    run: |-
-                        DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
-                        jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${ARTIFACTS_DIR}"/pulumi/*.json >> "${GITHUB_OUTPUT}"
-                  - name: Set up WebAssembly tools
-                    if: ${{ steps.cloud.outputs.projects != '' }}
-                    uses: *nix-env
-                    with:
-                        dev-shell: ci-wasm
-                        install: skip
+            - id: infrastructure
+              name: Apply infrastructure
+              if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
+              env:
+                  INFRA: ${{ steps.cloud.outputs.infra }}
+              run: |-
+                  DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
+                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${RUNNER_TEMP}/stacks.ndjson" >> "${GITHUB_OUTPUT}"
             - name: ${{ steps.cloud.outputs.title }}
               if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
               env:
@@ -119,7 +120,7 @@ jobs:
                   INFRA: ${{ steps.cloud.outputs.infra }}
               run: |-
                   nx run "${RECEIVER}:deploy"
-                  nx run "${INFRA}:deploy"
+                  nx run "${INFRA}:deploy" --no-refresh
             - name: Deploy apps
               if: ${{ inputs.preview != true && (steps.cloud.outputs.apps != '' || steps.infrastructure.outputs.receiver != '') }}
               env:
@@ -134,5 +135,5 @@ jobs:
               env:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-
-                  shopt -s nullglob
-                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${ARTIFACTS_DIR}/pulumi/"*.json < /dev/null >> "${GITHUB_STEP_SUMMARY}"
+                  touch "${RUNNER_TEMP}/stacks.ndjson"
+                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/stacks.ndjson" >> "${GITHUB_STEP_SUMMARY}"

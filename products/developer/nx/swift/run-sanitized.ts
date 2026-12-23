@@ -1,6 +1,8 @@
+import { resolve } from 'node:path';
 import process from 'node:process';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, Function, Record } from 'effect';
+import { Config, Effect, Function, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,7 +20,14 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
     return { ...cleared, GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false', ...overrides };
 });
 
-const runSanitized = Object.assign((argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) => Effect.flatMap(sanitizedEnv(options?.env), (env) => run(argv, { ...options, env })), { env: sanitizedEnv });
+const runSanitized = Object.assign(
+    Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
+        const written = argv.flatMap((word, index) => (word === '-derivedDataPath' || word === '-testProductsPath' ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : []));
+        yield* Effect.forEach(written, (at) => NxWorkspace.hold(`${resolve(options?.cwd ?? '.', at)}.lock`), { discard: true });
+        return yield* run(argv, { ...options, env: yield* sanitizedEnv(options?.env) });
+    }, Effect.scoped),
+    { env: sanitizedEnv },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

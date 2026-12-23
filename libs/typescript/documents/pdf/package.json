@@ -166,16 +166,29 @@
     "nx": {
         "targets": {
             "codegen": {
-                "command": "bash codegen.sh",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "package": "packages.x86_64-linux.page-validation",
+                    "commands": [
+                        [
+                            "bash",
+                            "codegen.sh"
+                        ]
+                    ]
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen.sh",
+                    "{projectRoot}/page-validation.nix",
                     "{workspaceRoot}/.config/patches/git/page-validation.patch",
+                    "{workspaceRoot}/flake.{nix,lock}",
+                    "{workspaceRoot}/rust-toolchain.toml",
                     {
-                        "runtime": "rustc -V"
+                        "input": "production",
+                        "projects": [
+                            "@rasm/process"
+                        ]
                     },
                     {
                         "externalDependencies": [
@@ -184,23 +197,10 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/conformance/page-validation/**/*"
+                    "{projectRoot}/conformance/page-validation"
                 ],
                 "metadata": {
-                    "description": "Builds the patched Page validator and its TypeScript bindings from the pinned release"
-                }
-            },
-            "clean": {
-                "configurations": {
-                    "cache": {
-                        "cache": true,
-                        "cacheFolders": [
-                            {
-                                "variable": "CACHE_DIR",
-                                "directory": "page-validation"
-                            }
-                        ]
-                    }
+                    "description": "Compiles the Page validator TypeScript beside the WebAssembly bindings of the page-validation flake package"
                 }
             }
         }

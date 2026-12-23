@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "types": ["node"] }, "include": ["sdk/node.ts", "**/*.node.ts"], "references": [{ "path": "./tsconfig.lib.json" }, { "path": "../metrics" }] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "types": ["node"] }, "include": ["sdk/node.ts", "**/*.node.ts"], "references": [{ "path": "../metrics/tsconfig.node.json" }, { "path": "./tsconfig.lib.json" }] }

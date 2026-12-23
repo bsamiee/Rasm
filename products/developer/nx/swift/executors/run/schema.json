@@ -30,7 +30,6 @@
             "description": "Sources log must hold an invocation for ahead of the checks, which name them by absolute path, and rounds of invocations run in turn while it lacks one or a source it lists changed after it"
         },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
-        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["runs"],

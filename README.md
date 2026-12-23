@@ -113,6 +113,7 @@ nix develop
 - Forge-managed shells use `flakenv` for directory activation
 - `flakenv exec -- <command>` runs one command in the directory’s development environment without changing the current shell
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
+- `flakenv exec --dev-shell debug -- <command>` adds debuggers, `ilspycmd` and `dotnet-*` diagnostic tools to `default`. `derang` enters it itself
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Use `docs/Workflows.md` for deployment and release runners
@@ -159,7 +160,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
-- `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
+- `clean` removes declared outputs, `-c cache` also tool caches of the project, and on root `rasm` the checkout's Nx graph data
 
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, tsconfig `references`, and on macOS Xcode package schemes (never `--skip-sync`)
@@ -176,7 +177,7 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 - `tests/support/<lang>/` holds test and benchmark harnesses, and `tests/e2e/` holds suites against served or installed products
 - Portable suites run on every OS, and host limits sit in `metadata.host` in place of custom tags
 - C++ projects expose one configuration per available CMake preset (`nx test <project> -c asan`), defaulting to the first preset with tests
-- Host suites bypass task caches and run through `test-host`, which `nx show projects --withTarget=test-host` lists
+- Host suites bypass task caches and run through `test-host`
 
 Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
@@ -191,14 +192,14 @@ Host prerequisites:
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism. List projects with `nx show projects --withTarget=bench`.
+Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism.
 
 - `nx bench <project>` compares the working tree with the merge base of `HEAD` and `defaultBase` (`--base=<ref>` for another ref)
 - Use `docs/benchmarks/gate.md` for comparison regimes, reports, and metric names
 
 ## [07]-[DELIVERY]
 
-Run `nx install <project>` to install a local build or start local services. List eligible projects with `nx show projects --withTarget=install`.
+Run `nx install <project>` to install a local build or start local services.
 
 - Installers use the host's package manager where supported. File-based reinstalls replace owned copies and remove obsolete files
 - App installs on macOS start bundled LaunchAgents from the installed app and report running apps that need to be reopened
@@ -216,7 +217,7 @@ Use the [Release workflow](docs/Workflows.md#02-release) for tagged distribution
 
 Owners publish each first release under `<project>@<version>`. Replace source references with that version in one change. Tests and benchmarks keep building source.
 
-Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` catalog. Replace `workspace:*` with `catalog:` in the root `package.json`. Remove each released plugin's lint input glob from `.config/hk.pkl` and its project reference from `tsconfig.node.json`.
+Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` catalog. Replace `workspace:*` with `catalog:` in the root `package.json`. Remove each released plugin's project reference from `tsconfig.node.json`.
 
 Pin NuGet versions in `Directory.Packages.props`. Keep the analyzer suite and Roslyn components outside the package references.
 - `Taraz.CSharp` uses a `GlobalPackageReference` for general rules, code fixes and banned APIs. Remove their references and the targets import

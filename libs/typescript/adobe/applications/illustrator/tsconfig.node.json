@@ -1,1 +1,13 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "types": ["node"] }, "include": ["**/*.node.ts"], "references": [{ "path": "../../platform/installation" }, { "path": "../../../macos/automation" }] }
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": { "emitDeclarationOnly": true, "types": ["node"] },
+    "include": ["**/*.node.ts"],
+    "references": [
+        { "path": "../../platform/uxp/tsconfig.node.json" },
+        { "path": "../../../data/search" },
+        { "path": "../../platform/object-model/tsconfig.node.json" },
+        { "path": "../../../macos/automation/tsconfig.node.json" },
+        { "path": "../../platform/extendscript/tsconfig.lib.json" },
+        { "path": "../../platform/installation" }
+    ]
+}

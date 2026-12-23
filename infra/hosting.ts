@@ -1,6 +1,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_WORKER_DIRECTORY_NAME } from '@cloudflare/build-output-utils';
+import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, workspaceRoot } from '@nx/devkit';
 import { Provider, R2Bucket } from '@pulumi/cloudflare';
 import { all, output, secret, StackReference } from '@pulumi/pulumi';
 import { App } from '@rasm/web-hosting/app';
@@ -59,16 +60,11 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
             const { app, root } = this;
             const name = app.resourceName('preview');
             const program = Effect.gen(function* () {
-                const { resolveConfig } = yield* Effect.promise(() => import('vite'));
-                const viteConfig = yield* Effect.tryPromise({
-                    try: () =>
-                        resolveConfig({ root, logLevel: 'silent' }, 'build', 'production', 'production', false, undefined, (plugins) => {
-                            plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                        }),
-                    catch: (cause) => new Cause.UnknownError(cause, `${app.name} Vite config does not resolve`),
-                });
-                const nodeEnvironment = yield* Effect.fromOption(Record.get(viteConfig.environments, App.bundle.environment), () => new Cause.NoSuchElementError(`${app.name} has no ${App.bundle.environment} Vite environment`));
-                const { image, env, readiness, volumes, buckets } = yield* planContainer({ app, environment: 'preview', storage: site.stackName.replaceAll('.', '-'), port: PORT, bundle: resolve(viteConfig.root, nodeEnvironment.build.outDir) });
+                const bundle = yield* Record.findFirst(readCachedProjectGraph().nodes, ({ data }) => resolve(workspaceRoot, data.root) === root).pipe(
+                    Option.flatMap(([project, node]) => Array.head(getOutputsForTargetAndConfiguration({ project, target: `build--${App.bundle.environment}` }, {}, node))),
+                    Effect.fromOption(() => new Cause.NoSuchElementError(`${app.name} declares no ${App.bundle.environment} build`)),
+                );
+                const { image, env, readiness, volumes, buckets } = yield* planContainer({ app, environment: 'preview', storage: site.stackName.replaceAll('.', '-'), port: PORT, bundle: resolve(workspaceRoot, bundle) });
                 const dockerHost = yield* DockerHost.fromStackReference(site);
                 const identityEnv = app.access === undefined ? {} : yield* Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...DockerHost.authResponseHeaders, logout: `${site.origin(`${DockerHost.authService}.${site.domain}`)}/logout` }, [dockerHost.ownerEmail]));
                 const storage = yield* Array.match(Record.toEntries(buckets), {
@@ -85,7 +81,6 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
                     }),
                 });
                 const { hostname, labels } = dockerHost.route(name, PORT, { [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: readiness.path, ...(app.access !== undefined && { [`traefik.http.routers.${name}.middlewares`]: DockerHost.authService }) });
-                const { cpus, memory } = app.limits ?? { cpus: 1, memory: ByteSize.mebibytes(512) };
                 const container = dockerHost.runContainer(
                     name,
                     {
@@ -93,8 +88,7 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
                         image: dockerHost.buildImage(name, image),
                         init: true,
                         envs: all({ ...Record.map(env, (value) => (Redacted.isRedacted(value) ? secret(Redacted.value(value)) : value)), ...storage.env, ...identityEnv }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
-                        cpus: `${cpus}`,
-                        memory: Math.ceil(ByteSize.toUnit(memory, 'MiB')),
+                        ...UndefinedOr.map(app.limits, ({ cpus, memory }) => ({ cpus: `${cpus}`, memory: Math.ceil(ByteSize.toUnit(memory, 'MiB')) })),
                         mounts: volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: dockerHost.createVolume(volume, { protect }), target })),
                         labels,
                     },

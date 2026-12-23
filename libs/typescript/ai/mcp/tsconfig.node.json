@@ -1,1 +1,14 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "types": ["node"] }, "include": ["**/*.node.ts"], "references": [{ "path": "./tsconfig.lib.json" }, { "path": "../../observability/telemetry" }, { "path": "../../data/search" }, { "path": "../../data/database" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "types": ["node"] },
+    "include": ["**/*.node.ts"],
+    "references": [
+        { "path": "../../observability/telemetry/tsconfig.node.json" },
+        { "path": "../../data/search" },
+        { "path": "../../network/rpc" },
+        { "path": "../../observability/metrics/tsconfig.node.json" },
+        { "path": "../../network/http/tsconfig.node.json" },
+        { "path": "../../data/database" },
+        { "path": "./tsconfig.lib.json" }
+    ]
+}

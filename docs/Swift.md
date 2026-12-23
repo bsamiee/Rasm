@@ -51,11 +51,11 @@ Sources of each tool and variable:
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
 |  [03]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NX_SWIFT_REQUIRE_PROJECT_GRAPH`                |
 |  [04]   | Slice `native-build` on macOS   | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
-|  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`)             |
-|  [06]   | Flake slice `release`           | `rclone` and Sparkle tools for `nx-release-publish`                                              |
+|  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`                                                 |
+|  [06]   | Shell `ci-release`              | `rclone` and Sparkle tools (`generate_appcast`) for `nx-release-publish`                         |
 |  [07]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
-On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.
+On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++ and TypeScript tools.
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in slice `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
 - Shell `default` links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them
@@ -234,7 +234,7 @@ Inference rules:
 - Xcode targets pass `-onlyUsePackageVersionsFromResolvedFile`, `-skipMacroValidation`, `-skipPackagePluginValidation`, and this Mac's arch
 - App `build` defaults to the scheme's launch configuration, and `release` builds Release without archiving
 - `archive` writes each scheme's `.xcarchive` for `pack` to consume
-- Each `xcodebuild` run holds `lockf` on the checkout folder, so one run at a time uses its DerivedData, package checkouts, and test products
+- Executors hold a lock on the DerivedData and test products an `xcodebuild` run names, so one run at a time writes each
 - Xcode and benchmark `build` run uncached, as their products stay in the incremental state of `xcodebuild` and SwiftPM
 - `analyze` runs in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each source for SwiftLint
 - `Rasm-Package:check` depends on `analyze` and the `check` of each Swift module outside an app folder, so an edit lints the modules reaching it

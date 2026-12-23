@@ -1,1 +1,12 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "types": ["node"] }, "include": ["vite.config.ts"], "references": [{ "path": "../../../../libs/typescript/web/extension" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "noEmit": true, "types": ["node"] },
+    "include": ["vite.config.ts"],
+    "references": [
+        { "path": "../../../../libs/typescript/web/ui/tsconfig.node.json" },
+        { "path": "../../../../libs/typescript/web/media/tsconfig.node.json" },
+        { "path": "../../../../libs/typescript/web/extension/tsconfig.node.json" },
+        { "path": "../../../../libs/typescript/data/search" },
+        { "path": "../../../../libs/typescript/graphics/color" }
+    ]
+}

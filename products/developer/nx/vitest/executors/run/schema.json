@@ -11,5 +11,5 @@
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "description": "Runs each Nx task in its own Vitest process with a shared worker budget across the batch"
+    "description": "Runs each Nx task in its own Vitest process, on as many workers as its weight"
 }

@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import process from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { createProjectGraphAsync, readCachedProjectGraph, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
+import { createProjectGraphAsync, readCachedProjectGraph, type ProjectGraph, type TargetConfiguration, type Task } from '@nx/devkit';
 import { readNxJsonFromDisk } from '@nx/devkit/internal';
+import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 
@@ -15,6 +16,7 @@ const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = process.env;
 const selection = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
 const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
 const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
+const otherSystem = { 'x86_64-linux': 'aarch64-darwin', 'aarch64-darwin': 'x86_64-linux' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -92,17 +94,6 @@ const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHU
     return notes;
 });
 
-const closure = (graph: ProjectGraph, pending: readonly string[], held: ReadonlySet<string>): ReadonlySet<string> =>
-    Array.match(Array.dedupe(pending.filter((project) => !held.has(project) && project in graph.nodes)), {
-        onEmpty: () => held,
-        onNonEmpty: (fresh) =>
-            closure(
-                graph,
-                fresh.flatMap((project) => (graph.dependencies[project] ?? []).map(Struct.get('target'))),
-                new Set([...held, ...fresh]),
-            ),
-    });
-
 const tagRelease = Effect.fnUntraced(function* (graph: ProjectGraph, notes: Array.NonEmptyReadonlyArray<Note>, { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
     const tags = notes.map(Struct.get('tag'));
     const commitMessage = readNxJsonFromDisk().release?.git?.commitMessage;
@@ -111,7 +102,7 @@ const tagRelease = Effect.fnUntraced(function* (graph: ProjectGraph, notes: Arra
     yield* command('gh', ['auth', 'setup-git']);
     yield* git('fetch', '--no-tags', 'origin', GITHUB_REF);
     const head = yield* git('rev-parse', 'FETCH_HEAD');
-    const roots = [...closure(graph, notes.map(Struct.get('project')), new Set())].flatMap((project) => Array.fromNullishOr(graph.nodes[project]?.data.root));
+    const roots = Reach.from(notes.map(Struct.get('project')), (project) => (graph.dependencies[project] ?? []).map(Struct.get('target'))).flatMap((project) => Array.fromNullishOr(graph.nodes[project]?.data.root));
     const moved = yield* git('diff', '--name-only', GITHUB_SHA, head, '--', ...roots);
     assert.equal(moved, '', `Release sources changed on ${GITHUB_REF} after ${GITHUB_SHA}`);
     const [tree, message] = yield* Effect.all([git('merge-tree', '--write-tree', head, 'HEAD'), git('show', '-s', '--format=%B', 'HEAD')]);
@@ -132,8 +123,9 @@ const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: 
 // --- [JOBS]
 
 const hasInput = (target: TargetConfiguration | undefined, name: string) => target?.inputs?.includes(name) === true;
+const isPublish = ({ target: { target } }: Task) => target === publishTargets.publish || target.startsWith(`${publishTargets.publish}--`);
 
-const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
+const selectJobs = (graph: ProjectGraph, notes: readonly Note[], drafts = notes) => {
     const rows = notes.map(({ project, tag }) => {
         const node = graph.nodes[project];
         assert.ok(node, `Release project ${project} is missing from the Nx graph`);
@@ -147,60 +139,98 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
         assert.ok(job !== 'unreal' || (attach !== undefined && publish === undefined), `No Unreal attachment plan for ${project}`);
         const notarize = hasInput(pack, 'xcode');
         const retain = notarize || Option.isSome(readWheelPack(pack?.options)) || pack?.metadata?.['retain'] === true;
+        assert.ok(!retain || [attach, publish].every((target) => target === undefined || (target.dependsOn?.length === 1 && target.dependsOn[0] === 'pack')), `Retained publish targets for ${project} must consume only its pack target`);
         return { project, tag, attach, publish, metadata, job, notarize, retain };
     });
-    const { browser = [], packages = [], unreal = [] } = Object.groupBy(rows, Struct.get('job'));
-    const scheduled = packages.filter(({ attach, publish }) => attach !== undefined || publish !== undefined);
-    const { retained = [], regular = [] } = Object.groupBy(scheduled, ({ retain }) => (retain ? 'retained' : 'regular'));
-    const { tasks } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), Record.values(publishTargets), 'release', {});
-    const planned = Record.values(tasks);
-    const packs = new Map(planned.filter(({ target }) => target.target === 'pack').map(({ target, outputs }) => [target.project, outputs] as const));
-    const retainedOutputs = retained.flatMap(({ project, attach, publish }) => {
-        assert.ok(
-            [attach, publish].every((target) => target === undefined || (target.dependsOn?.length === 1 && target.dependsOn[0] === 'pack')),
-            `Retained publish targets for ${project} must consume only its pack target`,
+    const deliverable = rows.filter(({ job, attach, publish }) => job !== 'unreal' && (attach !== undefined || publish !== undefined));
+    const { tasks, dependencies } = createTaskGraph(graph, {}, deliverable.map(Struct.get('project')), Record.values(publishTargets), 'release', {});
+    const reach = (project: string, targets: readonly string[], follows: (task: Task) => boolean) =>
+        Reach.from(
+            Record.values(tasks).filter(({ target }) => target.project === project && targets.includes(target.target)),
+            ({ id }) => (dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(tasks[dependency.id])).filter(follows),
         );
-        const outputs = packs.get(project);
-        assert.ok(outputs?.length && outputs.every((path) => path.startsWith('.artifacts/')), `Missing or invalid retained package outputs for ${project}`);
-        return outputs;
+    const planned = deliverable.map((row) => {
+        const [attaching = [], publishing = []] = Record.values(publishTargets).map((target) => reach(row.project, [target], (task) => task.target.project === row.project || !isPublish(task)));
+        assert.ok(row.publish === undefined || publishing.every((task) => isPublish(task) || attaching.includes(task)), `Publishing ${row.project} needs tasks its attachment does not run`);
+        const work = Array.dedupe([...attaching, ...publishing]).map((task) => ({ task, node: graph.nodes[task.target.project]?.data, declared: graph.nodes[task.target.project]?.data.targets?.[task.target.target] }));
+        const cmake = work.some(({ declared }) => declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true);
+        const codesign = work.some(({ declared }) => hasInput(declared, 'xcode'));
+        const apple = work.some(({ node }) => Array.isArray(node?.metadata?.['platforms']) && node.metadata['platforms'].includes('darwin') && !node.metadata['platforms'].includes('linux'));
+        return {
+            ...row,
+            work,
+            cmake,
+            codesign,
+            system: cmake || codesign || apple ? ('aarch64-darwin' as const) : ('x86_64-linux' as const),
+            awaits: Array.dedupe(reach(row.project, [publishTargets.publish], () => true).flatMap((task) => (isPublish(task) && task.target.project !== row.project ? [task.target.project] : []))),
+        };
     });
-    const projectsByTarget = (members: typeof rows) =>
+    const { browser = [], packages = [] } = Object.groupBy(planned, Struct.get('job'));
+    const released = new Map(packages.map((row) => [row.project, row] as const));
+    const cyclic = packages.filter(({ project, awaits }) => awaits.some((other) => released.get(other)?.awaits.includes(project)));
+    assert.equal(cyclic.length, 0, `Projects publish after each other: ${cyclic.map(Struct.get('project')).join(', ')}`);
+    const partition = (first: keyof typeof otherSystem) =>
+        Array.unfold({ pending: packages, system: first }, ({ pending, system }) => {
+            const held = new Set(pending.map(Struct.get('project')));
+            const [members, later] = Array.partition(pending, (row) => (row.system === system && row.awaits.every((project) => !held.has(project) || released.get(project)?.system === system) ? Result.succeed(row) : Result.fail(row)));
+            return pending.length === 0
+                ? Option.none()
+                : Option.some([
+                      { system, members },
+                      { pending: later, system: otherSystem[system] },
+                  ] as const);
+        }).filter(({ members }) => members.length > 0);
+    const partitions = Array.min([partition('x86_64-linux'), partition('aarch64-darwin')], Order.mapInput(Order.Number, Struct.get('length')));
+    const drafted = new Set(drafts.map(Struct.get('project')));
+    const undelivered = <Row extends { readonly project: string }>(held: readonly Row[]) => held.filter(({ project }) => drafted.has(project));
+    const projectsByTarget = (members: readonly (typeof rows)[number][]) =>
         Record.map(publishTargets, (_, target) =>
             members
                 .filter((row) => row[target])
                 .map(Struct.get('project'))
                 .join(','),
         );
-    const declaredPlanned = planned.map(({ target }) => graph.nodes[target.project]?.data.targets?.[target.target]);
-    const credentials = Array.dedupe(
-        planned
-            .filter(({ target: { target } }) => target === publishTargets.publish || target.startsWith(`${publishTargets.publish}--`))
-            .flatMap(({ target: { project, target, configuration } }) => {
-                const declared = graph.nodes[project]?.data.targets?.[target];
-                return readCredentials({ ...declared?.options, ...declared?.configurations?.[configuration ?? ''] }).credentials ?? [];
-            }),
-    );
+    const extensions = undelivered(browser);
+    const releases = undelivered(rows);
     const engines = Object.groupBy(
-        unreal.flatMap(({ metadata, project }) => readNames(metadata?.['engines']).map((engine) => ({ engine, project }))),
+        releases.filter(({ job }) => job === 'unreal').flatMap(({ metadata, project }) => readNames(metadata?.['engines']).map((engine) => ({ engine, project }))),
         Struct.get('engine'),
     );
-    const cmake = declaredPlanned.some((declared) => declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true);
-    const codesign = declaredPlanned.some((declared) => hasInput(declared, 'xcode'));
-    return {
-        ...(browser.length > 0 && { browser: projectsByTarget(browser) }),
-        ...(scheduled.length > 0 && {
-            packages: {
-                ...projectsByTarget(regular),
-                retained: { ...projectsByTarget(retained), projects: retained.map(Struct.get('project')).join(','), outputs: retainedOutputs, notarize: retained.some(Struct.get('notarize')) },
-                cmake,
-                codesign,
-                darwin: cmake || codesign || scheduled.some(({ metadata }) => Array.isArray(metadata?.['platforms']) && metadata['platforms'].includes('darwin') && !metadata['platforms'].includes('linux')),
+    const deliveries = partitions
+        .map(({ system, members }, index) => ({ name: `${index + 1}-${system}`, system, due: undelivered(members) }))
+        .filter(({ due }) => due.length > 0)
+        .map(({ name, system, due }) => {
+            const { retained = [], regular = [] } = Object.groupBy(due, ({ retain }) => (retain ? 'retained' : 'regular'));
+            const credentials = Array.dedupe(due.flatMap(({ work }) => work).flatMap(({ task, declared }) => (isPublish(task) ? (readCredentials({ ...declared?.options, ...declared?.configurations?.[task.target.configuration ?? ''] }).credentials ?? []) : [])));
+            return {
+                name,
+                system,
+                attach: projectsByTarget(regular).attach,
+                publish: projectsByTarget(due).publish,
+                retained: {
+                    attach: projectsByTarget(retained).attach,
+                    projects: retained.map(Struct.get('project')).join(','),
+                    outputs: retained.flatMap(({ project, work }) => {
+                        const outputs = work.filter(({ task }) => task.target.project === project && task.target.target === 'pack').flatMap(({ task }) => task.outputs);
+                        assert.ok(outputs.length > 0 && outputs.every((path) => path.startsWith('.artifacts/')), `Missing or invalid retained package outputs for ${project}`);
+                        return outputs;
+                    }),
+                    notarize: retained.some(Struct.get('notarize')),
+                },
+                cmake: due.some(Struct.get('cmake')),
+                codesign: due.some(Struct.get('codesign')),
                 oidc: { nuget: credentials.includes('NUGET_API_KEY'), crates: credentials.includes('CARGO_REGISTRY_TOKEN') },
                 credentials,
-            },
-        }),
-        ...(unreal.length > 0 && { unreal: Record.toEntries(engines).map(([engine, members = []]) => ({ engine, projects: members.map(Struct.get('project')).join(',') })) }),
-        ...(rows.length > 0 && { releases: rows.map(({ project, tag, job, attach, publish, retain }) => ({ project, tag, job, attach: attach !== undefined, publish: publish !== undefined, retained: retain })) }),
+            };
+        });
+    return {
+        outside: Array.difference(Array.dedupe(packages.flatMap(Struct.get('awaits'))), notes.map(Struct.get('project'))),
+        jobs: {
+            ...(extensions.length > 0 && { browser: { ...projectsByTarget(extensions), media: extensions.some(({ work }) => work.some(({ declared }) => declared?.metadata?.technologies?.includes('playwright') === true)) } }),
+            ...(deliveries.length > 0 && { packages: { ordered: packages.some(({ system, awaits }) => awaits.some((project) => (released.get(project)?.system ?? system) !== system)), rows: deliveries } }),
+            ...(!Record.isEmptyRecord(engines) && { unreal: Record.toEntries(engines).map(([engine, members = []]) => ({ engine, projects: members.map(Struct.get('project')).join(',') })) }),
+            ...(releases.length > 0 && { releases: releases.map(({ project, tag, job, attach, publish, retain }) => ({ project, tag, job, attach: attach !== undefined, publish: publish !== undefined, retained: retain })) }),
+        },
     };
 };
 
@@ -209,9 +239,21 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
 const loadGraph = () => Effect.promise(() => createProjectGraphAsync());
 const prepare = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, dispatch: Dispatch, resumed: Option.Option<string>) {
     const graph = yield* resumed.pipe(Option.match({ onSome: loadGraph, onNone: () => Result.try(readCachedProjectGraph).pipe(Result.match({ onSuccess: Effect.succeed, onFailure: loadGraph })) }));
-    const commit = yield* resumed.pipe(Option.match({ onSome: Effect.succeed, onNone: () => Effect.sync(() => selectJobs(graph, notes)).pipe(Effect.andThen(tagRelease(graph, notes, dispatch))) }));
-    const pending = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
-    yield* output(dispatch.GITHUB_OUTPUT, { commit, ...selectJobs(graph, pending) });
+    const commit = yield* resumed.pipe(
+        Option.match({
+            onSome: Effect.succeed,
+            onNone: Effect.fnUntraced(function* () {
+                const { outside } = selectJobs(graph, notes);
+                const pattern = readNxJsonFromDisk().release?.releaseTag?.pattern;
+                assert.ok(Predicate.isString(pattern), 'Nx release must declare a tag pattern');
+                const unreleased = yield* Effect.filter(outside, (project) => Effect.map(git('tag', '--list', pattern.replace('{projectName}', project).replace('{version}', '*')), String.isEmpty), { concurrency: 4 });
+                assert.equal(unreleased.length, 0, `Publishing waits on projects with no release: ${unreleased.join(', ')}`);
+                return yield* tagRelease(graph, notes, dispatch);
+            }),
+        }),
+    );
+    const drafts = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
+    yield* output(dispatch.GITHUB_OUTPUT, { commit, ...selectJobs(graph, notes, drafts).jobs });
 });
 
 const preview = Effect.fnUntraced(function* ({ GITHUB_OUTPUT }: Dispatch) {

@@ -81,7 +81,7 @@ describe('projects from SwiftPM manifests', () => {
     it('merges the Swift package and the Xcode project sharing one folder into one project building with both tools', async ({ graph, fileWorkspace }) => {
         const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
 
-        expect(runs.map((argv) => argv.find((word) => word === 'swift' || word === 'xcodebuild'))).toStrictEqual(['swift', 'xcodebuild']);
+        expect(runs.map(([tool]) => tool)).toStrictEqual(['swift', 'xcodebuild']);
     });
 
     it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ graph, fileWorkspace }) => {

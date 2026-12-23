@@ -17,6 +17,19 @@
     "nx": {
         "implicitDependencies": [
             "@rasm/hooks"
-        ]
+        ],
+        "targets": {
+            "test": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "@rasm/hooks"
+                        ],
+                        "target": "build--node"
+                    }
+                ]
+            }
+        }
     }
 }

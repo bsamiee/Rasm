@@ -37,8 +37,8 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
                     [(ColumnRef.Of((Reservation row) => row.Room), ColumnRef.Of((Coverage row) => row.Room))], DeleteAction.NoAction,
                     (ColumnRef.Of((Reservation row) => row.During), ColumnRef.Of((Coverage row) => row.During))),
             ]);
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, schema);
-        await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, schema);
+        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Instant noon = Instant.FromUtc(2026, 1, 1, 12, 0);
         NodaTime.Duration hour = NodaTime.Duration.FromHours(1);
@@ -63,7 +63,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreSchema requested = Readings([], [new Retirement<Reading>.RenamedColumn("Device", ColumnRef.Of((Reading row) => row.Sensor))])
             .RetireTable("public.obsolete");
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, requested);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, requested);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand seed = db.CreateCommand("""
             CREATE TABLE obsolete (id integer);
@@ -71,7 +71,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             INSERT INTO readings VALUES (1, now(), 'unexported');
             """);
         _ = await seed.ExecuteNonQueryAsync(token);
-        await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
+        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
         Seq<SchemaStep> plan = await store.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token);
         Assert.Contains(plan, static step => step is SchemaStep.Hazard);
         _ = await Expect.FailReasonAsync(store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)), StorageReason.SchemaBlocked);
@@ -85,11 +85,11 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     public async Task RetiringAFilteredUniqueIndexLeavesAnUnmanagedIndexOnTheSameColumnAlone() {
         CancellationToken token = TestContext.Current.CancellationToken;
         ColumnRef<Reading> sensor = ColumnRef.Of((Reading row) => row.Sensor);
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, Readings([
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, Readings([
             new SchemaSpec<Reading>.Index("active_sensor", IndexKind.Unique, [sensor], Filter.Compare((Reading row) => row.Id, 0, CompareOp.Gt)),
         ]));
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
-        await using (Store managed = await address.Open(PostgresCluster.Now).RunAsync(token))
+        await using (Store managed = await address.Open(PostgresServer.Now).RunAsync(token))
             _ = await managed.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
 
         await using NpgsqlCommand seed = db.CreateCommand("""
@@ -104,7 +104,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         Assert.Equal(PostgresErrorCodes.UniqueViolation, conflict.SqlState);
         await using NpgsqlCommand external = db.CreateCommand("SELECT 'external_sensor'::regclass::oid");
         uint before = Assert.IsType<uint>(await external.ExecuteScalarAsync(token));
-        await using Store retired = await (address with { Schema = Readings([]) }).Open(PostgresCluster.Now).RunAsync(token);
+        await using Store retired = await (address with { Schema = Readings([]) }).Open(PostgresServer.Now).RunAsync(token);
         _ = await retired.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
         Assert.Equal(1, await duplicate.ExecuteNonQueryAsync(token));
         Assert.Equal(before, await external.ExecuteScalarAsync(token));
@@ -114,12 +114,12 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     [Fact]
     public async Task LosingSchemaUsageAloneRequiresRepairWithoutGrantingTheApplicationDdlRights() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
         string role = $"worker_{Guid.NewGuid():N}";
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand create = db.CreateCommand($"CREATE ROLE {role}");
         _ = await create.ExecuteNonQueryAsync(token);
-        await using Store store = await (address with { ApplicationRole = role }).Open(PostgresCluster.Now).RunAsync(token);
+        await using Store store = await (address with { ApplicationRole = role }).Open(PostgresServer.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlCommand lose = db.CreateCommand($"REVOKE USAGE ON SCHEMA store FROM {role}");
         _ = await lose.ExecuteNonQueryAsync(token);
@@ -143,13 +143,13 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     [InlineData(false)]
     public async Task RetentionDropsOnlyItsOwnSubscriberAcrossDatabasesAndOverlappingSchemas(bool sameDatabase) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        (string other, PostgresAddress neighbor) = sameDatabase ? (direct, address) : await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string other, PostgresAddress neighbor) = sameDatabase ? (direct, address) : await cluster.Primary.DatabaseAsync(token);
         PostgresAddress owner = address with { DatabaseSchema = $"sales_{Guid.NewGuid():N}" };
         PostgresAddress foreign = neighbor with { DatabaseSchema = sameDatabase ? $"{owner.DatabaseSchema}_east" : owner.DatabaseSchema };
 
         async Task SubscribeAsync(PostgresAddress target) {
-            await using Store store = await target.Open(PostgresCluster.Now).RunAsync(token);
+            await using Store store = await target.Open(PostgresServer.Now).RunAsync(token);
             _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
             Source<ChangeNotice> feed = await store.Run(ChangeNotice.Follow("sync", ["edits"])).RunAsync(token);
             _ = await feed.ReduceIO(unit, static (_, _) => Reduced.DoneIO(unit)).RunAsync(token);
@@ -175,7 +175,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         await WaitStrategy.WaitUntilAsync(async () => await inactive.ExecuteScalarAsync(token) is true,
             TimeSpan.FromMilliseconds(25), TimeSpan.FromSeconds(10), ct: token);
 
-        await using Store managed = await owner.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
+        await using Store managed = await owner.Open(PostgresServer.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
         _ = await managed.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromDays(1)))).RunAsync(token);
         Assert.Equal([retained], Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
     }
@@ -183,8 +183,8 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     [Fact]
     public async Task InspectionReportsSlotExhaustionOnlyWhileTheLastSlotIsOccupied() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlConnection session = new(new NpgsqlConnectionStringBuilder(direct) { Pooling = false }.ConnectionString);
         await session.OpenAsync(token);
@@ -206,8 +206,8 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     [Fact]
     public async Task AFailedConcurrentIndexBuildIsRepairedEvenWithoutBloatStatistics() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, Readings([]));
-        await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, Readings([]));
+        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand seed = db.CreateCommand("INSERT INTO readings VALUES (1, now(), 'north'), (2, now(), 'north')");
@@ -236,7 +236,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             new SchemaSpec<Reading>.Partitioned(ColumnRef.Of((Reading row) => row.CapturedAt), PeriodUnits.Days, 2, 3),
             new SchemaSpec<Reading>.Index("by_sensor", IndexKind.BTree, [ColumnRef.Of((Reading row) => row.Sensor)]),
         ]);
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, schema);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, schema);
         await using Store store = await address.Open(IO.lift(clock.GetCurrentInstant)).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Instant start = clock.GetCurrentInstant();
@@ -264,7 +264,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     [Fact]
     public async Task RepartitioningRequiresConsentAndRepackingRewritesEveryPopulatedLeafWithoutLosingRows() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, Readings([]));
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, Readings([]));
         FakeClock clock = FakeClock.FromUtc(2026, 1, 1);
         IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         await using (Store original = await address.Open(now).RunAsync(token)) {
@@ -294,7 +294,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task UpkeepSkipsLockedExpiredKeysWithoutCountingThemOrDeletingLiveKeys() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
         FakeClock clock = FakeClock.FromUtc(2026, 1, 1);
         await using Store store = await address.Open(IO.lift(clock.GetCurrentInstant)).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);

@@ -78,6 +78,41 @@
               variables.HDF5_DIR = "@native@";
             }
             // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
+
+            # --- [PRODUCTS]
+
+            wasmTools = rec {
+              binaryen = pkgs.binaryen.overrideAttrs (
+                final: previous: {
+                  version = "132";
+                  src = previous.src.override {
+                    rev = "version_${final.version}";
+                    hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
+                  };
+                }
+              );
+              emscripten = pkgs.emscripten.override {
+                inherit binaryen;
+                jre = javaJdk;
+              };
+              rust = (inputs.platform.inputs.rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain {
+                inherit ((lib.importTOML ./rust-toolchain.toml).toolchain) channel;
+                profile = "minimal";
+                components = [ "rust-src" ];
+              };
+              rustPlatform = pkgs.makeRustPlatform {
+                cargo = rust;
+                rustc = rust;
+              };
+              vendorCargo =
+                crate:
+                pkgs.symlinkJoin {
+                  name = "${crate.pname}-${crate.version}-vendor";
+                  paths = [ (rustPlatform.fetchCargoVendor crate) ];
+                  postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
+                };
+            };
+            product = lib.callPackageWith (pkgs // wasmTools);
           in
           {
 
@@ -97,6 +132,8 @@
                   pkgs.fd
                   pkgs.ast-grep
                   pkgs.gh
+                  pkgs.openssh
+                  pkgs.rsync
                 ];
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
@@ -127,6 +164,7 @@
 
               interactive = {
                 packages = [
+                  pkgs.local.flakenv
                   pkgs.yq-go
                   pkgs.sd
                   pkgs.git-lfs
@@ -146,7 +184,6 @@
                   pkgs.editorconfig-checker
                   (pkgs.callPackage inputs.arbitre-recipe.outPath { })
                   pkgs.gh-actions-lock
-                  pkgs.rsync
                   pkgs.nixfmt
                   pkgs.shellcheck
                   pkgs.shfmt
@@ -258,9 +295,10 @@
                 };
               };
 
-              rust-src.rust.components = [ "rust-src" ];
-
-              unreal.requires = [ "native-build" ];
+              unreal = {
+                requires = [ "native-build" ];
+                cpp = { };
+              };
 
               # --- [DOTNET]
 
@@ -271,12 +309,15 @@
                   pkgs.local.svg_to_ico
                   pkgs.local.clangsharp
                   pkgs.resvg
-                  pkgs.local.dotnet-dump
-                  pkgs.local.dotnet-counters
-                  pkgs.local.dotnet-stack
-                  pkgs.local.dotnet-trace
-                  pkgs.local.ilspycmd
-                ];
+                ]
+                ++ lib.optional isLinux (
+                  lib.hiPrio (
+                    pkgs.runCommandLocal "dotnet-fontconfig" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+                      makeWrapper ${pkgs.local.dotnet-sdk}/bin/dotnet "$out/bin/dotnet" \
+                        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ pkgs.fontconfig ]}
+                    ''
+                  )
+                );
                 path = lib.optional isDarwin applications.rhino;
                 variables = rec {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
@@ -284,9 +325,6 @@
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                   RhinoMacAssemblies = "${config.packages.rhino-mac-assemblies}";
-                }
-                // lib.optionalAttrs isLinux {
-                  LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
@@ -296,7 +334,6 @@
                     dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
                       --source https://api.nuget.org/v3/index.json \
                       --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
-                    dotnet workload clean
                   '';
                 };
               };
@@ -341,32 +378,23 @@
               apple = {
                 requires = [
                   "ts"
-                  "wasm"
                   "cpp-llvm"
                   "swift"
                 ];
                 packages = lib.optionals isDarwin [
                   pkgs.local.swiftlint
                   pkgs.local.app-store-connect
-                  pkgs.local.sparkle-tools
                 ];
               };
 
               # --- [PYTHON]
-
-              python-min.python = {
-                sync = false;
-                nativeLibs = lib.optional isLinux pkgs.stdenv.cc.cc;
-              };
 
               python-tools = {
                 requires = [ "native-build" ];
                 packages = [
                   pkgs.local.ruff
                   pkgs.local.ty
-                  pkgs.local.blender-ext
-                ]
-                ++ lib.optional linuxX64 pkgs.local.blender-daily-linux;
+                ];
               };
 
               python = {
@@ -389,14 +417,36 @@
                     ];
                 };
                 packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
-                variables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
+                variables.FONTCONFIG_FILE =
+                  let
+                    rules = pkgs.runCommandLocal "font-rules" { } ''
+                      mkdir "$out"
+                      ln -s ${pkgs.fontconfig.out}/etc/fonts/conf.d/*.conf "$out"
+                      rm "$out"/{50-user,51-local}.conf
+                    '';
+                  in
+                  "${pkgs.writeText "fonts.conf" ''
+                    <?xml version="1.0"?>
+                    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+                    <fontconfig>
+                      <dir>${pkgs.dejavu_fonts}</dir>
+                      <cachedir prefix="xdg">fontconfig</cachedir>
+                      <include>${rules}</include>
+                    </fontconfig>
+                  ''}";
               };
 
+              blender-ext.packages = [ pkgs.local.blender-ext ];
+
               blender = {
-                requires = [ "python-tools" ];
+                requires = [
+                  "python-tools"
+                  "blender-ext"
+                ];
                 python = pythonBuild // {
                   project = blenderProject;
                 };
+                packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
                 variables.BLENDER_BUILD_HASH =
                   if isDarwin then
                     {
@@ -411,32 +461,8 @@
 
               # --- [WEB]
 
-              wasm = {
-                requires = [
-                  "base"
-                  "rust-src"
-                ];
-                packages = [
-                  pkgs.coreutils
-                  pkgs.sd
-                  pkgs.local.icu4x-datagen
-                  (pkgs.emscripten.override {
-                    jre = javaJdk;
-                    binaryen = pkgs.binaryen.overrideAttrs (
-                      final: previous: {
-                        version = "132";
-                        src = previous.src.override {
-                          rev = "version_${final.version}";
-                          hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
-                        };
-                      }
-                    );
-                  })
-                ];
-              };
-
               browser = {
-                requires = [ "wasm" ];
+                requires = [ "base" ];
                 variables = {
                   PLAYWRIGHT_BROWSERS_PATH =
                     if isDarwin then
@@ -454,23 +480,15 @@
                 };
               };
 
-              codegen.packages = lib.optionals isLinux [
-                pkgs.carapace
-                pkgs.claude-code
-              ];
-
               ts = {
                 requires = [
                   "base"
-                  "codegen"
-                  "pulumi"
                 ];
                 packages = [
                   pkgs.local.mq
                   pkgs.local.docker-client
                   pkgs.regctl
                   pkgs.dash
-                  pkgs.openssh
                   pkgs.zsh
                 ];
               };
@@ -493,9 +511,9 @@
               release = {
                 requires = [
                   "python"
+                  "blender-ext"
                   "dotnet"
                   "cpp"
-                  "codegen"
                 ];
                 packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
@@ -504,21 +522,25 @@
 
               # --- [DEBUGGING]
 
+              debugging.variables.DERANG_DEV_SHELL = "debug";
+
               derang = {
-                requires = [
-                  "rust"
-                  "dotnet"
-                  "python-min"
-                ];
                 packages = [
-                  pkgs.local.flakenv
                   pkgs.local.lldb
                   pkgs.local.codelldb
                   pkgs.local.dncdbg
                   pkgs.local.extendscript-debug
                   pkgs.vscode-js-debug
+                  pkgs.local.dotnet-dump
+                  pkgs.local.dotnet-counters
+                  pkgs.local.dotnet-stack
+                  pkgs.local.dotnet-trace
+                  pkgs.local.ilspycmd
                 ];
-                variables.EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
+                variables = {
+                  DERANG_DEV_SHELL = null;
+                  EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
+                };
               };
             };
 
@@ -529,14 +551,20 @@
                 "interactive"
                 "lint"
                 "java"
+                "rust"
+                "dotnet"
                 "dotnet-crash"
+                "python"
+                "blender-ext"
+                "cpp"
                 "cpp-format"
-                "derang"
                 "ts"
+                "pulumi"
                 "browser"
-                "release"
+                "debugging"
               ]
               ++ lib.optional isDarwin "apple";
+              debug = config.devEnvs.shells.default ++ [ "derang" ];
               blender = [
                 "interactive"
                 "blender"
@@ -562,7 +590,6 @@
             # --- [PACKAGES]
 
             packages = {
-              inherit (pkgs.local) hk;
               nuget-local = pkgs.symlinkJoin {
                 name = "nuget-local";
                 paths = [
@@ -583,6 +610,19 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+              inherit (pkgs) claude-code;
+              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
+                specs = [
+                  { name = "google"; }
+                  { name = "redeploy"; }
+                ];
+              };
+              typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
+            }
+            // lib.optionalAttrs linuxX64 {
+              harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
+              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { inherit (pkgs.local) icu4x-datagen; };
+              page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 
             # --- [WINDOWS_TOOLCHAIN]

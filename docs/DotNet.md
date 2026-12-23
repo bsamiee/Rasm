@@ -71,7 +71,7 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                      | [SUPPLIES]                                                                                        |
 | :-----: | :---------------------------- | :------------------------------------------------------------------------------------------------ |
 |  [01]   | Forge `pkgs.local.dotnet-sdk` | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`             |
-|  [02]   | Flake slice `dotnet`          | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`, dump, trace, and IL tools          |
+|  [02]   | Flake slice `dotnet`          | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                                     |
 |  [03]   | Flake slice `dotnet-crash`    | Crash dump variables, `DOTNET_DbgMiniDumpName` under `.artifacts/dotnet`                          |
 |  [04]   | Forge `dotnet` row            | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `DOTNET_CLI_HOME`, and MSBuild node reuse and threading on Darwin |
 |  [05]   | Flake slice `cpp-llvm`        | `clang++` binding targets probe                                                                   |
@@ -80,19 +80,21 @@ Sources of each tool and variable:
 |  [08]   | Forge Home Manager            | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                                         |
 |  [09]   | Forge system environment      | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell           |
 |  [10]   | Flake slice `dotnet` folders  | `NUGET_LOCAL_SOURCE` package feed and `RhinoMacAssemblies` from Rhino for Mac                     |
+|  [11]   | Flake slice `derang`          | DNCDbg, `ilspycmd`, `dotnet-dump`, `dotnet-counters`, `dotnet-stack`, and `dotnet-trace`          |
 
 Shells and workloads:
 - Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, Node, pnpm, resvg, svg_to_ico and uv
 - Forge copies each entry of `windows-toolchain.folders` to the guest and sets the environment variable of that name to its path
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
-- Shell `default` composes every slice above, and shells `ci-derang` and `ci-release` compose `dotnet`
+- Shell `default` composes every slice above except `derang`, which shell `debug` adds. Shell `ci-release` composes `dotnet`
+- Linux `dotnet` passes fontconfig to processes it starts, as `libSkiaSharp.so` links it and Nix's runtime searches no system folder
 - Shell `ci-dotnet` composes `dotnet` alone, and shell `rhino` adds `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
 - `dev-setup workloads` installs the selected macOS workload, then `dotnet workload clean` removes older packs
 - Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
 
 Nix and NuGet ownership:
-- Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`, dump and trace tools)
+- Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`)
 - NuGet owns every package, the Roslyn compiler and analyzers included, through `Directory.Packages.props` and each `packages.lock.json`
 - Forge's `modules/packages/pins.json` row `dotnet-sdk` pins the daily SDK build, and `flake.lock` pins the Forge revision
 - SDK moves are a Forge input update in `flake.lock`, and `global.json` names no SDK, as the shell's `DOTNET_ROOT` decides on every machine
@@ -290,7 +292,6 @@ Inference rules:
 - Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `nx clean rasm -c cache` stops build servers and empties the NuGet package folder
 - `upgrade` restores updated versions and rewrites their lock files
 
 `upgrade` candidates per catalog row:

@@ -19,7 +19,8 @@
         "@rasm/process": "workspace:*",
         "ajv": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:"
+        "nx": "catalog:",
+        "refa": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

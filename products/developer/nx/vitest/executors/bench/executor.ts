@@ -5,8 +5,10 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
+import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, FileSystem, Schema, Struct } from 'effect';
+import type { ChildProcess } from 'effect/process';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { run } from '#/executors/run/executor';
 
@@ -27,14 +29,14 @@ const bench = executor(
         yield* Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const batches = join(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-batches-' }), 'batches.json');
-            const round = Effect.fnUntraced(function* (at: string) {
+            const round = Effect.fnUntraced(function* (at: string, environment: ChildProcess.CommandOptions['env']) {
                 const { benchmarks = [], host } = yield* run
-                    .fork({ root: at, words: __unparsed__, maxWorkers: 1, config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) }, { BENCH_BATCHES: batches, ...(at !== root && { CACHE_DIR: undefined, ARTIFACTS_DIR: undefined }) })
+                    .fork({ root: at, words: __unparsed__, maxWorkers: 1, config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) }, { ...environment, BENCH_BATCHES: batches })
                     .pipe(Effect.filterOrFail(Struct.get('success'), ({ terminalOutput }) => BenchmarkError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)));
                 return yield* BenchmarkError.decode(Suite, config)({ ecosystem, suite: suiteName, benchmarks, host: { platform, arch, ...host } });
             });
-            const { tree, sha } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
-            return yield* gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha });
+            const { tree, sha, environment } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) });
+            return yield* gate.paired({ base: () => round(tree, environment), head: () => round(root, {}), baseCommit: sha });
         }).pipe(Effect.scoped);
     },
 );

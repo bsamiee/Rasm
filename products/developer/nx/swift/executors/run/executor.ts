@@ -2,8 +2,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Console, Effect, FileSystem, Function, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
-import { type ChildProcess, CommandLine } from 'effect/process';
+import { Array, Effect, FileSystem, Function, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
+import type { ChildProcess } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,21 +56,18 @@ const run = executor(
             .pipe(Schema.optionalKey)
             .annotate({ description: 'Sources log must hold an invocation for ahead of the checks, which name them by absolute path, and rounds of invocations run in turn while it lacks one or a source it lists changed after it' }),
         outputs: executor.outputs,
-        dryRun: executor.dryRun,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ runs, checks, results = [], stage, sdk, log, recorded, dryRun, __unparsed__: unparsed }, { root }) {
+    function* ({ runs, checks, results = [], stage, sdk, log, recorded, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
-        const invocations = UndefinedOr.map(dryRun ? undefined : log, (at) => resolve(root, at));
+        const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
         const bundles = yield* Effect.forEach(results, (at, index) => {
             const kept = resolve(root, at);
             const staging = resolve(root, stage ?? dirname(kept));
-            return dryRun
-                ? Effect.succeed({ written: kept, kept })
-                : Effect.forEach(Array.dedupe([dirname(kept), staging]), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
-                      Effect.andThen(fs.makeTempDirectoryScoped({ directory: staging })),
-                      Effect.map((scoped) => ({ written: join(scoped, `${index}.xcresult`), kept })),
-                  );
+            return Effect.forEach(Array.dedupe([dirname(kept), staging]), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
+                Effect.andThen(fs.makeTempDirectoryScoped({ directory: staging })),
+                Effect.map((scoped) => ({ written: join(scoped, `${index}.xcresult`), kept })),
+            );
         });
         const sdkFlags =
             sdk !== undefined && [...runs, ...checks].some(([program]) => basename(program) === 'clang-tidy')
@@ -80,8 +77,7 @@ const run = executor(
                 : [];
         const invoke = ([program, ...args]: Array.NonEmptyReadonlyArray<string>, extra: readonly string[] = [], stdout: NonNullable<ChildProcess.CommandOptions['stdout']> = 'inherit') => {
             const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
-            const command = [program, ...args, ...compilerFlags, ...unparsed, ...extra] as const;
-            return dryRun ? Console.log(`would run: ${CommandLine.display(command)}`) : Effect.asVoid(runSanitized(command, { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit' }));
+            return runSanitized([program, ...args, ...compilerFlags, ...unparsed, ...extra], { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit' });
         };
         const located = new Map((recorded?.sources ?? []).map((source) => [source, resolve(root, source)]));
         const compile = (round: readonly Array.NonEmptyReadonlyArray<string>[]) =>
@@ -101,7 +97,7 @@ const run = executor(
                       yield* fs.rename(merged, invocations);
                       yield* outcome;
                   }).pipe(Effect.scoped);
-        yield* dryRun ? Effect.void : Effect.forEach([...bundles.map(({ kept }) => fs.remove(kept, { recursive: true, force: true })), ...Array.fromNullishOr(invocations).map((at) => fs.makeDirectory(dirname(at), { recursive: true }))], Function.identity, { concurrency: 'unbounded', discard: true });
+        yield* Effect.forEach([...bundles.map(({ kept }) => fs.remove(kept, { recursive: true, force: true })), ...Array.fromNullishOr(invocations).map((at) => fs.makeDirectory(dirname(at), { recursive: true }))], Function.identity, { concurrency: 'unbounded', discard: true });
         yield* runs.length === 0 ? Effect.void : compile(runs);
         const list =
             invocations === undefined || located.size === 0

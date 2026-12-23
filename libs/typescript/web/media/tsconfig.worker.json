@@ -1,1 +1,6 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "webworker"] }, "include": ["**/*.worker.ts"], "references": [{ "path": "./tsconfig.lib.json" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "lib": ["esnext", "webworker"] },
+    "include": ["**/*.worker.ts"],
+    "references": [{ "path": "../../data/errors" }, { "path": "../ui/tsconfig.lib.json" }, { "path": "../../developer/vite" }, { "path": "../../graphics/color" }, { "path": "./tsconfig.lib.json" }]
+}

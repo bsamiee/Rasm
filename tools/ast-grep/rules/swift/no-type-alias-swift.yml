@@ -1,5 +1,5 @@
 id: no-type-alias-swift
-language: swiftlang
+language: swift
 severity: error
 rule: { kind: typealias_declaration }
 message: 'Use the underlying type directly and remove the type alias, an associated type is inferred from the conforming member or bound in the conforming type’s generic parameters'

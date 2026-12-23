@@ -7,14 +7,20 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 [Deploy](../.github/workflows/deploy.yml) applies cloud stacks from `main`.
 
 - Non-Markdown pushes, the daily run and manual applies share one queue. A new pending apply replaces the previous pending apply
-- Pushes apply stacks affected since the newest first-parent commit with a successful push run. Git lists every path touched since that commit, including reversions
-- Daily runs, manual applies and pushes with no successful run in their history select every stack
+- Pushes apply stacks affected since the newest successful push or daily run
+- Nx compares both revisions, so a lockfile change selects the stacks reading the changed packages
+- Every touched path selects its stacks when one changed and changed back, as a failed run can apply part of a change
+- Daily runs select every stack, and so do pushes with no successful run to compare
+- Pushes select every stack after a force push drops a commit deployed or tried since, as its changes can still be live
+- Manual runs select every stack or the projects and patterns they name, fail when nothing matches, and never become the base of a later push
 - Daily runs copy new 1Password values to Doppler and GitHub, and restore declared settings changed by hand
-- Manual dispatch previews every stack by default. Previews use a separate queue
+- Manual dispatch previews by default. Previews use a separate queue
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
 - Infrastructure applies first. When a registered webhook path changes, Deploy publishes the new receiver path, switches the endpoint and redeploys the Worker with the replacement secret
-- Google workload identity uses environment `deploy`. Cloud previews and applies refresh provider state. The summary includes the checkout SHA and locked Forge revision
+- Google workload identity uses environment `deploy`
+- Cloud previews and applies refresh provider state, except the second infrastructure pass of a webhook change
+- The summary has a row per pass with the checkout SHA and locked Forge revision
 
 ## [02]-[RELEASE]
 
@@ -22,10 +28,14 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 - Dispatch from `main` with a version or conventional-commit bump and project filters. Dry runs report the next versions
 - Versioning commits and tags against current `main`. Reruns recover their original commit for publication
-- Chrome extensions publish from Linux. Packages and apps run on macOS when they require Xcode or native CMake and on Linux otherwise
-- Unreal plugins build per engine on the self-hosted Unreal runner
+- Chrome extensions publish from Linux. Chromium installs only when a selected extension captures store media
+- Projects with a task needing Xcode, native CMake or an Apple-only project run on macOS, and other packages and apps on Linux
+- Runner partitions work at once. When one publishes a dependency of the other, they run in dependency order and stop at the first failure
+- Planning fails before any tag when projects publish after each other or after a project with no release
+- Unreal plugins build per engine on the self-hosted Unreal runner. Failed jobs upload the CMake logs, AutomationTool logs and crashes of their engine
 - Registry jobs use workload identity or release credentials. Signed app and other designated package outputs survive a failed publish attempt
 - Finalize attests uploaded asset digests and publishes drafts after the delivery jobs succeed
+- Drafts stay unpublished when a delivery job fails, times out or is cancelled. Rerun its jobs in the same run to finish the release
 
 Use [Release planning](../.github/release.ts) for tag routing and archive selection.
 
@@ -40,4 +50,4 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [04]-[MAINTENANCE]
 
-Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs and third-party actions. The target moves the flake lock first, then the Nix action revision, runner plan, hk version and Actions lock that follow it. Preview with the target's dry-run option.
+Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs and third-party actions. The target moves the flake lock first, then the Nix action revision, runner plan and Actions lock that follow it. Preview with the target's dry-run option.
