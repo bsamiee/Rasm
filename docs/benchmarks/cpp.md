@@ -39,8 +39,7 @@ tests/
     └── rhino/                            # rasm-rhino-bench: Rhino SDK links
 ```
 
-- `CMakeLists.txt` returns early where a harness or library target is absent, as with feature `benchmark` unselected
-- Root `CMakeLists.txt` adds each suite under `[BENCHMARKS]`
+- Root `CMakeLists.txt` adds each suite in the group of its library
 - Cases take `<package>/<operation>[/<variant>]` in `snake_case`, and `ArgName` names each parameter (`handles/find/shuffled/count:16384`)
 - Functions a `.mm` file alone defines are measured through their declared caller
 

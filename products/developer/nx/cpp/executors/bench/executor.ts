@@ -5,7 +5,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, FileSystem, Option, Record, Ref, Schema, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Record, Ref, Schema, Struct } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 import { Report } from '#/executors/bench/report';
 
@@ -40,11 +40,10 @@ const runBench = executor(
             project.name,
         );
         const measured = Effect.fnUntraced(function* (at: string) {
-            const { leftOut, benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: at, tree }).configure(preset), ({ member }) => member(project));
-            return { leftOut, suites: Record.fromIterableWith(benchmarks, (executable) => [basename(executable).replace(/\.exe$/iv, ''), executable]) };
+            const { benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: at, tree }).configure(preset), ({ member }) => member(project));
+            return { suites: Record.fromIterableWith(benchmarks, (executable) => [basename(executable).replace(/\.exe$/iv, ''), executable]) };
         }, Effect.scoped);
         const latest = yield* measured(root);
-        yield* Option.match(latest.leftOut, { onNone: () => Effect.void, onSome: Cause.done });
         const checkout = yield* checkouts(context, { base });
         const sides = { base: { ...checkout.base, ...(yield* measured(checkout.base.root)) }, head: { ...checkout.head, ...latest } };
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-cpp-' });

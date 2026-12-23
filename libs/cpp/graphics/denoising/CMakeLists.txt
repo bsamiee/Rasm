@@ -1,11 +1,3 @@
-set(architecture "${CMAKE_SYSTEM_PROCESSOR}")
-if(CMAKE_OSX_ARCHITECTURES)
-    set(architecture "${CMAKE_OSX_ARCHITECTURES}")
-endif()
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT architecture STREQUAL "arm64" OR NOT oidn IN_LIST VCPKG_MANIFEST_FEATURES)
-    return()
-endif()
-
 project(rasm-denoising VERSION 0.1.0 DESCRIPTION "OpenImageDenoise and MetalFX native bridge through a C23 interface" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------

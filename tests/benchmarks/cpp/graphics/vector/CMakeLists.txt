@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-vector-shaders)
-    return()
-endif()
-
 project(rasm-vector-shaders-bench LANGUAGES CXX OBJCXX)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

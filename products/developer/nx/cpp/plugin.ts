@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
@@ -6,14 +5,14 @@ import { findProjectForPath, getNamedInputs, quoteShellArg } from '@nx/devkit/in
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const HEADERS = ['**', '*.{h,hh,hpp,hxx,inc,inl,ipp,tpp,modulemap}'] as const;
 const CONFIGURED = ['**/CMakeFiles/**', '**/{cmake_install,CTestTestfile}.cmake'] as const;
-const DEFINING = new Set(['add_subdirectory', 'foreach', 'include', 'list', 'set']);
+const FOLLOWING = new Set(['add_subdirectory', 'foreach', 'include']);
 const DECLARING = new Set(['add_library', 'add_executable']);
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.metal$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
@@ -45,22 +44,17 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const { CMakeTree } = yield* Effect.promise(() => import('#/cmake-tree'));
     const tree = posix.dirname(file);
     const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
-    const stated = CMakeLists.read(tree, (at) => UndefinedOr.liftThrowable((from: string) => readFileSync(from, 'utf-8'))(join(workspaceRoot, at)));
+    const stated = CMakeLists.read(workspaceRoot, tree);
 
     // --- [PRESETS]
 
-    const layouts = yield* Effect.forEach(presets.planned, (plan) => Effect.map(presets.ports(plan.configure), (vcpkg) => ({ ...plan, vcpkg, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(plan.configure)), tidy: presets.tidy(plan.configure), platforms: presets.platforms(plan.configure) })), UNBOUNDED);
-    const placed = Order.combine(
-        Order.mapInput(Order.Boolean, ({ configure }: (typeof layouts)[number]) => presets.sanitized(configure)),
-        Order.mapInput(Order.Boolean, ({ platforms }: (typeof layouts)[number]) => !Option.exists(platforms, (limited) => limited.length === 1)),
-    );
-    const plans = Array.sort(
-        layouts.filter(({ folder }) => NxWorkspace.isContained(folder)),
-        placed,
-    ).map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(presets.compileJobs(plan.configure) ?? cores, presets.buildJobs(plan.build) ?? cores) }));
-    const building = plans.filter(({ tidy }) => tidy.length === 0);
-    const fixing = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
-    const checking = Array.difference(plans, [...building, ...fixing]);
+    const layouts = yield* Effect.forEach(presets.planned, (plan) => Effect.map(presets.ports(plan.configure), (vcpkg) => ({ ...plan, vcpkg, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(plan.configure)), tidy: presets.tidy(plan.configure) })), UNBOUNDED);
+    const plans = layouts
+        .filter(({ folder }) => NxWorkspace.isContained(folder))
+        .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(presets.compileJobs(plan.configure) ?? cores, presets.buildJobs(plan.build) ?? cores) }));
+    const compiling = plans.filter(({ tidy }) => tidy.length === 0);
+    const applying = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
+    const linting = Array.difference(plans, [...compiling, ...applying]);
 
     // --- [MEMBERS]
 
@@ -68,17 +62,18 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         layouts.flatMap(({ vcpkg }) => vcpkg.ports),
         (one, other) => one.root === other.root,
     );
-    const members = Array.zip(stated.members, yield* glob(stated.members.map(({ lists }) => escapeGlob(lists.file)))).flatMap(([member, tracked]) => (tracked.length === 0 ? [] : [member]));
+    const members = Array.zip(stated.members, yield* glob(stated.members.map((member) => escapeGlob(member.file)))).flatMap(([member, tracked]) => (tracked.length === 0 ? [] : [member]));
     const top = members.find(({ root }) => root === tree);
     const title = top === undefined || top.name === posix.basename(tree) ? basename(dirname(join(workspaceRoot, file))).toLowerCase() : top.name;
     const roots = new Map([tree, ...members.map(Struct.get('root')), ...ports.map(Struct.get('root'))].map((root) => [root, root] as const));
     const owner = (folder: string) => findProjectForPath(folder, roots) ?? tree;
     const calls = Array.groupBy(stated.calls, ({ folder }) => owner(folder));
-    const naming = Array.groupBy(stated.calls, ({ words: [target = ''] }) => target);
+    const keyed = ({ folder, words: [target = ''] }: (typeof stated.calls)[number]) => (target.includes('$') ? `${owner(folder)} ${target}` : target);
+    const naming = Array.groupBy(stated.calls, keyed);
     const targets = Record.map(
         Array.groupBy(
             stated.calls.filter(({ name }) => DECLARING.has(name)),
-            ({ words: [target = ''] }) => target,
+            keyed,
         ),
         (declarations, target) => ({ root: owner(declarations[0].folder), executable: declarations.some(({ name }) => name === 'add_executable'), words: Array.dedupe((naming[target] ?? []).flatMap(({ words }) => words.slice(1).flatMap((word) => [word, ...names(word)]))) }),
     );
@@ -86,14 +81,14 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         Record.values(targets),
         Record.values(targets).flatMap((target) => target.words.flatMap((word) => Array.fromNullishOr(targets[word])).map((linked) => [target, linked] as const)),
     );
-    const portRoots = Record.fromIterableWith(ports, ({ name, root }) => [name, root]);
+    const named = Record.fromIterableWith([...members, ...ports], ({ name, root }) => [name, root]);
     const definers = new Map([...stated.functions].map(([name, from]) => [name, owner(posix.dirname(from))] as const).filter(([, root]) => root !== tree));
-    const required = ports.flatMap(({ root, dependencies }) => dependencies.flatMap((name) => Array.fromNullishOr(portRoots[name])).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })));
-    const linking = members.flatMap(({ root, lists }) => {
-        const linked = (words: readonly string[]) => Array.dedupe(words.flatMap(names).flatMap((name) => Array.fromNullishOr(targets[name]?.root ?? portRoots[name] ?? definers.get(name.toLowerCase())))).filter((target) => target !== root && roots.has(target));
-        const own = linked((calls[root] ?? []).flatMap(({ name, words }) => (DEFINING.has(name) ? [] : [name, ...words])));
+    const required = ports.flatMap(({ root, dependencies }) => dependencies.flatMap((name) => Array.fromNullishOr(named[name])).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })));
+    const linking = members.flatMap(({ root, file: sourceFile }) => {
+        const linked = (words: readonly string[]) => Array.dedupe(words.flatMap(names).flatMap((name) => Array.fromNullishOr(targets[name]?.root ?? named[name] ?? definers.get(name.toLowerCase())))).filter((target) => target !== root && roots.has(target));
+        const own = linked((calls[root] ?? []).flatMap(({ name, words }) => (FOLLOWING.has(name) ? [] : [name, ...words])));
         const elsewhere = linked(Record.values(targets).flatMap((target) => (target.root === root ? target.words : [])));
-        return [...own.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.static, sourceFile: lists.file })), ...Array.difference(elsewhere, own).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit }))];
+        return [...own.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.static, sourceFile })), ...Array.difference(elsewhere, own).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit }))];
     });
     const edges = [...required, ...linking];
     const closure = Reach(
@@ -135,31 +130,27 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         .map(({ name, regex }) => ({ name, test: (word: string) => regex.test(word) }));
     const packaged = Record.toEntries({ ...DEFAULT_HOST_PACKAGES, ...options.hostPackages }).map(([namespace, name]) => ({ name, test: (word: string) => word.startsWith(`${namespace}::`) }));
     const hostOf = (words: readonly string[]) => Array.findFirst([...matches, ...packaged], ({ test }) => words.some(test)).pipe(Option.map(Struct.get('name')), Option.getOrUndefined);
-    const limit = (selected: typeof plans) =>
-        Option.all(selected.map(Struct.get('platforms'))).pipe(
-            Option.map(Array.flatten),
-            Option.filter((all) => all.length > 0),
-            Option.match({ onNone: () => ({}), onSome: (platforms) => ({ platforms }) }),
-        );
+    const systems = (conditions: readonly (readonly string[])[]) => presets.platforms.filter((system) => conditions.every((condition) => CMakeLists.supports(system, condition)));
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
     const cmake = { executor: context.executor('cmake'), weight: cores };
     const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'sampling' | 'release'>) => ({ verb, ...extra, target: { ...cmake, ...target } });
 
     // --- [PROJECTS]
 
-    const installs = new Set(members.filter(({ root, lists }) => (Option.isSome(lists.version) ? [...(calls[root] ?? []), ...stated.included] : (calls[root] ?? [])).some(({ name }) => name === 'install')).map(Struct.get('root')));
+    const installs = new Set(members.filter(({ root, versioned }) => (versioned ? [...(calls[root] ?? []), ...stated.included] : (calls[root] ?? [])).some(({ name }) => name === 'install')).map(Struct.get('root')));
     const installable = Reach(
         [...installs],
         edges.map(({ source, target }) => [source, target] as const),
     ).reach([...installs].filter((root) => Record.some(targets, (target) => target.root === root && target.executable)));
     const memberProject = (member: (typeof members)[number]) => {
-        const { root, binary, lists } = member;
+        const { root, binary, versioned } = member;
+        const platforms = systems(member.conditions);
+        const [building, checking, fixing] = platforms.some((system) => system === platform) ? [compiling, linting, applying] : [[], [], []];
         const name = root === tree ? title : member.name;
-        const stating = calls[root] ?? [];
+        const stating = (calls[root] ?? []).filter(({ conditions }) => systems(conditions).some((system) => system === platform));
         const mine = Record.values(targets).filter((target) => target.root === root);
         const linked = mine.filter(Struct.get('executable')).map((target) => reach([target]).flatMap(Struct.get('words')));
         const includesPack = (included: typeof stated.calls) => included.some(({ name: command, words: [module] }) => command === 'include' && module === 'CPack');
-        const versioned = Option.isSome(lists.version);
         const reached = closure.reach([root]);
         const suite = stating.some(({ name: command }) => REGISTERING.test(command));
         const hosted = hostOf(linked.flat());
@@ -277,7 +268,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                 ),
             ),
         ];
-        return { name, metadata: { ...limit(building), ...(hosted !== undefined && { host: hosted }) }, ...(versioned && rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs, ...toolchains(building)] }, targets: rows };
+        return { name, metadata: { platforms, ...(hosted !== undefined && { host: hosted }) }, ...(versioned && rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs, ...toolchains(building)] }, targets: rows };
     };
     const { configures } = presets;
     const disposable = [...plans.map(Struct.get('folder')), ...layouts.flatMap(({ vcpkg }) => vcpkg.caches), ...configures.flatMap((name) => presets.value(name, 'TOOLCHAIN_LTO_CACHE_DIR') ?? []).map((at) => NxWorkspace.relativize(workspaceRoot, at))].filter(
@@ -315,7 +306,8 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     return {
         projects: {
             ...Record.fromIterableWith(ports, ({ name, root, manifest }) => {
-                const installing = building.filter(({ vcpkg }) => vcpkg.selected.includes(name));
+                const platforms = systems(layouts.flatMap(({ vcpkg }) => Array.fromNullishOr(vcpkg.platforms[name])));
+                const installing = platforms.some((system) => system === platform) ? compiling.filter(({ vcpkg }) => vcpkg.selected.includes(name)) : [];
                 const targeted = when(installing, (held) =>
                     rowOf('build', {
                         weight: buildWeight(held),
@@ -324,7 +316,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                         metadata: describe(`Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, 'cmake --help'),
                     }),
                 );
-                return [root, { name, metadata: limit(installing), targets: targeted }] as const;
+                return [root, { name, metadata: { platforms }, targets: targeted }] as const;
             }),
             ...Record.fromIterableWith(members, (member) => [member.root, memberProject(member)] as const),
             [tree]: {

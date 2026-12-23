@@ -1,12 +1,4 @@
-if(NOT "benchmark" IN_LIST VCPKG_MANIFEST_FEATURES OR NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
-    return()
-endif()
-
-set(languages C CXX)
-if(APPLE)
-    list(APPEND languages OBJCXX)
-endif()
-project(rasm-bench LANGUAGES ${languages})
+project(rasm-bench LANGUAGES C CXX)
 
 # --- [COUNTER_SUPPORT] ------------------------------------------------------------------
 

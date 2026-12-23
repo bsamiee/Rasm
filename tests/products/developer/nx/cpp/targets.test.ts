@@ -41,25 +41,15 @@ describe('build', () => {
         expect([...workspace.files('.cache').difference(before)].filter((file) => !file.startsWith(folder))).toStrictEqual([]);
     });
 
-    test('builds a project under every preset, answering with the reason where one leaves it out', async ({ workspace, graphed }) => {
-        const gated = 'if(NOT EXTRAS)\n    return()\nendif()\n';
-        const graph = await graphed(
-            {
-                'CMakeLists.txt': `${ROOT}add_subdirectory(gated)\nif(EXTRAS)\n    add_subdirectory(extras)\nendif()\n`,
-                'gated/CMakeLists.txt': `${gated}project(gated LANGUAGES CXX)\nadd_executable(gated main.cpp)\n`,
-                'gated/main.cpp': MAIN,
-                'extras/CMakeLists.txt': 'project(extras LANGUAGES CXX)\nadd_executable(extras main.cpp)\n',
-                'extras/main.cpp': MAIN,
-            },
-            { presets: { plain: {}, extended: { EXTRAS: true } } },
-        );
-        const built = (project: string, configuration?: string) => workspace.execute(runCmake, { graph, project, target: 'build', configuration }).then(({ success, result }) => [success, result.terminalOutput]);
+    test('builds a project a preset provides, and skips it under one that leaves it out', async ({ workspace, graphed }) => {
+        const graph = await graphed({ 'CMakeLists.txt': `${ROOT}if(EXTRAS)\n    add_subdirectory(extras)\nendif()\n`, 'extras/CMakeLists.txt': 'project(extras LANGUAGES CXX)\nadd_executable(extras main.cpp)\n', 'extras/main.cpp': MAIN }, { presets: { plain: {}, extended: { EXTRAS: true } } });
+        const task = { graph, project: 'extras', target: 'build' };
 
-        expect(graph.nodes['extras']?.data.targets?.['build']?.defaultConfiguration).toBe('plain');
-        await expect(built('gated')).resolves.toStrictEqual([true, `gated: configure preset plain leaves it out, as gated/CMakeLists.txt returns at\n${gated.trimEnd()}`]);
-        await expect(built('extras')).resolves.toStrictEqual([true, 'extras: configure preset plain leaves it out, as no add_subdirectory() call reaches extras/CMakeLists.txt']);
-        await expect(built('extras', 'extended')).resolves.toStrictEqual([true, '']);
-        expect(existsSync(join(workspace.root, 'build/extended/extras/extras'))).toBe(true);
+        const plain = await workspace.execute(runCmake, task);
+        const extended = await workspace.execute(runCmake, { ...task, configuration: 'extended' });
+
+        expect(plain.result).toMatchObject({ success: false, status: 'skipped', terminalOutput: 'extras: unsupported (expected a preset providing extras, actual plain)' });
+        expect([extended.success, existsSync(join(workspace.root, 'build/extended/extras/extras'))]).toStrictEqual([true, true]);
     });
 });
 
