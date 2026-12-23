@@ -27,7 +27,7 @@ const decodeIntegrations = HttpClientResponse.schemaBodyJson(Schema.Struct({ int
 const readSecrets = Effect.gen(function* () {
     const { onePasswordVault } = yield* Inventory.read;
     const OP_SERVICE_ACCOUNT_TOKEN = yield* Config.NonEmptyString('OP_SERVICE_ACCOUNT_TOKEN');
-    const template = names.map((name) => `{{ op://${onePasswordVault}/${name}/token }}`).join('\f');
+    const template = names.map((name) => `{{ op://${onePasswordVault}/${name}/token }}\f`).join('');
     const { stdout } = yield* run(['sh', '-c', 'printf %s "$0" | op inject', template], { env: { OP_SERVICE_ACCOUNT_TOKEN }, extendEnv: true });
     return Record.fromEntries(Array.zip(names, stdout.split('\f')));
 }).pipe(Effect.cached, Effect.runSync);
