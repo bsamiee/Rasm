@@ -41,7 +41,7 @@ Flag behavior in workspace builds:
 - Nx targets run `tsc -p` per program in reference order, as `--build` also builds referenced projects inside the task
 - `--build` skips a program whose sources predate its build information, though a dependency changed
 - Build targets keep build information outside `outDir` while the files it describes are intact, and remove files only an earlier build emitted
-- Nx targets pass `--singleThreaded`, as each checker checks shared declarations again (17 to 60% more CPU for one program)
+- Nx targets pass `--singleThreaded`, as each checker checks shared declarations again (one thread takes 26 to 60% less CPU for one program)
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

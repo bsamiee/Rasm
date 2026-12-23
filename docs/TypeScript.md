@@ -155,8 +155,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact
-- `pack` writes one `<name>.tgz`, restored while its files and published manifest stay the same. `publint` and releases alone depend on it
-- `assets` in `pack` options archives folders outside the package (`{ "include": "<workspace folder>" }`)
+- `pack` writes one `<name>.tgz`, keyed by the package folder, the products of its dependencies, sibling versions, catalogs and the pack hook. `publint` and releases alone depend on it
 - Pack hook copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer

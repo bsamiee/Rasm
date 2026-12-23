@@ -45,7 +45,7 @@ const configuration = Effect.gen(function* () {
     const [packageFile, pnpmWorkspaceFile] = NxWorkspace.MANIFESTS;
     const readPackage = (root: string) => fs.readFileString(join(workspaceRoot, root, packageFile)).pipe(Effect.flatMap(decodePackageManifest));
     const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts' };
-    const [nxConfig, { pnpmfile }, paths, fixtures] = yield* Effect.all(
+    const [nxConfig, { pnpmfile }, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
             fs.readFileString(join(workspaceRoot, pnpmWorkspaceFile)).pipe(
@@ -58,7 +58,6 @@ const configuration = Effect.gen(function* () {
                     Record.values(suffixes).map((suffix) => `**/${suffix}`),
                 ),
             ),
-            Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/fixtures/**/*'])),
         ],
         { concurrency: 'unbounded' },
     );
@@ -102,9 +101,7 @@ const configuration = Effect.gen(function* () {
         .filter((root) => workspaces.has(root))
         .map((root) => [root, { entry: 'server/main.ts' }] as const);
     const manifestEntries = packageDeclarations.map((file) => [dirname(file), { entry: suffixes.packageDeclarations }] as const);
-    const benchmarkProjects = Array.dedupe(fixtures.map(workspaceOf))
-        .filter((root) => fixtures.some((file) => file.startsWith(`${root}/fixtures/`)))
-        .map((root): readonly [string, WorkspaceProjectConfig] => [root, { project: ['**/*!', '!fixtures/**'] }]);
+    const benchmarkProjects = (yield* Effect.filter(workspaces.keys(), (root) => fs.exists(join(workspaceRoot, root, 'fixtures')), { concurrency: 'unbounded' })).map((root): readonly [string, WorkspaceProjectConfig] => [root, { project: ['**/*!', '!fixtures/**'] }]);
 
     // --- [DEPENDENCIES]
 
