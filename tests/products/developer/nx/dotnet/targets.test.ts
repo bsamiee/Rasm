@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
+import { format as formatter } from '@rasm/nx-dotnet/executors/format/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Struct } from 'effect';
@@ -22,14 +23,15 @@ const CORE_REFERENCE = '<ProjectReference Include="../../libs/Core/Core.csproj" 
 
 const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 
-const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0], formatTempDir?: string) => {
-    const graph = await workspace.write(files).graph(plugin, formatTempDir === undefined ? undefined : { formatTempDir });
+const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0]) => {
+    const graph = await workspace.write(files).graph(plugin);
     const task = { graph, project: 'a' };
     await Promise.all(Record.keys(graph.nodes).map((name) => workspace.execute(runCommands, { graph, project: name, target: 'restore' })));
     return {
         graph,
         compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
-        format: (target: 'check' | 'fix', configuration?: string) => workspace.execute(runCommands, { ...task, target: target === 'check' ? 'check--dotnet' : target, configuration }),
+        format: (target: 'check--dotnet' | 'fix') => workspace.execute(formatter, { ...task, target }).then(Struct.get('result')),
+        checked: (configuration?: string) => workspace.execute(runCommands, { ...task, target: 'check--msbuild', configuration }),
     };
 };
 
@@ -69,34 +71,29 @@ describe('format project', () => {
         await expect(compile()).resolves.toMatchObject({ success: true });
     });
 
-    it('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
+    it('checks, fixes, and re-checks linked source without editing a nested referenced project', async ({ workspace }) => {
         const unformatted = 'namespace Shared;\n\nstatic class Linked;\n';
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';
-        const { compile, format } = await formatProject(
-            workspace,
-            {
-                '.editorconfig': ACCESSIBILITY,
-                'a/a.csproj': project('', '<ProjectReference Include="nested/nested.csproj" /><Compile Remove="nested/**" /><Compile Include="../shared/Linked.cs" Link="Linked.cs" />'),
-                'a/nested/nested.csproj': project('', ''),
-                'a/nested/Dependency.cs': DEPENDENCY,
-                'shared/Linked.cs': unformatted,
-            },
-            '.cache/dotnet-format',
-        );
+        const { compile, format } = await formatProject(workspace, {
+            '.editorconfig': ACCESSIBILITY,
+            'a/a.csproj': project('', '<ProjectReference Include="nested/nested.csproj" /><Compile Remove="nested/**" /><Compile Include="../shared/Linked.cs" Link="Linked.cs" />'),
+            'a/nested/nested.csproj': project('', ''),
+            'a/nested/Dependency.cs': DEPENDENCY,
+            'shared/Linked.cs': unformatted,
+        });
 
         await expect(compile(true)).resolves.toMatchObject({ success: true });
-        await expect(format('check')).rejects.toThrow(/exited 2/v);
+        await expect(format('check--dotnet')).resolves.toMatchObject({ success: false });
 
         const untouchedAfterCheck = readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8');
 
         const fixed = await format('fix');
-        const checkedAfterFix = await format('check');
+        const checkedAfterFix = await format('check--dotnet');
 
-        expect({ untouchedAfterCheck, fixed, checkedAfterFix, tempDirCreated: existsSync(join(workspace.root, '.cache/dotnet-format')), linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8') }).toStrictEqual({
+        expect({ untouchedAfterCheck, fixed, checkedAfterFix, linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8') }).toStrictEqual({
             untouchedAfterCheck: unformatted,
-            fixed: { success: true },
-            checkedAfterFix: { success: true },
-            tempDirCreated: true,
+            fixed: { success: true, terminalOutput: '' },
+            checkedAfterFix: { success: true, terminalOutput: '' },
             linked: formatted,
             nested: DEPENDENCY,
         });
@@ -111,18 +108,18 @@ describe('format project', () => {
         });
         await compile();
 
-        await expect(format('check')).rejects.toThrow(/exited 2/v);
+        await expect(format('check--dotnet')).resolves.toMatchObject({ success: false });
     });
 
-    it('runs each NxCheckTarget in the configuration the check runs in, after the style check', async ({ workspace }) => {
-        const { compile, format } = await formatProject(workspace, {
+    it('runs each NxCheckTarget in the configuration the check runs in', async ({ workspace }) => {
+        const { compile, checked } = await formatProject(workspace, {
             'a/a.csproj': project('', '<NxCheckTarget Include="Refuse" />').replace('</Project>', `<Target Name="Refuse"><Error Condition="'$(Configuration)' == 'Release'" Text="refused in $(Configuration)" /></Target></Project>`),
             'a/Formatted.cs': 'namespace A;\n\ninternal static class Formatted;\n',
         });
         await compile();
 
-        await expect(format('check')).resolves.toStrictEqual({ success: true });
-        await expect(format('check', 'release')).rejects.toThrow(/exited 1/v);
+        await expect(checked()).resolves.toStrictEqual({ success: true });
+        await expect(checked('release')).rejects.toThrow(/refused in Release/v);
     });
 });
 

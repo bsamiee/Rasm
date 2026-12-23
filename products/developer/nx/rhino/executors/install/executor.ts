@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Predicate, Schema, String, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Predicate, Schema, String } from 'effect';
 import { Yaml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,8 +16,6 @@ const APPLICATION_SUPPORT = join('Library', 'Application Support');
 const MANIFEST = 'manifest.yml';
 const ACTIVE_VERSION = 'manifest.txt';
 const RHINO_PLUGINS = PathFilter.select('**/*.rhp');
-const GH2_COMPLIANCE_CACHES = ['RhinoPluginExclude.txt', 'RhinoPluginInclude.txt'] as const;
-const NEWLINE = /\r?\n/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,7 +42,7 @@ const installYak = executor(Schema.Struct({ name: Schema.NonEmptyString.annotate
         Effect.flatMap(decodeManifest),
     );
     const stage = yield* fs.makeTempDirectoryScoped();
-    const [versionFile, live, liveHome] = yield* host === 'win32'
+    const [versionFile, live] = yield* host === 'win32'
         ? run(
               [
                   'pwsh',
@@ -65,7 +63,7 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
           ).pipe(
               Effect.map(({ stdout }) => String.trim(stdout)),
               Effect.filterOrFail(isAbsolute, (path) => new Cause.IllegalArgumentError(`Yak returned no absolute package directory: ${path}`)),
-              Effect.map((directory) => [join(stage, packageName, ACTIVE_VERSION), directory, undefined] as const),
+              Effect.map((directory) => [join(stage, packageName, ACTIVE_VERSION), directory] as const),
           )
         : Effect.gen(function* () {
               const support = join(stage, APPLICATION_SUPPORT);
@@ -75,7 +73,7 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
                   .glob(`**/${packageName}/${ACTIVE_VERSION}`, { root: support })
                   .pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'installed Rhino package' }, packageName)));
               const home = yield* Config.String('CFFIXED_USER_HOME').pipe(Config.option, Config.map(flow(Option.filter(isAbsolute), Option.getOrElse(homedir))));
-              return [join(support, marker), join(home, APPLICATION_SUPPORT, dirname(dirname(marker))), home] as const;
+              return [join(support, marker), join(home, APPLICATION_SUPPORT, dirname(dirname(marker)))] as const;
           });
     const staged = dirname(versionFile);
     const version = yield* fs.readFileString(versionFile).pipe(Effect.flatMap(decodeVersion));
@@ -83,40 +81,9 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
     const matching = (yield* NxWorkspace.list(live)).filter((entry) => entry.toLowerCase() === packageName.toLowerCase());
     const destination = matching.find((entry) => entry === packageName) ?? matching[0] ?? packageName;
     yield* install([[staged, join(live, destination)], ...matching.filter((entry) => entry !== destination).map((entry) => [undefined, join(live, entry)] as const)]);
-    yield* UndefinedOr.match(liveHome, {
-        onUndefined: () => Effect.void,
-        onDefined: Effect.fnUntraced(function* (home) {
-            const installedDir = join(live, destination, version);
-            const rhps = (yield* fs.glob(RHINO_PLUGINS, { root: installedDir })).map((file) => join(installedDir, file));
-            yield* Array.match(rhps, {
-                onEmpty: () => Effect.void,
-                onNonEmpty: Effect.fnUntraced(function* (found) {
-                    const now = yield* DateTime.nowAsDate;
-                    const resolved = yield* Effect.forEach(found, (rhp) => Effect.andThen(fs.utimes(rhp, now, now), fs.realPath(rhp)), { concurrency: 'unbounded' });
-                    const prefixes = Array.dedupe([...found, ...resolved].map((at) => `${at.toLowerCase()} (`));
-                    yield* Effect.forEach(
-                        GH2_COMPLIANCE_CACHES,
-                        (cache) => {
-                            const cacheFile = join(home, APPLICATION_SUPPORT, 'Grasshopper2', 'Settings', cache);
-                            return NxWorkspace.read(cacheFile).pipe(
-                                Effect.flatMap(
-                                    Option.match({
-                                        onNone: () => Effect.void,
-                                        onSome: (text) => {
-                                            const lines = text.split(NEWLINE);
-                                            const kept = lines.filter((line) => !prefixes.some((prefix) => line.toLowerCase().startsWith(prefix)));
-                                            return kept.length === lines.length ? Effect.void : fs.writeFileString(cacheFile, kept.join(text.includes('\r\n') ? '\r\n' : '\n'));
-                                        },
-                                    }),
-                                ),
-                            );
-                        },
-                        { concurrency: 'unbounded', discard: true },
-                    );
-                }),
-            });
-        }),
-    });
+    const installed = join(live, destination, version);
+    const now = yield* DateTime.nowAsDate;
+    yield* Effect.forEach(yield* fs.glob(RHINO_PLUGINS, { root: installed }), (file) => fs.utimes(join(installed, file), now, now), { concurrency: 'unbounded', discard: true });
     yield* Console.log(`installed: ${archive}`);
 });
 

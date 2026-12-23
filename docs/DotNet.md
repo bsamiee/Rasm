@@ -22,7 +22,7 @@ Files of the .NET workspace and the change each owns:
 |  [12]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
 |  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
-|  [15]   | `PolySharp` in projects declaring `closed` or `union`      | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
+|  [15]   | `Meziantou.Polyfill` in projects of `closed` or `union`    | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
 |  [16]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license root props name for each project referencing ImageSharp |
 |  [17]   | `libs/dotnet/Directory.Build.props`                        | Libraries packable, `PackageTags` from category folder                     |
 |  [18]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost` on Rhino SDK libraries                                         |
@@ -251,7 +251,8 @@ Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
-- Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as runs that reached the server exited 1 without an error
+- Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as a server keeps the first copy of each task assembly it loads and a rebuilt one never runs
+- Suites set it too, as MSBuild locks its server per home but opens one pipe per SDK, so a suite's server takes the pipe of the account's
 - Nx builds pass `-check` and `-mt:false`, as BuildCheck keeps unlocked state in each process
 - `Directory.Build.props` sets `RhinoEnableWindowsFormsTargeting` to `false`, as the Rhino SDK otherwise disables platform analysis (CA1416)
 
@@ -276,12 +277,10 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates projects in one process, using the SDK MSBuild Locator resolves from the workspace root
 - Plugins of one graph share each project's evaluation, and a failed evaluation runs again on the next request
-- Every checkout of a machine runs one analyzer from `$XDG_CACHE_HOME/MsbuildAnalyzer/<key>`, and publishing a key removes keys unused for a week
-- `dotnet msbuild -preprocess` without checkout paths, sources, lock and NuGet configuration decide the key
-- Existing publications run without a lock, private `HOME` folders included. A miss locks its key and renames a finished publish into place
-- Packages run the DLL published to `msbuild/dist/`, which Nx replaces whole as the output of `MsbuildAnalyzer:build`
-- `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from that build, so a broken analyzer leaves the graph intact
-- `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for the lock wait, publish, and graph evaluation
+- Workspaces holding its source build it into Nx's workspace data folder before each evaluation, and MSBuild skips that build when it is current
+- Every other workspace, suite fixtures included, runs `msbuild/dist/`, the output of `MsbuildAnalyzer:build` that the package ships
+- `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from the first build, so a broken analyzer leaves the graph intact
+- `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for that build and the evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
 Inference rules:
@@ -289,9 +288,11 @@ Inference rules:
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
-- Dependents Nx batches with an edited project build again in that run, and later runs restore them
+- Nx looks a dependent up once the references it hashes are built, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
+- Libraries the SDK calls RID-agnostic leave the platform out of `build` and `check` keys, so Linux and macOS share them
+- Projects with a native dependency, a platform limit or an OS test in their own file keep it. Set `IsRidAgnostic` to `false` for any other library that differs by OS
 - Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
 - Environment variables evaluation reads across the reference closure join task hashes
 - Nx runs one uncached restore for each selected solution configuration. A project outside every solution's graph restores with `--no-dependencies`
@@ -299,13 +300,16 @@ Inference rules:
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
-- `build` runs one project directly, and compatible projects in one MSBuild run ordered by their dependencies
-- Projects a failure left unreached run again, and dependents of the failed one report as skipped
+- `build` runs one project directly, and in one MSBuild run the projects of one command that wait for no other task of their batch
+- Nx runs the rest of the batch in the same way once their dependencies are built, and skips dependents of a failed project
+- Logger `Outcomes` in the assembly of `MsbuildAnalyzer` reports each project of a shared run as it ends, with its own diagnostics
 - Each project is locked while it builds, so another run in the same checkout waits in place of writing the same `obj` folder
-- Shared runs write one binary log to a temporary folder, which `MsbuildAnalyzer` reads for project results before the run deletes it
 - `nx build <project> -- -bl:<path>` keeps a log to read with `dotnet msbuild <path>`
 - Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment
+- `check` and `fix` pass batched projects to `dotnet format` as one solution, covering every target framework and loading shared references once
+- `--include` limits that run to the files its projects compile, as a solution load holds every referenced project too
 - `check -c <configuration>` formats in that configuration through the `Configuration` environment variable
+- `NxCheckTarget` targets run in `check--msbuild`, which hashes the sources below the project
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
@@ -322,7 +326,8 @@ Commands:
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
 - `hk check` checks C# whitespace, and `dotnet build <file.cs>` compiles a file-based app
 - `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style`
-- `dotnet format style` reports `IDE0001` and `IDE0002` (redundant qualifiers, inferred type arguments), which compiler builds omit
+- `dotnet format style` reports `IDE0001` and `IDE0002` (redundant qualifiers, inferred type arguments), which Roslyn never reports in a build
+- Both rules take most of that run, as they bind each call chain again without the name they test
 - `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` -> compares benchmarks with the merge base
@@ -472,4 +477,3 @@ Cases that cost sessions time:
 - `CA` Security rule reported -> keep `AnalysisLevelSecurity` `latest-none`, as a whole-level `all` enables the rules its `none` file omits
 - File-based C# app -> pin `#:package` versions, `TargetFramework`, and `LangVersion`, and turn off central packages and root targets in plugins
 - Rhino ScriptEditor script -> name it `.csx`, as editors build a loose `.cs` file as a file-based app and reject `#r`
-- Graph holds no .NET project and no error -> set `NX_DOTNET_REQUIRE_PROJECT_GRAPH=true` to fail when `dotnet` is off `PATH`

@@ -4,7 +4,7 @@ import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProj
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,12 +13,9 @@ const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-ma
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
-const projectGraphEnvironment = { NX_DOTNET_REQUIRE_PROJECT_GRAPH: Config.Boolean };
-const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (read, key) => Config.option(read(key)))).pipe(Config.map(({ NX_DOTNET_REQUIRE_PROJECT_GRAPH }) => NX_DOTNET_REQUIRE_PROJECT_GRAPH));
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
+const Options = Schema.Struct({ ...Struct.Record(['benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,15 +37,9 @@ const plugin = Plugin({
         const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/msbuild'), import('@rasm/nx/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
         const analysis = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions)));
-        const track = Result.merge(analysis).stamp;
-        const environment = Struct.keys(projectGraphEnvironment);
-        const stamp = (root: string, paths: Parameters<typeof track>[1]) => track(root, { ...paths, environment });
+        const { stamp } = Result.merge(analysis);
         return yield* Result.match(analysis, {
-            onFailure: Effect.fnUntraced(function* ({ error }) {
-                const required = yield* projectGraphRequired;
-                yield* missed.some(isProject) ? Option.match(required, { onNone: () => Effect.logWarning(error.message), onSome: (refuses) => (refuses ? error : Effect.void) }) : Effect.void;
-                return (file: string) => stamp(posix.dirname(file), { files: [file] });
-            }),
+            onFailure: ({ error }) => Effect.as(missed.some(isProject) ? Effect.logWarning(error.message) : Effect.void, (file: string) => stamp(posix.dirname(file), { files: [file] })),
             onSuccess: Effect.fnUntraced(function* ({ report, upgrade: upgradeSolution }) {
                 const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
                 const nodes = report.nodes.map((node) => {
@@ -109,7 +100,6 @@ const plugin = Plugin({
                         },
                     };
                 };
-                const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
                 const results = {
                     ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => new Cause.UnknownError(file, message)] as const),
                     ...Record.map(report.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
@@ -193,16 +183,20 @@ const plugin = Plugin({
                                 const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                                 const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
                                 const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
-                                const frameworkArguments = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework]) : [[]];
-                                const format = ({ configuration }: (typeof node)['evaluated'], ...flags: readonly string[]) =>
-                                    frameworkArguments.map((framework) => ({ command: ['dotnet', 'format', ...flags, node.file, '--no-restore', ...framework] as const, ...(configuration !== node.evaluated.configuration && { env: { Configuration: configuration } }) }));
+                                const format = (...command: readonly [string, ...string[]]) => ({
+                                    project: node.file,
+                                    sources: [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()))],
+                                    nested: closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`),
+                                    command,
+                                });
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
                                 const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                                 const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
-                                const formatInputs = readInputs(compileFiles, 'default', ...(node.checks.length > 0 ? ['^default'] : []), ...compileInputs);
+                                const hostInputs = node.portable && node.implicit.length === 0 && NxWorkspace.Platform.literals.every((system) => node.platforms.length === 0 || node.platforms.includes(system)) ? [] : [context.platformInput];
+                                const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
                                 const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs);
                                 return {
                                     projects: {
@@ -223,7 +217,7 @@ const plugin = Plugin({
                                                 {
                                                     verb: 'build',
                                                     target: {
-                                                        ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', context.platformInput, ...compileInputs), ({ configuration, outputs, published, documents }) => {
+                                                        ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
                                                                 command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
@@ -235,35 +229,46 @@ const plugin = Plugin({
                                                         metadata: { description: `${node.publishable ? 'Publishes' : 'Builds'} ${node.name} with MSBuild` },
                                                     },
                                                 },
-                                                {
-                                                    verb: 'check',
-                                                    merge: true,
-                                                    target: {
-                                                        executor: context.nxExecutor('run'),
-                                                        cache: true,
-                                                        dependsOn: [buildName],
-                                                        inputs: [...formatInputs, context.platformInput],
-                                                        ...configure((mode) => ({
-                                                            commands: [
-                                                                ...(supportsFormatting ? format(mode, 'style', '--verify-no-changes') : []),
-                                                                ...node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${mode.configuration}`] as const, env: MsbuildAnalyzer.environment })),
-                                                            ],
-                                                            ...formatDirectory,
-                                                        })),
-                                                        metadata: { description: `Reports ${node.name} build diagnostics${supportsFormatting ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}` },
-                                                    },
-                                                },
                                                 ...(supportsFormatting
                                                     ? [
                                                           {
+                                                              verb: 'check',
+                                                              merge: true,
+                                                              target: {
+                                                                  executor: context.executor('format'),
+                                                                  cache: true,
+                                                                  dependsOn: [buildName],
+                                                                  inputs: [...formatInputs, ...hostInputs],
+                                                                  ...configure(({ configuration }) => ({ ...format('format', 'style', '--verify-no-changes'), ...(configuration !== node.evaluated.configuration && { env: { Configuration: configuration } }) })),
+                                                                  metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` },
+                                                              },
+                                                          },
+                                                          {
                                                               verb: 'fix',
                                                               target: {
-                                                                  executor: context.nxExecutor('run'),
-                                                                  options: { commands: format(node.evaluated), ...formatDirectory },
+                                                                  executor: context.executor('format'),
+                                                                  options: format('format'),
                                                                   parallelism: false,
                                                                   dependsOn: prerequisites,
                                                                   inputs: formatInputs,
                                                                   metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` },
+                                                              },
+                                                          },
+                                                      ]
+                                                    : []),
+                                                ...(node.checks.length > 0 || !supportsFormatting
+                                                    ? [
+                                                          {
+                                                              verb: 'check',
+                                                              technology: 'msbuild',
+                                                              merge: true,
+                                                              target: {
+                                                                  executor: context.nxExecutor('run'),
+                                                                  cache: true,
+                                                                  dependsOn: [buildName],
+                                                                  inputs: [...formatInputs, '^default', context.platformInput],
+                                                                  ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
+                                                                  metadata: { description: `Reports ${node.name} build diagnostics${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
                                                               },
                                                           },
                                                       ]

@@ -942,7 +942,6 @@
         <PackageVersion Include="Newtonsoft.Json"                                         Version="14.0.1-beta2" />                      <!-- JSON library older packages serialize through -->
         <PackageVersion Include="NuGet.Resolver"                                          Version="8.0.1" />                             <!-- Dependency resolution NuGet.Protocol consumers need -->
         <PackageVersion Include="System.ClientModel"                                      Version="1.18.0" />                            <!-- HTTP pipeline under the OpenAI and Azure clients -->
-        <PackageVersion Include="System.ComponentModel.Annotations"                       Version="5.0.0" />                             <!-- Validation attributes older packages reference -->
         <PackageVersion Include="System.Composition"                                      Version="$(DotNetRuntimeVersion)" />           <!-- MEF container Roslyn workspaces load services through -->
         <PackageVersion Include="System.Composition.AttributedModel"                      Version="$(DotNetRuntimeVersion)" />           <!-- MEF export and import attributes -->
         <PackageVersion Include="System.Composition.Convention"                           Version="$(DotNetRuntimeVersion)" />           <!-- MEF parts configured by convention -->
@@ -958,11 +957,6 @@
     <!-- [RUNTIME_LINES] ───────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Runtime Line" Condition="'$(TargetFramework)' != '' and !$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', '$(ToolTargetFramework)'))">
-        <PackageVersion Update="EFCore.CheckConstraints"                                  Version="[10.0.0, 11)" />
-        <PackageVersion Update="EFCore.NamingConventions"                                 Version="[10.0.1, 11)" />
-        <PackageVersion Update="linq2db.EntityFrameworkCore"                              Version="[10.8.0, 11)" />
-        <PackageVersion Update="Microsoft.AspNetCore.Authentication.JwtBearer"            Version="$(DotNetRuntimeLineMinimum)" />
-        <PackageVersion Update="Microsoft.EntityFrameworkCore.Design"                     Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="Microsoft.Extensions.Caching.Abstractions"                Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="Microsoft.Extensions.Caching.Memory"                      Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="Microsoft.Extensions.Configuration"                       Version="$(DotNetRuntimeLineMinimum)" />
@@ -988,9 +982,6 @@
         <PackageVersion Update="Microsoft.Extensions.Options.ConfigurationExtensions"     Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="Microsoft.Extensions.Primitives"                          Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="Microsoft.Win32.SystemEvents"                             Version="$(DotNetRuntimeLineMinimum)" />
-        <PackageVersion Update="Npgsql.EntityFrameworkCore.PostgreSQL"                    Version="[10.0.4, 11)" />
-        <PackageVersion Update="Npgsql.EntityFrameworkCore.PostgreSQL.NetTopologySuite"   Version="[10.0.4, 11)" />
-        <PackageVersion Update="Npgsql.EntityFrameworkCore.PostgreSQL.NodaTime"           Version="[10.0.4, 11)" />
         <PackageVersion Update="OpenTelemetry"                                            Version="[1.20.1, 1.21.0-0)" />                <!-- Newer releases need a DiagnosticSource that Rhino's and other older runtimes do not load -->
         <PackageVersion Update="OpenTelemetry.Api"                                        Version="[1.20.1, 1.21.0-0)" />
         <PackageVersion Update="OpenTelemetry.Api.ProviderBuilderExtensions"              Version="[1.20.1, 1.21.0-0)" />
@@ -1003,7 +994,6 @@
         <PackageVersion Update="OpenTelemetry.Resources.Process"                          Version="[1.20.1-rc.1, 1.21.0-0)" />
         <PackageVersion Update="OpenTelemetry.Resources.ProcessRuntime"                   Version="[1.20.1-beta.1, 1.21.0-0)" />
         <PackageVersion Update="System.Collections.Immutable"                             Version="$(DotNetRuntimeLineMinimum)" />       <!-- Assembly version the editor's analyzer host loads -->
-        <PackageVersion Update="System.Diagnostics.DiagnosticSource"                      Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="System.Drawing.Common"                                    Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="System.Reflection.Metadata"                               Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="System.Runtime.Serialization.Formatters"                  Version="$(DotNetRuntimeLineMinimum)" />

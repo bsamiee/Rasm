@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Evaluates the MSBuild projects of a workspace for Nx plugins, reads build outcomes from binary logs, and moves central package versions and workload manifest pins to their newest releases</Description>
+        <Description>Evaluates the MSBuild projects of a workspace for Nx plugins, reports each project of a build as it ends, and moves central package versions and workload manifest pins to their newest releases</Description>
         <TargetFramework>$(ToolTargetFramework)</TargetFramework>
         <OutputType>Exe</OutputType>
         <RollForward>LatestMajor</RollForward>

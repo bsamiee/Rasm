@@ -1,12 +1,21 @@
 import { join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { MsbuildAnalyzer } from '@rasm/nx/msbuild-analyzer';
-import { Reach } from '@rasm/nx/reach';
 import { Runtime } from '@rasm/nx/runtime';
-import { run } from '@rasm/process/child/run';
-import { Array, Effect, Equal, FileSystem, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { spawn } from '@rasm/process/child/spawn';
+import { ExitError } from '@rasm/process/errors';
+import { Array, Deferred, Effect, FileSystem, Formatter, Option, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TARGETS = ['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'];
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)) });
+const decodeOutcome = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ project: Schema.String, ...Outcome.fields })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -17,29 +26,46 @@ const build = executor.batch(
         outputs: executor.outputs,
         buildProjectReferences: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Whether MSBuild builds referenced projects within each batch' }),
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents' }),
-    }).annotate({ description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run ordered by their dependencies, each decided by the binary log.' }),
+    }).annotate({ description: 'Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command that wait for no other task of the batch, in one MSBuild run reporting each project as it ends. Nx looks the others up again once their dependencies are built' }),
     (tasks, { root, taskGraph }) => {
-        const byId = new Map(tasks.map((task) => [task.id, task] as const));
-        const needs = ({ id }: (typeof tasks)[number]) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id)));
-        const shared = ({ options }: (typeof tasks)[number]) => Struct.omit(options, ['project', 'outputs']);
-        const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof tasks)[number]>) {
+        const members = new Set(tasks.map(Struct.get('id')));
+        const ready = tasks.filter(({ id }) => !(taskGraph?.dependencies[id] ?? []).some((dependency) => members.has(dependency.id))).map((task) => ({ ...task, file: resolve(root, task.options.project), result: Deferred.makeUnsafe<typeof Outcome.Type>() }));
+        const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof ready)[number]>) {
             const fs = yield* FileSystem.FileSystem;
-            const maxCpuCount = yield* MsbuildAnalyzer.maxCpuCount;
-            const projects = Array.map(group, ({ options }) => resolve(root, options.project));
             const {
-                project,
-                command: [verb, ...switches],
-                solution = {},
-                buildProjectReferences,
-                __unparsed__,
-            } = Array.headNonEmpty(group).options;
-            yield* Effect.forEach(Array.map(group, ({ options }) => join(workspaceDataDirectoryForWorkspace(root), 'msbuild', `${options.project}.lock`)).toSorted(), Runtime.hold, { discard: true });
-            const batched = group.length > 1;
-            const directory = yield* fs.makeTempDirectoryScoped();
-            const entry = join(directory, 'batch.proj');
-            const log = join(directory, 'build.binlog');
+                file,
+                options: {
+                    command: [verb, ...switches],
+                    solution = {},
+                    buildProjectReferences,
+                    __unparsed__,
+                },
+            } = Array.headNonEmpty(group);
+            const maxCpuCount = yield* MsbuildAnalyzer.maxCpuCount;
+            yield* Effect.forEach(group.map(({ options }) => join(workspaceDataDirectoryForWorkspace(root), 'msbuild', `${options.project}.lock`)).toSorted(), Runtime.hold, { discard: true });
+            const single = group.length === 1;
+            const subject = yield* single
+                ? Effect.succeed([file])
+                : Effect.gen(function* () {
+                      const directory = yield* fs.makeTempDirectoryScoped();
+                      const entry = join(directory, 'batch.proj');
+                      yield* fs.writeFileString(join(directory, 'projects'), group.map(Struct.get('file')).join('\n'));
+                      yield* fs.writeFileString(
+                          entry,
+                          `<Project>
+                              <ItemGroup>
+                                  <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
+                                  <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
+                              </ItemGroup>
+                              ${TARGETS.map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target}" BuildInParallel="true" /></Target>`).join('')}
+                              <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
+                          </Project>`,
+                      );
+                      const { binary } = yield* MsbuildAnalyzer.locate(root).pipe(Effect.flatMap(Effect.fromResult));
+                      return [entry, `-logger:Outcomes,${yield* binary}`];
+                  });
             const contents = yield* Array.match(
-                Record.collect(solution, (file, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: file, AbsolutePath: resolve(root, file) }, children: [configuration] })),
+                Record.collect(solution, (reached, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: reached, AbsolutePath: resolve(root, reached) }, children: [configuration] })),
                 {
                     onEmpty: () => Effect.succeed({}),
                     onNonEmpty: (children) =>
@@ -50,88 +76,39 @@ const build = executor.batch(
                         ),
                 },
             );
-            const waves = Record.toEntries(
-                Array.groupBy(
-                    Array.zip(
-                        Array.reduce(group, Array.empty<number>(), (held, task) => [...held, 1 + Array.reduce(needs(task), 0, (deepest, source) => Math.max(deepest, held[group.indexOf(source)] ?? 0))]),
-                        projects,
-                    ),
-                    ([wave]) => `${wave}`,
-                ),
-            );
-            yield* batched
-                ? Effect.andThen(
-                      Effect.forEach(waves, ([wave, members]) => fs.writeFileString(join(directory, `${wave}.projects`), members.map(([, file]) => file).join('\n')), { discard: true }),
-                      fs.writeFileString(
-                          entry,
-                          `<Project>
-                                <PropertyGroup>
-                                    <BatchTargets Condition="'$(BatchTargets)' == ''">Build</BatchTargets>
-                                </PropertyGroup>
-                                <ItemGroup>
-                                    ${waves.map(([wave]) => `<ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)${wave}.projects').Split('%0A'))" Wave="${wave}" />`).join('')}
-                                    <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
-                                </ItemGroup>
-                                ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? '$(BatchTargets)' : target}" BuildInParallel="true" Condition="'%(ProjectReference.Wave)' != ''" /></Target>`).join('')}
-                                <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
-                            </Project>`,
-                      ),
-                  )
-                : Effect.void;
-            const { success, output } = yield* run(
+            const command = ['dotnet', verb, ...subject, '-check', '-mt:false', ...Option.toArray(maxCpuCount).map((count) => `-m:${count}`), ...switches, ...Array.fromNullishOr(buildProjectReferences).map((enabled) => `-p:BuildProjectReferences=${enabled}`), ...__unparsed__] as const;
+            const handle = yield* spawn(command, { cwd: root, env: { ...MsbuildAnalyzer.environment, ...contents }, stdin: 'ignore' });
+            const [stdout, stderr, reason] = yield* Effect.all(
                 [
-                    'dotnet',
-                    verb,
-                    batched ? entry : resolve(root, project),
-                    '-check',
-                    '-mt:false',
-                    ...Option.toArray(maxCpuCount).map((count) => `-m:${count}`),
-                    ...(batched ? [`-bl:${log}`] : []),
-                    ...switches,
-                    ...Array.fromNullishOr(buildProjectReferences).map((enabled) => `-p:BuildProjectReferences=${enabled}`),
-                    ...__unparsed__,
+                    handle.stdout.pipe(Stream.decodeText, Stream.mkString),
+                    handle.stderr.pipe(
+                        Stream.decodeText,
+                        Stream.splitLines,
+                        Stream.mapEffect((line) =>
+                            Option.match(decodeOutcome(line), {
+                                onNone: () => Effect.succeed([line]),
+                                onSome: ({ project, ...outcome }) =>
+                                    Effect.forEach(
+                                        group.filter((task) => task.file === project && (outcome.success || String.isNonEmpty(outcome.terminalOutput))),
+                                        ({ result }) => Deferred.succeed(result, outcome),
+                                    ).pipe(Effect.as(Array.empty<string>())),
+                            }),
+                        ),
+                        Stream.runCollect,
+                    ),
+                    handle.exitStatus,
                 ],
-                { cwd: root, env: { ...MsbuildAnalyzer.environment, ...contents } },
-            ).pipe(
-                Effect.map(({ stdout, stderr }) => ({ success: true, output: `${stdout}${stderr}` })),
-                Effect.catchTag('ExitError', ({ stdout, stderr, message }) => Effect.succeed({ success: false, output: String.isNonEmpty(stdout + stderr) ? `${stdout}${stderr}` : message })),
+                { concurrency: 'unbounded' },
             );
-            const { projects: outcomes, batchErrors } = batched && (yield* fs.exists(log)) ? yield* (yield* MsbuildAnalyzer.results(root))(log) : { projects: Record.fromIterableWith(projects, (file) => [file, { success, terminalOutput: output }] as const), batchErrors: '' };
-            const stopped = projects.some((file) => outcomes[file]?.success === false);
-            const unexplained = success || stopped ? batchErrors : output;
-            return Array.zip(group, projects).flatMap(([{ id }, file]) => {
-                const { success: succeeded = false, terminalOutput = '', ...times } = outcomes[file] ?? {};
-                return outcomes[file] === undefined && stopped
-                    ? []
-                    : [
-                          {
-                              task: id,
-                              result: {
-                                  ...times,
-                                  success: succeeded && String.isEmpty(unexplained),
-                                  terminalOutput: Array.dedupe([succeeded || String.isNonEmpty(terminalOutput) ? terminalOutput : output, unexplained])
-                                      .filter(String.isNonEmpty)
-                                      .join('\n'),
-                              },
-                          },
-                      ];
-            });
+            const succeeded = reason._tag === 'Exited' && reason.code === 0;
+            const terminalOutput = [stdout, ...stderr.flat()].filter(String.isNonEmpty).join('\n');
+            yield* Effect.forEach(group, ({ result }) => Deferred.succeed(result, { success: succeeded && single, terminalOutput }), { discard: true });
+            const outcomes = yield* Effect.forEach(group, ({ result }) => Deferred.await(result));
+            yield* succeeded || outcomes.some(({ success }) => !success) ? Effect.void : ExitError.of({ subject: command.join(' '), reason, stdout: terminalOutput, stderr: '', cwd: root });
         }, Effect.scoped);
-        return Stream.paginate(
-            {
-                remaining: Reach(
-                    tasks,
-                    tasks.flatMap((task) => needs(task).map((source) => [source, task] as const)),
-                ).topo(),
-                failed: new Set<string>(),
-            },
-            Effect.fnUntraced(function* ({ remaining, failed }) {
-                const [ready, skipped] = Array.partition(remaining, (task) => (needs(task).some(({ id }) => failed.has(id)) ? Result.fail(task) : Result.succeed(task)));
-                const group = Array.reduce(ready, Array.empty<(typeof tasks)[number]>(), (held, task) => (Equal.equals(shared(held[0] ?? task), shared(task)) && needs(task).every((source) => held.includes(source) || !remaining.includes(source)) ? [...held, task] : held));
-                const results = [...(Array.isReadonlyArrayNonEmpty(group) ? yield* execute(group) : []), ...skipped.map(({ id }) => ({ task: id, result: { success: false, status: 'skipped' as const, terminalOutput: '' } }))];
-                const reached = new Map(results.map(({ task, result }) => [task, result.success] as const));
-                return [results, Option.liftPredicate({ remaining: remaining.filter(({ id }) => !reached.has(id)), failed: failed.union(new Set([...reached].flatMap(([id, success]) => (success ? [] : [id])))) }, (state) => state.remaining.length > 0)] as const;
-            }),
+        return Stream.fromIterable(ready).pipe(
+            Stream.mapEffect(({ id, result }) => result.pipe(Deferred.await, Effect.map((outcome) => ({ task: id, result: outcome }))), { concurrency: 'unbounded', unordered: true }),
+            Stream.mergeEffect(Effect.forEach(Record.values(Array.groupBy(ready, ({ options }) => Formatter.formatJson(Struct.omit(options, ['project', 'outputs'])))), execute, { discard: true })),
         );
     },
 );
