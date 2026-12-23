@@ -40,18 +40,4 @@ internal static partial class Descriptors {
         "A transition can retry after a conflict, and several callers can race to create a value. " +
             "Keep effects and resource acquisition out of work that can run again or be abandoned.",
         [WellKnownDiagnosticTags.CompilationEnd]);
-
-    public static readonly DiagnosticDescriptor EventReplacement = Create(
-        "TNET0306", StateCategory,
-        "Event assigned a handler, which removes every other subscriber",
-        "`{0}` loses every subscriber when a handler is assigned to it, subscribe with `+=`",
-        "Inside its declaring type an event is a delegate field, and `=` replaces the whole invocation list. " +
-            "Assigning null or an empty handler clears the list on purpose.");
-
-    public static readonly DiagnosticDescriptor ParallelWrite = Create(
-        "TNET0307", StateCategory,
-        "Captured state changed by callbacks that run at the same time",
-        "`{0}` is changed by callbacks `{1}` runs at the same time, return each result or keep state per worker",
-        "Increments, sums, and edits of a framework collection or a `Random` lose updates or break its state when several threads run them. " +
-            "A lock, `Interlocked`, a concurrent collection, and one array slot per index keep the result correct.");
 }

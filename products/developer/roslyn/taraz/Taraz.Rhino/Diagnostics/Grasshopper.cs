@@ -91,18 +91,4 @@ internal static partial class Descriptors {
         "Check the solution's cancellation token, or a parameter or linked source that receives it, in each unbounded loop or a helper it invokes. Reading the " +
         "token elsewhere in the component does not make a loop cancellable.",
         [WellKnownDiagnosticTags.CompilationEnd]);
-
-    public static readonly DiagnosticDescriptor CollapsedTree = Create(
-        "TRH0612", GrasshopperCategory,
-        "Persistent data rebuilt on one path",
-        "`{0}` puts every item of `{1}` on one path, edit it with `ConvertPears` or `WithSite`, or call `Flatten`",
-        "`AllItems`, `AllPears` and their non-null forms list a tree without its paths, and `Garden` puts a list on a single path. Writing that tree back to the " +
-        "parameter it came from drops the branches a user stored. `ConvertPears` keeps paths, nulls and metadata, and `Flatten` states a wanted flattening.");
-
-    public static readonly DiagnosticDescriptor MismatchedItem = Create(
-        "TRH0613", GrasshopperCategory,
-        "Read the item type the parameter holds",
-        "`GetItem<{0}>` at index {1} reads a parameter holding `{2}` and always returns false, read `{2}`",
-        "`GetItem` tests the stored item against its type argument without a conversion. An `int` item also reads as an enumeration. Read the parameter's own type " +
-        "and convert the value, or call `GetPear`, which converts.");
 }

@@ -95,12 +95,4 @@ internal static partial class Descriptors {
         "Panels need a public concrete top-level type, a GUID and a public constructor taking no arguments, `uint`, `RhinoDoc` or `Guid` and `RhinoDoc`. " +
         "A successful plug-in load can register an exported default-constructible provider again. A discarded conduit that was never enabled draws nothing. " +
         "Rhino reads the description of a custom object before the document holds it, and the base description needs the document object.");
-
-    public static readonly DiagnosticDescriptor TypeBeforeResolver = Create(
-        "TRH0113", HostCategory,
-        "RhinoCommon used in the method that starts its resolver",
-        "`{0}` needs RhinoCommon before `{1}` can resolve it, move the RhinoCommon code to a method called afterwards",
-        "Rhino.Inside loads RhinoCommon from the installed Rhino through a handler `Resolver.Initialize` registers. The runtime compiles a whole method body " +
-        "before it runs, so a body that initializes the resolver, itself or through a call, cannot use RhinoCommon members.",
-        [WellKnownDiagnosticTags.CompilationEnd]);
 }

@@ -105,7 +105,7 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 # --- [OVERRIDES]
 
 [tests/**/*.cs]
-# `xUnit` discovers public test classes and requires test methods to keep the runner's context
+# `xUnit` suppresses CA1515 for test classes alone, their fixtures and benchmarks are public too, and test methods keep the runner's context
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.MA0004.severity = none
 

@@ -33,8 +33,6 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     private readonly INamedTypeSymbol? _ref = host.Type("T:LanguageExt.Ref`1");
     private readonly ImmutableArray<ISymbol> _refValue = host.Members("P:LanguageExt.Ref`1.Value");
 
-    private readonly INamedTypeSymbol? _dictionary = host.Type(typeof(IDictionary<,>));
-
     private readonly ImmutableHashSet<ISymbol> _insertions = [
         with(SymbolEqualityComparer.Default),
         .. from map in package.AtomMaps
@@ -127,10 +125,6 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     internal bool IsMutator(ISymbol member)
         => _isMutator.GetOrAdd(OriginalDeclaration(member), declaration => OverriddenOrImplementedMembers(declaration).Select(OriginalDeclaration)
             .Any(contract => CellWrites.Contains(contract) || Mutators.Contains(contract)));
-
-    internal bool IsUnsynchronized(IOperation receiver, bool keyed = false)
-        => BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => type is { TypeKind: TypeKind.Class, IsStatic: false } && IsOneOf(type, Collections)
-            && (!keyed || type.AllInterfaces.Any(contract => IsSame(contract, _dictionary))));
 
     // --- [COLLECTIONS]
 

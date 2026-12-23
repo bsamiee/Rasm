@@ -70,12 +70,4 @@ internal static class Numeric {
             IInvocationOperation { TargetMethod.ReturnType.SpecialType: SpecialType.System_Boolean } => true,
             _ => false,
         });
-
-    internal static IOperation? ScaledOperand(IOperation operation)
-        => operation switch {
-            ICompoundAssignmentOperation { OperatorMethod: null, Target: var target, Value.ConstantValue.HasValue: true } => target,
-            IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand.ConstantValue.HasValue: true } => left,
-            IBinaryOperation { OperatorMethod: null, LeftOperand.ConstantValue.HasValue: true, RightOperand: var right } => right,
-            _ => null,
-        };
 }

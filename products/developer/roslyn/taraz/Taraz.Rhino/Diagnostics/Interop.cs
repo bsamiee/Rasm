@@ -42,12 +42,6 @@ internal static partial class Descriptors {
         "The built-in render parameter readers return an internal object that implements `IConvertible`. A cast to the parameter's type throws, and an `as` " +
         "conversion or type pattern never matches. Handle missing values and use a supported conversion for the expected parameter type.");
 
-    public static readonly DiagnosticDescriptor UnpassedOptions = Create(
-        "TRH0405", InteropCategory,
-        "File options set and never passed, pass them to the import or export",
-        "`{0}` sets file options that no call receives, pass `{0}.ToDictionary()` to the import or export",
-        "File options take effect through the dictionary an import or export receives. A call with the path alone never reads them.");
-
     public static readonly DiagnosticDescriptor AbsentHostRead = Create(
         "TRH0406", InteropCategory,
         "Rhino state read where the host may be absent",
