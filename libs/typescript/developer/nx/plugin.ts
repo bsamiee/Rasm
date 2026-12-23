@@ -274,7 +274,7 @@ const configInputs = (spec: { readonly workspaceRoot: string; readonly root: str
     const outside = (at: string) => NxWorkspace.isWorkspacePath(at) && posix.dirname(at) !== root;
     const tsJson = Array.difference(Array.dedupe(extended), Array.fromNullishOr(['tsconfig.base.json', 'tsconfig.json'].find((f) => existsSync(join(workspaceRoot, f)))))
         .filter(outside)
-        .map((at) => ({ json: NxWorkspace.fileset(at), fields: ['compilerOptions'] }));
+        .map((at) => ({ json: NxWorkspace.fileset(at), fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] }));
     const inputs = [`^${input}`, ...loaded.filter(outside).map((at) => NxWorkspace.fileset(at)), ...tsJson, ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/*', transitive: true }]), { externalDependencies: [...packages] }];
     return { dependsOn: Array.fromNullishOr(codegen), inputs, tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(NxWorkspace.isWorkspacePath) };
 };
@@ -719,7 +719,9 @@ const Plugin = Object.assign(
                             Struct.get('joined'),
                         ),
                         (members, joined): TargetConfiguration => {
-                            const held = members.flatMap(({ name }) => Option.toArray(Record.get(finalized, name)));
+                            // A row on the joined name itself adds prerequisites, whose inputs select the join as well
+                            const required = (finalized[joined]?.dependsOn ?? []).filter(Predicate.isString);
+                            const held = [...members.map(Struct.get('name')), ...required].flatMap((name) => Option.toArray(Record.get(finalized, name)));
                             const selectable = Record.fromIterableWith(Array.dedupe(held.flatMap(({ configurations = {} }) => Record.keys(configurations))), (configuration) => [configuration, {}] as const);
                             const technologies = Array.dedupe(held.flatMap((target) => target.metadata?.technologies ?? []));
                             // Exclusions stay with the row stating them, as one here would drop a file another row reads
@@ -731,7 +733,7 @@ const Plugin = Object.assign(
                             return { executor: 'nx:noop', dependsOn: [{ target: `${joined}--*`, params: 'forward' }], inputs: extendDependencies(selection), ...(!Record.isEmptyRecord(selectable) && { configurations: selectable }), ...(technologies.length > 0 && { metadata: { technologies } }) };
                         },
                     );
-                    const targets = { ...joins, ...finalized };
+                    const targets = Record.union(joins, finalized, (join, stated) => mergeTargetConfigurations(stated, join));
                     const platforms = decodePlatforms(metadata?.['platforms']).pipe(
                         Option.map((h) => Array.sort(Array.dedupe(h.filter(isPlatform)), Order.String)),
                         Option.filter((h) => h.length < NxWorkspace.Platform.literals.length),

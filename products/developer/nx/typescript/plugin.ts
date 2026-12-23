@@ -8,17 +8,21 @@ import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Equal, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Yaml } from 'effect/encoding';
 import { Tsconfig } from '#/tsconfig';
 import { handle } from '#/worker';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const WORKSPACE_RANGE = /^workspace:(?:(?<name>(?:@[^\/]+\/)?[^\/@]+)@)?(?<range>.+)$/v;
 const WORKSPACE_ALIAS = /^workspace:(?<name>(?:@[^\/]+\/)?[^\/@]+)@/v;
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
+const GENERATED_SOURCES = '**/*.{ts,tsx,mts,cts,json}';
 const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?|,json[5c]?)*\})$/v;
 const STYLESHEETS = '**/*.css';
+const VITE_CONFIG = 'vite.config.{ts,mts,cts,js,mjs,cjs}';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
 const MANAGER_ROWS = {
     pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'], exact: true },
@@ -49,6 +53,7 @@ const KnipPlugins = Schema.Struct({
     ),
 });
 const JscpdJson = Schema.fromJsonString(Schema.Struct({ pattern: Schema.String.pipe(Schema.NullOr, Schema.optionalKey), ignore: Schema.Array(Schema.String).pipe(Schema.optionalKey) }));
+const PnpmWorkspace = Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) });
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
 // Manifest target taking the modules of its executor through the spread of its inputs
 const decodeExtending = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.NonEmptyString, options: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)), inputs: Schema.Array(Schema.Unknown).check(Schema.makeFilter((inputs) => inputs.includes('...'))) }));
@@ -64,7 +69,7 @@ const plugin = Plugin({
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, isProject, relativize, glob, executor, targetName, resolveOutput } = context;
-        const evaluateConfig = <K extends keyof typeof handle.replies>(kind: K, file: string) => evaluate({ worker: import.meta.resolve('#/worker'), reply: handle.replies[kind], source: { workspaceRoot, file }, task: { kind } });
+        const evaluateConfig = <K extends keyof typeof handle.replies>(kind: K, file: string, task: object = {}) => evaluate({ worker: import.meta.resolve('#/worker'), reply: handle.replies[kind], source: { workspaceRoot, file }, task: { kind, ...task } });
         const manager = detectPackageManager(workspaceRoot);
         const managerCommands = getPackageManagerCommand(manager, workspaceRoot);
         const row = MANAGER_ROWS[manager];
@@ -104,6 +109,32 @@ const plugin = Plugin({
             }),
         );
         const catalogFiles = catalogs?.getCatalogDefinitionFilePaths() ?? [];
+        const packHook = yield* manager === 'pnpm'
+            ? NxWorkspace.decodeOptionalFile(PnpmWorkspace, NxWorkspace.MANIFESTS[1], { root: workspaceRoot, parse: Yaml.parse }).pipe(
+                  Effect.map((stated) => Array.findFirst([...stated.pipe(Option.flatMapNullishOr(Struct.get('pnpmfile')), Option.toArray), '.pnpmfile.mjs', '.pnpmfile.cjs'], (file) => existsSync(join(workspaceRoot, file)))),
+              )
+            : Effect.succeedNone;
+        const publication = Effect.fnUntraced(function* (root: string, manifest: Partial<PackageJson>) {
+            const sections = Struct.keys(WorkspaceDependencies.fields).flatMap((section) =>
+                Array.fromNullishOr(manifest[section]).map(
+                    (held) =>
+                        [
+                            section,
+                            Record.map(held, (stated, key) => {
+                                const specifier = catalogs?.resolveCatalogReference(workspaceRoot, key, stated) ?? stated;
+                                const { name, range } = WORKSPACE_RANGE.exec(specifier)?.groups ?? {};
+                                const version = manifests.get(byName.get(name ?? key) ?? '')?.version;
+                                const pinned = range === undefined || version === undefined ? specifier : `${range.replace('*', '')}${/^[*^~]$/v.test(range) ? version : ''}`;
+                                return name === undefined ? pinned : `npm:${name}@${pinned}`;
+                            }),
+                        ] as const,
+                ),
+            );
+            const resolvedManifest = { ...manifest, ...Record.fromEntries(sections) };
+            const { manifest: packed, loaded } = yield* Option.match(packHook, { onNone: () => Effect.succeed({ manifest: resolvedManifest, loaded: Array.empty<string>() }), onSome: (file) => evaluateConfig('pack', file, { manifest: resolvedManifest, directory: join(workspaceRoot, root) }) });
+            const stated = new Map(Object.entries(manifest));
+            return { published: Record.filter<string, unknown>(packed, (value, field) => !Equal.equals(value, stated.get(field))), loaded };
+        });
         const expand = (root: string) =>
             UndefinedOr.map(members.get(root), ({ manifest, names, links }) => {
                 const closure = root === '.' ? [] : Reach.from([root], (from) => members.get(from)?.limits ?? []);
@@ -162,6 +193,7 @@ const plugin = Plugin({
                 const files = Array.dedupe([config, ...loaded]).filter((at) => !covered.some((sources) => posix.matchesGlob(at, sources)));
                 return {
                     config,
+                    modules: Array.dedupe([config, ...loaded]),
                     staticInputs: [...files.map((at) => NxWorkspace.fileset(at)), ...graph.workspace.map(({ root }) => NxWorkspace.fileset(root, WORKSPACE_SOURCES))],
                     staticSources: Array.dedupe([...files, ...covered]),
                     staticExternal: Array.dedupe(['stylelint', ...graph.packages]),
@@ -226,11 +258,10 @@ const plugin = Plugin({
             Struct.get('parent'),
         );
         const emptyStylelint = { check: Option.none<Plugin['TargetRow']>(), fix: Option.none<Plugin['TargetRow']>(), sources: Array.empty<string>(), installed: Array.empty<string>() };
-        const stylelintDependsOn = ['...', targetName('codegen'), `^${targetName('codegen')}`];
         const stylelintTargets = (root: string) =>
             Option.match(root !== '.' && cssRoots.has(root) ? stylelintData : Option.none(), {
                 onNone: () => ({ ...emptyStylelint, sources: Option.isSome(stylelintData) && root !== '.' ? [posix.join(escapeGlob(root), STYLESHEETS)] : Array.empty<string>() }),
-                onSome: ({ config, staticInputs, staticSources, staticExternal, dynamic, installed, help: stylelintHelp }) => {
+                onSome: ({ config, modules, staticInputs, staticSources, staticExternal, dynamic, installed, help: stylelintHelp }) => {
                     const nested = (descendants.get(root) ?? []).map(({ child }) => posix.relative(root, child));
                     const themeConfig = posix.join(root, 'theme.config.ts');
                     const hasThemeConfig = existsSync(join(workspaceRoot, themeConfig));
@@ -246,6 +277,7 @@ const plugin = Plugin({
                         ...extraRoots.map((depRoot) => NxWorkspace.fileset(depRoot, WORKSPACE_SOURCES)),
                         { externalDependencies: [...staticExternal, ...extra.packages] },
                     ]);
+                    const reads = context.generated([...modules, ...(hasThemeConfig ? [themeConfig] : [])]);
                     const baseArgs = ['stylelint', '--config', posix.relative(root, config), ...nested.flatMap((child) => ['--ignore-pattern', `${child}/**`])];
                     const env = { NODE_OPTIONS: '--throw-deprecation' };
                     return {
@@ -253,7 +285,14 @@ const plugin = Plugin({
                             verb: 'check',
                             merge: true,
                             technology: 'stylelint',
-                            target: { executor: context.nxExecutor('run'), options: { commands: [[...baseArgs, STYLESHEETS]], cwd: root, env }, dependsOn: stylelintDependsOn, cache: true, inputs, metadata: { description: 'Checks project stylesheets with Stylelint', help: stylelintHelp } },
+                            target: {
+                                executor: context.nxExecutor('run'),
+                                options: { commands: [[...baseArgs, STYLESHEETS]], cwd: root, env },
+                                dependsOn: ['...', targetName('codegen'), ...reads.dependsOn],
+                                cache: true,
+                                inputs,
+                                metadata: { description: 'Checks project stylesheets with Stylelint', help: stylelintHelp },
+                            },
                         }),
                         fix: Option.some<Plugin['TargetRow']>({
                             verb: 'fix',
@@ -261,7 +300,7 @@ const plugin = Plugin({
                             technology: 'stylelint',
                             target: { executor: context.nxExecutor('run'), options: { commands: [[...baseArgs, '--fix', STYLESHEETS]], cwd: root, env }, inputs, metadata: { description: 'Applies Stylelint fixes to project stylesheets', help: stylelintHelp } },
                         }),
-                        sources: [posix.join(escapeGlob(root), STYLESHEETS), escapeGlob(themeConfig), ...staticSources, ...extraRoots.map((depRoot) => posix.join(escapeGlob(depRoot), WORKSPACE_SOURCES))],
+                        sources: [posix.join(escapeGlob(root), STYLESHEETS), escapeGlob(themeConfig), ...reads.sources, ...staticSources, ...extraRoots.map((depRoot) => posix.join(escapeGlob(depRoot), WORKSPACE_SOURCES))],
                         installed: Array.dedupe([...installed, ...extra.installed]),
                     };
                 },
@@ -310,20 +349,20 @@ const plugin = Plugin({
         });
         const oxlintRows = (
             data: { readonly options: Record.ReadonlyRecord<string, unknown>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly help: ReturnType<typeof help> },
-            spec: { readonly checkDependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly fixDependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly fixDescription: string },
+            spec: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly fixDescription: string },
         ): readonly Plugin['TargetRow'][] => [
-            { verb: 'check', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: data.options, dependsOn: spec.checkDependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
-            { verb: 'fix', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: { fix: true, ...data.options }, dependsOn: spec.fixDependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
+            { verb: 'check', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: data.options, dependsOn: spec.dependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
+            { verb: 'fix', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: { fix: true, ...data.options }, dependsOn: spec.dependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
         ];
 
-        const packFolder = (root: string) => (context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root));
+        const tarball = (root: string, { name = posix.basename(root) }: Partial<PackageJson>) => posix.join(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root), `${NxWorkspace.slug(name)}.tgz`);
         const publintRow = (root: string, manifest: Partial<PackageJson>): Plugin['TargetRow'] => ({
             verb: 'check',
             merge: true,
             technology: 'publint',
             target: {
                 executor: context.nxExecutor('run'),
-                options: { commands: [['publint', 'run', posix.join(packFolder(root), `${NxWorkspace.slug(manifest.name ?? posix.basename(root))}${manager === 'pnpm' || manager === 'yarn' ? '' : `-${manifest.version ?? ''}`}.tgz`), '--strict']] },
+                options: { commands: [['publint', 'run', tarball(root, manifest), '--strict']] },
                 dependsOn: [targetName('pack')],
                 cache: true,
                 inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }, { externalDependencies: ['publint'] }],
@@ -331,71 +370,79 @@ const plugin = Plugin({
             },
         });
         const synced = NxWorkspace.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
-        const dependsOn = ['...', targetName('codegen'), targetName('typegen'), `^${targetName('codegen')}`, `^${targetName('typegen')}`, `^${targetName('build')}`];
-        const tscCheckRow = (program: { readonly commands: readonly Array.NonEmptyReadonlyArray<string>[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly informed: readonly string[] }, cwd: string): Plugin['TargetRow'] => ({
-            verb: 'check',
-            merge: true,
-            technology: 'typescript',
-            target: {
-                executor: executor('build'),
-                weight: context.cores,
-                options: { commands: program.commands, cwd },
-                dependsOn,
-                cache: true,
-                inputs: Plugin.joinInputs([...program.inputs, { externalDependencies: [...compilerDeps] }]),
-                ...(program.informed.length > 0 && { outputs: program.informed.map((at) => NxWorkspace.fileset(at)) }),
-                ...synced,
-                metadata: { description: 'Checks TypeScript types', help: help('tsc', '--extendedDiagnostics') },
-            },
-        });
+        const build = targetName('build');
+        const declarations = targetName('build', 'typescript');
+        const emitTarget = (root: string) => (Plugin.hasConfig(join(workspaceRoot, root), 'vite') ? declarations : build);
+        const emitsOf = (roots: readonly string[]) => Record.collect(Array.groupBy(roots, emitTarget), (target, projects) => ({ projects: projects.map(NxWorkspace.projectAt), target }));
+        const compilation = (root: string, { inputs, upstream }: { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly upstream: readonly string[] }) => {
+            const linked = Array.difference(Array.dedupe((members.get(root)?.links ?? []).map(Struct.get('target'))), upstream);
+            const generators = ['codegen', 'typegen'].map(targetName).flatMap((target) =>
+                Array.match(
+                    linked.filter((at) => target in context.readDeclaredTargets(at)),
+                    { onEmpty: () => [target], onNonEmpty: (projects) => [target, { projects: projects.map(NxWorkspace.projectAt), target }] },
+                ),
+            );
+            return {
+                dependsOn: ['...', ...generators, ...(upstream.length > 0 ? emitsOf(upstream) : [build, declarations].map((target) => `^${target}`))],
+                inputs: [...inputs, ...[...(root === '.' ? [] : [root]), ...linked.filter((at) => !tsRoots.has(at))].map((at) => ({ dependentTasksOutputFiles: posix.join(escapeGlob(at), GENERATED_SOURCES) }))],
+            };
+        };
+        const compileTarget = (root: string, program: { readonly programs: readonly { readonly config: string; readonly state: string }[] } & Parameters<typeof compilation>[1]) => {
+            const { dependsOn, inputs } = compilation(root, program);
+            return { executor: executor('build'), options: { programs: program.programs, cwd: root }, dependsOn, cache: true, inputs: Plugin.joinInputs([...inputs, { externalDependencies: [...compilerDeps] }]), ...synced } satisfies TargetConfiguration;
+        };
+        const tscCheckRow = (root: string, program: Parameters<typeof compileTarget>[1]): Plugin['TargetRow'] => ({ verb: 'check', merge: true, technology: 'typescript', target: { ...compileTarget(root, program), metadata: { description: 'Checks TypeScript types', help: help('tsc', '--extendedDiagnostics') } } });
 
         const handleNode = {
             unregistered: (file: string, root: string) => Effect.succeed(context.unregistered(root, [escapeGlob(file)])),
             foreignTsconfig: (file: string, root: string) => Effect.succeed({ sources: [escapeGlob(file), ...(memberOf(root)?.sources ?? [])] }),
             tsconfig: Effect.fnUntraced(function* (file: string, root: string) {
                 const program = yield* Effect.fromNullishOr(programs[file]).pipe(Effect.flatMap(Effect.fromResult));
-                const activeSub = root !== '.' && program.commands.length > 0;
+                const activeSub = root !== '.' && program.programs.length > 0;
                 const emitting = program.outputs.length > 0;
                 const member = memberOf(root);
                 const manifest = member?.manifest;
                 const published = root !== '.' && member?.publishable === true;
                 const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, NxWorkspace.MANIFESTS[0])) : undefined;
                 const linted = activeSub ? Option.flatMap(linter, (forProject) => forProject(root)) : Option.none();
-                const bundled = Plugin.hasConfig(join(workspaceRoot, root), 'vite');
-                const checkDependsOn = emitting ? [...dependsOn, bundled ? targetName('build', 'typescript') : targetName('build')] : dependsOn;
                 const stylelint = stylelintTargets(root);
+                const compiled = compileTarget(root, program);
+                const products = posix.join(context.cacheRoot, 'tsc', root, 'products.json');
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(emitting
                         ? [
                               {
-                                  verb: 'build',
-                                  merge: bundled,
+                                  name: emitTarget(root),
                                   technology: 'typescript',
                                   target: {
-                                      executor: executor('build'),
-                                      weight: context.cores,
-                                      options: { commands: program.commands, ...(Array.isReadonlyArrayNonEmpty(program.cleared) && { stale: program.cleared.map((at) => posix.relative(root, at)) }), cwd: root },
-                                      dependsOn,
-                                      cache: true,
-                                      inputs: Plugin.joinInputs([...program.inputs, { externalDependencies: [...compilerDeps] }]),
-                                      outputs: Array.dedupe([...program.outputs, ...program.informed]).map((at) => posix.join('{workspaceRoot}', at)),
-                                      ...synced,
-                                      metadata: { description: `${Array.isReadonlyArrayEmpty(program.cleared) ? 'Emits' : 'Removes earlier outputs and build information, then emits'} JavaScript and declarations, type-checking every program it builds`, help: help('tsc', '--listEmittedFiles') },
-                                  } satisfies TargetConfiguration,
-                              },
+                                      ...compiled,
+                                      options: { ...compiled.options, emit: { compiler: context.options.compiler, products } },
+                                      outputs: [...program.outputs, products].map((at) => posix.join('{workspaceRoot}', at)),
+                                      metadata: { description: 'Emits JavaScript and declarations, type-checking every program it builds and removing files earlier builds alone emitted', help: help('tsc', '--listEmittedFiles') },
+                                  },
+                              } satisfies Plugin['TargetRow'],
+                              { verb: 'check', target: { dependsOn: ['...', emitTarget(root)] } } satisfies Plugin['TargetRow'],
                           ]
                         : []),
-                    ...(emitting && published ? [{ verb: 'pack', target: { dependsOn: ['...', targetName('build')] } satisfies TargetConfiguration }] : []),
-                    ...(activeSub && !emitting ? [tscCheckRow(program, root)] : []),
-                    ...Option.toArray(linted).flatMap((data) => oxlintRows(data, { checkDependsOn, fixDependsOn: dependsOn, inputs: Plugin.joinInputs([...program.inputs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files of the project folder' })),
+                    ...(emitting && published ? [{ verb: 'pack', target: { dependsOn: ['...', emitTarget(root)] } } satisfies Plugin['TargetRow']] : []),
+                    ...(activeSub && !emitting ? [tscCheckRow(root, program)] : []),
+                    ...Option.toArray(linted).flatMap((data) => oxlintRows(data, { dependsOn: compiled.dependsOn, inputs: Plugin.joinInputs([...compilation(root, program).inputs, ...program.configs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files of the project folder' })),
                     ...(publint !== undefined && manifest !== undefined ? [publintRow(root, manifest)] : []),
                     ...Option.toArray(stylelint.check),
                     ...Option.toArray(stylelint.fix),
                 ];
                 return {
-                    ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(member === undefined && { metadata: { technologies: ['typescript'] } }), targets } } }),
+                    ...(Array.isReadonlyArrayNonEmpty(targets) && {
+                        projects: {
+                            [root]: {
+                                ...(member === undefined && { metadata: { technologies: ['typescript'] } }),
+                                targets,
+                                ...(activeSub && { clean: { cachePatterns: program.programs.map(({ state }) => `${escapeGlob(state)}{,.json}`), metadata: { description: 'Under configuration cache, removes the build information of its TypeScript programs' } } }),
+                            },
+                        },
+                    }),
                     sources: Array.dedupe([...program.sources, ...(member?.sources ?? []), ...Option.toArray(linted).flatMap(Struct.get('sources')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []), ...stylelint.sources]),
-                    listings: Array.dedupe([posix.join(escapeGlob(root), `**/{${NxWorkspace.MANIFESTS[0]},${Tsconfig.file},project.json}`), posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}'), ...overrideGlobs]),
+                    listings: Array.dedupe([posix.join(escapeGlob(root), `**/{${NxWorkspace.MANIFESTS[0]},${Tsconfig.file},project.json}`), ...[root, ...program.upstream].map((at) => posix.join(escapeGlob(at), VITE_CONFIG)), ...overrideGlobs]),
                     installed: Array.dedupe([...program.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),
@@ -428,13 +475,12 @@ const plugin = Plugin({
                 );
                 const compiled = yield* Effect.forEach(
                     workspaces.filter(({ root }) => tsRoots.has(root)),
-                    ({ root, name }) => {
+                    ({ root }) => {
                         const config = posix.join(root, Tsconfig.file);
-                        return Effect.fromResult(programs[config] ?? readTsconfig(config)).pipe(Effect.map((program) => ({ name, program })));
+                        return Effect.fromResult(programs[config] ?? readTsconfig(config)).pipe(Effect.map((program) => ({ root, program })));
                     },
                 );
-                const emitting = compiled.flatMap(({ name, program }) => (Array.isReadonlyArrayNonEmpty(program.outputs) ? [name] : []));
-                const generating = workspaces.some(({ root }) => targetName('codegen') in context.readDeclaredTargets(root));
+                const declaring = compiled.flatMap(({ root, program }) => (Array.isReadonlyArrayNonEmpty(program.outputs) && Record.keys({ ...manifests.get(root)?.dependencies, ...manifests.get(root)?.devDependencies }).some((name) => !Record.has(manifests.get(root)?.peerDependencies ?? {}, name)) ? [root] : []));
                 const rootManifest = manifests.get('.');
                 const allWorkspaceDeps = new Set(members.values().flatMap(Struct.get('names')));
                 const knip = yield* UndefinedOr.match(NxWorkspace.findManifest('knip', base), {
@@ -468,14 +514,14 @@ const plugin = Plugin({
                                         target: {
                                             executor: context.nxExecutor('run'),
                                             options: { commands: [['knip', '--cache', '--cache-location', posix.join(context.cacheRoot, 'knip'), ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])]] },
-                                            dependsOn: [...(generating ? [{ projects: workspaces.map(Struct.get('name')), target: targetName('codegen') }] : []), ...Array.match(emitting, { onEmpty: Array.empty, onNonEmpty: (projects) => [{ projects, target: targetName('build') }] })],
+                                            dependsOn: [...['codegen', 'typegen'].map((verb) => ({ projects: ['tag:npm:*', ...foreign], target: targetName(verb) })), ...emitsOf(declaring)],
                                             cache: true,
                                             inputs: [
                                                 '{workspaceRoot}/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}',
                                                 ...extraGlobs,
-                                                ...Array.fromNullishOr(context.options.knipConfig).map((config) => NxWorkspace.fileset(config)),
-                                                NxWorkspace.fileset(getLockFileName(manager)),
-                                                { dependentTasksOutputFiles: '**/*.d.{ts,cts,mts}' },
+                                                ...(posix.matchesGlob(context.options.knipConfig ?? '', SCRIPTS) ? [posix.join('{workspaceRoot}', STYLESHEETS)] : []),
+                                                ...Array.dedupe([...Array.fromNullishOr(context.options.knipConfig), ...catalogFiles, getLockFileName(manager)]).map((at) => NxWorkspace.fileset(at)),
+                                                { dependentTasksOutputFiles: GENERATED_SOURCES },
                                                 { externalDependencies: ['knip'] },
                                             ],
                                             metadata: { description: 'Checks workspace knip analysis', help: help('knip', '--production') },
@@ -487,16 +533,20 @@ const plugin = Plugin({
                 });
                 const rootProgram = yield* UndefinedOr.match(programs[Tsconfig.file], { onUndefined: () => Effect.succeedNone, onDefined: (result) => result.pipe(Effect.fromResult, Effect.asSome) });
                 const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
+                const rootCompilation = compilation(
+                    '.',
+                    Option.getOrElse(rootProgram, () => ({ inputs: [], upstream: [] })),
+                );
                 return {
                     projects: {
                         '.': {
                             metadata: { technologies: ['typescript', manager] },
                             targets: [
-                                ...Option.filter(rootProgram, ({ commands, outputs }) => commands.length > 0 && outputs.length === 0).pipe(
-                                    Option.map((program) => tscCheckRow(program, '.')),
+                                ...Option.filter(rootProgram, ({ programs: held, outputs }) => held.length > 0 && outputs.length === 0).pipe(
+                                    Option.map((program) => tscCheckRow('.', program)),
                                     Option.toArray,
                                 ),
-                                ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { checkDependsOn: dependsOn, fixDependsOn: dependsOn, inputs: Plugin.joinInputs(data.inputs), fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project' })),
+                                ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { dependsOn: rootCompilation.dependsOn, inputs: Plugin.joinInputs([...rootCompilation.inputs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project' })),
                                 ...Option.match(knip, { onNone: Array.empty, onSome: ({ row: knipRow }) => [knipRow] }),
                                 ...Option.toArray(jscpd),
                                 context.upgrade({
@@ -538,7 +588,7 @@ const plugin = Plugin({
                         ...Option.toArray(rootOxlint).flatMap(Struct.get('sources')),
                         ...(context.options.oxlintConfig === undefined ? oxlintManifest.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
                     ]),
-                    listings: Array.dedupe(['.github/workflows/*.{yml,yaml}', ...(Option.isSome(oxlintManifest) ? [`**/${Tsconfig.file}`, SCRIPTS] : [])]),
+                    listings: Array.dedupe(['.github/workflows/*.{yml,yaml}', `**/${VITE_CONFIG}`, ...(Option.isSome(oxlintManifest) ? [`**/${Tsconfig.file}`, SCRIPTS] : [])]),
                     installed: Array.dedupe([...Option.toArray(knip).flatMap(Struct.get('installed')), ...Option.toArray(rootProgram).flatMap(Struct.get('installed')), ...Option.toArray(oxlintManifest), ...Option.toArray(stylelintData).flatMap(Struct.get('installed'))]),
                 };
             }),
@@ -583,6 +633,8 @@ const plugin = Plugin({
                           Effect.asSome,
                       )
                     : Option.none();
+                const archive = tarball(root, manifest ?? {});
+                const { published, loaded: hooked } = yield* publishable && manifest !== undefined ? publication(root, manifest) : Effect.succeed({ published: {}, loaded: Array.empty<string>() });
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(publishable
                         ? [
@@ -592,9 +644,19 @@ const plugin = Plugin({
                                   technology: 'npm',
                                   target: {
                                       executor: executor('pack'),
-                                      options: { outputPath: packFolder(root) },
+                                      options: { outputPath: archive, published },
                                       dependsOn: ['...', targetName('codegen')],
-                                      outputs: [NxWorkspace.fileset(packFolder(root), '*.tgz')],
+                                      cache: true,
+                                      inputs: Plugin.joinInputs([
+                                          ...['package.json', '{README,LICENSE,LICENCE}*', ...(manifest?.files ?? ['**/*']).flatMap((entry) => [...(entry.startsWith('!') ? [] : [posix.normalize(entry)]), ...(escapeGlob(entry) === entry ? [posix.join(entry, '**/*')] : [])])].map((entry) =>
+                                              posix.join('{projectRoot}', entry),
+                                          ),
+                                          posix.join('{workspaceRoot}', '{LICENSE,LICENCE}*'),
+                                          { dependentTasksOutputFiles: '**/*' },
+                                          { runtime: `${manager} --version` },
+                                          { externalDependencies: [] },
+                                      ]),
+                                      outputs: [NxWorkspace.fileset(archive)],
                                       metadata: { description: 'Packs the package tarball', help: Plugin.help(`${manager} pack --help`, '--json') },
                                   } satisfies TargetConfiguration,
                               },
@@ -634,13 +696,14 @@ const plugin = Plugin({
                     edges: member?.edges ?? [],
                     sources: Array.dedupe([
                         escapeGlob(file),
+                        ...hooked.map(escapeGlob),
                         ...(member === undefined ? [] : [escapeGlob(posix.join(root, Tsconfig.file)), ...member.sources]),
                         escapeGlob(cloudflare),
                         ...stylelint.sources,
                         ...Option.toArray(worker).flatMap(({ sources }) => sources.map(escapeGlob)),
                         ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),
                     ]),
-                    listings: Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry))),
+                    listings: [...Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry))), ...(publishable ? ['.pnpmfile.{mjs,cjs}'] : [])],
                     installed: Array.dedupe([...Option.toArray(worker).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),

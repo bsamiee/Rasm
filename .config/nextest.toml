@@ -1,3 +1,10 @@
+experimental = ["wrapper-scripts"]
+
+# --- [SCRIPTS] --------------------------------------------------------------------------
+
+[scripts.wrapper.debug-shell]
+command = "flakenv exec --dev-shell debug --"
+
 # --- [PROFILES] -------------------------------------------------------------------------
 
 # --- [DEFAULT]
@@ -11,6 +18,11 @@ failure-output = "immediate-final"
 [[profile.default.overrides]]
 filter       = "package(=taraz-tests)"
 slow-timeout = { period = "120s", terminate-after = 4 }
+
+[[profile.default.scripts]]
+platform    = "cfg(unix)"
+filter      = "package(=derang-tests)"
+run-wrapper = "debug-shell"
 
 # --- [MUTANTS]
 

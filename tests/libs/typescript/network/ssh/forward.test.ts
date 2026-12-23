@@ -43,7 +43,7 @@ Sshd.describe('SshClient forwarding', (client) => {
         'forwards a local port to an address the server dials, and stops listening on it with its scope',
         Effect.fnUntraced(function* () {
             const running = yield* Sshd;
-            const [{ ssh, host }, free] = yield* Effect.all([running.client('local'), running.vacant]);
+            const [{ ssh, host }, free] = yield* Effect.all([running.client('local'), Effect.map(running.unbound, loopback)]);
             const at = { host: Host.formatHost(free.host), port: free.port };
             const open = yield* ssh.forward(host, yield* Forward.local(free, loopback(running.served.inside))).pipe(Effect.andThen(probe(at)), Effect.scoped);
             assert.deepStrictEqual([hasBanner(open), yield* probe(at)], [true, Option.none()]);
@@ -54,7 +54,7 @@ Sshd.describe('SshClient forwarding', (client) => {
         'serves SOCKS on a dynamic forward, and stops serving with its scope',
         Effect.fnUntraced(function* () {
             const running = yield* Sshd;
-            const [{ ssh, host }, free] = yield* Effect.all([running.client('dynamic'), running.vacant]);
+            const [{ ssh, host }, free] = yield* Effect.all([running.client('dynamic'), Effect.map(running.unbound, loopback)]);
             const at = { host: Host.formatHost(free.host), port: free.port };
             const open = yield* ssh.forward(host, yield* Forward.dynamic(free)).pipe(Effect.andThen(probe(at, socks.greeting)), Effect.scoped);
             assert.deepStrictEqual([open, yield* probe(at, socks.greeting)], [Option.some(socks.accepted), Option.none()]);
@@ -91,8 +91,8 @@ Sshd.describe('SshClient forwarding', (client) => {
         'refuses a local forward on a port a live forward binds',
         Effect.fnUntraced(function* () {
             const running = yield* Sshd;
-            const [{ ssh, host }, free] = yield* Effect.all([running.client('bound'), running.vacant]);
-            const bound = yield* ssh.forward(host, yield* Forward.local(free, loopback(running.served.inside)));
+            const [{ ssh, host }, free] = yield* Effect.all([running.client('bound'), running.unbound]);
+            const bound = yield* ssh.forward(host, yield* Forward.local(loopback(free), loopback(running.served.inside)));
             const refused = yield* Effect.flip(ssh.forward(host, bound));
             assert.strictEqual(Schema.is(SshError)(refused) && refused.reason._tag, 'Refused');
         }),

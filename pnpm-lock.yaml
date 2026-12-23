@@ -3773,9 +3773,15 @@ importers:
       '@types/npm-package-arg':
         specifier: 'catalog:'
         version: 6.1.4
+      '@typescript/native':
+        specifier: 'catalog:'
+        version: typescript@7.2.0-dev.20261217.1
       nx:
         specifier: 'catalog:'
         version: 24.2.0-beta.8(patch_hash=5c9362d7d4e7afe9d3fa2df97fe0876a0fac2e5c4af3914362539fd43ccfb234)(@typescript/typescript6@6.0.2)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
 
   products/developer/nx/unreal:
     dependencies:

@@ -1,4 +1,4 @@
-import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
+import { BlobServiceClient } from '@azure/storage-blob';
 import { assert, layer } from '@effect/vitest';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
@@ -25,7 +25,7 @@ const azurite = Layer.effect(
     BlobService,
     Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(Effect.promise(() => new AzuriteContainer(manifest.nx.metadata.docker.images.azurite).withInMemoryPersistence().withSkipApiVersionCheck().start()));
-        return new BlobServiceClient(container.getBlobEndpoint(), new StorageSharedKeyCredential(container.getAccountName(), container.getAccountKey()));
+        return BlobServiceClient.fromConnectionString(container.getConnectionString());
     }),
 );
 const azure = Layer.unwrap(

@@ -14,7 +14,6 @@ const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:db
 const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], vision: ['gpu'], wpf: ['display'] };
 const PRIVATE =
     /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
-// Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
 const SEED_BITS = 31;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,7 +97,7 @@ const Launch = {
                   const host: unknown = project.data.metadata?.['host'];
                   const variant = context.taskGraph?.tasks[id]?.target.configuration ?? context.configurationName;
                   const configuration: unknown = variant === undefined ? undefined : declared?.configurations?.[variant];
-                  const extra = yield* Effect.forEach([declared?.options, configuration], (source: unknown) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
+                  const extra = yield* Effect.forEach([project.data.metadata, declared?.options, configuration], (source: unknown) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
                   const channels = Array.dedupe([...extra.flat(), ...(Predicate.isString(host) ? Option.getOrElse(Record.get(HOST_CHANNELS, host), () => []) : [])]);
                   return yield* UndefinedOr.match(policy.sampling, {
                       onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, words })),

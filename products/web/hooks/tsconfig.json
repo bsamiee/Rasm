@@ -1,14 +1,1 @@
-{
-    "extends": "../../../tsconfig.base.json",
-    "compilerOptions": { "outDir": "${configDir}/.types" },
-    "files": [],
-    "references": [
-        { "path": "../../../libs/typescript/messaging/webhooks" },
-        { "path": "../../../libs/typescript/web/hosting" },
-        { "path": "../../../libs/typescript/observability/telemetry" },
-        { "path": "../../../libs/typescript/data/database" },
-        { "path": "../../../libs/typescript/developer/vite" },
-        { "path": "./tsconfig.node.json" },
-        { "path": "./tsconfig.worker.json" }
-    ]
-}
+{ "extends": "../../../tsconfig.base.json", "compilerOptions": { "outDir": "${configDir}/.types" }, "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.worker.json" }] }

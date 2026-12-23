@@ -1,1 +1,6 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client"] }, "include": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../../libs/typescript/web/hosting" }, { "path": "../../../../support/typescript/testing" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client"] },
+    "include": ["**/*.browser.test.ts"],
+    "references": [{ "path": "../../../../../libs/typescript/web/hosting/tsconfig.lib.json" }, { "path": "../../../../support/typescript/testing/tsconfig.browser.json" }, { "path": "../../../../../libs/typescript/network/http/tsconfig.lib.json" }]
+}
