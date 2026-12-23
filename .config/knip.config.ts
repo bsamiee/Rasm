@@ -164,11 +164,7 @@ const configuration = Effect.gen(function* () {
 
         workspaces: Record.union(
             {
-                '.': {
-                    entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))),
-                    ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])],
-                    project: [],
-                },
+                '.': { entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))), ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])], project: [] },
                 'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
                 'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },

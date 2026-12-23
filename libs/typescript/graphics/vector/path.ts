@@ -120,11 +120,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             );
             return [piece, piece];
         });
-        return Path.make({
-            contours: [...Map.groupBy(pieces, Struct.get('subpath'))]
-                .filter(([, group]) => group.some((piece) => !piece.closed))
-                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) })),
-        });
+        return Path.make({ contours: [...Map.groupBy(pieces, Struct.get('subpath'))].filter(([, group]) => group.some((piece) => !piece.closed)).map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) })) });
     };
 
     static readonly fromPolygons = (rings: readonly (readonly Point[])[], closed = true): Path => Path.make({ contours: rings.flatMap((ring) => (Array.isReadonlyArrayNonEmpty(ring) ? [{ start: ring[0], segments: ring.slice(1).map((to) => Command.Line({ to })), closed }] : [])) });
