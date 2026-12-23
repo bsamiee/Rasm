@@ -179,7 +179,6 @@ struct AuthenticationPresentation: Sendable {
         case outOfRange(RateLimitKind, percent: Double)
         indirect case invalid(AggregateError<AccountError>)
         case usageUnavailable(Provider)
-        case weeklyUsageMissing
         case usageWorkspaceMismatch(reported: String)
         case decoding(DecodingError)
         case encoding(EncodingError)
