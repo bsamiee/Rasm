@@ -7,6 +7,7 @@
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
+- Keep every rule that enforces a valid standard, even when it has never reported a violation
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
 - Tests are written only at user request
