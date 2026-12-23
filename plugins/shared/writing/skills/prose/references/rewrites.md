@@ -167,9 +167,9 @@ Identifier and file renames update every reference:
 - AFTER: `` When provisioning mutates shared directories, set `cache: false` and `parallelism: false` `` (reason becomes condition for later targets)
 - WRONG: `Set cache: false and parallelism: false on the target, because provisioning mutates shared directories` (reason bolted on after instruction)
 
-- BEFORE: `` Read a `.binlog` only through the `binlog` MCP tools, never directly ``
-- AFTER: `` Read a `.binlog` through `binlog` MCP tools `` (direct read goes in anti-pattern table)
-- WRONG: `` Read a `.binlog` through the `binlog` MCP tools, not directly `` (negative kept as tail)
+- BEFORE: `` Read a `.binlog` only through `dotnet msbuild <log>`, never directly ``
+- AFTER: `` Read a `.binlog` through `dotnet msbuild <log>` `` (direct read goes in anti-pattern table)
+- WRONG: `` Read a `.binlog` through `dotnet msbuild <log>`, not directly `` (negative kept as tail)
 
 - KEEP: `` `AfterBuild` in a `.csproj` never runs `` (fact about behavior)
 - WRONG: `` `AfterBuild` in a `.csproj` does not run `` (synonym swap of fact)
