@@ -52,8 +52,6 @@ const test = Workspace.it.extend('suites', async ({ workspace }) => {
     await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3') });
     const graph = await workspace.graph(blender, { testSupport: SUPPORT, artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
     workspace.commands({
-        npm: 'exit 0',
-        npx: 'exit 0',
         uv: `case "$4" in
     --no-project) PATH="\${PATH#*:}" exec uv "$@" ;;
 esac
@@ -71,7 +69,10 @@ exec node --input-type=module -e '
 ' -- "$@"`,
     });
     return {
-        run: (target: string, configuration?: string, overrides?: object) => workspace.execute(testHost, { graph, project: 'marker-suite', target, configuration }, overrides),
+        run: (target: string, configuration?: string, overrides?: object) => {
+            const task = { graph, project: 'marker-suite', target, configuration };
+            return workspace.nested(task).execute(testHost, task, overrides);
+        },
         received: () => {
             const [environment, ...words] = decodeArguments(readFileSync(join(workspace.root, 'received.json'), 'utf-8'));
             const separator = words.indexOf('--');

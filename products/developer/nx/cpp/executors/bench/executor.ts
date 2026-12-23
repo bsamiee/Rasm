@@ -2,11 +2,10 @@ import { basename, join } from 'node:path';
 import process from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
+import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
-import { restore } from '@rasm/nx/restore';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Record, Ref, Schema, Struct } from 'effect';
-import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { CMakeTree } from '#/cmake-tree';
 import { Report } from '#/executors/bench/report';
 
@@ -28,13 +27,13 @@ const runBench = executor(
         preset: Schema.NonEmptyString.annotate({ description: 'Configure preset of the build target, which the merge-base checkout configures before its build' }),
         executables: Schema.Array(Schema.String).check(Schema.isMinLength(1)).annotate({ description: 'Built benchmark executable paths relative to the workspace root' }),
         outputDir: Schema.String.annotate({ description: 'Directory relative to the workspace root where the report of each executable is written' }),
-        base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the comparison measures as its base, defaulting to the nx.json base' }),
         minTime: executor.defaulted(Schema.Finite.check(Schema.isGreaterThan(0)), 0.1, 'Seconds each case runs in one timed process'),
         minWarmupTime: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Seconds each case warms up in one timed process'),
+        ...checkouts.options,
         ...BenchGate.options({ minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, allocTolerance: 0.01, allocToleranceBytes: 64 }),
     }).annotate({ description: 'Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process' }),
     function* ({ tree, preset, executables, outputDir, base, minTime, minWarmupTime, __unparsed__: words, ...thresholds }, context) {
-        const { root, project, nxJsonConfiguration } = context;
+        const { root, project } = context;
         const fs = yield* FileSystem.FileSystem;
         yield* refuse(
             GPU_DIAGNOSTICS.filter((name) => !['', '0', undefined].includes(process.env[name])),
@@ -43,31 +42,23 @@ const runBench = executor(
         );
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-cpp-' });
         const timedFlags = [...ONCE, `--benchmark_min_time=${minTime}s`, `--benchmark_min_warmup_time=${minWarmupTime}`];
-        const checkout = yield* BenchGate.base({
-            root,
-            ref: base ?? getBaseRef(nxJsonConfiguration),
-            prepare: (at, environment) =>
-                Effect.acquireRelease(Effect.succeed(new CMakeTree({ workspaceRoot: at, tree })), ({ records }) => Effect.ignore(fs.remove(records, { recursive: true, force: true }))).pipe(
-                    Effect.tap((source) => Effect.scoped(source.configure(preset))),
-                    Effect.andThen(restore(context)(at, environment)),
-                ),
-        });
+        const sides = yield* checkouts(context, { base, prepare: (at) => Effect.scoped(new CMakeTree({ workspaceRoot: at, tree }).configure(preset)) });
         yield* Effect.validate(
             executables,
             Effect.fnUntraced(function* (executable) {
                 const suite = basename(executable).replace(/\.exe$/iv, '');
                 const latest = yield* Ref.make<readonly Report[]>([]);
-                const invoke = Effect.fnUntraced(function* (at: string, label: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>) {
+                const invoke = Effect.fnUntraced(function* ({ root: at, environment }: (typeof sides)['head'], label: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>) {
                     const outFile = join(rounds, `${suite}.${label}.json`);
-                    yield* run([join(at, executable), ...words, ...flags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: at, env: counting });
+                    yield* run([join(at, executable), ...words, ...flags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
                     return yield* Effect.flatMap(fs.readFileString(outFile), (text) => Report.decode(text, suite, outFile));
                 });
-                const round = Effect.fnUntraced(function* (at: string, label: string) {
-                    const timed = yield* invoke(at, label, timedFlags, {});
+                const round = Effect.fnUntraced(function* (side: (typeof sides)['head'], label: string) {
+                    const timed = yield* invoke(side, label, timedFlags, {});
                     yield* refuse(timed.conditions, 'a timed run needs nominal thermal state, external power, and Low Power Mode off', suite);
                     return Record.isEmptyReadonlyRecord(timed.environment)
                         ? timed
-                        : yield* invoke(at, `${label}.counted`, COUNTING_FLAGS, timed.environment).pipe(
+                        : yield* invoke(side, `${label}.counted`, COUNTING_FLAGS, timed.environment).pipe(
                               Effect.filterOrFail(
                                   ({ counting }) => counting === 'true',
                                   () => BenchmarkError.of({ _tag: 'Refused', detail: 'the counting process requires active benchmark allocation hooks', findings: Record.collect(timed.environment, (name, value) => `${name}=${value}`) }, suite),
@@ -78,13 +69,12 @@ const runBench = executor(
                 const gate = yield* BenchGate.open({ ecosystem: 'cpp', suite, artifact: join(root, outputDir, `${suite}.suite.json`), ...thresholds });
                 yield* gate
                     .paired({
-                        base: (index) => Effect.map(round(checkout.tree, `base.${index}`), Struct.get('suite')),
-                        head: (index) =>
-                            round(root, `head.${index}`).pipe(
-                                Effect.tap((report) => Ref.set(latest, [report])),
+                        ...sides,
+                        measure: (side, label) =>
+                            round(side, label).pipe(
+                                Effect.tap((report) => Effect.when(Ref.set(latest, [report]), Effect.succeed(side === sides.head))),
                                 Effect.map(Struct.get('suite')),
                             ),
-                        baseCommit: checkout.sha,
                     })
                     .pipe(
                         Effect.tapError(() =>

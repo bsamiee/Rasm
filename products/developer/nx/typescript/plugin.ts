@@ -355,15 +355,7 @@ const plugin = Plugin({
         };
         const compileTarget = (root: string, program: { readonly programs: readonly { readonly config: string; readonly state: string }[] } & Parameters<typeof compilation>[1]) => {
             const { dependsOn, inputs } = compilation(root, program);
-            return {
-                executor: executor('build'),
-                options: { programs: program.programs, cwd: root },
-                dependsOn,
-                cache: true,
-                inputs: Plugin.joinInputs([...inputs, ...compilerInputs]),
-                outputs: program.programs.map(({ state }) => posix.join('{workspaceRoot}', state)),
-                ...synced,
-            } satisfies TargetConfiguration;
+            return { executor: executor('build'), options: { programs: program.programs, cwd: root }, dependsOn, cache: true, inputs: Plugin.joinInputs([...inputs, ...compilerInputs]), outputs: program.programs.map(({ state }) => posix.join('{workspaceRoot}', state)), ...synced } satisfies TargetConfiguration;
         };
         const tscCheckRow = (root: string, program: Parameters<typeof compileTarget>[1]): Plugin['TargetRow'] => ({ verb: 'check', merge: true, technology: 'typescript', target: { ...compileTarget(root, program), metadata: { description: 'Checks TypeScript types', help: help('tsc', '--extendedDiagnostics') } } });
 
@@ -670,13 +662,7 @@ const plugin = Plugin({
                         Option.toArray,
                     ),
                     ...Option.toArray(harness).map(({ entry, modes }) =>
-                        Plugin.bench(context, {
-                            executor: context.nxExecutor('run'),
-                            description: `Measures the suites of benchmark harness ${entry} against the merge base`,
-                            help: `node ${entry} --help`,
-                            options: { commands: [['node', entry]], cwd: root },
-                            configurations: Record.fromIterableWith(modes, (mode) => [mode, { commands: [['node', entry, `--mode=${mode}`]] }]),
-                        }),
+                        Plugin.bench(context, { description: `Measures the suites of benchmark harness ${entry} against the merge base`, help: `node ${entry} --help`, options: { entry, cwd: root }, configurations: Record.fromIterableWith(modes, (mode) => [mode, { mode }]) }),
                     ),
                 ];
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];
