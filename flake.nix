@@ -4,17 +4,7 @@
   # --- [INPUTS] -------------------------------------------------------------------------
 
   inputs = {
-    platform = {
-      url = "github:bsamiee/Parametric_Forge";
-      inputs = {
-        disko.follows = "";
-        home-manager.follows = "";
-        llm-agents.follows = "";
-        nix-darwin.follows = "";
-        nix-index-database.follows = "";
-        opnix.follows = "";
-      };
-    };
+    platform.url = "github:bsamiee/Parametric_Forge";
     flake-parts.follows = "platform/flake-parts";
     nixpkgs.follows = "platform/nixpkgs";
     aftereffects-reference = {
@@ -37,17 +27,8 @@
     inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } (
       { lib, ... }:
-      let
-        blenderProject = "libs/python/blender";
-      in
       {
         imports = [ inputs.platform.flakeModules.default ];
-
-        devEnvs = {
-          repository = "Rasm";
-          grammars = ./tools/ast-grep/grammars;
-          routes.blender = [ blenderProject ];
-        };
 
         perSystem =
           { config, pkgs, ... }:
@@ -56,14 +37,13 @@
             # --- [PLATFORM]
 
             inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
-            inherit (inputs.platform.lib.envs) applications;
             linuxX64 = isLinux && isx86_64;
 
             # --- [TOOLCHAINS]
 
             inherit (config.devShells.default) versions;
 
-            sysroot = pkgs.local.llvm23-sysroot;
+            sysroot = pkgs.local.llvm-sysroot;
             inherit (sysroot) llvmPackages;
 
             # --- [PYTHON]
@@ -109,43 +89,51 @@
           in
           {
 
-            # --- [SLICES]
+            # --- [FORMATTER]
 
-            devEnvs.slices = {
+            formatter = pkgs.nixfmt-tree;
+            treefmt.flakeFormatter = false;
+
+            # --- [ENVIRONMENTS]
+
+            devEnvs = {
 
               # --- [WORKSPACE]
 
               base = {
                 node = { };
+                ast-grep.grammars = ./tools/ast-grep/grammars;
                 packages = [
+                  pkgs.local.hk
                   pkgs.local.uv
                   pkgs.bash
                   pkgs.jq
                   pkgs.ripgrep
                   pkgs.fd
-                  pkgs.ast-grep
                   pkgs.gh
                   pkgs.openssh
                   pkgs.rsync
                 ];
                 variables = {
-                  ARTIFACTS_DIR = "@root@/.artifacts";
+                  ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
                   BUILDX_EXPERIMENTAL = "1";
+                  CACHE_DIR = "$PRJ_ROOT/.cache/.build";
                   CF_QUIET = "1";
-                  CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/.build/cloudflare/registry";
-                  DPRINT_CACHE_DIR = "@cache@/dprint";
+                  CLOUDFLARE_DEV_REGISTRY_PATH = "$PRJ_ROOT/.cache/.build/cloudflare/registry";
+                  DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
+                  DOPPLER_CONFIG = "dev";
+                  DOPPLER_PROJECT = "rasm";
                   DPRINT_NODE_MODULES_CACHE = "0";
-                  FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
-                  FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
-                  HK_CACHE_DIR = "@root@/.cache/.build/hk";
-                  HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
+                  FOUNDRY_CACHE_DIR = "$PRJ_ROOT/.cache/.build/foundry";
+                  FOUNDRY_OUTPUT_DIR = "$PRJ_ROOT/.artifacts/foundry";
+                  HK_CACHE_DIR = "$PRJ_ROOT/.cache/.build/hk";
+                  HYPOTHESIS_STORAGE_DIRECTORY = "$PRJ_ROOT/.cache/.build/hypothesis";
                   NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
                   NX_ISOLATE_PLUGINS = "false";
                   NX_PARALLEL = "50%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
-                  TOMBI_CACHE_HOME = "@cache@/tombi";
-                  UV_CACHE_DIR = "@cache@/uv-abi";
+                  TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
                 }
                 // lib.optionalAttrs isDarwin {
                   AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
@@ -159,7 +147,6 @@
 
               interactive = {
                 packages = [
-                  pkgs.local.flakenv
                   pkgs.yq-go
                   pkgs.sd
                   pkgs.git-lfs
@@ -167,7 +154,7 @@
                 ]
                 ++ lib.optional isDarwin pkgs.local.metal-analyzer;
                 variables = lib.optionalAttrs isDarwin {
-                  METAL_ANALYZER_CACHE_DIR = "@root@/.cache/.build/metal-analyzer";
+                  METAL_ANALYZER_CACHE_DIR = "$PRJ_ROOT/.cache/.build/metal-analyzer";
                 };
               };
 
@@ -234,7 +221,7 @@
                 ];
                 variables = {
                   GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
-                  GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=@root@/.cache/.build/ghidra/cache -Dapplication.tempdir=@root@/.cache/.build/ghidra/tmp";
+                  GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=$PRJ_ROOT/.cache/.build/ghidra/cache -Dapplication.tempdir=$PRJ_ROOT/.cache/.build/ghidra/tmp";
                   JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
                 };
               };
@@ -252,16 +239,15 @@
                 in
                 {
                   requires = [ "base" ];
-                  compilerCache = { };
                   cpp.vcpkg = false;
                   variables = {
                     PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                       [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
                     );
-                    TOOLCHAIN_LTO_CACHE_DIR = "@cache@/llvm/lto";
+                    TOOLCHAIN_LTO_CACHE_DIR = "$XDG_CACHE_HOME/llvm/lto";
                   }
                   // lib.optionalAttrs isDarwin {
-                    XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
+                    XCODE_XCCONFIG_FILE = "$PRJ_ROOT/.config/xcode/xcode.xcconfig";
                   };
                 };
 
@@ -303,7 +289,7 @@
                 ++ lib.optional isLinux pkgs.valgrind;
                 variables = {
                   CLANG_PATH = lib.getExe' sysroot "clang";
-                  DYLINT_HOME = "@cache@/dylint";
+                  DYLINT_HOME = "$XDG_CACHE_HOME/dylint";
                   LIBCLANG_PATH = "${sysroot}/lib";
                 };
               };
@@ -324,7 +310,6 @@
                   pkgs.local.clangsharp
                   pkgs.resvg
                 ];
-                path = lib.optional isDarwin applications.rhino;
                 variables = rec {
                   MonoWindowsForms = "${config.packages.mono-windows-forms}/System.Windows.Forms.dll";
                   NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
@@ -353,7 +338,7 @@
                 ];
                 variables = {
                   DOTNET_DbgEnableMiniDump = "1";
-                  DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e.dmp";
+                  DOTNET_DbgMiniDumpName = "$(mkdir -p $PRJ_ROOT/.artifacts/dotnet && printf %s $PRJ_ROOT/.artifacts/dotnet/%e.dmp)";
                   DOTNET_DbgMiniDumpType = "1";
                   DOTNET_EnableCrashReport = "1";
                 };
@@ -422,24 +407,15 @@
 
               blender = {
                 requires = [
+                  "interactive"
                   "python-tools"
                   "blender-ext"
                 ];
                 python = pythonBuild // {
-                  project = blenderProject;
+                  project = "libs/python/blender";
                 };
                 packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
-                variables.BLENDER_BUILD_HASH =
-                  if isDarwin then
-                    {
-                      command = ''
-                        binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=${lib.escapeShellArg applications.blender}
-                        [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
-                      '';
-                      files = [ applications.blender ];
-                    }
-                  else
-                    pkgs.local.blender-daily-linux.buildHash or null;
+                variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
               };
 
               # --- [WEB]
@@ -451,18 +427,12 @@
                 ];
                 variables = {
                   PLAYWRIGHT_BROWSERS_PATH =
-                    if isDarwin then
-                      { command = ''printf %s "$HOME/Library/Caches/ms-playwright"''; }
-                    else
-                      "@cache@/ms-playwright";
-                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
+                    if isDarwin then "$HOME/Library/Caches/ms-playwright" else "$XDG_CACHE_HOME/ms-playwright";
+                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
                 };
-                setup = {
-                  browsers = "playwright install chromium firefox";
-                  playwright = [
-                    "pnpm"
-                    "browsers"
-                  ];
+                setup.browsers = {
+                  needs = [ "pnpm" ];
+                  run = "playwright install chromium firefox";
                 };
               };
 
@@ -510,7 +480,6 @@
                   "python"
                 ];
                 packages = [
-                  pkgs.local.flakenv
                   pkgs.local.lldb
                   pkgs.local.codelldb
                   pkgs.local.dncdbg
@@ -522,40 +491,40 @@
                   EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
                 };
               };
-            };
 
-            # --- [SHELLS]
+              # --- [SHELLS]
 
-            devEnvs.shells = {
-              default = [
-                "interactive"
-                "lint"
-                "java"
-                "rust"
-                "dotnet"
-                "dotnet-diagnostics"
-                "python"
-                "blender-ext"
-                "cpp"
-                "cpp-format"
-                "ts"
-                "pulumi"
-                "browser"
-                "debugging"
-              ]
-              ++ lib.optional isDarwin "apple";
-              debug = config.devEnvs.shells.default ++ [ "derang" ];
-              blender = [
-                "interactive"
-                "blender"
+              default = {
+                requires = [
+                  "interactive"
+                  "lint"
+                  "java"
+                  "rust"
+                  "dotnet"
+                  "dotnet-diagnostics"
+                  "python"
+                  "blender-ext"
+                  "cpp"
+                  "cpp-format"
+                  "ts"
+                  "pulumi"
+                  "browser"
+                  "debugging"
+                ]
+                ++ lib.optional isDarwin "apple";
+                links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
+              };
+              debug.requires = [
+                "default"
+                "derang"
               ];
-              metal = [
+              metal.requires = [
                 "dotnet"
                 "dotnet-diagnostics"
                 "cpp"
                 "apple"
               ];
-              rhino = [
+              rhino.requires = [
                 "cpp-llvm"
                 "dotnet"
                 "dotnet-diagnostics"
@@ -577,10 +546,21 @@
               mono-windows-forms = pkgs.runCommand "mono-windows-forms-${pkgs.mono.version}" { } ''
                 install -D -m 444 -t "$out" ${pkgs.mono}/lib/mono/gac/System.Windows.Forms/*/System.Windows.Forms.dll
               '';
-              rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
-                toolchain = ./rust-toolchain.toml;
-                hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
-              };
+              rustc-source =
+                let
+                  date = lib.removePrefix "nightly-" (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
+                in
+                pkgs.runCommand "rustc-nightly-${date}-src"
+                  {
+                    src = pkgs.fetchurl {
+                      url = "https://static.rust-lang.org/dist/${date}/rustc-nightly-src.tar.xz";
+                      hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
+                    };
+                  }
+                  ''
+                    mkdir -p "$out"
+                    tar -xf "$src" -C "$out" --strip-components=1 --exclude='*/src/llvm-project'
+                  '';
               inherit (pkgs) claude-code;
               carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
@@ -612,7 +592,7 @@
                 "llvm"
               ];
               folders = pkgs.linkFarm "windows-toolchain-folders" {
-                inherit (config.devEnvs.slices.dotnet.variables)
+                inherit (config.devEnvs.dotnet.variables)
                   NUGET_FALLBACK_PACKAGES
                   NUGET_LOCAL_SOURCE
                   RhinoMacAssemblies

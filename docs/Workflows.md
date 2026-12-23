@@ -17,7 +17,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
 - Infrastructure applies before the apps, which read its outputs. Tailscale repeats a webhook event for 24 hours, so a moved path loses none while its app deploys
-- `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `ci-deploy` holds
+- `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
 - Daily runs push and pin the flake packages `codegen` targets name for a fixed system, as the Nix cache drops unpinned paths after 30 days
 - Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
@@ -61,4 +61,4 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [04]-[MAINTENANCE]
 
-Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs and third-party actions. The target moves the flake lock first, then the Nix action revision, runner plan and Actions lock that follow it. Preview with the target's dry-run option.
+Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs, third-party actions and package catalogs. The target moves the flake lock first and runs each later step in the shell it now locks, so packages Forge builds (`LanguageExt.Core`) reach the catalog and lock files in the same run. Preview with the target's dry-run option.
