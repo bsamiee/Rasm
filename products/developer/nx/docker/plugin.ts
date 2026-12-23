@@ -47,16 +47,15 @@ const plugin = Plugin({
         const emitRoots = (roots: readonly string[], consumers: ReadonlySet<string>, { file, listings = [], ...trackers }: { readonly file: string } & Pick<Plugin['NodeResult'], 'listings' | 'installed'>): Plugin['NodeResult'] => {
             const analyzed = roots.map((root) => {
                 const manifest = posix.join(root, 'package.json');
-                const images = hasImages(context.readJson(manifest, PackageManifest));
-                const targets: readonly Plugin['TargetRow'][] = [
-                    ...(consumers.has(root) ? ['test', 'explore', 'bench'].map((verb): Plugin['TargetRow'] => ({ verb, technology: null, channels: ['containers'], target: {} })) : []),
-                    ...(images ? [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] : []),
-                ];
-                return { root, manifest, images, targets };
+                return { root, manifest, engine: consumers.has(root), images: hasImages(context.readJson(manifest, PackageManifest)) };
             });
             return {
                 ...trackers,
-                projects: Record.fromEntries(analyzed.filter(({ targets }) => targets.length > 0).map(({ root, targets }) => [root, { targets }] as const)),
+                projects: Record.fromEntries(
+                    analyzed
+                        .filter(({ engine, images }) => engine || images)
+                        .map(({ root, manifest, engine, images }) => [root, { ...(engine && { metadata: { channels: ['containers'] satisfies Plugin['TargetRow']['channels'] } }), ...(images && { targets: [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] }) }] as const),
+                ),
                 sources: Array.dedupe([file, ...analyzed.map(Struct.get('manifest'))].map(escapeGlob)),
                 listings: [...listings, ...analyzed.filter(Struct.get('images')).map(({ root }) => posix.join(escapeGlob(root), '{Dockerfile,Containerfile}'))],
             };
