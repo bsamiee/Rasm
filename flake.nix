@@ -591,6 +591,12 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
+                specs = [
+                  { name = "google"; }
+                  { name = "redeploy"; }
+                ];
+              };
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
             }
             // lib.optionalAttrs linuxX64 {
