@@ -1028,10 +1028,10 @@ patchedDependencies:
   '@cloudflare/vite-plugin@2.2.3': ea4cf41976478059a85e0015b013b54b5f083a6d3a9dcd83ca4b85daabad4154
   '@effect/platform-node-shared@4.2.1': 130d0f3ab22280a9f20109e97961101fcc2ac5e06ef8749cc150a30125c11c91
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
-  '@libpdf/core@0.5.4': 90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9
+  '@libpdf/core@0.5.4': bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
   '@peculiar/ssh@3.0.0': ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734
-  '@projectwallace/stylelint-plugin@1.1.1': cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8
+  '@projectwallace/stylelint-plugin@1.1.1': 907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
   '@types/opentype.js@1.3.10': 0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b
   '@vitest/browser@5.2.0-beta.3': 8a7d2a3c4e8962d245e6d35e35083062ac8cdfdfd96e043ee1fbe552e1760c71
@@ -1098,7 +1098,7 @@ importers:
         version: 1.67.0-alpha-2026-12-22
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
-        version: 1.1.1(patch_hash=cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8)(stylelint@18.2.0)
+        version: 1.1.1(patch_hash=907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44)(stylelint@18.2.0)
       '@rasm/bench':
         specifier: workspace:*
         version: link:tests/support/typescript/bench
@@ -2063,7 +2063,7 @@ importers:
     dependencies:
       '@libpdf/core':
         specifier: 'catalog:'
-        version: 0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
+        version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@neslinesli93/qpdf-wasm':
         specifier: 'catalog:'
         version: 0.3.1(patch_hash=7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d)
@@ -4333,7 +4333,7 @@ importers:
     devDependencies:
       '@libpdf/core':
         specifier: 'catalog:'
-        version: 0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
+        version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
@@ -5500,7 +5500,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(vitest@5.2.0-beta.3)
       '@libpdf/core':
         specifier: 'catalog:'
-        version: 0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
+        version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
@@ -18222,7 +18222,7 @@ snapshots:
 
   '@leeoniya/ufuzzy@1.0.19': {}
 
-  '@libpdf/core@0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))':
+  '@libpdf/core@0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))':
     dependencies:
       '@noble/ciphers': 2.4.0
       '@noble/hashes': 2.5.0
@@ -19489,7 +19489,7 @@ snapshots:
 
   '@projectwallace/css-parser@0.20.0': {}
 
-  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8)(stylelint@18.2.0)':
+  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44)(stylelint@18.2.0)':
     dependencies:
       '@projectwallace/css-analyzer': 10.1.0
       '@projectwallace/css-layer-tree': 2.2.0

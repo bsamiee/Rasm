@@ -42,7 +42,8 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir "$out"
-    cp -r dist package.json src tsconfig.json tsdown.config.ts "$out"
+    cp -r package.json src tsconfig.json tsdown.config.ts "$out"
+    cp -r dist "$out/engine"
     runHook postInstall
   '';
 }

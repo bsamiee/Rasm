@@ -6,5 +6,4 @@ set -euo pipefail
 rsync --recursive --chmod=u+w "$2/" "$1"
 ln -s "${PWD}/node_modules" "$1"
 cd "$1"
-node_modules/.bin/tsdown --unbundle src/index.ts src/helpers.ts
-mv dist engine
+node_modules/.bin/tsdown --unbundle --out-dir engine src/index.ts src/helpers.ts
