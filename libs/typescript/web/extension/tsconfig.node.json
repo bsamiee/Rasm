@@ -2,5 +2,5 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "lib": ["esnext", "dom"], "types": ["node"] },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "./tsconfig.lib.json" }, { "path": "../../data/errors" }, { "path": "../../graphics/iconography" }, { "path": "../../system/process" }, { "path": "../../developer/vite" }]
+    "references": [{ "path": "../../data/errors" }, { "path": "../../developer/vite" }, { "path": "../../system/process" }, { "path": "../../graphics/iconography/tsconfig.node.json" }, { "path": "./tsconfig.lib.json" }]
 }

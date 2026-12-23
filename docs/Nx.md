@@ -8,7 +8,7 @@ Workspace configuration and operations for Nx plugins.
 - `@rasm/nx/plugin` assembles inferred targets. `@rasm/nx/workspace` provides paths and file operations for executors
 - Rows stating `merge: true` join one target per operation, each tool a step of `@rasm/nx:run` in plugin order, and `-c <tool>` runs one step alone (`nx check rasm -c jscpd`)
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
-- TypeScript `build` emits declarations. Project `check` runs compiler and package diagnostics
+- TypeScript projects emit under `build`, or under `build--typescript` beside a Vite config, and that emit is their type check
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
@@ -36,6 +36,9 @@ Workspace configuration and operations for Nx plugins.
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` traces loaded executor modules and adds them to inputs
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
+- `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself
+- Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
+- Vitest, Vite and Playwright targets run `codegen` of each package with a declared output their modules import, directly or through other packages
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
@@ -49,12 +52,14 @@ Workspace configuration and operations for Nx plugins.
 - Aggregate targets need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Markdown is outside the default task inputs. TypeScript packaging runs on demand so each tarball includes the current package files
+- Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
 - Task cache hits restore declared outputs when the inputs match
 
 ## [04]-[EXECUTION]
 
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
+- `@rasm/nx:codegen` builds a flake package, passes a private folder and the store path to each command, and publishes all declared outputs at once
+- Portable packages name their builder (`packages.x86_64-linux.<name>`), and packages of the running system go by name alone
 - Run `nx sync` to write generated workspace configuration. Local tasks apply pending changes from their own sync generators
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end

@@ -10,13 +10,13 @@ import { ResvgRenderer } from '#/rendition/renderer.node';
 interface AppleIconsOptions extends Schema.Schema.Type<typeof IconComposer.Options> {
     readonly iconsDir: string;
     readonly stem: string;
-    readonly documents: readonly string[];
+    readonly document: string;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const AppleIcons = {
-    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, documents, ...options }: AppleIconsOptions) {
+    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, document, ...options }: AppleIconsOptions) {
         const fs = yield* FileSystem.FileSystem;
         const files = Record.toEntries(
             yield* Icon.fromDirectory(iconsDir, stem).pipe(
@@ -25,11 +25,7 @@ const AppleIcons = {
                 Effect.provide(Layer.merge(ResvgRenderer.layer, Digest.layerWebCrypto)),
             ),
         );
-        yield* Effect.forEach(
-            documents,
-            (document) => fs.remove(document, { recursive: true, force: true }).pipe(Effect.andThen(Effect.forEach(files, ([name, bytes]) => fs.makeDirectory(dirname(join(document, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(join(document, name), bytes))), { discard: true }))),
-            { discard: true },
-        );
+        yield* Effect.forEach(files, ([name, bytes]) => fs.makeDirectory(dirname(join(document, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(join(document, name), bytes))), { discard: true });
     }),
 } as const;
 

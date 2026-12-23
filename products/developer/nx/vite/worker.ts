@@ -57,10 +57,10 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
     const entryUrl = pathToFileURL(entry);
     entryUrl.searchParams.set('load', String(MutableRef.updateAndGet(loadId, Number.increment)));
     const resolveFor = (command: 'build' | 'serve', exported: UserConfig | UserConfigFn) => {
-        const mode = command === 'build' ? 'production' : undefined;
-        const configEnv = { mode: mode ?? 'development', command, isSsrBuild: false, isPreview: false } satisfies ConfigEnv;
+        const mode = command === 'build' ? 'production' : 'development';
+        const configEnv = { mode, command, isSsrBuild: false, isPreview: false } satisfies ConfigEnv;
         return withNodeEnv(
-            command === 'build' ? 'production' : 'development',
+            mode,
             Effect.tryPromise({ try: () => Promise.resolve(Predicate.isFunction(exported) ? exported(configEnv) : exported), catch: fail(`vite.resolveConfig(${command}) failed`) }).pipe(
                 Effect.flatMap((raw) => {
                     const inline: InlineConfig = { ...raw, configFile: false, plugins: [...Array.fromNullishOr(raw.plugins), capture], ...(command === 'serve' && { logLevel: 'silent' }), ...(outDir !== undefined && { build: { ...raw.build, outDir } }) };
@@ -84,6 +84,11 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
         );
     const declared = yield* declare(config);
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
+    const envOf = (resolved: typeof config) => {
+        const { envDir, mode, env } = resolved;
+        const prefixes = vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix']));
+        return { files: envDir === false ? [] : ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`].map((name) => join(envDir, name)), prefixes, keys: Record.keys(env).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))) };
+    };
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
@@ -94,15 +99,6 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
         buildable && !buildServed && (Predicate.isFunction(exported) || (yield* flattenPlugins(raw.plugins)).some(({ apply }) => apply === 'serve' || Predicate.isFunction(apply)))
             ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(resolveFor('serve', Predicate.isFunction(exported) ? exported : raw)), Effect.map(Struct.get('config')), Effect.option, Effect.map(Option.getOrUndefined))
             : undefined;
-    const configs = [config, ...Array.fromNullishOr(serveHeld)];
-    const envs = configs.map((resolved) => {
-        const prefixes = vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix']));
-        return {
-            files: resolved.envDir === false ? [] : ['.env', '.env.local', `.env.${resolved.mode}`, `.env.${resolved.mode}.local`].map((name) => join(resolved.envDir === false ? '' : resolved.envDir, name)),
-            prefixes,
-            keys: Record.keys(resolved.env).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))),
-        };
-    });
     const active = serveHeld ?? config;
     const serveDeclared = serveHeld === undefined ? [] : yield* declare(serveHeld);
     return {
@@ -115,7 +111,8 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
         inputs: declared.flatMap(({ inputs = [] }) => inputs),
         written: Array.dedupe([...built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)), ...declared.flatMap(({ outputs = [] }) => outputs.map((at) => resolve(config.root, at)))]),
-        env: { ...(config.envDir !== false && { directory: config.envDir }), files: Array.dedupe(envs.flatMap(Struct.get('files'))), prefixes: Array.dedupe(envs.flatMap(Struct.get('prefixes'))), keys: Array.dedupe(envs.flatMap(Struct.get('keys'))) },
+        building: envOf(config),
+        serving: Array.fromNullishOr(serveHeld).map(envOf),
     };
 }, Effect.scoped);
 

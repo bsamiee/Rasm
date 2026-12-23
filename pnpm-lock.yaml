@@ -2764,9 +2764,6 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../system/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3763,6 +3760,9 @@ importers:
       tsrs:
         specifier: catalog:peers
         version: 7.1.0
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2

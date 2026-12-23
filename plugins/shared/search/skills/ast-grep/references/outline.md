@@ -368,6 +368,7 @@ Over `def fn(alpha, beta=1, *rest, gamma: int = 2):` and `def none(): pass`, `--
 Catalogs load as checked in, with no build expanding them:
 - YAML has no bundled extractors, its whole outline comes from a project catalog
 - Custom-language catalogs load with their `customLanguages` row alone, a run outside that config printing bundled rows at exit 0
+- Name declaration kinds alone, as one kind a grammar release drops stops `outline` for every language
 - Kinds and fields of a built-in language come from `node-types.json` of the grammar crate the ast-grep release pins
 - Kinds and fields of a custom language come from `src/node-types.json` of the package or build its `libraryPath` loads
 - Every declaration kind a body accepts, supertypes expanded through `subtypes`, holds a document, expression, statement, and text kinds hold none

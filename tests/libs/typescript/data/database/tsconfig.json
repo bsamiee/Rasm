@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "files": [], "references": [{ "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/data/database" }, { "path": "./tsconfig.node.json" }, { "path": "./tsconfig.worker.json" }] }
+{ "extends": "../../../../../tsconfig.base.json", "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.worker.json" }] }

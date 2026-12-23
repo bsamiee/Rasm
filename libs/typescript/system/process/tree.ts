@@ -1,8 +1,10 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, type PlatformError, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
 import { run } from '#/child/run';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const PROC = '/proc';
+const WRITABLE = /^flags:\t\d*[1256]$/mv;
 const PS_ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parent>\d+)[\t ](?<command>.*)$/gmv;
 const PS_STARTS = /^[\t ]*(?<pid>\d+)[\t ]+(?<start>\S.*\S)[\t ]*$/gmv;
 const PS_TIMES = /^[\t ]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmv;
@@ -46,11 +48,17 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
     static readonly openWrites = Effect.fn('ProcessTree.openWrites')(function* (paths: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const existing = yield* Effect.filter(Array.dedupe(paths), fs.exists, { concurrency: 'unbounded' });
-        return yield* readOpenWrites(existing, Array.prepend('--'));
+        return yield* readOpenWrites(existing, {
+            flags: Array.prepend('--'),
+            kernel: Effect.fnUntraced(function* (selected) {
+                const [{ processes }, real] = yield* Effect.all([ProcessTree.read, Effect.forEach(selected, fs.realPath, { concurrency: 'unbounded' })]);
+                return yield* readDescriptors(processes, (path) => real.includes(path));
+            }),
+        });
     });
 
     openWrites() {
-        return readOpenWrites(this.processes, (processes) => ['-b', '-p', processes.map(Struct.get('pid')).join(',')]).pipe(Effect.withSpan('ProcessTree.openWrites'));
+        return readOpenWrites(this.processes, { flags: (processes) => ['-b', '-p', processes.map(Struct.get('pid')).join(',')], kernel: (processes) => readDescriptors(processes, String.startsWith('/')) }).pipe(Effect.withSpan('ProcessTree.openWrites'));
     }
 
     cpu() {
@@ -131,31 +139,59 @@ const indexOf = Function.memoize((tree: ProcessTree) => {
     });
 });
 
-const readOpenWrites = <A>(targets: readonly A[], flags: (targets: Array.NonEmptyReadonlyArray<A>) => readonly string[]) =>
+const skipUnreadable = <A, R>(read: Effect.Effect<Result.Result<A, void>, PlatformError.PlatformError, R>) => Effect.catchReasons(read, 'PlatformError', { NotFound: () => Effect.succeed(Result.failVoid), PermissionDenied: () => Effect.succeed(Result.failVoid) });
+
+const readDescriptors = Effect.fnUntraced(function* (processes: ProcessTree['processes'], selects: Predicate.Predicate<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const held = yield* Effect.filterMapEffect(
+        processes,
+        ({ pid, parent }) =>
+            fs.readDirectory(`${PROC}/${pid}/fd`).pipe(
+                Effect.flatMap(
+                    Effect.filterMapEffect((descriptor) =>
+                        fs.readLink(`${PROC}/${pid}/fd/${descriptor}`).pipe(
+                            Effect.flatMap((path) => (selects(path) ? Effect.map(fs.readFileString(`${PROC}/${pid}/fdinfo/${descriptor}`), (info) => (WRITABLE.test(info) ? Result.succeed({ pid, parent, path }) : Result.failVoid)) : Effect.succeed(Result.failVoid))),
+                            skipUnreadable,
+                        ),
+                    ),
+                ),
+                Effect.map(Result.succeed),
+                skipUnreadable,
+            ),
+        { concurrency: 'unbounded' },
+    );
+    return held.flat();
+});
+
+const listDescriptors = Effect.fnUntraced(function* (flags: readonly string[]) {
+    const { stdout } = yield* query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...flags]);
+    const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
+        const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
+        const held = Record.has(fields, 'p') ? fields : owner;
+        return [held, decodeLsof({ ...held, ...fields }).pipe(Option.map(Struct.omit(['a', 't'])))];
+    });
+    return Array.getSomes(written);
+});
+
+const readOpenWrites = <A, E, R>(targets: readonly A[], from: { readonly flags: (targets: Array.NonEmptyReadonlyArray<A>) => readonly string[]; readonly kernel: (targets: Array.NonEmptyReadonlyArray<A>) => Effect.Effect<Effect.Success<ReturnType<typeof readDescriptors>>, E, R> }) =>
     Array.match(targets, {
         onEmpty: () => Effect.succeed(Array.empty()),
         onNonEmpty: Effect.fnUntraced(function* (selected: Array.NonEmptyReadonlyArray<A>) {
             const fs = yield* FileSystem.FileSystem;
-            const { stdout } = yield* query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...flags(selected)]);
-            const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
-                const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
-                const held = Record.has(fields, 'p') ? fields : owner;
-                return [held, decodeLsof({ ...held, ...fields }).pipe(Option.map(Struct.omit(['a', 't'])))];
-            });
-            const entries = Array.dedupe(Array.getSomes(written));
-            const skipped = Function.constant(Effect.succeed(Result.failVoid));
+            const entries = Array.dedupe((yield* fs.exists(`${PROC}/self/fdinfo`)) ? yield* from.kernel(selected) : yield* listDescriptors(from.flags(selected)));
             const modified = Record.fromEntries(
                 yield* Effect.filterMapEffect(
                     Array.dedupe(entries.map(Struct.get('path'))),
                     (path) =>
                         fs.stat(path).pipe(
-                            Effect.map(({ mtime }) =>
+                            Effect.map(({ mtime, type }) =>
                                 mtime.pipe(
+                                    Option.filter(() => type === 'File'),
                                     Option.map((date) => [path, DateTime.fromDateUnsafe(date)] as const),
                                     Result.fromOption(Function.constVoid),
                                 ),
                             ),
-                            Effect.catchReasons('PlatformError', { NotFound: skipped, PermissionDenied: skipped }),
+                            skipUnreadable,
                         ),
                     { concurrency: 'unbounded' },
                 ),

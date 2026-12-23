@@ -188,6 +188,7 @@ Readiness defaults to the image's health check, and to open ports for an image w
 - `withStartupTimeout(ms)` bounds each wait, and `Wait.forAll([...])` joins strategies
 
 Engines answer clients by address:
-- Engines answer at a `unix://` or `tcp://` address, as Testcontainers refuses an `ssh://` `DOCKER_HOST`
+- Suites run on their engine's machine, where each query, mapped port, and bind mount resolves
+- Testcontainers reads a `unix://`, `npipe://`, or `tcp://` `DOCKER_HOST` and refuses `ssh://`
 - Engines in a virtual machine or on a remote host take `TESTCONTAINERS_HOST_OVERRIDE=<host>` unless published ports forward to loopback
 - Sockets outside `/var/run/docker.sock` take `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`, the path inside the engine's machine

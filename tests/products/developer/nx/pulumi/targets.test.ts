@@ -64,12 +64,16 @@ test('builds nothing before a program importing a package whose types condition 
     expect([fileURLToPath(resolved.trim()), before(workspace, { graph, project: 'conditioned', target: 'deploy' })?.includes('typed:build')]).toStrictEqual([join(workspace.root, 'packages/typed/index.ts'), false]);
 });
 
-test('runs the hosted package after the codegen of its program, building it first for install and deploy alone', async ({ workspace }) => {
+test('runs the hosted package after the codegen of its program and its own build, a preview included', async ({ workspace }) => {
     const graph = await workspace
         .write({ ...WORKSPACES, ...SITE, ...stacks('packages/infra', { ...INFRA, ...HOSTING }, undefined, { provider: { source: 'terraform-provider', version: '1.0.0' } }), 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }) })
         .graph(pulumi);
 
-    expect(['install', 'deploy', 'dry-run'].map((target) => before(workspace, { graph, project: 'site', target }))).toStrictEqual([['infra:codegen', 'infra:install', 'site:build'], ['infra:codegen', 'site:build'], ['infra:codegen']]);
+    expect(['install', 'deploy', 'dry-run'].map((target) => before(workspace, { graph, project: 'site', target }))).toStrictEqual([
+        ['infra:codegen', 'infra:install', 'site:build'],
+        ['infra:codegen', 'site:build'],
+        ['infra:codegen', 'site:build'],
+    ]);
 });
 
 test.for([
