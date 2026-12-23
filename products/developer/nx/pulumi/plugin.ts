@@ -93,7 +93,7 @@ const plugin = Plugin({
             return yield* Option.match(entryOf, {
                 onNone: () => Effect.succeed({ sources: [file, manifestFile].map(escapeGlob) }),
                 onSome: Effect.fnUntraced(function* ({ stated: { nx, ...pkg }, entry }) {
-                    const { appConfig, assets } = nx.metadata.pulumi;
+                    const { appConfig, assets, builds } = nx.metadata.pulumi;
                     const projectName = readProjectName(root);
                     const compiler = Array.findFirst(['@typescript/native', 'typescript'] as const, (name) => Option.map(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))), (installed) => ({ name, installed })));
                     const sdkPaths = new Set(Record.keys(packages).map((name) => posix.join(PulumiProject.sdks, name, PulumiProject.language)));
@@ -169,7 +169,7 @@ const plugin = Plugin({
                                     ...inspected.config.inputs.filter((item) => item !== `^${programInput}`),
                                 ]),
                                 before: hasPackages ? [{ projects: [projectName], target: codegen }] : [],
-                                after: (verb) => [build, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
+                                after: (verb) => [builds[verb] ?? build, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
                                 ordered: [{ dependentTasksOutputFiles: '**/*', transitive: true }],
                             }),
                         },
