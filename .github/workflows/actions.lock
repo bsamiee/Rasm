@@ -5,12 +5,12 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/deploy.yml':
         - 'actions/checkout@v7.0.1'
-        - 'bsamiee/parametric_forge@22ff3808165370efb7e859cab0612d474c10969e'
+        - 'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
         - 'google-github-actions/auth@v3.1.0'
         - 'mic92/niks3-action@v1.12.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
-        - 'bsamiee/parametric_forge@22ff3808165370efb7e859cab0612d474c10969e'
+        - 'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
         - 'google-github-actions/auth@v3.1.0'
         - 'nuget/login@v1.2.0'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
@@ -25,9 +25,9 @@ dependencies:
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
-    'bsamiee/parametric_forge@22ff3808165370efb7e859cab0612d474c10969e':
+    'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79':
         ref: 'main'
-        commit: 'sha1-22ff3808165370efb7e859cab0612d474c10969e'
+        commit: 'sha1-d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
         owner_id: 155845508
         repo_id: 1044457900
         uses:

@@ -50,13 +50,14 @@ jobs:
             commit: ${{ steps.released.outputs.commit }}
             projects: ${{ steps.released.outputs.projects }}
         steps:
-            - name: Check out main with its history
+            - id: checkout
+              name: Check out main with its history
               uses: actions/checkout@v7.0.1
               with:
                   fetch-depth: 0
                   ref: ${{ github.ref }}
             - name: Set up Nix
-              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
+              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@d6ad1c2f0c7bf43299732ee75989790ddac1bb79 # main
               with:
                   dev-shell: release
             - &install
@@ -77,9 +78,12 @@ jobs:
             - id: released
               name: Read the released projects
               if: ${{ !inputs.dry-run }}
+              env:
+                  BEFORE: ${{ steps.checkout.outputs.commit }}
               run: |-
                   commit="$(git rev-parse HEAD)"
-                  projects="$(git tag --points-at HEAD | sed 's/@[^@]*$//' | paste -sd,)"
+                  [[ "${commit}" != "${BEFORE}" ]] || exit 0
+                  projects="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//' | paste -sd,)"
                   printf '%s\n' "commit=${commit}" "projects=${projects}" >> "${GITHUB_OUTPUT}"
 
     # --- [DELIVER]
