@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
@@ -53,16 +53,26 @@ const it = Workspace.it
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
-    it('installs a native package into a prefix of its engine release, building its own folder alone', async ({ workspace, running }) => {
+    it('installs a native package into a prefix of its engine release from one kept tree, dropping files a later install lacks', async ({ workspace, running }) => {
         const log = join(workspace.root, 'commands.log');
-        workspace.commands({ cmake: `printf '%s %s\n' "$UNREAL_ENGINE_ROOT" "$1 $5 $6" >> '${log}'\n[ "$1" != --install ] || { mkdir -p "$4/lib" && printf lib > "$4/lib/native.a"; }` });
+        workspace.commands({ cmake: `case "$1" in --fresh) printf '%s\n' "$9" > prefix ;; --build) mkdir -p "$(cat prefix)" && cp "$ARCHIVE" "$(cat prefix)" ;; esac\nprintf '%s|' "$UNREAL_ENGINE_ROOT" "$@" >> '${log}'\nprintf '\\n' >> '${log}'` });
+        const files = { 'libs/native/CMakePresets.json': null, 'libs/CMakePresets.json': '{ "version": 10 }', 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'first.a': 'lib', 'second.a': 'lib' };
 
-        await running('install--unreal-5.6', { 'libs/native/CMakePresets.json': null, 'libs/CMakePresets.json': '{ "version": 10 }', 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE) }, 'native_lib');
+        await ['first.a', 'second.a'].reduce(
+            (earlier, archive) =>
+                earlier
+                    .then(() => vi.stubEnv('ARCHIVE', join(workspace.root, archive)))
+                    .then(() => running('install--unreal-5.6', files, 'native_lib'))
+                    .then(() => undefined),
+            Promise.resolve<undefined>(undefined),
+        );
 
         const engine = join(workspace.root, 'Engine');
+        const [build = ''] = readdirSync(join(workspace.root, '.cache', 'cmake')).map((tree) => join(workspace.root, '.cache', 'cmake', tree));
+        const commands = [[engine, '--fresh', '--preset', 'unreal', '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY', '--install-prefix', join(build, 'prefix'), ''].join('|'), [engine, '--build', build, '--preset', 'unreal', '--target', 'native/install', ''].join('|')];
 
-        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([`${engine} --preset -U CMAKE_*_OUTPUT_DIRECTORY`, `${engine} --build --target native/all`, `${engine} --install  `, '']);
-        expect(['lib/native.a', '.gitignore'].map((file) => readFileSync(join(workspace.root, prefix, file), 'utf-8'))).toStrictEqual(['lib', '*\n']);
+        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([...commands, ...commands, '']);
+        expect(readdirSync(join(workspace.root, prefix)).toSorted()).toStrictEqual(['.gitignore', 'second.a']);
     });
 
     it('packages the plug-in per engine release after staging each prefix under the engine host folder, its logs in a folder of that release', async ({ workspace, running }) => {

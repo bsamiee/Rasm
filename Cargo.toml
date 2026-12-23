@@ -684,6 +684,9 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014
 
 # --- [DEV]
 
+[profile.dev]
+debug = "full" # Debuggers read each variable of a member's frame, which Cargo's own line tables omit
+
 [profile.dev.package."*"]
 debug     = "line-tables-only" # Dependency backtraces retain files and line numbers
 opt-level = 1                  # Keeps the Typst test binary within Mach-O compact unwind offsets. The test profile inherits this override

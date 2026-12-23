@@ -1,5 +1,5 @@
 id: swift-function-scope
-language: swiftlang
+language: swift
 rule:
     any:
         - matches: swift-declaration-scope

@@ -1,1 +1,17 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "types": ["node"] }, "include": ["**/*.node.ts"], "references": [{ "path": "./tsconfig.lib.json" }, { "path": "../object-model/tsconfig.lib.json" }, { "path": "../../../graphics/iconography" }, { "path": "../../../developer/vite" }] }
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": { "types": ["node"] },
+    "include": ["**/*.node.ts"],
+    "references": [
+        { "path": "../../../developer/vite" },
+        { "path": "../../../observability/telemetry/tsconfig.node.json" },
+        { "path": "../../../data/search" },
+        { "path": "../../../network/rpc" },
+        { "path": "../object-model/tsconfig.node.json" },
+        { "path": "../../../ai/mcp/tsconfig.node.json" },
+        { "path": "../../../graphics/iconography/tsconfig.node.json" },
+        { "path": "../../../network/http/tsconfig.node.json" },
+        { "path": "../../../graphics/color" },
+        { "path": "./tsconfig.lib.json" }
+    ]
+}

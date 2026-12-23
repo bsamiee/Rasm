@@ -2,5 +2,5 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "types": ["@cloudflare/workers-types/experimental", "@cloudflare/vitest-plugin/types"] },
     "include": ["**/*.workers.test.ts", "message/signature-cases.ts", "cloudflare.config.ts", ".cloudflare/types"],
-    "references": [{ "path": "../../../../../libs/typescript/network/http" }]
+    "references": [{ "path": "../../../../support/typescript/testing/tsconfig.node.json" }, { "path": "../../../../../libs/typescript/network/http/tsconfig.lib.json" }]
 }

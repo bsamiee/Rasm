@@ -3760,6 +3760,9 @@ importers:
       tsrs:
         specifier: catalog:peers
         version: 7.1.0
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2

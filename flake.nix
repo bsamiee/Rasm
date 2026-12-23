@@ -657,10 +657,10 @@
               };
               inherit (pkgs) claude-code;
               carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
-                specs = [
-                  { name = "google"; }
-                  { name = "redeploy"; }
-                ];
+                specs = {
+                  google = { };
+                  redeploy = { };
+                };
               };
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
             }
