@@ -112,7 +112,15 @@
                   postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
                 };
             };
-            product = lib.callPackageWith (pkgs // wasmTools);
+            product = lib.callPackageWith (
+              pkgs
+              // wasmTools
+              // {
+                fetchFromGitHub = pkgs.fetchFromGitHub.override {
+                  repoRevToNameMaybe = lib.repoRevToName "full";
+                };
+              }
+            );
           in
           {
 

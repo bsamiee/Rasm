@@ -1,14 +1,14 @@
 {
-  applyPatches,
   emscripten,
   fetchFromGitHub,
   stdenvNoCC,
 }:
-applyPatches {
-  patches = [ ../../../../.config/patches/git/harfbuzzjs-typescript.patch ];
+stdenvNoCC.mkDerivation (final: {
+  pname = "harfbuzzjs";
+  version = "1.6.4";
   src = stdenvNoCC.mkDerivation {
-    pname = "harfbuzzjs";
-    version = "1.6.4";
+    pname = "harfbuzzjs-native";
+    inherit (final) version;
     src = fetchFromGitHub {
       owner = "harfbuzz";
       repo = "harfbuzzjs";
@@ -36,4 +36,6 @@ applyPatches {
       runHook postInstall
     '';
   };
-}
+  patches = [ ../../../../.config/patches/git/harfbuzzjs-typescript.patch ];
+  installPhase = "cp -r . $out";
+})
