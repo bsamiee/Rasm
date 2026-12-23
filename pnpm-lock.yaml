@@ -1025,7 +1025,7 @@ overrides:
 
 packageExtensionsChecksum: sha256-kBbcjsZnBQH0b8FqY+v6WuImXU416U1rAn6i7lRgZTk=
 
-pnpmfileChecksum: sha256-sp6FpKA/dcQ+4NMtqxtxf8h9CYRX/akqEkVhb45R2JY=
+pnpmfileChecksum: sha256-vTqfRe3xRcPRAzUg2zvbBiCUbCXWOlmD3K/i7a2zOfw=
 
 patchedDependencies:
   '@cloudflare/vite-plugin@2.2.3': ea4cf41976478059a85e0015b013b54b5f083a6d3a9dcd83ca4b85daabad4154
