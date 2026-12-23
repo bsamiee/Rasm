@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { escapeGlob } from '@nx/devkit';
 import { Array, type Effect, Predicate, Record, Schema, SchemaGetter } from 'effect';
 import type { Runtime } from '#/runtime';
 
@@ -29,7 +30,11 @@ const Producer = Schema.Union([
     form(Schema.Tuple([Schema.Record(Schema.String, Notation), Maker]), Output, ([sources, make]) => Output.cases.Made.make({ sources, make })),
 ]);
 const decodeModule = Schema.decodeUnknownSync(Schema.Struct({ default: Schema.Union([Schema.declare((held): held is (options: object) => unknown => Predicate.isFunction(held)), Schema.Record(Schema.String, Schema.Unknown)]) }));
-const decodeOutputs = Schema.decodeUnknownSync(Schema.Record(Schema.NonEmptyString, Producer));
+const isPath = (output: string) => {
+    const path = output.replaceAll(/\{(?:projectName|projectRoot|workspaceRoot)\}/gv, '');
+    return path.length > 0 && escapeGlob(path) === path;
+};
+const decodeOutputs = Schema.decodeUnknownSync(Schema.Record(Schema.String, Producer).check(Schema.makeFilter((outputs) => Record.keys(outputs).every(isPath) || `outputs that name one path each, in place of ${Record.keys(outputs).filter(Predicate.not(isPath)).join(', ')}`)));
 
 const Generator = {
     file: 'codegen.ts',

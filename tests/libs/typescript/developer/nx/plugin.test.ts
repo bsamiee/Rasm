@@ -505,6 +505,23 @@ describe('codegen target', () => {
         expect(Workspace.outputs({ graph, project: 'lib', target: 'codegen' })).toStrictEqual(['libs/lib/generated']);
     });
 
+    const writing = (output: string) => ({ ...flake, 'libs/lib/codegen.ts': `import { Effect } from 'effect';\nexport default { '${output}': () => Effect.succeed('a') };\n` });
+
+    it('writes an output opening with an Nx token at the path it names', async ({ workspace }) => {
+        const graph = await workspace
+            .install(import.meta.resolve('effect/package.json'))
+            .write(writing('{workspaceRoot}/out/{projectName}/a.txt'))
+            .graph(generating);
+
+        expect(Workspace.outputs({ graph, project: 'lib', target: 'codegen' })).toStrictEqual(['out/lib/a.txt']);
+    });
+
+    it('refuses the graph where an output is a glob, naming it', async ({ workspace }) => {
+        workspace.install(import.meta.resolve('effect/package.json')).write(writing('logs/*.log'));
+
+        await expect(workspace.graph(generating)).rejects.toThrow('in place of logs/*.log');
+    });
+
     it.for([
         { os: [process.platform], ran: ['lib:codegen', 'lib:read'] },
         { os: [`!${process.platform}`], ran: ['lib:read'] },

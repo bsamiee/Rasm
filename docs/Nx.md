@@ -110,11 +110,11 @@ export default {
 |  [02]   | `.#packages.<system>.<name>` | Flake package one system builds for every host |
 |  [03]   | `./<path>`                   | File or folder of the project                  |
 |  [04]   | `<project>:<target>`         | Single output of another task                  |
-|  [05]   | `<project>:<target>/<name>`  | Output of that file name among several         |
+|  [05]   | `<project>:<target>/<name>`  | Output of another task by file name            |
 |  [06]   | `<project>`                  | Files of another project                       |
 
 - `make(sources, stage)` returns an Effect, with `stage` a private folder standing for the project root
-- Output paths start at the project root, or open with an Nx token (`{workspaceRoot}/.artifacts/<tool>/{projectName}`)
+- Outputs name one path each, from the project root or an Nx token (`{workspaceRoot}/.artifacts/<tool>/{projectName}`), and a glob fails the graph
 - Tasks publish all outputs together, or none once one fails
 - Batches build their flake packages in one evaluation, and each alone once one of them fails
 - Keys hold the imports and sources of a generator, and every file `flake.nix` reaches through path literals where it reads a flake package
@@ -131,7 +131,7 @@ export default {
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 
-## [06]-[RUN_RECORDS]
+## [07]-[RUN_RECORDS]
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
 - `nx.tasks` counts tasks by project, target and outcome, `local_kept` naming a hit with outputs already in place
