@@ -91,7 +91,7 @@ Workspace configuration and operations for Nx plugins.
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
-- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash fonts and Playwright’s package, patch and native runtime
+- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash the font configuration, Playwright’s patched package and, off Linux, the OS release
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 

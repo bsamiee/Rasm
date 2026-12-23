@@ -68,13 +68,7 @@
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "platform": [{ "runtime": "uname -sm" }, { "env": "PROCESSOR_ARCHITECTURE" }],
-        "browser": [
-            "platform",
-            { "env": "FONTCONFIG_FILE" },
-            { "externalDependencies": ["playwright-core"] },
-            "{workspaceRoot}/.config/patches/pnpm/playwright-core@*.patch",
-            { "runtime": "node -p \"process.env.NIX_LD_LIBRARY_PATH?.split(require('node:path').delimiter).map(p=>require('node:fs').realpathSync(p))??require('node:os').release()\"" }
-        ],
+        "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }, { "runtime": "node -p \"process.platform === 'linux' || os.release()\"" }],
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
