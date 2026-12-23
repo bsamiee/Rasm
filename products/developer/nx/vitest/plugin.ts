@@ -152,7 +152,6 @@ const plugin = Plugin({
                                               technology: 'vitest',
                                               ...(mixed && { variant: pool }),
                                               sampling: { flags: [suite.seedFlag] },
-                                              modules: files.size > 0 ? [file, ...files, ...setup] : [],
                                               target: {
                                                   executor: executor(providers.length > 0 ? 'browser' : 'test'),
                                                   weight: Number.clamp(files.size, { minimum: 1, maximum: Array.max(Array.map(held, Struct.get('maxWorkers')), Number.Order) }),
@@ -179,7 +178,6 @@ const plugin = Plugin({
                                                     technology: 'vitest',
                                                     help: `${exec()} vitest bench --help`,
                                                     dependsOn: configInput.dependsOn,
-                                                    modules: [...benched.flatMap(filesOf), ...benchmarkProviders, ...setup],
                                                     inputs: Array.dedupe(['default', ...sharedInputs, runtimeInput(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
                                                     options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
                                                 }),

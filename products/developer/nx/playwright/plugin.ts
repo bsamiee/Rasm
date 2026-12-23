@@ -106,7 +106,6 @@ const plugin = Plugin({
                           verb,
                           channels: [],
                           merge,
-                          modules: [...files],
                           target: {
                               executor: nxExecutor('run'),
                               weight,

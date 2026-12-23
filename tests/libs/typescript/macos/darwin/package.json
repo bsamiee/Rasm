@@ -19,10 +19,6 @@
     "nx": {
         "targets": {
             "test": {
-                "dependsOn": [
-                    "...",
-                    "^codegen"
-                ],
                 "inputs": [
                     "...",
                     "xcode"

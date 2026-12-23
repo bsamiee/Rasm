@@ -34,7 +34,7 @@ const plugin = Plugin({
     technology: 'vite',
     options: Options,
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, glob, unregistered } = context;
+        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, unregistered } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         return (file: string) => {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
@@ -44,8 +44,6 @@ const plugin = Plugin({
                       const bundled = readJson(posix.join(root, 'package.json'), WorkspaceDependencies).pipe(Option.match({ onNone: Array.empty<string>, onSome: (manifest) => WorkspaceDependencies.names(manifest, ['dependencies', 'optionalDependencies']) }));
                       const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite', ...bundled], task: { ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
                       const build = targetName('build');
-                      const listings = [posix.join(escapeGlob(root), '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}')];
-                      const modules = (yield* glob(listings)).flat();
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const { files, prefixes, keys } = evaluated.building;
                       const folders = Array.dedupe(evaluated.written.map(relativize));
@@ -53,7 +51,6 @@ const plugin = Plugin({
                       const targets = evaluated.buildable
                           ? [
                                 {
-                                    modules,
                                     verb: 'build',
                                     target: {
                                         executor: context.nxExecutor('run'),
@@ -70,7 +67,6 @@ const plugin = Plugin({
                                           const address = getServerAddress(evaluated.servers[verb].port, evaluated.servers[verb].host);
                                           return {
                                               verb,
-                                              modules,
                                               target: {
                                                   executor: 'nx:run-commands',
                                                   options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
@@ -95,7 +91,6 @@ const plugin = Plugin({
                               },
                           },
                           sources: Array.dedupe([...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...insideOwner.map(escapeGlob), ...loaded.workspace.map((held) => escapeGlob(posix.join(held.root, 'package.json')))]),
-                          listings,
                           installed: Array.dedupe([...loaded.installed, ...environments.flatMap(Struct.get('files')), ...outsideOwner]),
                           environment: ['NODE_ENV', ...environments.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
                       };

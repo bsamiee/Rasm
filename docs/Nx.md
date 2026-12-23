@@ -50,8 +50,7 @@ Workspace configuration and operations for Nx plugins.
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
 - Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
-- Rows stating `modules` run `codegen` of each package with a generated output those modules import, directly or through other packages
-- Edits to an imported module repeat this walk and leave the inferred tool configuration cached
+- Rows reading generated files run after `codegen` and `^codegen`, as `Plugin.configInputs` states. Generators state `^codegen` too, so Nx reaches every one upstream
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
@@ -130,7 +129,6 @@ export default {
 - Keys hold the imports and sources of a generator, and every path literal Nix's parser finds from `flake.nix` where it reads a flake package
 - Nix decides reuse of the flake package itself
 - Packages with an `os` field have a `codegen` target on those systems alone
-- Readers finding a generated file by path state `^codegen`, as no import shows it
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
 - Plugin modules (`@rasm/nx-pulumi/sdks`) export a function from options to the same record, and `context.codegen` derives their row
 

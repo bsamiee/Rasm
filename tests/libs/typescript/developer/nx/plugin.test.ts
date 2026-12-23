@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
-import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import process, { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, type NxPlugin, parseJson, type TargetConfiguration } from '@nx/devkit';
@@ -129,7 +129,7 @@ describe('Plugin.configInputs', () => {
 
         const { dependsOn, inputs } = Plugin.configInputs({ workspaceRoot: workspace.root, root: 'app', input: 'default', loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/settings.ts'], packages: ['vite'], codegen: 'codegen' });
 
-        expect(dependsOn).toStrictEqual(['codegen']);
+        expect(dependsOn).toStrictEqual(['codegen', '^codegen']);
         expect(inputs).toStrictEqual([
             '^default',
             '{workspaceRoot}/app/sub/index.ts',
@@ -466,8 +466,8 @@ describe('codegen target', () => {
         nodes: (_missed, context) => (file) => {
             const root = dirname(file);
             const { row, sources } = context.codegen({ root, generators: Option.toArray(context.generatorAt(root)) });
-            const read = { name: 'read', modules: [posix.join(root, 'index.ts')], target: { executor: 'nx:noop', inputs: ['default'] } };
-            return { sources, projects: { [root]: { targets: [read, ...(context.generates(root) ? [row] : [])] } } };
+            const read = { name: 'read', target: { executor: 'nx:noop', dependsOn: ['codegen', '^codegen'], inputs: ['default'] } };
+            return { sources, projects: { [root]: { targets: [read, ...(Option.isSome(context.generatorAt(root)) ? [row] : [])] } } };
         },
     });
     const flake = {
@@ -480,7 +480,6 @@ describe('codegen target', () => {
         'patches/tables.patch': '--- a\n',
         'data/list.txt': 'a\n',
         'libs/lib/package.json': '{ "name": "lib" }',
-        'libs/lib/index.ts': "export { a } from './generated/a.ts';\n",
         'libs/lib/names.ts': 'export const names = 1;\n',
         'libs/lib/config.ts': "export { names } from './names.ts';\n",
         'libs/lib/format.ts': 'export const format = String;\n',

@@ -15,15 +15,5 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
-    },
-    "nx": {
-        "targets": {
-            "bench": {
-                "dependsOn": [
-                    "...",
-                    "^codegen"
-                ]
-            }
-        }
     }
 }
