@@ -25,7 +25,9 @@ const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(Workspac
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
 const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
 const decodeGenerators = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.Literal(`${NxWorkspace.library.name}:codegen`), options: Schema.Struct({ commands: Schema.String.pipe(Schema.Array, Schema.Array) }) }));
-const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
+const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
+
+const scripts = (held: unknown): string[] => (Predicate.isObjectOrArray(held) ? [...(Array.isArray(held) && held[0] === 'node' ? held.filter(Predicate.isString).filter((word) => SCRIPT.test(word)) : []), ...Record.values<string, unknown>({ ...held }).flatMap(scripts)] : []);
 
 const mergeWorkspace = (left: WorkspaceProjectConfig, right: WorkspaceProjectConfig): WorkspaceProjectConfig => {
     const concat = <A>(first: A | readonly A[] | undefined, second: A | readonly A[] | undefined): A[] | undefined => (first === undefined && second === undefined ? undefined : [...Array.ensure(first ?? []), ...Array.ensure(second ?? [])]);
@@ -60,7 +62,7 @@ const configuration = Effect.gen(function* () {
     const { chromeManifests, claudeManifests, hostingConfigs, packageDeclarations, packageManifests, vitestConfigs } = Record.map(suffixes, (suffix) => paths.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
     const workspaces = new Map(packageManifests.map(dirname).map((root) => [root, root]));
     const workspaceOf = (root: string) => findProjectForPath(root, workspaces) ?? '.';
-    const { compiler, oxlintConfig, stylelintConfig } = (yield* decodeTypescriptOptions(Array.findFirst(nxConfig.plugins ?? [], (plugin) => (Predicate.isObject(plugin) && plugin.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(plugin.options) : Option.none())).pipe(Option.getOrUndefined))) ?? {};
+    const { oxlintConfig, stylelintConfig } = (yield* decodeTypescriptOptions(Array.findFirst(nxConfig.plugins ?? [], (plugin) => (Predicate.isObject(plugin) && plugin.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(plugin.options) : Option.none())).pipe(Option.getOrUndefined))) ?? {};
 
     // --- [SOURCES]
 
@@ -103,7 +105,7 @@ const configuration = Effect.gen(function* () {
     const graph = yield* Effect.try({ try: () => readCachedProjectGraph(), catch: (cause) => new Cause.UnknownError(cause, 'knip reads the project graph Nx caches when it runs this target') });
     const projects = Record.values(graph.nodes);
     const generatorEntries = projects.flatMap(({ data }) => {
-        const entry = Record.values(data.targets ?? {}).flatMap((target) => Option.toArray(decodeGenerators(target)).flatMap(({ options }) => options.commands.flat().filter((word) => SCRIPT.test(word))));
+        const entry = scripts(Record.values(data.targets ?? {}).map(({ options }): unknown => options));
         return workspaces.has(data.root) && Array.isReadonlyArrayNonEmpty(entry) ? [[data.root, { entry }] as const] : [];
     });
     const importedPackages = (files: readonly string[]) =>
@@ -143,7 +145,7 @@ const configuration = Effect.gen(function* () {
         treatConfigHintsAsErrors: true,
         treatTagHintsAsErrors: true,
 
-        ignoreBinaries: ['uv', 'xcode-select'],
+        ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
         ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 
@@ -164,7 +166,7 @@ const configuration = Effect.gen(function* () {
             {
                 '.': {
                     entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))),
-                    ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...Array.fromNullishOr(compiler), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])],
+                    ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])],
                     project: [],
                 },
                 'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },

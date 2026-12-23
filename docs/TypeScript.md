@@ -69,8 +69,8 @@ Published libraries expose their source modules directly in the workspace.
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
 - `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
-- `os` limits a package to the systems it runs on
-- Packages inherit the `os` limits of workspace `dependencies` and `devDependencies` into `metadata.platforms`
+- `os` states the systems a package runs on, where its suites, generated files and tarball belong. Every system compiles and lints it
+- Programs reading sources one system alone can write read a tracked copy, which `nx upgrade <project>` rewrites there (`libs/typescript/macos/darwin/sdk.ts`)
 - Keep `nx` for metadata and target options that Nx cannot infer
 
 ## [03]-[TSCONFIG]

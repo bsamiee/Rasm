@@ -70,7 +70,7 @@ const runCargo = executor.batch(
                         const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
                         const startTime = clock.currentTimeMillisUnsafe();
                         const moduleEnv = command.args[0] === 'dylint' && moduleFilesEnvPrefixes !== undefined ? Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const)) : {};
-                        const pkgArgs = Record.collect(folders, (name, folder) => `--package=${command.args[0] === 'insta' ? name : `${pathToFileURL(folder).href}#${name}`}`);
+                        const pkgArgs = Record.collect(folders, (name, folder) => `--package=${pathToFileURL(folder).href}#${name}`);
                         const passArgs = Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') });
                         const handle = yield* ChildProcess.make('cargo', [...command.args, ...pkgArgs, ...passArgs, ...__unparsed__], { cwd: resolve(root, cwd), env: { ...moduleEnv, ...command.env }, extendEnv: true, detached: false, stdin: 'inherit', stderr: 'inherit' }).pipe(
                             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),

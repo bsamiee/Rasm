@@ -7,6 +7,7 @@ import { Array, Cause, Console, Effect, Function, Option, Predicate, type Record
 import { CommandLine } from 'effect/process';
 import { npmRunPathEnv } from 'npm-run-path';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
+import { NxError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,7 +21,7 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), ExecutorCommand]).pipe(Schema.decodeTo(ExecutorCommand, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
     static readonly expand = Effect.fnUntraced(function* <E extends object, X, R>(entries: readonly (E | ExecutorCommand)[], { root, files }: { readonly root: string; readonly files: Effect.Effect<readonly string[], X, R> }) {
         const readsFile = (entry: E | ExecutorCommand): entry is ExecutorCommand => 'command' in entry && Array.isArray(entry.command) && entry.command.some((word) => Predicate.isString(word) && word.includes(FILE_TOKEN));
-        const held = entries.some(readsFile) ? yield* files : [];
+        const held = entries.some(readsFile) ? yield* Effect.filterOrFail(files, Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: `a dependency output for ${FILE_TOKEN}` }, root)) : [];
         return entries.flatMap((entry): readonly (typeof entry)[] => (readsFile(entry) ? held.map((file) => ({ ...entry, command: Array.map(entry.command, (word) => word.replaceAll(FILE_TOKEN, resolve(root, file))) })) : [entry]));
     });
     static readonly run = Effect.fnUntraced(function* (stated: ExecutorCommand, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun?: boolean; readonly __unparsed__: readonly string[] }) {
