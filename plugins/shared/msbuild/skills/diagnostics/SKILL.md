@@ -41,7 +41,7 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 - `ProjectImports=None` leaves `binlog_files` and `binlog_search_files` empty
 - `-f` and `-p:TargetFramework=` run restore as a separate invocation with its own log, a fixed name keeps the last one
 - `--no-restore` needs an assets file, `NETSDK1004` without one
-- Failed builds keep the log, and a task runner batching projects keeps it at `<ArtifactsPath>/logs/<task>.binlog` per failed task
+- Failed builds keep the log, and a task runner keeps each attempt under `<ArtifactsPath>/logs/`
 - `MSBuildDebugEngine` covers a build a tool starts without `-bl`. Start it with `--disable-build-servers` to give the new process the debug path
 - `MSBuildDebugEngine` and `MSBUILDDEBUGPATH` are case-sensitive on macOS
 - Without `MSBUILDDEBUGPATH`, logs go under `.MSBuild_Logs/` in the current directory

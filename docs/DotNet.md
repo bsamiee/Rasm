@@ -21,7 +21,7 @@ Files of the .NET workspace and the change each owns:
 |  [11]   | `.config/dotnet/ClangSharp.targets`                        | C header bindings generated at build                                       |
 |  [12]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
 |  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
-|  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes and lists, banned symbols, file-based apps       |
+|  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
 |  [15]   | `PolySharp` in projects declaring `closed` or `union`      | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
 |  [16]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license root props name for each project referencing ImageSharp |
 |  [17]   | `libs/dotnet/Directory.Build.props`                        | Libraries packable, `PackageTags` from category folder                     |
@@ -59,8 +59,9 @@ Placement rules:
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
 - Root targets import Rhino and Grasshopper files for `RhinoHost`, Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
-- `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig`, and Metal compiles read `.config/metal.cfg`, files the Swift workspace owns
-- `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, failed batch `logs`, crash dumps)
+- `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in Rhino, Metal and `NeedsMacOSDeploymentTarget` projects
+- Metal compiles read `.config/metal.cfg`
+- `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, `logs`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
 - Use `docs/API.md` for public API design, and `docs/architecture/CSharp.md` for categories, assemblies, folders, and visibility
 
@@ -160,24 +161,25 @@ Keep each project focused on its own settings.
 
 Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 
-| [INDEX] | [ITEM_OR_PROPERTY]                                    | [EFFECT]                                                                 |
-| :-----: | :---------------------------------------------------- | :----------------------------------------------------------------------- |
-|  [01]   | `RhinoHost`                                           | Imports `Rasm.RhinoCommon` build files and compile-only Rhino SDK assets |
-|  [02]   | `PlugInId`                                            | Rhino plug-in GUID of a `.rhp` project                                   |
-|  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`              |
-|  [04]   | `NeedsMacOSDeploymentTarget`                          | Deployment target, and a `SupportedOSPlatform` per `SupportedPlatform`   |
-|  [05]   | `NativeLibrary` (`Port`)                              | Library name and optional vcpkg port that supplies it                    |
-|  [06]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset          |
-|  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets keyed by `MethodClassName`, visible by `Access`  |
-|  [08]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded           |
-|  [09]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`) |
-|  [10]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)         |
-|  [11]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                 |
-|  [12]   | `NxTestPackage`                                       | Project whose `pack` target feeds `test` or `test-host`                  |
-|  [13]   | `NxCheckTarget`                                       | MSBuild target `check` runs (`AnalyzeMetal`)                             |
-|  [14]   | `TestHost`, `BenchHost`                               | `TestHost` selects `test-host`. `BenchHost` sets the benchmark host      |
-|  [15]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration          |
-|  [16]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them |
+| [INDEX] | [ITEM_OR_PROPERTY]                                    | [EFFECT]                                                                    |
+| :-----: | :---------------------------------------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | `RhinoHost`                                           | Imports `Rasm.RhinoCommon` build files and compile-only Rhino SDK assets    |
+|  [02]   | `PlugInId`                                            | Rhino plug-in GUID of a `.rhp` project                                      |
+|  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`                 |
+|  [04]   | `NeedsMacOSDeploymentTarget`                          | Deployment target, and a `SupportedOSPlatform` per `SupportedPlatform`      |
+|  [05]   | `NativeLibrary` (`Port`)                              | Library name and optional vcpkg port that supplies it                       |
+|  [06]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset             |
+|  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets keyed by `MethodClassName`, visible by `Access`     |
+|  [08]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded              |
+|  [09]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`)    |
+|  [10]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
+|  [11]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)            |
+|  [12]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                    |
+|  [13]   | `NxTestPackage`                                       | Project whose `pack` target feeds `test` or `test-host`                     |
+|  [14]   | `NxCheckTarget`                                       | MSBuild target `check` runs (`AnalyzeMetal`)                                |
+|  [15]   | `TestHost`, `BenchHost`                               | `TestHost` selects `test-host`. `BenchHost` sets the benchmark host         |
+|  [16]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration             |
+|  [17]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them    |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
@@ -239,17 +241,18 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [23]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails |
 |  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
 |  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
+|  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
-- Pass `-check` to MSBuild to report BuildCheck diagnostics
+- Nx builds pass `-check` and `-mt:false`, as BuildCheck keeps unlocked state in each process
 - `Directory.Build.props` sets `RhinoEnableWindowsFormsTargeting` to `false`, as the Rhino SDK otherwise disables platform analysis (CA1416)
 
 ## [05]-[TARGETS]
 
-`@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through one MSBuild evaluation, and `@rasm/nx-rhino` runs the same `MsbuildAnalyzer` to add Yak targets to publishable `.rhp` and `.gha` plug-ins:
+`@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through `MsbuildAnalyzer`, and `@rasm/nx-rhino` reads the same evaluation to add Yak targets to publishable `.rhp` and `.gha` plug-ins:
 
 | [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                        |
 | :-----: | :------------------- | :----------------------------------------- | :------------------------------------------------------------ |
@@ -266,10 +269,12 @@ Facts the files cannot show:
 |  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then a restore re-resolving ranges         |
 
 Graph evaluation:
-- `MsbuildAnalyzer` evaluates every project in one process, using the SDK MSBuild Locator resolves from the workspace root
-- Checkouts publish the analyzer incrementally under `$CACHE_DIR/MsbuildAnalyzer`, keeping each distinct runtime by its published content
-- Packages run the DLL published from `msbuild/dist/`
-- Nx locks analyzer publication. Independent graph walks and binlog readers run concurrently against the published runtime
+- `MsbuildAnalyzer` evaluates projects in one process, using the SDK MSBuild Locator resolves from the workspace root
+- Plugins of one graph share each project's evaluation, and a failed evaluation runs again on the next request
+- Every checkout of a machine runs one analyzer from `$XDG_CACHE_HOME/MsbuildAnalyzer/<key>`, which Forge maintenance collects by age
+- `dotnet msbuild -preprocess` without checkout paths, sources, lock and NuGet configuration decide the key
+- Existing publications run without a lock, private `HOME` folders included. A miss locks its key and renames a finished publish into place
+- Packages run the DLL published to `msbuild/dist/`, which Nx replaces whole as the output of `MsbuildAnalyzer:build`
 - `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for the lock wait, publish, and graph evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
@@ -278,14 +283,20 @@ Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
+- Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body leaves them cached
+- Builds that copy references, bind native headers or pack hash the sources of the projects they reference
+- Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
 - Environment variables evaluation reads across the reference closure join task hashes
-- Nx runs one uncached restore for each selected solution configuration. A standalone project restores with `--no-dependencies`
-- Nx schedules project references before their consumers, and builds and publishes pass `--no-restore` and `BuildProjectReferences=false`
-- Pack reuses the build with `--no-build`, and format passes `--no-restore`
-- Build outputs hold each configuration's intermediate and output folders and any reference assembly outside them
-- NuGet owns the shared assets file and generated imports
-- `build` runs single projects directly, batches compatible tasks, and reads a shared binary log for per-project outcomes
-- Builds needing a solution configuration map use an MSBuild traversal project
+- Nx runs one uncached restore for each selected solution configuration. A project outside every solution's graph restores with `--no-dependencies`
+- Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
+- Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
+- Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
+- Other intermediates, compiler caches, logs and NuGet's assets file stay in the checkout that wrote them
+- `build` runs one project directly, and compatible projects in one MSBuild run ordered by their dependencies
+- Binary logs decide each project of a shared run, and projects a failure left unreached run again without the dependents of the failed one
+- Failed runs keep `logs/<project>/<target>.<attempt>.binlog`. `NX_DOTNET_BINLOG=true` keeps every run with analyzer times
+- Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment
+- `check -c <configuration>` formats in that configuration through the `Configuration` environment variable
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
@@ -381,6 +392,7 @@ Taraz.CSharp:
 - `Analyzers.targets` loads source-built `Taraz.CSharp`, and `Taraz.Rhino` for `RhinoHost` or projects using RhinoCommon, Grasshopper 2, or Eto
 - `Taraz.Rhino` keeps its `Taraz.CSharp` package dependency during restore and sets `ReferenceOutputAssembly="false"` during the build
 - Packages hold assemblies under `analyzers/dotnet/roslyn<version>/cs/` of the compiler they reference, a folder older compilers skip
+- `CollectMemberRoles` adds the `MemberRoles.<Name>.txt` of a project and of each project it references, transitive ones included
 - After release, reference `Taraz.CSharp` with `GlobalPackageReference`. Follow the README delivery steps
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
 - Retain GitHub releases and tags of consumed analyzer versions, as help links resolve rule pages at each package version tag
