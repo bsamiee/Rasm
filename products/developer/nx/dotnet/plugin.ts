@@ -40,7 +40,7 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
-        const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/msbuild'), import('@rasm/nx/msbuild-analyzer')]));
+        const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
         const solutions = context.configFiles.filter((file) => !isProject(file));
         const analysis = yield* MSBuild.evaluate(workspaceRoot, missed, Array.difference(solutions, missed));
         const track = Result.merge(analysis).stamp;
@@ -53,7 +53,7 @@ const plugin = Plugin({
                 return (file: string) => stamp(posix.dirname(file), { files: [file] });
             }),
             onSuccess: Effect.fnUntraced(function* ({ report, upgrade: upgradeSolution }) {
-                const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
+                const buildWeight = Option.getOrElse(yield* MSBuild.maxCpuCount, () => context.cores);
                 const nodes = report.nodes.map((node) => {
                     const host = node.platforms.length === 0 || node.platforms.some((supported) => supported === platform);
                     return {

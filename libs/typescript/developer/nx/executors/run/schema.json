@@ -31,7 +31,6 @@
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Default environment variables applied to every command" },
         "parallel": { "type": "boolean", "description": "Runs entries concurrently when true, or in order when false", "default": false },
         "keepGoing": { "type": "boolean", "description": "Runs every entry past a failure and fails with each failure once all finish when true, or stops at the first failure when false", "default": false },
-        "dryRun": { "type": "boolean", "description": "Prints commands without running them, default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,

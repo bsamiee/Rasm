@@ -387,7 +387,6 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 rowOf(
                     testHost === undefined ? 'test' : 'test-host',
                     {
-                        executor: context.executor('test'),
                         weight: held.reduce((peak, { preset }) => Math.max(peak, slots(presets.testJobs(preset) ?? 1)), 1),
                         cache: cachedTests,
                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),

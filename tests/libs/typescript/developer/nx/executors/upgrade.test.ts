@@ -4,7 +4,7 @@ import { execPath } from 'node:process';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -29,6 +29,15 @@ describe('upgrade executor', () => {
         const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }], cacheCommands: [recorded('pruned.txt')] }));
 
         expect([failure, ...['unpreviewed.txt', 'applied.txt', 'previewed.txt', 'pruned.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'previewed.txt']);
+    });
+
+    test('names a step in a dry run whose executor states no preview, without running it', async ({ workspace, upgraded }) => {
+        const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
+        workspace.install(import.meta.resolve('@rasm/nx/package.json'));
+
+        const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ executor: '@rasm/nx:run', options: { commands: [recorded('stepped.txt')] } }] }));
+
+        expect([failure, existsSync(join(workspace.root, 'stepped.txt')), logged.mock.calls]).toStrictEqual([undefined, false, [['would run: @rasm/nx:run']]]);
     });
 
     test('runs its cache commands once every command succeeds', async ({ workspace, upgraded }) => {

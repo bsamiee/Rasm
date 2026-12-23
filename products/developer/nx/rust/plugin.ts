@@ -389,7 +389,7 @@ const plugin = Plugin({
                     onNonEmpty: (targets) => [
                         durable
                             ? Plugin.bench(context, { weight: context.cores, inputs: SOURCES, options: { cwd, package: name, targets, outputDir: benchOutputDir }, configurations: Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]) })
-                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { executor: executor('test'), cache: false, parallelism: false }) },
+                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false }) },
                     ],
                 });
                 const buildConfigs = Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: releaseProfile }, (held) => ({ commands: [{ args: Array.make('build', ...COMPILER_FLAGS, '--profile', held) }], outputs: outputs(products, held) }));
@@ -432,7 +432,7 @@ const plugin = Plugin({
                               {
                                   verb: 'test',
                                   ...(crate.dependencies.some((dependency) => dependency.name === 'proptest') && { sampling: { environment: 'PROPTEST_RNG_SEED' } }),
-                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { executor: executor('test'), cache: true, inputs: testInputs, configurations: testConfigs }),
+                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }),
                               },
                           ]
                         : []),

@@ -4,7 +4,6 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
-import { Launch } from '@rasm/nx/launch';
 import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -209,7 +208,7 @@ const bench = Object.assign(
             });
             yield* Effect.validate(suites, runSuite, { discard: true });
         },
-    ).with(Launch),
+    ),
     { Harness },
 );
 
