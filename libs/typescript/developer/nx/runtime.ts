@@ -1,13 +1,13 @@
 import { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { dirname } from 'node:path';
 import process from 'node:process';
-import { emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
+import { emitPluginWorkerLog, FileLock, killChildOnHostExit } from '@nx/devkit/internal';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope, Stream } from 'effect';
+import { Array, Cause, ConfigProvider, Effect, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';
 import { ChildProcessSpawner } from 'effect/process';
-import { NxError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -29,8 +29,7 @@ const normalizeError = (error: unknown): Error =>
         Match.orElse((other) => new Cause.UnknownError(other, Formatter.format(other))),
     );
 
-// Effect aborts each pending Node subscription when the run or another signal wins
-const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'task cancelled' }, name))))));
+const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(new Cause.UnknownError(name, `task cancelled by ${name}`)))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -75,7 +74,22 @@ const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>
             Stream.interruptWhen(cancellation),
         ),
     );
-const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise), { layer: services, provide, batch });
+const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise), {
+    layer: services,
+    provide,
+    batch,
+    hold: Effect.fnUntraced(function* (path: string) {
+        yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
+        const lock = new FileLock(path);
+        yield* Effect.uninterruptibleMask((restore) =>
+            Effect.sync(() => lock.tryLock()).pipe(
+                Effect.tap((held) => (held ? Effect.void : restore(Effect.promise(() => lock.wait())))),
+                Effect.repeat({ until: (held) => held }),
+                Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
+            ),
+        );
+    }),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

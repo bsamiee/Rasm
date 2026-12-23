@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const Reply = Schema.Struct({
     ...Struct.Record(['environment', 'routes', 'reported', 'quiet', 'commands'], Schema.Array(Schema.String)),
     workers: Schema.Int,
     hasWebServer: Schema.Boolean,
-    suites: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), default: Schema.Boolean, ...Struct.Record(['closure', 'files', 'patterns'], Schema.Array(Schema.String)) })),
+    suites: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), default: Schema.Boolean, workers: Schema.Int, ...Struct.Record(['closure', 'files', 'patterns'], Schema.Array(Schema.String)) })),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,7 +31,7 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
+        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, generated, unregistered, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -72,7 +72,8 @@ const plugin = Plugin({
                       const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !reached.has(name)) : suites;
                       const vitestAncestors = [home, ...(declaredPackages.includes('vitest') ? NxWorkspace.ancestors(home) : [])];
                       const hasVitest = vitestAncestors.some((dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
-                      const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
+                      const reads = generated(Array.dedupe(suites.flatMap(Struct.get('files'))));
+                      const dependsOn = [...config.dependsOn, ...reads.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI' && name !== 'GITHUB_ACTIONS'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map(
                           (name) => ({ env: name }),
                       );
@@ -98,19 +99,22 @@ const plugin = Plugin({
                       ]
                           .values()
                           .filter(({ chosen }) => chosen.length > 0)
-                          .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }))
+                          .map((row) => {
+                              const reachable = reach(row.chosen);
+                              return { ...row, files: new Set(reachable.flatMap(Struct.get('files'))), weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: resolved.workers }) };
+                          })
                           .toArray();
-                      const targets = rows.map(({ verb, merge, chosen, flags, variables, outputs, description, files }) => ({
+                      const targets = rows.map(({ verb, merge, chosen, flags, variables, outputs, description, files, weight }) => ({
                           verb,
                           channels: [],
                           merge,
                           target: {
                               executor: nxExecutor('run'),
-                              weight: resolved.workers,
+                              weight,
                               options: { commands: [['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,
-                              ...(tasks.length === 0 && { parallelism: false }),
+                              ...(resolved.hasWebServer && tasks.length === 0 && { parallelism: false }),
                               inputs: [
                                   'default',
                                   'browser' in (context.nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput,
@@ -128,7 +132,7 @@ const plugin = Plugin({
                               metadata: { description, help: Plugin.help(`${exec()} playwright test --help`, '--project', '<name>') },
                           },
                       }));
-                      const scanned = packable.length > 0 ? suites.flatMap(({ testDir, patterns }) => (NxWorkspace.isContained(testDir) ? patterns.map((pattern) => posix.join(escapeGlob(testDir), pattern)) : [])) : [];
+                      const scanned = suites.flatMap(({ testDir, patterns }) => (NxWorkspace.isContained(testDir) ? patterns.map((pattern) => posix.join(escapeGlob(testDir), pattern)) : []));
                       return {
                           projects: {
                               [home]: {
@@ -139,7 +143,7 @@ const plugin = Plugin({
                                   },
                               },
                           },
-                          sources: config.sources,
+                          sources: Array.dedupe([...config.sources, ...reads.sources]),
                           listings: Array.dedupe([...scanned, ...vitestAncestors.map((dir) => posix.join(escapeGlob(dir), 'vitest.config.{js,mjs,ts,cjs,mts,cts}'))]),
                           installed: config.installed,
                           environment: resolved.environment,

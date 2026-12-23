@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
@@ -9,7 +9,7 @@ import { workspaceRoot } from '@nx/devkit';
 import { automation } from '@pulumi/pulumi';
 import { ReasonError } from '@rasm/errors/reason';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, ConfigProvider, Effect, Exit, FileSystem, MutableRef, Option, Record, Schema, String, Struct } from 'effect';
+import { Config, ConfigProvider, Effect, Exit, FileSystem, MutableRef, Option, Record, Schema, Struct } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -18,7 +18,7 @@ import settings from '#/Pulumi.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const withoutUpdate = { update: Option.none<number>(), outputs: Record.empty<string, automation.OutputValue>() };
+const stackPage = { page: Option.some(''), outputs: Record.empty<string, automation.OutputValue>() };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,9 +29,12 @@ class StackError extends ReasonError.tagged<StackError>()('StackError', { Failed
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const operations = {
-    up: (stack: automation.Stack, options: automation.UpOptions) => stack.up({ ...options, runProgram: true }).then(({ summary, outputs }) => ({ update: Option.some(summary.version), outputs: Record.filter(outputs, ({ secret }) => !secret) })),
-    preview: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, runProgram: true, diff: true }).then(() => withoutUpdate),
-    destroy: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: (options.exclude?.length ?? 0) === 0 }).then(() => withoutUpdate),
+    up: (stack: automation.Stack, options: automation.UpOptions) => stack.up({ ...options, runProgram: true }).then(({ summary, outputs }) => ({ page: Option.some(`/updates/${summary.version}`), outputs: Record.filter(outputs, ({ secret }) => !secret) })),
+    preview: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, runProgram: true, diff: true }).then(() => stackPage),
+    destroy: (stack: automation.Stack, options: automation.DestroyOptions) => {
+        const remove = (options.exclude?.length ?? 0) === 0;
+        return stack.destroy({ ...options, remove }).then(({ summary }) => ({ ...stackPage, page: remove ? Option.none<string>() : Option.some(`/updates/${summary.version}`) }));
+    },
 };
 
 // --- [CODECS]
@@ -39,6 +42,7 @@ const operations = {
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 const decodeSecrets = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 const decodeDeployTokens = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'PULUMI_ACCESS_TOKEN'], Schema.NonEmptyString)));
+const decodeHead = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]));
 const decodeRevision = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ nodes: Schema.Struct({ platform: Schema.Struct({ locked: Schema.Struct({ rev: Schema.NonEmptyString }) }) }) })));
 const encodeStackResult = Schema.encodeEffect(
     Schema.fromJsonString(
@@ -59,14 +63,15 @@ const encodeStackResult = Schema.encodeEffect(
 // --- [CHECKOUT]
 
 const readPackageManifest = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'package.json'))).pipe(Effect.flatMap(decodePackageManifest));
-const checkout = Effect.map(run(['git', 'rev-parse', 'HEAD'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim());
+const checkout = Effect.gen(function* () {
+    const { stdout } = yield* run(['git', 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { cwd: workspaceRoot });
+    const [revision, head] = yield* decodeHead(stdout.trim().split('\n'));
+    const { sha, ref } = yield* Config.all(Record.map({ sha: 'GITHUB_SHA', ref: 'GITHUB_REF' }, (name) => Config.String(name).pipe(Config.withDefault(''))));
+    return { revision, ref: head === 'HEAD' && sha === revision ? ref : head };
+});
 const platform = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'flake.lock'))).pipe(
     Effect.flatMap(decodeRevision),
     Effect.map(({ nodes }) => nodes.platform.locked.rev),
-);
-const isHeadMerged = Effect.sync(() => getBaseRef(readNxJson(workspaceRoot))).pipe(
-    Effect.flatMap((base) => run(['git', 'rev-list', '--max-count=1', 'HEAD', `^${base}`], { cwd: workspaceRoot })),
-    Effect.map(({ stdout }) => String.isEmpty(stdout.trim())),
 );
 const localBackend = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -89,8 +94,15 @@ const stacks = Command.make(
     },
     Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude }) {
         const isDeploy = action === 'deploy';
-        const [{ name, description, repository }, secrets, project, artifacts, revision, locked] = yield* Effect.all(
-            [readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)), Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), Config.NonEmptyString('ARTIFACTS_DIR'), checkout, platform],
+        const [{ name, description, repository }, secrets, project, runner, { revision, ref }, locked] = yield* Effect.all(
+            [
+                readPackageManifest,
+                Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)),
+                Config.NonEmptyString('NX_TASK_TARGET_PROJECT'),
+                Config.option(Config.NonEmptyString('RUNNER_TEMP')),
+                checkout,
+                platform,
+            ],
             { concurrency: 'unbounded' },
         );
         const localDomain = `${name}.localhost`;
@@ -110,7 +122,8 @@ const stacks = Command.make(
             onSome: Effect.fnUntraced(function* (file) {
                 const { Hosting } = yield* Effect.promise(() => import('#/hosting'));
                 const app = yield* Hosting.load(resolve(file));
-                return yield* site === undefined ? Effect.map(isHeadMerged, (isMerged) => app.cloudflareStack(isMerged ? 'production' : 'preview', infrastructure)) : app.containerStack(site);
+                const production = `refs/heads/${getBaseRef(readNxJson(workspaceRoot)).replace(/^origin\//v, '')}`;
+                return yield* site === undefined ? Effect.succeed(app.cloudflareStack(ref === production ? 'production' : 'preview', infrastructure)) : app.containerStack(site);
             }),
         });
         const { stackName, program } = selected;
@@ -118,11 +131,13 @@ const stacks = Command.make(
         const backend = shared ? Effect.succeed(secrets) : localBackend;
         const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN })) : backend;
         const services = yield* Effect.context<Effect.Services<typeof program>>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(secrets), { asPrimary: true })));
-        const openFailed = StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName);
-        const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Record.ReadonlyRecord<string, unknown>, Effect.Error<typeof program>>(program) }), catch: openFailed });
-        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace), catch: openFailed });
+        const open = <A>(call: () => Promise<A>) => Effect.tryPromise({ try: call, catch: StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName) });
+        const workspace = yield* open(() => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Record.ReadonlyRecord<string, unknown>, Effect.Error<typeof program>>(program) }));
+        const [stack, account] = yield* Effect.all([open(() => (operation === 'up' ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace)), Effect.option(open(() => workspace.whoAmI()))], { concurrency: 'unbounded' });
         const summary = MutableRef.make(Option.none<automation.SummaryEvent>());
         const fs = yield* FileSystem.FileSystem;
+        const record = Option.map(runner, (temporary) => join(temporary, 'stacks', `${stackName}.ndjson`));
+        const isRefreshed = yield* Option.match(record, { onNone: () => Effect.succeed(false), onSome: (file) => fs.exists(file) });
         yield* Effect.tryPromise({
             try: (signal: AbortSignal) =>
                 operations[operation](stack, {
@@ -136,7 +151,7 @@ const stacks = Command.make(
                     onEvent: ({ summaryEvent }) => {
                         MutableRef.update(summary, (seen) => Option.orElse(Option.fromUndefinedOr(summaryEvent), () => seen));
                     },
-                    refresh: isDeploy,
+                    refresh: isDeploy && !isRefreshed,
                     signal,
                 }),
             catch: StackError.from({ _tag: 'Failed', operation, step: 'run' }, stackName),
@@ -147,19 +162,13 @@ const stacks = Command.make(
             ),
             Effect.onExit(
                 Effect.fnUntraced(function* (exit) {
-                    const { update, outputs } = exit.pipe(
+                    const { page, outputs } = exit.pipe(
                         Exit.getSuccess,
-                        Option.getOrElse(() => withoutUpdate),
+                        Option.getOrElse(() => stackPage),
                     );
-                    const listed = yield* Effect.option(Effect.tryPromise({ try: () => workspace.listStacks(), catch: StackError.from({ _tag: 'Failed', operation: 'list', step: 'run' }, stackName) }));
-                    const url = listed.pipe(
-                        Option.flatMap((summaries) => Array.findFirst(summaries, (entry) => entry.name === stackName)),
-                        Option.flatMapNullishOr(Struct.get('url')),
-                        Option.map((page) => Option.match(update, { onNone: () => page, onSome: (version) => `${page}/updates/${version}` })),
-                    );
+                    const url = Option.all({ page, console: Option.flatMapNullishOr(account, (held) => (shared ? held.url : undefined)) }).pipe(Option.map(({ page: path, console }) => new URL(`/${qualified}${path}`, console).href));
                     const text = yield* encodeStackResult({ project, stack: qualified, checkout: revision, platform: locked, operation, result: Exit.isSuccess(exit) ? 'succeeded' : 'failed', summary: MutableRef.get(summary), url, outputs });
-                    yield* fs.makeDirectory(join(artifacts, 'pulumi'), { recursive: true });
-                    yield* fs.writeFileString(join(artifacts, 'pulumi', `${stackName}.json`), text);
+                    yield* Option.match(record, { onNone: () => Effect.void, onSome: (file) => Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), fs.writeFileString(file, `${text}\n`, { flag: 'a' })) });
                 }),
             ),
         );

@@ -3,9 +3,11 @@ import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 const { it } = Workspace;
 
@@ -49,6 +51,27 @@ describe('build', () => {
 
         expect(graph.dependencies['Game']?.map(({ target }) => target).toSorted()).toStrictEqual(['Marker', 'Tools']);
         expect(dependencies['Game:build']?.map(({ id }) => id)).toStrictEqual(['Tools:install']);
+    });
+});
+
+describe('native packages', () => {
+    it('installs one prefix per engine release for every plug-in stating the project, before each compile that reads it', async ({ workspace }) => {
+        const native = { nx: { packages: { 'Source/ThirdParty/Native': { root: 'libs/native' } } } };
+        const graph = await workspace
+            .write({
+                'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6 }',
+                'libs/native/project.json': '{ "name": "native_lib" }',
+                'Game/Game.uproject': enabling('../Engine', 'Lights', 'Tools'),
+                'Later/Later.uproject': enabling('5.7', 'Tools'),
+                'Game/Plugins/Lights/Lights.uplugin': descriptor(native),
+                'plugins/Tools/Tools.uplugin': descriptor(native),
+            })
+            .graph(plugin);
+
+        const { dependencies } = createTaskGraph(graph, {}, ['Game', 'Lights', 'Tools'], ['build'], undefined, {});
+
+        expect(Record.keys(Record.filter(graph.nodes['native_lib']?.data.targets ?? {}, (_, target) => target.startsWith('install--')))).toStrictEqual(['install--unreal-5.6', 'install--unreal-5.7']);
+        expect(['Game', 'Lights', 'Tools'].map((project) => dependencies[`${project}:build`]?.map(({ id }) => id).filter((id) => id.startsWith('native_lib')))).toStrictEqual([['native_lib:install--unreal-5.6'], ['native_lib:install--unreal-5.6'], ['native_lib:install--unreal-5.6']]);
     });
 });
 

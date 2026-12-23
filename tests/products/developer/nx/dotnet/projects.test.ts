@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
-import { platform } from 'node:process';
+import { execPath, platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -115,12 +115,12 @@ describe('solution folders', () => {
     it.for([
         { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
         { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
-    ])('gives a solution folder with $beside restore, upgrade, and clean, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
+    ])('gives a solution folder with $beside restore and upgrade, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
         const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
 
         expect(
             Record.map(
-                Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'restore' in (node.data.targets ?? {}) && 'clean' in (node.data.targets ?? {})),
+                Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'restore' in (node.data.targets ?? {})),
                 ({ data }) => data.root,
             ),
         ).toStrictEqual({ [named]: root });
@@ -297,7 +297,7 @@ describe('analyzer process', () => {
 
     it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, projectFile, analyzer }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
-        analyzer.command('exec /bin/sleep 20');
+        analyzer.command(`exec "${execPath}" -e 'setTimeout(() => {}, 20_000)'`);
 
         const graph = workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin);
 
@@ -322,7 +322,7 @@ describe('analyzer process', () => {
         const { default: unpackaged } = await import('@rasm/nx-dotnet');
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         const launches = join(analyzer.folder, 'launches.log');
-        workspace.commands({ dotnet: `echo launched >> ${launches}\nexec /bin/cat ${analyzer.report}` }, { folder: analyzer.folder, path: '' });
+        workspace.commands({ dotnet: `echo launched >> ${launches}` }, { folder: analyzer.folder, path: '' });
 
         const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(unpackaged);
 

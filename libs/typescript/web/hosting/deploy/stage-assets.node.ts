@@ -1,4 +1,4 @@
-import { cp, realpath, rm } from 'node:fs/promises';
+import { constants, cp, realpath, rm } from 'node:fs/promises';
 import { Effect, Function, Option, Path, String } from 'effect';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
@@ -18,7 +18,7 @@ const stageAssetTree = Effect.fnUntraced(function* (sourceDir: string, destinati
         ),
     );
     yield* Effect.tryPromise({ try: () => rm(destinationDir, { recursive: true, force: true }), catch: unavailable });
-    yield* Effect.tryPromise({ try: () => cp(sourceDir, destinationDir, { recursive: true, force: true, filter: (source) => String.toLowerCase(path.extname(source)) !== '.map' && path.basename(source) !== App.workerAssets.headers }), catch: unavailable });
+    yield* Effect.tryPromise({ try: () => cp(sourceDir, destinationDir, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (source) => String.toLowerCase(path.extname(source)) !== '.map' && path.basename(source) !== App.workerAssets.headers }), catch: unavailable });
     return destinationDir;
 });
 

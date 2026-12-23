@@ -14,24 +14,37 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
 - Previews read no item, so a changed value first shows in an apply
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
-- `nx deploy <project>` selects production when `origin/main` contains `HEAD` and preview otherwise. Nx passes the hosted configs and tracks their imports and package manifests. One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
-- Each stack operation writes its checkout, platform pin, result, change summary, link and public outputs to `$ARTIFACTS_DIR/pulumi/<stack>.json`
+- `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere
+- Workflow runs of that branch detached at their own commit select production too
+- Nx passes the hosted configs and tracks their imports and package manifests
+- One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
+- On a workflow runner, each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$RUNNER_TEMP/stacks/<stack>.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
+- Cloud operations refresh provider state first, once per stack in a workflow job
 
 ## [02]-[LOCAL_CONTAINERS]
 
-`nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. A dedicated local engine uses `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
+`nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. An engine outside Forge's inventory takes a digest of its Docker engine ID in place of the host and keeps its state in `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
-- Forge sets `DOCKER_HOST` on the Mac to the engine of the host its `dockerHost` names, over the tailnet. Testcontainers reaches published ports at that host's MagicDNS name, and T3 Code tunnels previews from the engine host's loopback
+- `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
+- App images build in one BuildKit container on that engine, whatever builders the caller's machine lists
+- T3 Code tunnels previews from the engine host's loopback
+- Containers use the engine's default log driver, and apps take CPU and memory limits from `limits` in their hosting config alone
+- Packages declaring a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
+- Suites pull images with the machine's registry configuration, in `DOCKER_CONFIG` or `~/.docker`
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
 - Authelia supplies `Remote-User` and `Remote-Email`. Gotenberg answers at `https://gotenberg.rasm.localhost`. Run `nx install <project>` to add an app to the same network
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers. `nx upgrade @rasm/infra` updates provider and image pins
 
 ## [03]-[HOSTS]
 
-[Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin and Nx Cache stay public through Traefik. Grafana, telemetry and cache uploads use tailnet Services.
+[Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin, Nx Cache and the niks3 API are public through Traefik, niks3 behind Cloudflare's proxy. niks3 clients upload archives to R2 with presigned URLs. Grafana and telemetry use tailnet Services.
 
 - `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
-- To recover Derby without its builder, extract the Forge CI artifact `install-x86_64-linux-<sha>` from the exact revision containing the final SSH identities. Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby` there. The store supplies both disko and the system closure
+- To recover Derby without its builder, check out the Forge revision containing its final SSH identities
+- Run `nix eval --raw .#hydraJobs.x86_64-linux.recovery` there. The last part of the printed path names the recovery archive
+- Fetch it with `gh run download --name <name> --dir <store>`, or join and extract the `<name>.zip.*` files of a Forge release
+- Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby`. The store supplies disko and the system closure
 - Apply the tailnet policy before enrollment. The installer retires the previous node by ID before reboot. The installer empties the one-time enrollment key once the new machine is online
 - `redeploy switch` activates the calling host and managed peers. `redeploy switch <host>` selects one. Compare the path each switch prints with `nix eval --json .#lib.deployment`. Host telemetry records the running revision. An error during cleanup can follow a successful switch
 - Unreal jobs mount the runner group's cache directory at the same path in the container. The Nix profile lives under the selected runner's temporary work directory until the job ends

@@ -24,18 +24,18 @@ const test = Workspace.it
 
 describe('clean target', () => {
     test.for([
-        { manifests: manifest, configuration: undefined, kept: ['cache/entry.bin'] },
-        { manifests: manifest, configuration: 'cache', kept: [] },
-        { manifests: { 'project.json': '{ "name": "repo" }' }, configuration: 'cache', kept: [] },
-        { manifests: { ...manifest, 'project.json': '{ "name": "repo" }' }, configuration: 'cache', kept: [] },
-    ])('empties the artifacts folder, and the cache folder under the $configuration configuration, of a root holding $manifests', async ({ manifests, configuration, kept }, { workspace, inferred }) => {
+        { manifests: manifest, configuration: undefined },
+        { manifests: manifest, configuration: 'cache' },
+        { manifests: { 'project.json': '{ "name": "repo" }' }, configuration: 'cache' },
+        { manifests: { ...manifest, 'project.json': '{ "name": "repo" }' }, configuration: 'cache' },
+    ])('leaves files no target declares in the artifacts and cache folders under the $configuration configuration, of a root holding $manifests', async ({ manifests, configuration }, { workspace, inferred }) => {
         vi.stubEnv('ARTIFACTS_DIR', join(workspace.root, 'artifacts'));
         vi.stubEnv('CACHE_DIR', join(workspace.root, 'cache'));
-        const graph = await inferred.graph({ ...manifests, 'artifacts/app.zip': '', 'cache/entry.bin': '' });
+        const graph = await inferred.graph({ '.gitignore': 'artifacts/\ncache/\n', ...manifests, 'artifacts/archive.zip': '', 'cache/entry.bin': '' });
 
         await workspace.execute(clean, { graph, project: 'repo', target: 'clean', configuration });
 
-        expect([...workspace.files('node_modules', '.cache', 'nx.json', ...Object.keys(manifests))]).toStrictEqual(kept);
+        expect([...workspace.files('node_modules', '.cache', '.gitignore', 'nx.json', ...Object.keys(manifests))].toSorted()).toStrictEqual(['artifacts/archive.zip', 'cache/entry.bin']);
     });
 });
 
@@ -69,16 +69,5 @@ describe('upgrade target', () => {
         await inferred.upgrade({ ...manifest, 'flake.nix': '{ outputs = _: { }; }\n', 'flake.lock': Formatter.formatJson(lock), '.github/workflows/ci.yml': uses('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') });
 
         expect(inferred.read('.github/workflows/ci.yml')).toBe(uses('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'));
-    });
-
-    test.for([
-        { dryRun: false, pinned: '1.2.0' },
-        { dryRun: true, pinned: '1.0.0' },
-    ])('pins the hk packages of the hooks to the hk release of the flake ($pinned) where dryRun is $dryRun', async ({ dryRun, pinned }, { workspace, inferred }) => {
-        const hooks = (version: string) => `amends "https://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Config.pkl"\nimport "https://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Builtins.pkl"\n`;
-        workspace.commands({ nix: '[ "$1" != eval ] || printf 1.2.0' });
-        await inferred.upgrade({ ...manifest, 'flake.nix': '{ outputs = _: { }; }\n', '.config/hk.pkl': hooks('1.0.0') }, dryRun);
-
-        expect(inferred.read('.config/hk.pkl')).toBe(hooks(pinned));
     });
 });

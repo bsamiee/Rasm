@@ -33,7 +33,7 @@ const it = Workspace.it.extend('upgraded', ({ workspace }) => async (file: typeo
 it.for([
     { held: 'stable pin against prerelease head of higher release published before it', name: 'embla-carousel', pin: '1.22.1', tags: { latest: '1.22.1', nightly: '3.0.0-nightly-2691598d3-261008' }, time: { '1.22.1': '2026-10-09T20:23:49.939Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:47.605Z' } },
     { held: 'prerelease pin against stable head of lower release published after it', name: 'vitest', pin: '11.0.0-beta.3', tags: { latest: '10.6.8', next: '11.0.0-beta.3' }, time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' } },
-])('holds $name at $pin, a $held, touching neither the catalog, the lockfile, nor the store', async ({ name, pin, tags, time }, { workspace, upgraded }) => {
+])('holds $name at $pin, a $held, touching neither the catalog nor the lockfile', async ({ name, pin, tags, time }, { workspace, upgraded }) => {
     const text = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
     workspace.write({ ...PNPM, [catalog]: text, ...published(name, { tags, time }) });
 
@@ -58,9 +58,9 @@ it('refuses a release whose dependencies return to an unpublished version of the
 });
 
 it.for([
-    { manager: 'pnpm', files: PNPM, file: catalog, render: (name: string, version: string) => `packages: []\ncatalog:\n    '${name}': ${version}\n`, commands: ['pnpm dedupe', 'pnpm store prune'] },
-    { manager: 'npm', files: { 'package-lock.json': '' }, file: manifest, render: (name: string, version: string) => Formatter.formatJson({ name: 'root', dependencies: { [name]: version } }), commands: ['npm install', 'npm dedupe', 'npm cache verify'] },
-])('moves a stable pin to the newer stable head, relocks with $manager, and prunes its store', async ({ manager, files, file, render, commands }, { workspace, upgraded }) => {
+    { manager: 'pnpm', files: PNPM, file: catalog, render: (name: string, version: string) => `packages: []\ncatalog:\n    '${name}': ${version}\n`, commands: ['pnpm dedupe'] },
+    { manager: 'npm', files: { 'package-lock.json': '' }, file: manifest, render: (name: string, version: string) => Formatter.formatJson({ name: 'root', dependencies: { [name]: version } }), commands: ['npm install', 'npm dedupe'] },
+])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, render, commands }, { workspace, upgraded }) => {
     const name = '@floating-ui/dom';
     workspace.write({ ...files, [file]: render(name, '3.5.0'), ...published(name, PACKAGE_VERSIONS) });
 
@@ -85,5 +85,5 @@ overrides:
 `;
     workspace.write({ ...PNPM, [catalog]: stanza('3.5.0'), ...published(first, PACKAGE_VERSIONS), ...published(second, PACKAGE_VERSIONS) }).committed();
 
-    await expect(upgraded(catalog, 'pnpm', 'npm')).resolves.toStrictEqual([true, stanza(PACKAGE_VERSIONS.tags.latest), ['pnpm dedupe', 'pnpm store prune']]);
+    await expect(upgraded(catalog, 'pnpm', 'npm')).resolves.toStrictEqual([true, stanza(PACKAGE_VERSIONS.tags.latest), ['pnpm dedupe']]);
 });

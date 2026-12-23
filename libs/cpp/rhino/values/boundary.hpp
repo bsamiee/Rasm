@@ -83,10 +83,12 @@ template <typename Out, typename... Lent, std::invocable<Lent&...> Work>
     requires std::is_trivially_copyable_v<Out>
 auto boundary(std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rhino_status {
     return pooled_catch(std::identity{}, [&] {
-        if (out) {
-            *out = Out{};
-        }
-        return (out && ... && lent) ? status_of(std::invoke(std::forward<Work>(work), *lent...), *out) : rhino_status_invalid;
+        return out
+            .transform([&](Out& held) {
+                held = Out{};
+                return (lent && ...) ? status_of(std::invoke(std::forward<Work>(work), *lent...), held) : rhino_status_invalid;
+            })
+            .value_or(rhino_status_invalid);
     });
 }
 

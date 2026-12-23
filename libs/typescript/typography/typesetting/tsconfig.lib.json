@@ -3,5 +3,5 @@
     "compilerOptions": { "lib": ["esnext", "dom"] },
     "include": ["**/*.ts", "hyphenation/tables/*.json"],
     "exclude": ["dist", "codegen/**"],
-    "references": [{ "path": "../../graphics/vector" }, { "path": "../../data/search" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../graphics/color" }, { "path": "../../system/process" }]
+    "references": [{ "path": "../../graphics/vector" }, { "path": "../../data/search" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../graphics/color" }]
 }

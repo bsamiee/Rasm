@@ -21,7 +21,7 @@ describe('projects', () => {
                 ...ENGINE,
                 'Engine/Plugins/Bundled/Bundled.uplugin': '{ "FileVersion": 3, "VersionName": "1.0.0", "Installed": true }',
                 'Game/Game.uproject': enabling(['Lights']),
-                'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }),
+                'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, nx: { packages: { 'Source/ThirdParty/Native': { root: 'libs/native' } } } }),
                 'libs/native/project.json': '{ "name": "native_lib" }',
             })
             .graph(plugin);

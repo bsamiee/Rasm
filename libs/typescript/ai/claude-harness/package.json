@@ -56,24 +56,29 @@
     "nx": {
         "targets": {
             "typegen": {
-                "command": "node plugin/typegen.node.ts",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "package": "claude-code",
+                    "commands": [
+                        [
+                            "node",
+                            "plugin/typegen.node.ts"
+                        ]
+                    ]
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/errors.ts",
                     "{projectRoot}/plugin/mod.ts",
                     "{projectRoot}/plugin/typegen.node.ts",
+                    "{workspaceRoot}/flake.{nix,lock}",
                     {
                         "input": "production",
                         "projects": [
                             "@rasm/errors",
                             "@rasm/process"
                         ]
-                    },
-                    {
-                        "runtime": "claude --version"
                     },
                     {
                         "externalDependencies": [
@@ -90,7 +95,7 @@
                     "technologies": [
                         "claude-code"
                     ],
-                    "description": "Starts one interactive Claude Code session on a temporary mod and copies the declarations it writes into .artifacts/claude-code/@rasm/claude-harness"
+                    "description": "Starts one interactive session of the claude-code flake package on a temporary mod and writes the declarations it lays out to .artifacts/claude-code/@rasm/claude-harness"
                 }
             }
         }

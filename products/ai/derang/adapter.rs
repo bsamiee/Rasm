@@ -107,14 +107,16 @@ impl Environment {
         let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root };
         match inherited.program("flakenv").await {
             Ok(program) => {
-                let flakenv = Invocation::new(program, ["export", "json"]);
-                let overlay = flakenv.decode::<BTreeMap<String, Option<String>>>(&inherited.folder, &flakenv.run(&inherited).await?)?;
-                let mut variables = inherited.variables;
-                overlay.into_iter().for_each(|(name, value)| match value {
-                    Some(value) => drop(variables.insert(name.into(), value.into())),
-                    None => drop(variables.remove(OsStr::new(&name))),
-                });
-                Ok(Self { variables, ..inherited })
+                let entered = async |environment: Self, shell: &[&str]| {
+                    let exported = Invocation::new(program.clone(), iter::chain(["exec"], shell.iter().copied()).chain(["--", "env", "-0"])).run(&environment).await?;
+                    let variables = exported.split('\0').filter_map(|row| row.split_once('=')).map(|(name, value)| (name.into(), value.into())).collect();
+                    Ok::<_, DerangError>(Self { variables, ..environment })
+                };
+                let project = entered(inherited, &[]).await?;
+                match project.variables.get(OsStr::new("DERANG_DEV_SHELL")).and_then(|shell| shell.to_str()).map(str::to_owned) {
+                    Some(shell) => entered(project, &["--dev-shell", &shell]).await,
+                    None => Ok(project),
+                }
             }
             Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. }))
                 if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) =>

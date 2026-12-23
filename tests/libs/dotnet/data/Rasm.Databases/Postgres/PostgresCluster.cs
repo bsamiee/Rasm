@@ -2,7 +2,6 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
-using NodaTime;
 using Npgsql;
 using NpgsqlTypes;
 using Rasm.Databases.Postgres;
@@ -19,34 +18,26 @@ namespace Rasm.Databases.Tests.Postgres;
 public sealed class PostgresFixture : ICollectionFixture<PostgresCluster>;
 
 public sealed class PostgresCluster : IAsyncLifetime {
-    private const string Primary = "primary";
+    private const string PrimaryHost = "primary";
     private readonly INetwork _network = new NetworkBuilder().Build();
-    private readonly PostgreSqlContainer _primary;
     private readonly PostgreSqlContainer _standby;
     private readonly IContainer _pool;
 
     public PostgresCluster() {
-        PostgreSqlBuilder node = new PostgreSqlBuilder(ContainerImages.Pinned("postgres-text-search"))
-            .WithNetwork(_network)
-            .WithCommand(new OverwriteEnumerable<string>([
-                "-c", "listen_addresses=*", "-c", "wal_level=logical",
-                "-c", "max_prepared_transactions=8", "-c", "max_parallel_maintenance_workers=0",
-                "-c", "shared_preload_libraries=pg_textsearch",
-            ]));
-        _primary = node.WithNetworkAliases(Primary)
+        PostgreSqlBuilder node = PostgresServer.Node.WithNetwork(_network);
+        Primary = new PostgresServer(node.WithNetworkAliases(PrimaryHost)
             .WithResourceMapping("echo 'host replication all all scram-sha-256' >> \"$PGDATA/pg_hba.conf\"\n"u8.ToArray(),
-                FilePath.Of("/docker-entrypoint-initdb.d/replication.sh"))
-            .Build();
+                FilePath.Of("/docker-entrypoint-initdb.d/replication.sh")));
         _standby = node.WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
             .WithEntrypoint("bash", "-ec", $"""
                 install -d -m 0700 -o postgres -g postgres "$PGDATA"
-                gosu postgres pg_basebackup -h {Primary} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
+                gosu postgres pg_basebackup -h {PrimaryHost} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
                 exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"
                 """, "--").Build();
         _pool = new ContainerBuilder(ContainerImages.Pinned("pg-bouncer"))
             .WithNetwork(_network)
             .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
-            .WithEnvironment("DB_HOST", Primary)
+            .WithEnvironment("DB_HOST", PrimaryHost)
             .WithEnvironment("DB_USER", PostgreSqlBuilder.DefaultUsername)
             .WithEnvironment("DB_PASSWORD", PostgreSqlBuilder.DefaultPassword)
             .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
@@ -59,28 +50,18 @@ public sealed class PostgresCluster : IAsyncLifetime {
             .Build();
     }
 
-    public static IO<Instant> Now { get; } = IO.lift(TimeProvider.System.GetCurrentInstant);
+    public PostgresServer Primary { get; }
 
     public string Standby => _standby.GetConnectionString();
 
     public async ValueTask InitializeAsync() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await _primary.StartAsync(token);
+        await Primary.InitializeAsync();
         await Task.WhenAll(_standby.StartAsync(token), _pool.StartAsync(token));
     }
 
-    public async Task<(string Direct, PostgresAddress Address)> DatabaseAsync(CancellationToken token, Option<StoreSchema> schema = default) {
-        string name = $"test_{Guid.NewGuid():N}";
-        string primary = _primary.GetConnectionString();
-        await using NpgsqlDataSource admin = NpgsqlDataSource.Create(primary);
-        await using NpgsqlCommand create = admin.CreateCommand($"CREATE DATABASE {name}");
-        _ = await create.ExecuteNonQueryAsync(token);
-        string connection = new NpgsqlConnectionStringBuilder(primary) { Database = name }.ConnectionString;
-        return (connection, new PostgresAddress(new PostgresConnections(connection)) { Schema = schema });
-    }
-
     public async Task<(string Direct, PostgresAddress Address)> ReplicatedAsync(CancellationToken token, Option<StoreSchema> schema = default) {
-        (string direct, PostgresAddress address) = await DatabaseAsync(token, schema);
+        (string direct, PostgresAddress address) = await Primary.DatabaseAsync(token, schema);
         await using NpgsqlDataSource primary = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand position = primary.CreateCommand("SELECT pg_current_wal_insert_lsn()");
         NpgsqlLogSequenceNumber created = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
@@ -117,6 +98,6 @@ public sealed class PostgresCluster : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         await using INetwork network = _network;
-        await Task.WhenAll(_pool.DisposeAsync().AsTask(), _standby.DisposeAsync().AsTask(), _primary.DisposeAsync().AsTask());
+        await Task.WhenAll(_pool.DisposeAsync().AsTask(), _standby.DisposeAsync().AsTask(), Primary.DisposeAsync().AsTask());
     }
 }

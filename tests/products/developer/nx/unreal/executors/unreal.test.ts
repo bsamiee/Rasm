@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
@@ -20,10 +20,11 @@ vi.mock(import('node:process'), async (actual) => {
 });
 
 const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
-const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } };
+const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { root: 'libs/native' } } } };
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
 
 const output = (project: string, ...folders: readonly string[]) => join('.artifacts', 'unreal', project, ...folders);
+const prefix = output('libs', 'native', 'prefix', 'unreal', '5.6');
 const packaged = output('Marker', 'package', [ENGINE.MajorVersion, ENGINE.MinorVersion].join('.'), 'Marker');
 
 const it = Workspace.it
@@ -52,21 +53,41 @@ const it = Workspace.it
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
-    it('installs each native package under the engine host folder, then packages the plug-in per engine release', async ({ workspace, running }) => {
+    it('installs a native package into a prefix of its engine release from one kept tree, dropping files a later install lacks', async ({ workspace, running }) => {
         const log = join(workspace.root, 'commands.log');
-        workspace.commands({ cmake: `printf '%s %s\n' "$UNREAL_ENGINE_ROOT" "$1" >> '${log}'\n[ "$1" != --install ] || { mkdir -p "$4/lib" && printf lib > "$4/lib/native.a"; }` }).commands({ 'RunUAT.sh': `printf '%s\n' "$*" >> '${log}'` }, { folder: 'Engine/Engine/Build/BatchFiles' });
+        workspace.commands({ cmake: `case "$1" in --fresh) printf '%s\n' "$9" > prefix ;; --build) mkdir -p "$(cat prefix)" && cp "$ARCHIVE" "$(cat prefix)" ;; esac\nprintf '%s|' "$UNREAL_ENGINE_ROOT" "$@" >> '${log}'\nprintf '\\n' >> '${log}'` });
+        const files = { 'libs/native/CMakePresets.json': null, 'libs/CMakePresets.json': '{ "version": 10 }', 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'first.a': 'lib', 'second.a': 'lib' };
 
-        await running('build', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE) });
+        await ['first.a', 'second.a'].reduce(
+            (earlier, archive) =>
+                earlier
+                    .then(() => vi.stubEnv('ARCHIVE', join(workspace.root, archive)))
+                    .then(() => running('install--unreal-5.6', files, 'native_lib'))
+                    .then(() => undefined),
+            Promise.resolve<undefined>(undefined),
+        );
 
         const engine = join(workspace.root, 'Engine');
+        const [build = ''] = readdirSync(join(workspace.root, '.cache', 'cmake')).map((tree) => join(workspace.root, '.cache', 'cmake', tree));
+        const commands = [[engine, '--fresh', '--preset', 'unreal', '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY', '--install-prefix', join(build, 'prefix'), ''].join('|'), [engine, '--build', build, '--preset', 'unreal', '--target', 'native/install', ''].join('|')];
 
-        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([`${engine} --preset`, `${engine} --build`, `${engine} --install`, `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=${join(workspace.root, packaged)} -StrictIncludes`, '']);
-        expect(['lib/native.a', '.gitignore'].map((file) => readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac', file), 'utf-8'))).toStrictEqual(['lib', '*\n']);
+        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([...commands, ...commands, '']);
+        expect(readdirSync(join(workspace.root, prefix)).toSorted()).toStrictEqual(['.gitignore', 'second.a']);
+    });
+
+    it('packages the plug-in per engine release after staging each prefix under the engine host folder, its logs in a folder of that release', async ({ workspace, running }) => {
+        const log = join(workspace.root, 'commands.log');
+        workspace.commands({ 'RunUAT.sh': `printf '%s\n' "$uebp_LogFolder" "$*" >> '${log}'` }, { folder: 'Engine/Engine/Build/BatchFiles' });
+
+        await running('build', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), [join(prefix, 'lib/native.a')]: 'lib' });
+
+        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([join(workspace.root, output('Marker', 'log', '5.6')), `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=${join(workspace.root, packaged)} -StrictIncludes`, '']);
+        expect(readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'), 'utf-8')).toBe('lib');
     });
 
     it.for([
         { case: 'a project whose engine lacks Build.version', project: 'Game', files: { 'Engine/Engine/Build/Build.version': null }, refusal: /Game\.uproject: missing .*Build\.version/v },
-        { case: 'a native package installing outside the plug-in', project: 'Marker', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { '../Outside': { project: 'native_lib' } } } }) }, refusal: /native package destination \.\.\/Outside escapes the plug-in directory/v },
+        { case: 'a native package installing outside the plug-in', project: 'Marker', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { '../Outside': { root: 'libs/native' } } } }) }, refusal: /Marker\.uplugin: undecodable/v },
     ])('refuses $case', async ({ project, files, refusal }, { running }) => {
         await expect(running('build', files, project)).rejects.toSatisfy(matchError(refusal));
     });
@@ -89,7 +110,7 @@ describe('check', () => {
         { rule: '4.3.7.3.a', case: 'build output in the plug-in', files: { 'Plugins/Marker/Binaries/Mac/Marker.dylib': 'library' } },
         { rule: '4.3.7.3.b', case: 'a folder FilterPlugin.ini does not list', files: { 'Plugins/Marker/Docs/guide.txt': 'guide' } },
         { rule: '4.3.7.3.c', case: 'an archived path of 171 characters', files: { [`Plugins/Marker/Source/Marker/${'a'.repeat(146)}.txt`]: 'long' } },
-        { rule: '4.3.7.3.d', case: 'a native package outside Source/ThirdParty', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/Native': { project: 'native_lib' } } } }), [join(packaged, 'Source/Native/lib/native.a')]: 'lib' } },
+        { rule: '4.3.7.3.d', case: 'a native package outside Source/ThirdParty', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/Native': { root: 'libs/native' } } } }), [join(packaged, 'Source/Native/lib/native.a')]: 'lib' } },
     ])('refuses $case under Fab rule $rule', async ({ rule, files }, { running }) => {
         await expect(running('check', files)).rejects.toSatisfy(matchError(new RegExp(String.raw`^Plugins/Marker/Marker\.uplugin: refused[\s\S]*\(Fab ${RegExp.escape(rule)}\)`, 'v')));
     });

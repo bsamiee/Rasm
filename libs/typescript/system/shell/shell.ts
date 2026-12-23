@@ -24,26 +24,32 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             Array.groupBy(Tuple.get(0)),
             Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merging.combine))),
         );
-        const live = yield* Carapace.release.pipe(
-            Effect.map((release) => Option.filter(release, (installed) => installed.version !== manifest.version || !Equal.equals(installed.groups, manifest.groups))),
+        const installed = yield* Carapace.installed.pipe(
+            Effect.map((found) => Option.map(found, (release) => ({ completers: release.completers, isBundled: release.version === manifest.version && Equal.equals(Carapace.groups(release), manifest.groups) }))),
             Effect.cachedWithTTL(cacheOnSuccess),
         );
+        const bundled = (program: string) =>
+            Record.get(manifest.programs, program).pipe(
+                Option.flatMap((chunk) => Record.get(manifest.chunks[chunk], program)),
+                Option.map(decodeUsage),
+                Effect.transposeOption,
+                Effect.orDie,
+            );
         const usages = yield* Cache.makeWith(
             Effect.fnUntraced(
                 function* (program: string) {
-                    const exported = yield* Option.match(yield* live, {
-                        onSome: ({ completers }) => (Record.has(completers, program) ? Carapace.describe(program) : Effect.succeedNone),
-                        onNone: () =>
-                            Record.get(manifest.programs, program).pipe(
-                                Option.flatMap((chunk) => Record.get(manifest.chunks[chunk], program)),
-                                Option.map(decodeUsage),
-                                Effect.transposeOption,
-                                Effect.orDie,
-                            ),
+                    const known = yield* Option.match(yield* installed, {
+                        onNone: () => Effect.map(bundled(program), Array.of),
+                        onSome: ({ completers, isBundled }) =>
+                            Option.match(Record.get(completers, program), {
+                                onNone: () => Effect.succeed([]),
+                                onSome: (variants) => Effect.zipWith(isBundled || variants.every(({ group }) => group === 'bridge') ? bundled(program) : Carapace.describe(program), Carapace.personal(variants), (builtin, added) => [builtin, ...added.map(Option.some)]),
+                            }),
                     });
-                    return Option.makeReducer(merging).combine(exported, Record.get(named, program));
+                    return Option.makeReducer(merging).combineAll([...known, Record.get(named, program)]);
                 },
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.provideService(FileSystem.FileSystem, fs),
             ),
             { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
         );

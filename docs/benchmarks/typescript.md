@@ -158,7 +158,7 @@ Measurement rules:
 |  [02]   | `nx bench <project> --base=<ref>` | Merge base of `HEAD` and `<ref>` in place of `nx.json` `defaultBase`   | `head`, `base`, and rows |
 |  [03]   | `nx bench <project> -- <filter>`  | Vitest filter both sides run alike, so the comparison covers its cases | As its run               |
 
-Harness targets run `node cli.ts` through `nx:run-commands`, and `runBenchmarks` reads these flags:
+Harness targets run `node cli.ts` through `@rasm/nx:run`, and `runBenchmarks` reads these flags:
 - `--suite` selects one suite, every suite running by default
 - `--mode` takes `compare` by default or an exported profile mode, and modes other than `compare` run once with no verdict
 - `--base` names the ref whose merge base with `HEAD` the comparison measures, `nx.json` `defaultBase` by default
@@ -284,6 +284,6 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-nx` `conformance`: rule in `tools/conformance/` walking the graph or files more than once (`wall_ns` of each rule)
 - `bench-nx` `cache`: target outputs or inputs widened, or an executor run the cache cannot restore (`wall_ns`)
 - `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
-- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a step cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
+- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a tool's own cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
 - `bench-atelier` Adobe hosts: work added to Atelier's `execute_script` path or `view` render (`wall_ns` against `host_ns`)
 - `bench-typecheck` `typecheck`: type in a `libs/typescript` program raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)

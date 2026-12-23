@@ -27,6 +27,7 @@
         "effect": "catalog:",
         "npm-package-arg": "catalog:",
         "npm-run-path": "catalog:",
+        "typescript": "catalog:",
         "yaml": "catalog:"
     },
     "devDependencies": {

@@ -11,7 +11,7 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
 - `closed` bases refuse cases from other assemblies, so a `switch` naming every case needs no discard and a new case reports CS8509 where unhandled
-- PolySharp supplies `IsClosedTypeAttribute`, `UnionAttribute`, and `IUnion` on `net10.0`
+- Meziantou.Polyfill supplies `IsClosedTypeAttribute`, `UnionAttribute`, and `IUnion` on `net10.0`
 - `_` and `var` arms hide later cases from exhaustiveness checks
 - `default` of a `union` (array cells, unset fields) holds no case and throws `SwitchExpressionException`, so its `switch` takes a `null` arm
 - Enum values from a host or wire can be unnamed, so keep any fallback that defines their behavior

@@ -21,23 +21,22 @@ internal static class TemplateRows {
         ];
     }
 
-    internal static Compilation Compile(CompilationStart host, CancellationToken token) {
-        Compilation rows = host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees);
-        return rows.RemoveSyntaxTrees(rows.SyntaxTrees.Skip(1).Where(tree => tree.GetCompilationUnitRoot(token).Usings is { Count: > 0 } usings
-            && rows.GetSemanticModel(tree) is var model
-            && usings.Any(directive => directive.Name is not { } name || model.GetSymbolInfo(name, token).Symbol is null or IErrorTypeSymbol)));
-    }
+    internal static CompilationStart Compile(CompilationStart host)
+        => host.Table(static start => CompilationStart.For(start.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees), start.Options));
 
     internal static IEnumerable<BoundTemplate> Bind(CompilationStart host, CancellationToken token) {
-        Compilation compilation = Compile(host, token);
-        INamedTypeSymbol? ruleAttribute = compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
-        INamedTypeSymbol? rowType = compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.Template");
-        return from type in CallGraph.Types(compilation.Assembly.GlobalNamespace)
-               from method in type.GetMembers().OfType<IMethodSymbol>()
+        CompilationStart rows = Compile(host);
+        INamedTypeSymbol? ruleAttribute = rows.Compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
+        INamedTypeSymbol? rowType = rows.Compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.Template");
+        return from tree in rows.Compilation.SyntaxTrees
+               let model = rows.Model(tree)
+               let unit = tree.GetCompilationUnitRoot(token)
+               where unit.Usings.All(directive => directive.Name is { } name && model.GetSymbolInfo(name, token).Symbol is not (null or IErrorTypeSymbol))
+               from declaration in unit.DescendantNodes().OfType<MethodDeclarationSyntax>()
+               let method = model.GetDeclaredSymbol(declaration, token)
                let rule = FindAttribute(method, ruleAttribute)?.ConstructorArguments is [{ Value: string id }] ? host.Descriptor(id) : null
                where rule is not null
-               from reference in method.DeclaringSyntaxReferences
-               let body = compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(reference.GetSyntax(token), token)
+               let body = model.GetOperation(declaration, token)
                from row in body.Descendants(part => part is not IObjectCreationOperation creation || !IsSame(creation.Type, rowType)).OfType<IObjectCreationOperation>()
                where IsSame(row.Type, rowType)
                let inputs = CallGraph.Inputs(row)

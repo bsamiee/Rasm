@@ -26,48 +26,23 @@
     "nx": {
         "targets": {
             "codegen": {
-                "command": "bash codegen.sh",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "package": "packages.x86_64-linux.icu4x"
                 },
                 "cache": true,
                 "inputs": [
-                    "{projectRoot}/codegen.sh",
+                    "...",
+                    "{projectRoot}/icu4x.nix",
                     "{projectRoot}/bindings.yml",
-                    {
-                        "runtime": "icu4x-datagen --version"
-                    },
-                    {
-                        "runtime": "rustc -V"
-                    },
-                    {
-                        "runtime": "\"$(em-config BINARYEN_ROOT)/bin/wasm-opt\" --version"
-                    },
-                    {
-                        "runtime": "ast-grep --version 2>/dev/null"
-                    },
-                    {
-                        "externalDependencies": []
-                    }
+                    "{workspaceRoot}/flake.{nix,lock}",
+                    "{workspaceRoot}/rust-toolchain.toml"
                 ],
                 "outputs": [
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Bakes ICU4X data for the markers icu_capi reads, exports the Burmese, Khmer, Lao, and Thai dictionaries as a blob, lists the locales with word break overrides, builds icu_capi at the datagen version to WebAssembly with Unicode 17 line breaking, and moves the module, blob, list, and JavaScript bindings into dist, with C bool returns compared to 1 and modules no WebAssembly export reaches deleted"
-                }
-            },
-            "clean": {
-                "configurations": {
-                    "cache": {
-                        "cache": true,
-                        "cacheFolders": [
-                            {
-                                "variable": "CACHE_DIR",
-                                "directory": "icu4x"
-                            }
-                        ]
-                    }
+                    "description": "Publishes the icu4x flake package, which holds icu_capi compiled to WebAssembly with its bindings, the Burmese, Khmer, Lao, and Thai dictionaries, and the locales with word break overrides"
                 }
             }
         }

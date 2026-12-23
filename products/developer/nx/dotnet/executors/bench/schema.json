@@ -12,6 +12,7 @@
         "benchHost": { "type": "string", "minLength": 1, "description": "Optional host runtime declared via MSBuild BenchHost property" },
         "profile": { "type": "string", "enum": ["default", "proxy", "analysis", "simd", "trace"], "description": "BenchmarkDotNet execution profile", "default": "default" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the default profile measures against, defaulting to the nx.json base" },
+        "assets": { "type": "object", "additionalProperties": true, "description": "SHA-256 of each file outside Git the benchmarks read, by its path relative to the workspace root" },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.05 },
         "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing", "default": 0.05 },

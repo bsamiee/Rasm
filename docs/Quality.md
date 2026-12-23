@@ -100,7 +100,7 @@ Checks that need types, symbols, or resolved names use a rule API. Syntax patter
 - Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
 - `sgconfig.yml` languages pick each rule's files from every file `hk` passes, and SARIF output brings rule ids to diagnostics
 - `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
-- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, extending built-in `cpp`, `java`, and `yaml` and each custom language
+- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, adding to ast-grep's own extractors for built-in languages and holding the whole outline of each custom language
 - Custom languages load grammars newer than ast-grep bundles, as Bash 5.3 substitutions parse in the custom `bashlang` grammar alone
 
 ## [04]-[LANGUAGES]
@@ -172,7 +172,7 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers
 - `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time
 - `vulture` reports dead private names, as public names are API
-- `hk` steps run `mypy`, `refurb`, and `vulture` on files outside every uv member, each PEP 723 script against its own lock
+- `hk` steps run `mypy`, `refurb`, and `vulture` on files outside every uv member, and `mypy`, `refurb`, and `ty` on each PEP 723 script
 
 ### [04.6]-[SWIFT]
 
@@ -187,7 +187,7 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Lists end without a trailing comma, which pins one element per line: `EnumTrailingComma` clears enums, `ast-grep` `no-trailing-comma` braced lists
-- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`, alone under `-c metal`
+- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`
 
 ### [04.8]-[CROSS_LANGUAGE]
 
@@ -200,17 +200,17 @@ Checkers reading every language own facts no one file shows:
 
 File tools share responsibility for structured data and text.
 
-| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                                   |
-| :-----: | :-------------- | :--------------------------------- | :------------------------------------------- |
-|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                               |
-|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                              |
-|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup`               |
-|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                                  |
-|  [05]   | Pkl             | `pkl-format`                       | None                                         |
-|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`                       |
-|  [07]   | Nix             | `nixfmt`                           | None                                         |
-|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`                             |
-|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                              |
+| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                     |
+| :-----: | :-------------- | :--------------------------------- | :----------------------------- |
+|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                 |
+|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                |
+|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup` |
+|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                    |
+|  [05]   | Pkl             | `pkl-format`                       | None                           |
+|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`         |
+|  [07]   | Nix             | `nixfmt`                           | None                           |
+|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`               |
+|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                |
 
 Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
@@ -223,12 +223,18 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
-- `cache_inputs` replaces the selected files in an `hk` cache key. Keep file batches distinct when their inputs differ
+- Import `hk:/Config.pkl` and `hk:/Builtins.pkl`, which the installed `hk` serves. Evaluation by `pkl` takes `--external-module-reader hk='hk read'`
+- Set `cache = true` where the contents of the selected files alone decide the result (`check-merge-conflict`)
+- Leave `cache` off for a check that reads configuration, definitions, an environment, a file mode or the Git index, as tools keep their own caches
+- Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
-- `hk` hashes CMake definitions. Keep gersemi's cache off because a definition can change at the same path
-- PMD reads the class files from `javac`, so `pmd` depends on `javac` in both hooks
+- Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check
+- `javac` compiles once per run for `pmd`, and `pmd` compiles its own classes when it runs without `javac` (`hk check --step pmd`)
+- Class folders are named by process ID and start time of their `hk` run, as a later process can take the same ID
+- `javac` fails on any output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
+- `uv-lock-scripts` checks script locks, and `mypy`, `refurb`, and `ty` read each environment frozen, as `ty` otherwise rewrites a stale lock
+- `depends` orders fixers and names `javac` for `pmd`, as a check-only step waits for each fixer of its files without it
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
-- Leave result caching off when file contents cannot capture the inputs, including file modes, Git index entries and online lookups
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes

@@ -9,9 +9,9 @@ import { PulumiProject } from '#/project';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const RUNS = {
-    install: { args: ['install'], afterBuild: true, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
-    deploy: { args: ['deploy'], afterBuild: true, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
-    'dry-run': { args: ['deploy', '--operation=preview'], afterBuild: false, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
+    install: { args: ['install'], applies: true, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
+    deploy: { args: ['deploy'], applies: true, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
+    'dry-run': { args: ['deploy', '--operation=preview'], applies: false, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
 };
 const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
 
@@ -44,16 +44,15 @@ const plugin = Plugin({
             readonly inputs: NonNullable<TargetConfiguration['inputs']>;
             readonly before: NonNullable<TargetConfiguration['dependsOn']>;
             readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']>;
-            readonly ordered: NonNullable<TargetConfiguration['inputs']>;
         }) =>
-            Record.collect(RUNS, (verb, { args, afterBuild, describe, ...configured }) => ({
+            Record.collect(RUNS, (verb, { args, applies, describe, ...configured }) => ({
                 verb,
                 target: {
                     executor: 'nx:run-commands',
                     options: { command: ['node', posix.relative(spec.root, spec.entry), ...args, ...spec.flags], cwd: spec.root },
                     cache: false,
-                    dependsOn: [...spec.before, ...(afterBuild ? spec.after(verb) : [])],
-                    inputs: [...spec.inputs, ...(afterBuild ? spec.ordered : [])],
+                    dependsOn: [...spec.before, ...(applies ? spec.after(verb) : [])],
+                    inputs: spec.inputs,
                     ...configured,
                     metadata: { description: describe(spec.stacks) },
                 } satisfies TargetConfiguration,
@@ -107,7 +106,6 @@ const plugin = Plugin({
                     const hasPackages = !Record.isEmptyRecord(packages);
                     const programFiles = [manifestFile, file, ...inspected.loaded].map((at) => NxWorkspace.fileset(at));
                     const programProject: Plugin['ProjectDefinition'] = {
-                        clean: { cacheCommands: [['pulumi', 'plugin', 'rm', '--all', '--yes'] as const], metadata: { description: 'Under configuration cache, removes every plugin the Pulumi CLI downloaded, keeping local stacks, backups, and history', help: Plugin.help('pulumi plugin rm --help') } },
                         targets: [
                             ...(hasPackages
                                 ? [
@@ -115,7 +113,6 @@ const plugin = Plugin({
                                           verb: 'codegen',
                                           target: {
                                               executor: context.executor('codegen'),
-                                              weight: context.cores,
                                               options: { packages },
                                               cache: true,
                                               inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }],
@@ -123,7 +120,7 @@ const plugin = Plugin({
                                               metadata: { description: `Generates and compiles a Node SDK per ${PulumiProject.file} packages row into ${PulumiProject.sdks}/<name>/${PulumiProject.language}` },
                                           } satisfies TargetConfiguration,
                                       },
-                                      ...['check', 'fix', ...(inspected.needsSelfBuild ? ['build'] : [])].map((verb) => ({ verb, technology: null, target: { dependsOn: ['...', codegen] } })),
+                                      ...(inspected.needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
                                   ]
                                 : []),
                             ...(hasPackages || !Record.isEmptyRecord(assets)
@@ -149,7 +146,6 @@ const plugin = Plugin({
                                 ]),
                                 before: [...(hasPackages ? [codegen] : []), ...(inspected.needsSelfBuild ? [build] : []), ...(inspected.needsDepBuild ? [`^${build}`] : [])],
                                 after: (verb) => [`^${targetName(verb)}`],
-                                ordered: [],
                             }),
                         ],
                     };
@@ -167,10 +163,10 @@ const plugin = Plugin({
                                     ...programFiles,
                                     { input: programInput, projects: [projectName], dependencies: true },
                                     ...inspected.config.inputs.filter((item) => item !== `^${programInput}`),
+                                    { dependentTasksOutputFiles: '**/*', transitive: true },
                                 ]),
-                                before: hasPackages ? [{ projects: [projectName], target: codegen }] : [],
-                                after: (verb) => [build, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
-                                ordered: [{ dependentTasksOutputFiles: '**/*', transitive: true }],
+                                before: [...(hasPackages ? [{ projects: [projectName], target: codegen }] : []), build],
+                                after: (verb) => [`^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
                             }),
                         },
                     ]);

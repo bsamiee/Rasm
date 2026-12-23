@@ -42,7 +42,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
         internal ConditionalWeakTable<ControlFlowGraph, ControlFlow> Graphs { get; } = new();
 
-        internal ConditionalWeakTable<SyntaxTree, SemanticModel> Models { get; } = new();
+        internal ConcurrentDictionary<SyntaxTree, SemanticModel> Models { get; } = new();
 
         internal ConcurrentDictionary<string, ImmutableArray<ImmutableArray<string>>> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -52,7 +52,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
                 : compilation.RemoveAllSyntaxTrees().WithOptions(compilation.Options.WithMetadataImportOptions(MetadataImportOptions.All)));
     }
 
-    private static readonly ConditionalWeakTable<Compilation, ConditionalWeakTable<AnalyzerOptions, CompilationFacts>> s_facts = new();
+    private static readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<AnalyzerOptions, CompilationFacts>> s_facts = new();
 
     private readonly CompilationFacts _facts = FactsOf(compilation, options);
 
@@ -70,7 +70,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     internal static CompilationStart For(Compilation compilation, AnalyzerOptions options) => FactsOf(compilation, options).Host.Value;
 
     private static CompilationFacts FactsOf(Compilation compilation, AnalyzerOptions options)
-        => s_facts.GetValue(compilation, static _ => new()).GetValue(options, settings => new(compilation, settings));
+        => s_facts.GetValue(compilation, static _ => new()).GetOrAdd(options, settings => new(compilation, settings));
 
     // --- [SYMBOLS]
 
@@ -138,7 +138,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
         => new(_facts.Graphs.GetValue(root, static graph => new(graph)).Containing(operation, token), token);
 
     internal SemanticModel Model(SyntaxTree tree)
-        => _facts.Models.GetValue(tree, source => Compilation.GetSemanticModel(source));
+        => _facts.Models.GetOrAdd(tree, source => Compilation.GetSemanticModel(source));
 
     internal IOperation? Operation(SyntaxNode node, CancellationToken token) => Model(node.SyntaxTree).GetOperation(node, token);
 }

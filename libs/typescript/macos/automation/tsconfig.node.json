@@ -1,1 +1,6 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "types": ["node"] }, "include": ["**/*.node.ts"], "references": [{ "path": "./tsconfig.lib.json" }, { "path": "../../data/database" }, { "path": "../../data/search" }, { "path": "../../network/rpc" }, { "path": "../../system/process" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "types": ["node"] },
+    "include": ["**/*.node.ts"],
+    "references": [{ "path": "../../data/search" }, { "path": "../../network/rpc" }, { "path": "../../system/process" }, { "path": "../../data/errors" }, { "path": "../../data/database" }, { "path": "./tsconfig.lib.json" }]
+}

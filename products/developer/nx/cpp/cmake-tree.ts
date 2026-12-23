@@ -6,6 +6,7 @@ import { hashArray } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
+import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Bytes, Cause, Data, Effect, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Sink, String, Struct } from 'effect';
@@ -219,7 +220,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             );
             const record = configuration.record(binaryDir);
             const basis = yield* configuration.basis(preset);
-            yield* NxWorkspace.hold(join(binaryDir, '.cmake', CLIENT, 'build.lock'));
+            yield* Runtime.hold(join(binaryDir, '.cmake', CLIENT, 'build.lock'));
             yield* Effect.forEach(VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty), (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             const stampOf = ({ recorded }: Effect.Success<ReturnType<typeof loadReply>>) => hashArray([basis, ...recorded.flatMap((at) => [at, hashFile(resolve(workspaceRoot, at)) ?? ''])]);
             const compatible = yield* Effect.all([NxWorkspace.decodeFile(RecordFile, record), this.reply(binaryDir)]).pipe(
@@ -617,7 +618,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                         hosts.split(/[,\|]/v).some((terms) =>
                             terms.split('&').every((term) => {
                                 const system = term.replace('!', '').trim();
-                                return [platform, arch].some((held) => Option.contains(NxWorkspace.platform(system), held) || held === system) !== term.includes('!');
+                                return [NxWorkspace.platform(system), NxWorkspace.architecture(system)].some((held) => Option.exists(held, (host) => host === platform || host === arch)) !== term.includes('!');
                             }),
                         ),
                 )

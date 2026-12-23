@@ -19,15 +19,15 @@ const test = Workspace.it
         const files = '.stub/dotnet';
         const folder = join(workspace.root, files);
         const report = posix.join(files, 'report.json');
-        const command = (body = `exec /bin/cat "${join(workspace.root, report)}"`) =>
+        const print = (file: string) => `IFS= read -r line < "${file}"; printf '%s\\n' "$line"`;
+        const command = (body = print(join(workspace.root, report))) =>
             workspace.commands(
                 {
                     dotnet: `case "$1" in
-  --version) exec /bin/cat "${join(folder, 'version')}" ;;
+  --version) ${print(join(folder, 'version'))}; exit ;;
   publish)
-    output=$(/usr/bin/printf '%s\\n' "$@" | /usr/bin/sed -n '/^--output$/{n;p;}')
-    : > "$output/MsbuildAnalyzer.dll"
-    exit $? ;;
+    while [ "$#" -gt 2 ] && [ "$1" != --output ]; do shift; done
+    : > "$2/MsbuildAnalyzer.dll"; exit ;;
 esac
 ${body}`,
                 },

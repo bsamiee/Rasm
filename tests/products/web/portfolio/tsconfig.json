@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "files": [], "references": [{ "path": "../../../../libs/typescript/web/ui" }, { "path": "../../../support/typescript/testing" }, { "path": "../../../../products/web/portfolio" }, { "path": "./tsconfig.node.json" }, { "path": "./tsconfig.browser.json" }] }
+{ "extends": "../../../../tsconfig.base.json", "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.browser.json" }] }

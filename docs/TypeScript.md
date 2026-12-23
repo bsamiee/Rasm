@@ -81,16 +81,17 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 | [INDEX] | [FILE]                         | [ROLE]                                                                                        |
 | :-----: | :----------------------------- | :-------------------------------------------------------------------------------------------- |
 |  [01]   | Root `tsconfig.base.json`      | Shared compiler options with `${configDir}` paths and no input files or ambient types         |
-|  [02]   | Root `tsconfig.json`           | Extends the base for Nx solution detection and references workspace projects with `files: []` |
-|  [03]   | Root `tsconfig.node.json`      | Checks root tooling, the pnpm hook and its JSON import, skill scripts and Derang fixtures     |
-|  [04]   | Package program                | Extends the workspace base and selects runtime options, file boundaries and dependencies      |
-|  [05]   | Package solution               | Extends the workspace base and lists child programs in `references` with `files: []`          |
-|  [06]   | `@rasm/uxp/tsconfig.base.json` | Published options for the UXP runtime, extended after the workspace base                      |
-|  [07]   | Hook `tsconfig.base.json`      | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
-|  [08]   | Test `tsconfig.base.json`      | Extends the workspace base with `noEmit` and Node types for every suite and benchmark program |
+|  [02]   | `.config/tsconfig.effect.json` | Effect language service options the base extends, kept from the key of every task             |
+|  [03]   | Root `tsconfig.json`           | Extends the base for Nx solution detection and references workspace projects with `files: []` |
+|  [04]   | Root `tsconfig.node.json`      | Checks root tooling, the pnpm hook and its JSON import, skill scripts and Derang fixtures     |
+|  [05]   | Package program                | Extends the workspace base and selects runtime options, file boundaries and dependencies      |
+|  [06]   | Package solution               | Extends the workspace base and lists child programs in `references` with `files: []`          |
+|  [07]   | `@rasm/uxp/tsconfig.base.json` | Published options for the UXP runtime, extended after the workspace base                      |
+|  [08]   | Hook `tsconfig.base.json`      | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
+|  [09]   | Test `tsconfig.base.json`      | Extends the workspace base with `noEmit` and Node types for every suite and benchmark program |
 
 - Use `tsconfig.json` for a package with one program, or as the solution for packages with per-runtime `tsconfig.<runtime>.json` programs
-- Package solutions extend the base, as referenced projects need its `composite` (TS6306) and its `outDir` holds their build info
+- Package solutions extend the base, as referenced projects need its `composite` (TS6306)
 - Published `tsconfig` files extend nothing outside their tarball
 - Omit `include` when compiler discovery suffices. List runtime splits, generated declarations, and local JSON imported by composite programs
 - For browser and Worker tests, match the Vitest glob recursively in both the runtime program's `include` and the Node program's `exclude`
@@ -118,8 +119,9 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Claude Code hook programs extend the harness base by relative path, which Rolldown and Vitest resolve
 - Hook programs list the `.artifacts/claude-code/@rasm/claude-harness` declarations of `@rasm/claude-harness:typegen` in `files`
 - Declare `@types/node` in `devDependencies` when a program requests Node globals or code generation runs `node` or `tsdown`
-- `nx sync` updates references through `@nx/js:typescript-sync`. Maintain `references` by hand in custom Node, browser, and Worker configs
-- Web apps under `products/web` use `"outDir": "${configDir}/.types"` to keep declarations and build info outside Vite's `dist/`
+- `nx sync` writes the references of `tsconfig.json` and each runtime config listed under `runtimeTsConfigFileNames` in `nx.json`
+- Generator programs set `composite: false` with `noEmit`, as no program can reference them (TS6310)
+- Web apps under `products/web` use `"outDir": "${configDir}/.types"` to keep declarations outside Vite's `dist/`
 
 ## [04]-[TESTING]
 
@@ -132,7 +134,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
 - `tsc --noEmit` checks `*.test-d.ts` files
-- Hybrid Vitest and Playwright projects run both under `test`, one alone with `-c vitest` or `-c playwright`
+- Hybrid Vitest and Playwright projects run both under `test`, each in its own task
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
@@ -144,14 +146,16 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 | :-----: | :--------------------- | :-------------------------------------- | :------------------------------------------- |
 |  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check` (oxlint, `publint` when publishable) |
 |  [02]   | Private tool or script | None, Node strips types                 | `check` (`tsc --noEmit` + oxlint)            |
-|  [03]   | Hybrid TS and Vite app | `tsc`, then `vite build`                | `check` (oxlint)                             |
+|  [03]   | Hybrid TS and Vite app | `build--typescript` beside `vite build` | `check` (oxlint)                             |
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
 - Type checks depend on `build` of referenced projects
-- Incremental `noEmit` programs without a `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, at the path of their config
+- Build information sits under `$CACHE_DIR/tsc/` at the path of its config, and a cache hit restores it with the files it describes
+- `build` of a hosted web app writes its Cloudflare Worker and Node server from one client bundle
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact
+- `pack` writes one `<name>.tgz`, keyed by the package folder, the products of its dependencies, sibling versions, catalogs and the pack hook. `publint` and releases alone depend on it
 - Pack hook copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer

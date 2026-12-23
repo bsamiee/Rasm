@@ -128,7 +128,7 @@
 
     <ItemGroup Label="Rhino SDK Metadata" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike()) and '@(_RhinoRuntimeAssembly)' == ''">
         <_RhinoSdkMetadata Include="$(PkgRhinoCommon)/lib/net48/*.dll" Condition="'$(PkgRhinoCommon)' != ''" />
-        <_RhinoMonoMetadata Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Condition="'$(MonoGac)' != ''" />
+        <_RhinoMonoMetadata Include="$(MonoWindowsForms)" />
         <Reference Include="@(_RhinoSdkMetadata);@(_RhinoMonoMetadata)" Private="true" />
     </ItemGroup>
 

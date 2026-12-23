@@ -1,12 +1,12 @@
 {
     "executors": {
-        "build": { "implementation": "./dist/executors/build/executor#build", "schema": "./executors/build/schema.json", "description": "Removes declared outputs of earlier runs, then runs TypeScript compiler commands" },
+        "build": { "implementation": "./dist/executors/build/executor#build", "schema": "./executors/build/schema.json", "description": "Compiles TypeScript programs on one thread each from their build information, then removes each file only an earlier build emitted" },
         "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
         "typegen": { "implementation": "./dist/executors/typegen/executor#typegen", "schema": "./executors/typegen/schema.json", "description": "Generates Cloudflare Worker binding declarations and optional workerd runtime types" },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, those of packages a moved one pins included, and exact pins of tracked npm lockfile projects outside the workspace, installs without scripts once the package holding supported versions moves, moves supported-limited names and the aligned groups holding them against the installed package, then runs the lock commands, refreshes the outside npm lockfiles, runs the commands building what the unscripted install skipped, and removes what the moved versions left stale"
+            "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, those of packages a moved one pins included, and exact pins of tracked npm lockfile projects outside the workspace, reads supported versions from the release its package moves to in a folder of its own, moves supported-limited names and the aligned groups holding them against those, then runs the lock commands and refreshes the outside npm lockfiles"
         }
     }
 }
