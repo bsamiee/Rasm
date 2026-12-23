@@ -42,8 +42,3 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-cli"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/cli" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml"

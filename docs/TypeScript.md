@@ -21,7 +21,7 @@ Shared tools and package selection belong to the workspace root.
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
-- Upstream artifact aggregates (`build`, `codegen`, `typegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
+- Upstream artifact aggregates (`build`, `codegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
 
 | [INDEX] | [SPECIFIER]       | [PUBLISHED_AS]        | [USE]                                                         |
 | :-----: | :---------------- | :-------------------- | :------------------------------------------------------------ |
@@ -86,7 +86,7 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 |  [05]   | `tsconfig.vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
 |  [06]   | `tsconfig.extension.json`      | Chrome extensions                                                        |
 |  [07]   | `tsconfig.workerd.json`        | Cloudflare Workers and their tests                                       |
-|  [08]   | `tsconfig.node.json`           | Tooling, Node libraries, tests, `*.node.ts` and `*.config.ts`            |
+|  [08]   | `tsconfig.node.json`           | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
 |  [09]   | `tsconfig.page.json`           | Node code reading page or extension types (Playwright, DOM replacements) |
 |  [10]   | `tsconfig.extendscript.json`   | `*.es5.ts` for ExtendScript                                              |
 |  [11]   | `tsconfig.uxp.json`            | UXP plugins and each shared library they load                            |
@@ -117,8 +117,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Root `devDependencies` hold each package `types` names, as root configs resolve it from the root `node_modules`
 - UXP plugins inherit `@adobe-uxp-types/uxp/with-protocol` from the published options
 - ExtendScript compiles with `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
-- Worker configs import constructors from `@cloudflare/config/public`. Run `nx typegen <project>` to write `.cloudflare/types/index.d.ts`
-- `@rasm/claude-harness:typegen` writes the Claude Code declarations its dependents read to `claude-code/` in the package
+- Worker configs import constructors from `@cloudflare/config/public`. Run `nx codegen <project>` to write `.cloudflare/types/index.d.ts`
+- `@rasm/claude-harness:codegen` writes the Claude Code declarations its dependents read to `claude-code/` in the package
 - Dependencies leaking a runtime's types through a reference directive are patched in `.config/patches/pnpm/`
 
 ## [04]-[TESTING]

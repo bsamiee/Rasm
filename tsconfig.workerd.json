@@ -16,6 +16,6 @@
         "tests/libs/typescript/network/http/message/signature-cases.ts",
         "**/*.workers.test.ts"
     ],
-    "exclude": ["**/*.node.ts"],
+    "exclude": ["**/*.node.ts", "**/codegen.ts"],
     "references": [{ "path": "./tsconfig.browser.json" }, { "path": "./tsconfig.node.json" }, { "path": "./tsconfig.universal.json" }, { "path": "./tsconfig.vite.json" }]
 }

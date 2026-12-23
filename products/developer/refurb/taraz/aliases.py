@@ -74,7 +74,7 @@ class ErrorAliasedBinding(Rule):
 
             Returns:
                 True where it names a class or alias again, or forwards a generic class its own parameters or names an instantiation one site of its module reads, and each subscript it holds evaluates or no runtime read meets it.
-                Subscripts evaluate on interpreters reading annotations eagerly over generic aliases, typing special forms, `type`, classes whose MRO declares `__class_getitem__`, and generic classes of `typing` or of the run.
+                Subscripts evaluate on interpreters reading annotations eagerly over generic aliases, typing special forms, `type`, classes whose MRO declares `__class_getitem__`, and generic classes of `typing` or of the project.
                 A class stubs alone make generic (`numpy.generic`, `bpy.types.bpy_prop_collection`) raises `TypeError` there.
             """
             value, alias = statement.value.expr(), statement.alias_node

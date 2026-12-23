@@ -3,7 +3,6 @@
     "compilerOptions": { "lib": ["esnext", "webworker"] },
     "include": ["libs/typescript", "plugins", "products"],
     "exclude": [
-        "libs/typescript/**/codegen.ts",
         "libs/typescript/adobe/applications/aftereffects",
         "libs/typescript/adobe/applications/illustrator",
         "libs/typescript/adobe/applications/indesign",
@@ -29,7 +28,6 @@
         "libs/typescript/observability/telemetry/sdk/browser.ts",
         "libs/typescript/observability/telemetry/sdk/node.ts",
         "libs/typescript/system/tui",
-        "libs/typescript/typography/typesetting/codegen",
         "libs/typescript/web/extension",
         "libs/typescript/web/hosting/cloudflare",
         "libs/typescript/web/hosting/html/hydrate.ts",
@@ -47,6 +45,7 @@
         "**/*.config.ts",
         "**/*.es5.ts",
         "**/*.node.ts",
+        "**/codegen.ts",
         "**/dist"
     ]
 }

@@ -13,7 +13,7 @@ Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folde
 2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-harness` and `effect`, installed there or linked from a folder holding them
 3. Build: a bundler writing `<kit>/dist` with `.claude-plugin/plugin.json`, each module as `hooks/<name>.js`, and `hooks/hooks.json` naming them
 4. Validate: `claude plugin validate <kit>/dist`, whose `author` warning changes nothing for a local mod
-5. Preview: `uv run --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
+5. Preview: `uv run --no-config --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
 6. Delete the kit once the report is read
 
 Bundles emit ES modules with `claude-code` external and names unmangled: the mod's own modules in its entry, its dependencies in one library chunk, and each JSON module in a chunk of its own, every file under 1 MiB, as `claude plugin validate` reads the bundled source. Mods importing `@rasm/claude-harness/session/bash` copy `sh-syntax/main.wasm` into the bundle as `hooks/main.wasm`, the module `exec` compiles.

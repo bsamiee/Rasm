@@ -52,52 +52,5 @@
         "vite": {
             "optional": true
         }
-    },
-    "nx": {
-        "targets": {
-            "typegen": {
-                "executor": "@rasm/nx:codegen",
-                "options": {
-                    "package": "claude-code",
-                    "commands": [
-                        [
-                            "node",
-                            "plugin/typegen.node.ts"
-                        ]
-                    ]
-                },
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/errors.ts",
-                    "{projectRoot}/plugin/mod.ts",
-                    "{projectRoot}/plugin/typegen.node.ts",
-                    "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/errors",
-                            "@rasm/process"
-                        ]
-                    },
-                    {
-                        "externalDependencies": [
-                            "@effect/platform-node",
-                            "effect"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/claude-code/index.d.ts",
-                    "{projectRoot}/claude-code/tools.d.ts"
-                ],
-                "metadata": {
-                    "technologies": [
-                        "claude-code"
-                    ],
-                    "description": "Starts one interactive session of the claude-code flake package on a temporary mod and writes the declarations it lays out to claude-code/"
-                }
-            }
-        }
     }
 }

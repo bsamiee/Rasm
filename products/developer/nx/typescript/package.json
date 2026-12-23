@@ -17,6 +17,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
+        "./worker-types": "./worker-types.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

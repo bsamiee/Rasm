@@ -79,15 +79,6 @@ constraints = [
 ]
 
 [[package]]
-name = "annotated-types"
-version = "0.8.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a8120250d128bed162cd73c76d45f6ef9991f3e068f62a8ee060afa3104a/annotated_types-0.8.0.tar.gz", hash = "sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7", size = 15893, upload-time = "2026-07-23T20:16:13.995Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl", hash = "sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0", size = 13427, upload-time = "2026-07-23T20:16:12.938Z" },
-]
-
-[[package]]
 name = "anyio"
 version = "4.14.2"
 source = { registry = "https://pypi.org/simple" }
@@ -248,6 +239,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a9/95/a3dbbb5028f35eafb79008e7522a75244477d2838f38cbb722248dabc2a8/cycler-0.12.1.tar.gz", hash = "sha256:88bb128f02ba341da8ef447245a9e138fae777f6a23943da4540077d3601eb1c", size = 7615, upload-time = "2023-10-07T05:32:18.335Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e7/05/c19819d5e3d95294a6f5947fb9b9629efb316b96de511b418c53d245aae6/cycler-0.12.1-py3-none-any.whl", hash = "sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30", size = 8321, upload-time = "2023-10-07T05:32:16.783Z" },
+]
+
+[[package]]
+name = "debugpy"
+version = "2.0.0a2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/30/93/7dde7b23ee09b1eca83737ce13111c4137d39d4a85a5805384801ea98677/debugpy-2.0.0a2.tar.gz", hash = "sha256:41421f2f0026ae3ebb3da7cfd22963c326d4cc666840d18af8997dee73f516df", size = 492791, upload-time = "2026-12-19T01:21:48.731Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d7/8b/7092852a97b6180b4ddd2a7490195fe66ab22fa8973b279e3aa99f092f44/debugpy-2.0.0a2-cp313-cp313-macosx_15_0_universal2.whl", hash = "sha256:7e6b8b8ffff412fd76d0cb9cfbe38774136d737b0ba294cd955268f9ad7a5acd", size = 466779, upload-time = "2026-12-19T01:22:10.783Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/0d/9307fffbf9218c1e05e86c266c1485eb37a7727788357c24d9ee4af0b72c/debugpy-2.0.0a2-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:fbe0f601b93cb772432fff6de69fae097278cb78f41bbe2262392879ac610584", size = 474173, upload-time = "2026-12-19T01:22:12.474Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/f2/be68d82263b69c56e127825728896c38f1a82abfeccf3f862370c3ee3644/debugpy-2.0.0a2-cp313-cp313-win_amd64.whl", hash = "sha256:a48403084a050216c77e61b8dc09431cccd5fbe2ae4f2862d9942b43d717f9d2", size = 501881, upload-time = "2026-12-19T01:22:15.795Z" },
+    { url = "https://files.pythonhosted.org/packages/68/45/b70de477879aad57cf55784ef745728a071fc6a2ad31e4d22da885234e79/debugpy-2.0.0a2-py3-none-any.whl", hash = "sha256:3b44f770c1305f3fd92624acc1f055dd14ee0f6d55749bfa5fd86fd270b99035", size = 460870, upload-time = "2026-12-19T01:22:45.07Z" },
 ]
 
 [[package]]
@@ -1205,36 +1208,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pydantic"
-version = "2.13.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "annotated-types" },
-    { name = "pydantic-core" },
-    { name = "typing-extensions" },
-    { name = "typing-inspection" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/53/ef/fc4f868f4e2cee79f863883abffceff107875f569b848507319842d2a681/pydantic-2.13.5.tar.gz", hash = "sha256:51a9c5f7b2f8e636f04c6cada605d9b6a3bf1348fdf945a3d8869b19bba0ee08", size = 845750, upload-time = "2026-08-28T14:04:00.916Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/47/c95ffc2009878c7aac0c5e08528022dcb885933252a88b5f170058014464/pydantic-2.13.5-py3-none-any.whl", hash = "sha256:346a034f080da3755d8e9cb5e00e8b07de1d39e4f6e2c87d8ab7cafa0b269a73", size = 472589, upload-time = "2026-08-28T14:03:59.136Z" },
-]
-
-[[package]]
-name = "pydantic-core"
-version = "2.46.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/af/f9/8a06bea35ef8daf588f707784c973a7046e0034c8d8cfb08828eeffb8b75/pydantic_core-2.46.5.tar.gz", hash = "sha256:10416c15b8839ecc4ef4d0885da76da6fd0f67333a0eb8aff6d93c4b8f2910fc", size = 472262, upload-time = "2026-08-28T10:01:31.677Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/43/6323b1f8b217780454c61304bcd2b38ae4762f50754414124603ccc90bb2/pydantic_core-2.46.5-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:f332f0e72a5a0400141f830744e141bf9f97917878dbe968669e8a7fefea78ff", size = 1922768, upload-time = "2026-08-28T09:58:49.58Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/f2/9e4de77a6271e07a76d2d58b11c091a979c191ed2939bf80067568b369d2/pydantic_core-2.46.5-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:6f7b393a8b3da82f5c1fc0751e6d01ac6c55b93c18226a60bdfba4a724efafd1", size = 2066633, upload-time = "2026-08-28T09:58:58.531Z" },
-    { url = "https://files.pythonhosted.org/packages/71/9d/881156dc404e27479c4246128d73538464cab4a239bec61995e227644c30/pydantic_core-2.46.5-cp313-cp313-musllinux_1_1_x86_64.whl", hash = "sha256:9c4b71f10dd532fb7a5cbc8f58707779e64f03a258c2bf8bfbaecfcd9970b519", size = 2341866, upload-time = "2026-08-28T09:59:08.539Z" },
-    { url = "https://files.pythonhosted.org/packages/2c/1e/1d5371213f4cc9a7ed70c0bfcc7911de22311ee99a662a56077d7292d2ac/pydantic_core-2.46.5-cp313-cp313-win_amd64.whl", hash = "sha256:15f4a94963c95accac15b7b657bb177d3ad82bb90b0d0526d9a9b85079925db5", size = 2041980, upload-time = "2026-08-28T09:59:12.396Z" },
-]
-
-[[package]]
 name = "pygments"
 version = "2.21.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1511,11 +1484,11 @@ bench = [
     { name = "rasm-testing", extra = ["bench"] },
 ]
 dev = [
+    { name = "debugpy" },
     { name = "fake-bpy-module-latest" },
     { name = "imaging-stubs" },
     { name = "materialx" },
     { name = "mypy" },
-    { name = "pydantic" },
     { name = "refurb" },
     { name = "refurb-taraz" },
     { name = "scipy-stubs" },

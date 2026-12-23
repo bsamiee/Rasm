@@ -1,5 +1,4 @@
-import { dirname, join } from 'node:path';
-import { Effect, FileSystem, Layer, Record, type Schema } from 'effect';
+import { Effect, Layer, type Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Icon } from '#/icon';
 import { IconComposer } from '#/platforms/apple';
@@ -10,23 +9,18 @@ import { ResvgRenderer } from '#/rendition/renderer.node';
 interface AppleIconsOptions extends Schema.Schema.Type<typeof IconComposer.Options> {
     readonly iconsDir: string;
     readonly stem: string;
-    readonly document: string;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const AppleIcons = {
-    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, document, ...options }: AppleIconsOptions) {
-        const fs = yield* FileSystem.FileSystem;
-        const files = Record.toEntries(
-            yield* Icon.fromDirectory(iconsDir, stem).pipe(
-                Effect.flatMap((icon) => IconComposer.build(icon, options)),
-                Effect.flatMap((composed) => composed.files()),
-                Effect.provide(Layer.merge(ResvgRenderer.layer, Digest.layerWebCrypto)),
-            ),
-        );
-        yield* Effect.forEach(files, ([name, bytes]) => fs.makeDirectory(dirname(join(document, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(join(document, name), bytes))), { discard: true });
-    }),
+    files: Effect.fn('AppleIcons.files')(
+        function* ({ iconsDir, stem, ...options }: AppleIconsOptions) {
+            const composed = yield* Effect.flatMap(Icon.fromDirectory(iconsDir, stem), (icon) => IconComposer.build(icon, options));
+            return yield* composed.files();
+        },
+        Effect.provide(Layer.merge(ResvgRenderer.layer, Digest.layerWebCrypto)),
+    ),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

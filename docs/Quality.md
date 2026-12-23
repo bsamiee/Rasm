@@ -32,16 +32,16 @@ Ownership holds in every checker:
 
 Rows turn off for one reason each, in every language:
 
-| [INDEX] | [REASON]                                         | [ROWS]                                                                    |
-| :-----: | :----------------------------------------------- | :------------------------------------------------------------------------ |
-|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`         |
-|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`        |
-|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`      |
-|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`       |
-|  [05]   | Demands a declaration or comment no reader uses  | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type`    |
-|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`     |
-|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`       |
-|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`, `CA1517` |
+| [INDEX] | [REASON]                                         | [ROWS]                                                                 |
+| :-----: | :----------------------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`      |
+|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`     |
+|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`   |
+|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`    |
+|  [05]   | Demands a declaration or comment no reader uses  | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type` |
+|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`  |
+|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`    |
+|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`        |
 
 ## [02]-[PRECISION]
 
@@ -167,7 +167,7 @@ Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, revi
 ### [04.5]-[PYTHON]
 
 Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
-- `ty` owns types per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`)
+- `ty` owns types and exhaustive matches per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary)
 - Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy, eager, and relative imports
 - `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time

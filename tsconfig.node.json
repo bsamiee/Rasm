@@ -6,7 +6,6 @@
         ".config/*.mjs",
         ".config/*.ts",
         "infra/**/*.ts",
-        "libs/typescript/**/codegen.ts",
         "libs/typescript/adobe/platform/extendscript/**/*.ts",
         "libs/typescript/adobe/platform/installation/**/*.ts",
         "libs/typescript/ai/automation-tools/**/*.ts",
@@ -19,7 +18,6 @@
         "libs/typescript/network/ssh/**/*.ts",
         "libs/typescript/observability/telemetry/sdk/node.ts",
         "libs/typescript/system/tui/**/*.ts",
-        "libs/typescript/typography/typesetting/codegen/**/*.ts",
         "libs/typescript/web/hosting/server/node.ts",
         "plugins/shared/*/skills/*/scripts/*.ts",
         "products/apps/adobe/atelier/**/*.ts",
@@ -28,7 +26,8 @@
         "tests/**/*.ts",
         "tools/**/*.ts",
         "**/*.config.ts",
-        "**/*.node.ts"
+        "**/*.node.ts",
+        "**/codegen.ts"
     ],
     "exclude": [
         "assets",

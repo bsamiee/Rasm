@@ -33,6 +33,6 @@
         "tests/libs/typescript/adobe/applications/premierepro",
         "tests/libs/typescript/adobe/platform/uxp"
     ],
-    "exclude": ["libs/typescript/graphics/vector/painting/hatch.ts", "libs/typescript/observability/telemetry/sdk", "**/*.config.ts", "**/*.es5.ts", "**/*.node.ts", "**/dist"],
+    "exclude": ["libs/typescript/graphics/vector/painting/hatch.ts", "libs/typescript/observability/telemetry/sdk", "**/*.config.ts", "**/*.es5.ts", "**/*.node.ts", "**/codegen.ts", "**/dist"],
     "references": [{ "path": "./tsconfig.extendscript.json" }, { "path": "./tsconfig.node.json" }, { "path": "./tsconfig.universal.json" }]
 }

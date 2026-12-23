@@ -42,20 +42,13 @@ _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\
 _INSTALL_DIAGNOSTIC_LIMIT = 8192
 _TERMINATION_TIMEOUT = 5
 _STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
-_BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
-    "PYTHONHASHSEED": "0",
-    "PYTHONNOUSERSITE": "1",
-    "VECLIB_MAXIMUM_THREADS": "1",
-    "OMP_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "OIIO_THREADS": "1",
-})
+_BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({"PYTHONHASHSEED": "0", "PYTHONNOUSERSITE": "1", "OIIO_THREADS": "1"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RunMode(StrEnum):
-    """Execution mode selecting Blender windowing, measurement, and the session deadline."""
+    """Execution mode selecting Blender windowing, measurement, and any session deadline."""
 
     HEADLESS = auto()
     UI = auto()
@@ -81,9 +74,9 @@ class RunMode(StrEnum):
         return (*simulation, "--no-window-focus", "-noaudio")
 
     @property
-    def deadline(self) -> int:
-        """Seconds a session of this mode runs before its process tree is stopped, doubled for measured modes."""
-        return 600 if self.measured else 300
+    def deadline(self) -> int | None:
+        """Seconds a measured session runs before its process tree is stopped, none for tests, whose own limits end them."""
+        return 600 if self.measured else None
 
 
 class GpuBackend(StrEnum):
@@ -154,6 +147,7 @@ def _profile_environment(root: Path, /) -> Mapping[str, str]:
         "BLENDER_SYSTEM_EXTENSIONS": str(system),
         "HOME": str(root),
         **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(scratch)),
+        **dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"), "1"),
         **({"USERPROFILE": str(root), "HOMEDRIVE": root.drive, "HOMEPATH": root.root + str(root.relative_to(root.anchor))} if windows_profile else {}),
         **{key: str(path) for key, path in windows_profile.items()},
     }
@@ -164,7 +158,7 @@ def _stop_group(command: subprocess.Popen[bytes], /) -> None:
         catch(os.killpg, exception=ProcessLookupError)(command.pid, signal.SIGKILL)
 
 
-def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
+def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int | None, *, echo: bool = False) -> int:
     create_suspended = 0x00000004 if sys.platform == "win32" else 0
     with log.open("wb") as stream:
         command = subprocess.Popen(
@@ -194,7 +188,7 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
     return status
 
 
-def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
+def _wait_process(command: subprocess.Popen[bytes], timeout: int | None, /) -> int:
     match sys.platform:
         case "linux":
             exited = Thread(target=catch(os.waitid, exception=ChildProcessError), args=(os.P_PID, command.pid, os.WEXITED | os.WNOWAIT), daemon=True)
@@ -243,7 +237,7 @@ def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
             return command.wait(timeout=timeout)
     match ready:
         case False:
-            raise subprocess.TimeoutExpired(command.args, timeout)
+            raise subprocess.TimeoutExpired(command.args, timeout or 0)
         case True:
             try:
                 _stop_group(command)
@@ -358,7 +352,7 @@ def run_blender_pytest(
 ) -> SessionResult:
     """Creates one isolated Blender profile, installs the optional extension archive once, and runs native pytest inside Blender."""
     deadline = mode.deadline if timeout is None else timeout
-    if deadline <= 0:
+    if deadline is not None and deadline <= 0:
         raise ValueError(f"Blender session timeout must be positive, got {deadline}")
     requested = blender_bin or os.environ.get("BLENDER_BIN") or "blender"
     match shutil.which(requested):
@@ -448,7 +442,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gpu-backend", type=GpuBackend, choices=tuple(GpuBackend), default=None, help="GPU backend override passed to Blender.")
     parser.add_argument("--blender-bin", default=None, help="Blender executable path or name (default: BLENDER_BIN or blender on PATH).")
     parser.add_argument("--expected-build", default=None, help="Expected Blender build hash (default: BLENDER_BUILD_HASH when set).")
-    parser.add_argument("--timeout", type=int, default=None, help=f"Session timeout in seconds (default: {', '.join(f'{mode} {mode.deadline}' for mode in RunMode)}).")
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=None,
+        help=f"Session timeout in seconds ({', '.join(f'{mode} {mode.deadline}' for mode in RunMode if mode.deadline is not None)} by default, tests by their own limits).",
+    )
     parser.add_argument("--debug-cycles", action="store_true", help="Capture Blender's Cycles timing and render progress logs.")
     parsed, remainder = parser.parse_known_args(argv)
     if parsed.timeout is not None and parsed.timeout <= 0:

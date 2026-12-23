@@ -45,8 +45,3 @@ dev-mode-dirs              = ["../../../../../.config/python/rasm-render-session
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/render_sessions" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../../pyproject.toml"

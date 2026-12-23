@@ -20,12 +20,6 @@
                             "directory:libs/typescript/**"
                         ],
                         "target": "codegen"
-                    },
-                    {
-                        "projects": [
-                            "directory:libs/typescript/**"
-                        ],
-                        "target": "typegen"
                     }
                 ]
             }

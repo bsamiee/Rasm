@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-typescript",
     "private": true,
-    "description": "@rasm/nx-typescript tests for TypeScript projects, their tsc, checker, pack, and typegen targets, task inputs, and executors",
+    "description": "@rasm/nx-typescript tests for TypeScript projects, their tsc, checker, pack, and codegen targets, task inputs, and executors",
     "type": "module",
     "devDependencies": {
         "@cloudflare/config": "catalog:",

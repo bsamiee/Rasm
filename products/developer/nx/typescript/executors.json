@@ -9,7 +9,6 @@
             "description": "Checks the files of each batched project under every runtime whose config lists them, in one compiler process reading the declarations of its dependencies, and restores a project from the cache where those stay the same"
         },
         "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
-        "typegen": { "implementation": "./dist/executors/typegen/executor#typegen", "schema": "./executors/typegen/schema.json", "description": "Generates Cloudflare Worker binding declarations and optional workerd runtime types" },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",

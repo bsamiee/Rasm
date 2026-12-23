@@ -3,6 +3,7 @@ import { chmod, constants, cp, link, lstat, readdir } from 'node:fs/promises';
 import { platform, tmpdir } from 'node:os';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { FileLock } from '@nx/devkit/internal';
+import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Ref, UndefinedOr } from 'effect';
 import { Runtime } from '#/runtime';
@@ -10,14 +11,14 @@ import { Runtime } from '#/runtime';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
-const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4, copyfileFlags: 0xf | (1 << 15) }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1, copyfileFlags: undefined } } as const;
+const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4 }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1 } } as const;
 const RENAME_EXCHANGE = 2;
 const LOCK = '.lock';
 const STAGING = '.nx-install-';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const io = <A>(method: string, pathOrDescriptor: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
+const io = <A>(method: string, pathOrDescriptor: string, operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
 const entry = (at: string) => io('lstat', at, () => lstat(at, { bigint: true })).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
 const own = Effect.fnUntraced(function* (folder: string) {
     const [{ join }, held] = yield* Effect.all([Path.Path, io('readdir', folder, () => readdir(folder, { recursive: true, withFileTypes: true }))]);
@@ -30,9 +31,9 @@ const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darw
     const library = yield* Effect.acquireDisposable(Effect.try({ try: () => new DynamicLibrary(null), catch: (cause) => systemError({ module: 'FileSystem', method: 'dlopen', cause }) }));
     const errno = library.getFunction(spec.errno, { arguments: [], return: 'pointer' });
     const rename = library.getFunction(spec.rename, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
-    const invoke = (method: string, pathOrDescriptor: string, call: () => number) => {
-        const failed = (cause: unknown) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause });
-        return Effect.try({ try: () => call() && -getInt32(errno()), catch: failed }).pipe(
+    const move = (from: string, to: string, flags: number) => {
+        const failed = (cause: unknown) => systemError({ module: 'FileSystem', method: spec.rename, pathOrDescriptor: `${from} -> ${to}`, cause });
+        return Effect.try({ try: () => rename(spec.cwd, from, spec.cwd, to, flags) && -getInt32(errno()), catch: failed }).pipe(
             Effect.filterOrFail(
                 (code) => code === 0,
                 (code) => failed(Object.assign(new Error(getSystemErrorMessage(code)), { code: getSystemErrorName(code), errno: code })),
@@ -40,9 +41,7 @@ const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darw
             Effect.asVoid,
         );
     };
-    const move = (from: string, to: string, flags: number) => invoke(spec.rename, `${from} -> ${to}`, () => rename(spec.cwd, from, spec.cwd, to, flags));
-    const copyfile = spec.copyfileFlags === undefined ? undefined : library.getFunction('copyfile', { arguments: ['string', 'string', 'pointer', 'uint32'], return: 'int32' });
-    return { copy: copyfile === undefined ? undefined : (from: string, to: string) => invoke('copyfile', `${from} -> ${to}`, () => copyfile(from, to, 0n, spec.copyfileFlags ?? 0)), exchange: (from: string, to: string) => move(from, to, RENAME_EXCHANGE), create: (from: string, to: string) => move(from, to, spec.excl) };
+    return { exchange: (from: string, to: string) => move(from, to, RENAME_EXCHANGE), create: (from: string, to: string) => move(from, to, spec.excl) };
 });
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
@@ -98,7 +97,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const vacant = entry(to).pipe(Effect.flatMap((found) => (found === undefined ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
             const prepared = yield* from.pipe(
                 Option.map((origin) =>
-                    (operations?.copy?.(origin, artifact) ?? io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))).pipe(
+                    (host === 'darwin' ? run(['/bin/cp', '-cpR', origin, artifact]) : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))).pipe(
                         Effect.uninterruptible,
                         Effect.andThen(own(temporary)),
                         Effect.andThen(prepare(artifact, destination)),

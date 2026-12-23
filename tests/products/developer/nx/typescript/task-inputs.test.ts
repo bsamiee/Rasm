@@ -73,10 +73,7 @@ const EDGE = {
     'apps/edge/worker.ts': "import { up } from '../../libs/up/index.ts';\nexport default { fetch: () => new Response(String(up)) };\n",
 };
 const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/config', import.meta.url)).pipe(Option.getOrThrow, pathToFileURL).href;
-const EXTERNALS = {
-    'npm:@cloudflare/config': { type: 'npm', name: 'npm:@cloudflare/config', data: { packageName: '@cloudflare/config', version: '1.1.1' } },
-    'npm:@cloudflare/runtime-types': { type: 'npm', name: 'npm:@cloudflare/runtime-types', data: { packageName: '@cloudflare/runtime-types', version: '1.0.3' } },
-} as const;
+const EXTERNALS = { 'npm:@cloudflare/config': { type: 'npm', name: 'npm:@cloudflare/config', data: { packageName: '@cloudflare/config', version: '1.1.1' } } } as const;
 
 const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
 
@@ -240,8 +237,11 @@ it('hashes the files Knip reads, and no file of a framework Knip never loads', a
     expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json']);
 });
 
-it('hashes for typegen the files the Cloudflare config imports, and neither the Worker it names nor unrelated files', async ({ workspace }) => {
-    const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);
+it('hashes for codegen the files the Cloudflare config imports, and neither the Worker it names nor unrelated files', async ({ workspace }) => {
+    const graph = await workspace
+        .install(CONFIG_MANIFEST, import.meta.resolve('@rasm/nx-typescript/package.json'))
+        .write(EDGE)
+        .graph(plugin);
 
     const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
     const reported = dependencies
@@ -249,7 +249,7 @@ it('hashes for typegen the files the Cloudflare config imports, and neither the 
         .map((at) => relative(workspace.root, at))
         .filter(NxWorkspace.isWorkspacePath)
         .toArray();
-    const { external, files } = await workspace.planned({ graph: { ...graph, externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
+    const { external, files } = await workspace.planned({ graph: { ...graph, externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
     const hashed = new Set(files);
 
     expect(reported).toStrictEqual(expect.arrayContaining(['apps/edge/name.ts', 'shared/dates.ts']));
@@ -258,9 +258,9 @@ it('hashes for typegen the files the Cloudflare config imports, and neither the 
     expect(Record.keys(EXTERNALS).filter((name) => !external.includes(name))).toStrictEqual([]);
 });
 
-it('hashes typegen apart after an edit to a module the config imports from the folder of a project nested in its own', async ({ workspace }) => {
+it('hashes codegen apart after an edit to a module the config imports from the folder of a project nested in its own', async ({ workspace }) => {
     workspace
-        .install(CONFIG_MANIFEST)
+        .install(CONFIG_MANIFEST, import.meta.resolve('@rasm/nx-typescript/package.json'))
         .write({
             ...EDGE,
             'apps/edge/cloudflare.config.ts':
@@ -268,9 +268,9 @@ it('hashes typegen apart after an edit to a module the config imports from the f
             'apps/edge/sub/project.json': '{"name":"sub"}',
             'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
         });
-    const before = await workspace.hashed({ graph: { ...(await workspace.graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
+    const before = await workspace.hashed({ graph: { ...(await workspace.graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
 
-    const after = await workspace.hashed({ graph: { ...(await workspace.write({ 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" }).graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
+    const after = await workspace.hashed({ graph: { ...(await workspace.write({ 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" }).graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
 
     expect(after).not.toBe(before);
 });

@@ -39,7 +39,6 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/metrics": "workspace:*",
-        "@rasm/nx": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
@@ -68,59 +67,6 @@
     },
     "nx": {
         "targets": {
-            "codegen": {
-                "executor": "@rasm/nx:run",
-                "options": {
-                    "commands": [
-                        [
-                            "node",
-                            "codegen.ts",
-                            "{args.file}"
-                        ]
-                    ],
-                    "cwd": "{projectRoot}"
-                },
-                "dependsOn": [
-                    {
-                        "projects": [
-                            "DarwinExports"
-                        ],
-                        "target": "build"
-                    }
-                ],
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/codegen.ts",
-                    {
-                        "dependentTasksOutputFiles": "**/Release/libDarwinExports.dylib"
-                    },
-                    "{workspaceRoot}/libs/typescript/developer/nx/delivery/install.ts",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/process"
-                        ]
-                    },
-                    {
-                        "runtime": "node --version"
-                    },
-                    "xcode",
-                    "platform",
-                    {
-                        "externalDependencies": [
-                            "@effect/platform-node",
-                            "effect"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/sdk"
-                ],
-                "metadata": {
-                    "description": "Replaces the sdk folder with the release DarwinExports library, stripped and ad hoc signed"
-                }
-            },
             "upgrade": {
                 "executor": "@rasm/nx:upgrade",
                 "options": {

@@ -221,5 +221,5 @@ Guidance and message edits rewrite or delete owning lines and widen categories f
 Runs report findings at their lines on disk, and `--fix` writes fixes and reports remaining findings:
 
 ```bash
-uv run --locked --script scripts/prose.py [--fix] [<path>...]
+uv run --no-config --locked --script scripts/prose.py [--fix] [<path>...]
 ```

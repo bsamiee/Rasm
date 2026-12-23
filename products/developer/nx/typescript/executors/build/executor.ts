@@ -6,6 +6,7 @@ import { normalizePath, type Task, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
+import { Generator } from '@rasm/nx/generator';
 import { Reach } from '@rasm/nx/reach';
 import type { API, Diagnostic, formatDiagnostics, sortAndDeduplicateDiagnostics } from '@typescript/native/async';
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
@@ -120,6 +121,7 @@ const build = executor.batch(
                         const reaches = new Set(references.flatMap((reference) => (own.some((other) => reference.reached.includes(other.name) && other.sources.some((file) => sources.includes(file))) ? [] : [reference.name])));
                         return {
                             sources,
+                            emitted: sources.filter((file) => relative(join(root, project.data.root), file) !== Generator.file),
                             program: {
                                 rootFiles: [...sources, ...ambient, ...dependencies.flatMap((other) => (other.name === name ? other.ambient : []))],
                                 compilerOptions,
@@ -132,13 +134,13 @@ const build = executor.batch(
             );
             const plannedAt = new Map(planned.map((plan) => [plan.id, plan]));
 
-            const compile = Effect.fnUntraced(function* ({ sources, program: stated }: (typeof planned)[number]['compiled'][number], folder: string, written: ReadonlyMap<string, string>, emitDeclarationOnly: boolean) {
+            const compile = Effect.fnUntraced(function* ({ sources, emitted, program: stated }: (typeof planned)[number]['compiled'][number], folder: string, written: ReadonlyMap<string, string>, emitDeclarationOnly: boolean) {
                 const snapshot = yield* Effect.acquireDisposable(ask(sources[0] ?? '', () => api.createSnapshot({ fileSystem: { kind: 'snapshot', snapshot: base.id, files: {}, fileSystem: { kind: 'layer', files: Object.fromEntries(written), removedPaths: [folder] } }, createPrograms: [stated] })));
                 const [program] = snapshot.operation.createdPrograms;
                 const request = <A>(requests: readonly (() => Promise<A>)[]) => Effect.forEach(requests, (send) => ask(sources[0] ?? '', send), { concurrency: 'unbounded' });
                 const diagnostics = yield* request([() => program.getProgramDiagnostics(), () => program.getGlobalDiagnostics(), () => program.getSyntacticDiagnostics(sources), () => program.getSemanticDiagnostics(sources)]);
-                const emitted = yield* request([() => program.getDeclarationEmit(sources), ...(emitDeclarationOnly ? [] : [() => program.getJavaScriptEmit(sources)])]);
-                return { diagnostics: [...diagnostics.flat(), ...emitted.flatMap(Struct.get('diagnostics'))], outputs: emitted.flatMap(({ outputFiles }) => [...outputFiles]) };
+                const emits = yield* request([() => program.getDeclarationEmit(emitted), ...(emitDeclarationOnly ? [] : [() => program.getJavaScriptEmit(emitted)])]);
+                return { diagnostics: [...diagnostics.flat(), ...emits.flatMap(Struct.get('diagnostics'))], outputs: emits.flatMap(({ outputFiles }) => [...outputFiles]) };
             }, Effect.scoped);
             const compileProject = Effect.fnUntraced(function* ({ project, compiled, options: { outDir, emitDeclarationOnly } }: (typeof planned)[number]) {
                 const folder = resolve(root, outDir);

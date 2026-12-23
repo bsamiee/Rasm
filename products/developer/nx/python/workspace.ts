@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path';
-import { platform } from 'node:process';
+import { arch, platform } from 'node:process';
 import type { CreateNodesContext } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
@@ -13,7 +13,6 @@ import { Array, Effect, Function, Option, Predicate, Record, Schema, Struct } fr
 const LOCK = 'uv.lock';
 const METADATA = ['uv', '--color', 'never', 'workspace', 'metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet'] as const;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
-const SYSTEMS = /sys_platform\s*==\s*["'](?<system>[^"']+)["']/gv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +27,7 @@ const Metadata = Schema.Struct({
             name: Schema.optionalKey(Schema.String),
             version: Schema.optionalKey(Schema.String),
             source: Schema.optionalKey(Schema.Struct(Struct.Record(['editable', 'virtual', 'directory'] as const, Schema.optionalKey(Schema.String)))),
-            dependencies: Schema.Array(Schema.Struct({ id: Schema.String, marker: Schema.optionalKey(Schema.String) })),
+            dependencies: Schema.Array(Schema.Struct({ id: Schema.String })),
             optional_dependencies: Variants,
             dependency_groups: Variants,
             sdist: Schema.optionalKey(Schema.Unknown),
@@ -39,7 +38,6 @@ const Metadata = Schema.Struct({
 
 class UvWorkspace {
     static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof resolved>>>();
-    readonly #active: (ids: Iterable<string>) => ReadonlySet<string>;
     readonly id: string;
     readonly stale: string | undefined;
     readonly members: readonly { readonly id: string; readonly name: string; readonly root: string }[];
@@ -51,10 +49,10 @@ class UvWorkspace {
     constructor(root: string, { members, workspace, resolution }: typeof Metadata.Type, stale?: string) {
         const folder = (at: string) => NxWorkspace.normalizeRoot(posix.join(root, NxWorkspace.relativize(workspace.path, at)));
         const locals = Record.getSomes(Record.map(resolution, ({ source }) => Option.map(Option.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory), folder)));
-        const closure = (follows: (source: string, marker: string | undefined) => boolean) => {
+        const closure = (follows: (source: string) => boolean) => {
             const { reach } = Reach(
                 Record.keys(resolution),
-                Record.toEntries(resolution).flatMap(([source, { dependencies }]) => dependencies.filter(({ marker }) => follows(source, marker)).map(({ id }) => [source, id] as const)),
+                Record.toEntries(resolution).flatMap(([source, { dependencies }]) => (follows(source) ? dependencies.map(({ id }) => [source, id] as const) : [])),
             );
             return (ids: Iterable<string>) => new Set([...ids, ...reach(ids)]);
         };
@@ -65,7 +63,6 @@ class UvWorkspace {
         this.locals = locals;
         this.reach = closure(Function.constTrue);
         this.declared = closure((source) => source in locals || resolution[source]?.kind !== 'package');
-        this.#active = closure((_, marker) => Array.match(UvWorkspace.systems(marker), { onEmpty: Function.constTrue, onNonEmpty: (systems) => systems.includes(platform) }));
     }
 
     // --- [SELECTION]
@@ -88,16 +85,14 @@ class UvWorkspace {
     }
 
     installed(ids: Iterable<string>): { readonly names: readonly string[]; readonly compiled: boolean } {
-        const found = [...this.#active(ids)].flatMap((id) => Array.fromNullishOr(this.resolution[id])).filter(({ source }) => source?.virtual === undefined);
+        const found = [...this.reach(ids)].flatMap((id) => Array.fromNullishOr(this.resolution[id])).filter(({ source }) => source?.virtual === undefined);
         return {
             names: Array.dedupe(found.flatMap(({ name }) => Array.fromNullishOr(name))).toSorted(),
-            compiled: found.some(({ sdist, wheels }) => sdist !== undefined && !wheels.some(({ filename }) => filename.endsWith('-any.whl') || Option.exists(NxWorkspace.platform(filename.slice(filename.lastIndexOf('-'))), (system) => system === platform))),
+            compiled: found.some(({ sdist, wheels }) => sdist !== undefined && !wheels.map(({ filename }) => filename.slice(filename.lastIndexOf('-'))).some((tag) => tag === '-any.whl' || (Option.contains(NxWorkspace.platform(tag), platform) && Option.getOrElse(NxWorkspace.architecture(tag), () => arch) === arch))),
         };
     }
 
-    // --- [MARKERS]
-
-    static readonly systems = (marker = ''): readonly string[] => Array.dedupe([...marker.matchAll(SYSTEMS)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['system'])));
+    // --- [INTERPRETERS]
 
     static readonly python = (range: string | undefined): string | undefined =>
         Option.fromUndefinedOr(range).pipe(

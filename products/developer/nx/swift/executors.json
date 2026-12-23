@@ -5,7 +5,6 @@
             "schema": "./executors/bench/schema.json",
             "description": "Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics"
         },
-        "codegen": { "implementation": "./dist/executors/codegen/executor#codegen", "schema": "./executors/codegen/schema.json", "description": "Replaces each Icon Composer document with the one IconComposer builds from the master in the masters folder" },
         "install": { "implementation": "./dist/executors/install/executor#install", "schema": "./executors/install/schema.json", "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch" },
         "pack": {
             "implementation": "./dist/executors/pack/executor#pack",
