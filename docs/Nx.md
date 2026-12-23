@@ -77,7 +77,7 @@ Workspace configuration and operations for Nx plugins.
 - Tasks that fit can start while a heavier one waits
 - Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
-- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight. `fileParallelism: false` orders files of one suite alone
+- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
