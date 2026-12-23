@@ -10,6 +10,6 @@
         "tests/support/typescript/testing/web/accessibility.ts",
         "tests/support/typescript/testing/web/attach-element.ts"
     ],
-    "exclude": ["**/*.config.ts", "**/*.node.ts"],
+    "exclude": ["**/*.config.ts", "**/*.node.ts", "**/dist"],
     "references": [{ "path": "./tsconfig.universal.json" }]
 }

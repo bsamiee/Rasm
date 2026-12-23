@@ -87,6 +87,21 @@ it('gives each project of a batch its own result, and publishes only those witho
     expect([readFileSync(join(workspace.root, 'libs/lib/dist/index.js'), 'utf-8'), existsSync(join(workspace.root, 'libs/next/dist/index.js'))]).toStrictEqual(['export const value = 1;\n', true]);
 });
 
+it('checks a dependent against the declarations its dependency wrote, not the sources behind them', async ({ workspace }) => {
+    const graph = await runtimes(workspace)
+        .write({
+            'libs/lib/package.json': '{ "name": "lib", "version": "1.0.0", "type": "module", "exports": { "./*": "./*.ts" } }',
+            'libs/lib/index.ts': 'export const value = 1;\n',
+            'libs/lib/dist/index.d.ts': 'export declare const value: string;\n',
+            'libs/next/package.json': '{ "name": "next", "version": "1.0.0", "type": "module", "nx": { "implicitDependencies": ["lib"] } }',
+            'libs/next/index.ts': "import { value } from 'lib/index';\n\nexport const next: string = value;\n",
+        })
+        .install(pathToFileURL(join(workspace.root, 'libs/lib/package.json')).href)
+        .graph(plugin);
+
+    await expect(workspace.batch(build, { graph, projects: ['next'], target: 'build' })).resolves.toMatchObject({ 'next:build': { success: true, terminalOutput: '' } });
+});
+
 it('gives a project the ambient declarations of the packages it depends on, and of no other package', async ({ workspace }) => {
     const reader = { 'index.ts': "import { data } from 'virtual:data';\n\nexport const read: string = data;\n" };
     const graph = await runtimes(workspace)

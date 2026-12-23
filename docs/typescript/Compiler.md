@@ -39,13 +39,15 @@ Native Go compiler flags control parallel checking, project reference builds, an
 
 Flag behavior in workspace builds:
 - `--checkers 1` or `--singleThreaded` isolates nondeterministic cache contention during profiling
-- Nx targets compile through `@typescript/native/async` in one process, where programs share the syntax trees of one open snapshot
-- `createProgram` with one checker takes the least CPU per program, as each checker checks shared declarations again
+- Nx targets compile through `@typescript/native/async` in one process, where programs share the syntax trees of open snapshots
+- One checker per program takes the least CPU, as each checker checks shared declarations again
 - Programs diagnose the files they are asked for. `tsc -p` also checks every workspace source its files import
-- `projectReferences` of an in-memory program resolve to sources, and TS6307 marks an import of a file no referenced config lists
-- Files any config a reference reaches lists count as checked there, so a program leaves out references reaching its own files
+- `getGlobalDiagnostics` alone reports a missing global type (TS2318), and declaration emit returns its own diagnostics
+- In-memory programs resolve `projectReferences` to sources unless `disableSourceOfProjectReferenceRedirect` sends them to declarations
+- Snapshots take configs from a file system layer, so a package needs no config on disk to be referenced
+- TS6307 marks an import of a file no referenced config lists. Files a reference lists count as checked there
 - Parsed options restate `@effect/language-service` settings under `Effect`, which reports its rules unless a program drops the key
-- Options naming `outDir` without `rootDir` fail with TS2210
+- Snapshots of configs extending over two levels fail at random while others close (`OwnerCache.AddOwner: entry not found`), so configs of a layer extend nothing
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

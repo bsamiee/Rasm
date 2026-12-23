@@ -11,5 +11,5 @@
     },
     "required": ["outDir"],
     "additionalProperties": true,
-    "description": "Checks the files of each batched project under every runtime whose config lists them, in one compiler process, leaving out dependents of projects whose declarations stay the same"
+    "description": "Checks the files of each batched project under every runtime whose config lists them, in one compiler process reading the declarations of its dependencies, and restores a project from the cache where those stay the same"
 }

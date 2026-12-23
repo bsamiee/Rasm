@@ -142,12 +142,13 @@ Each check compiles the files one project owns under each runtime listing them:
 | [INDEX] | [PRODUCT]         | [BUILD]                                | [CHECK]                                  |
 | :-----: | :---------------- | :------------------------------------- | :--------------------------------------- |
 |  [01]   | Published package | One `.js` and `.d.ts` per source       | Compiler diagnostics, Oxlint and publint |
-|  [02]   | Private package   | None, dependents and Node read sources | Compiler diagnostics and Oxlint          |
+|  [02]   | Private package   | None, Node reads sources              | Compiler diagnostics and Oxlint          |
 |  [03]   | Vite application  | `vite build`                           | Compiler diagnostics and Oxlint          |
 
-- Type checks read the sources of dependencies and wait for no build
-- One compiler process checks every project of a run and parses each file once
-- `build` reports the diagnostics of a published package and replaces its `dist` when it finds none
+- Each project has one compile task, `build` where a package is published and `check--typescript` elsewhere. It reports diagnostics and writes declarations when it finds none
+- Private packages write them under `.cache/.build/tsc/<project>/dist`
+- Programs read the declarations of dependencies, and dependents hash them, so an edit to a function body reruns its own project alone
+- One compiler process serves every project of a run and parses each file once
 - `build` of a hosted web app writes its Cloudflare Worker and Node server from one client bundle
 - Package `files` allowlists include JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)

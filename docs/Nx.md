@@ -14,7 +14,7 @@ Workspace configuration and operations for Nx plugins.
 - Tasks reading another task's files depend on the row writing them, as a join writes nothing
 - Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
-- `check--typescript` reports diagnostics alone, and `build` of a published package also writes its `dist`. One batch compiles every project of a run
+- One batch compiles every TypeScript project of a run. Its executor hashes a member after its dependencies are written and restores it from the cache where their declarations stayed the same
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
