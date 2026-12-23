@@ -44,20 +44,18 @@ def stacks($program; $requested):
     (select(. == [] and $requested != "") | error("No stack matches \($requested)")),
     "projects=\(join(","))", (.[] | select(. == $program) | "infra=\(.)"), "apps=\(. - [$program] | join(","))", "title=Preview \(length | count("stack"))";
 
-def stack_summary($projects):
+def stack_summary($projects; $checkout; $platform):
     map(.project) as $reached
     | if $projects == [] then "### No stacks selected"
-    else "### Stacks", "",
+    else "### Stacks at `\($checkout[:12])` with platform `\($platform[:12])`", "",
         table(["Time"]; (.[] | {
             Stack: "`\(.stack)`",
             Project: .project,
-            Checkout: .checkout[:12],
-            Platform: .platform[:12],
             Result: (if .result == "failed" then "Failed" else {"preview": "Previewed", "up": "Applied", "destroy": "Destroyed"}[.operation] end),
             Changes: (.summary.resourceChanges // {} | to_entries | map("\(.value) \(.key)") | join(", ")),
             Time: ((.summary.durationSeconds | values | duration) // ""),
             Pulumi: (if .url then "[Open](\(.url))" else "" end)
-        }), (($projects - $reached)[] | {Stack: "", Project: ., Checkout: "", Platform: "", Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
+        }), (($projects - $reached)[] | {Stack: "", Project: ., Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
     end;
 
 # --- [RELEASES]

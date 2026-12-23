@@ -164,4 +164,7 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-
                   shopt -s nullglob
-                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"
+                  checkout="$(git rev-parse HEAD)"
+                  platform="$(jq -r .nodes.platform.locked.rev flake.lock)"
+                  jq -sr -L .github --arg checkout "${checkout}" --arg platform "${platform}" \
+                      'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""]; $checkout; $platform)' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"
