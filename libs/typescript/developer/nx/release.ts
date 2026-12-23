@@ -30,24 +30,22 @@ const config = Effect.fnUntraced(function* ({ nxJsonConfiguration, projectGraph 
     return error === null ? nxReleaseConfig : yield* Effect.promise(() => handleNxReleaseConfigError(error));
 });
 
-const findTag = Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'root'>, project: string, ...scope: readonly string[]) {
-    const [nxReleaseConfig, { stdout }] = yield* Effect.all([config(context), run(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', ...scope], { cwd: context.root })], { concurrency: 'unbounded' });
-    const tags = Function.constant(Promise.resolve(stdout.split('\n').filter((line) => line.length > 0)));
-    const found = yield* Effect.forEach(
-        Record.toEntries(nxReleaseConfig.groups).filter(([, { projects }]) => projects.includes(project)),
-        ([releaseGroupName, group]) => Effect.promise(() => getLatestGitTagForPattern(group.releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project), releaseGroupName }, tags, group.releaseTag)),
-        { concurrency: 'unbounded' },
-    );
-    return Array.findFirst(found, Predicate.isNotNull);
-});
-
 const Release = {
     isDefaultVersionActions: (path: string | undefined): boolean => path === DEFAULT_VERSION_ACTIONS_PATH,
     config,
     graph: (spec: { readonly tree: Tree; readonly projectGraph: ProjectGraph; readonly nxReleaseConfig: NxReleaseConfig; readonly projects: readonly string[]; readonly firstRelease?: boolean; readonly verbose?: boolean; readonly skipVersionResolution?: boolean }) =>
         Effect.promise(() => createReleaseGraph({ tree: spec.tree, projectGraph: spec.projectGraph, nxReleaseConfig: spec.nxReleaseConfig, filters: { projects: [...spec.projects] }, firstRelease: spec.firstRelease ?? false, verbose: spec.verbose ?? false, skipVersionResolution: spec.skipVersionResolution ?? true })),
-    tag: (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'projectName' | 'root'>) => Effect.fromNullishOr(context.projectName).pipe(Effect.flatMap((project) => findTag(context, project, '--points-at', 'HEAD'))),
-    latestTag: (context: Parameters<typeof findTag>[0], project: string) => findTag(context, project),
+    tag: Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'projectName' | 'root'>) {
+        const project = yield* Effect.fromNullishOr(context.projectName);
+        const [nxReleaseConfig, { stdout }] = yield* Effect.all([config(context), run(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: context.root })], { concurrency: 'unbounded' });
+        const tags = Function.constant(Promise.resolve(stdout.split('\n').filter((line) => line.length > 0)));
+        const found = yield* Effect.forEach(
+            Record.toEntries(nxReleaseConfig.groups).filter(([, { projects }]) => projects.includes(project)),
+            ([releaseGroupName, group]) => Effect.promise(() => getLatestGitTagForPattern(group.releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project), releaseGroupName }, tags, group.releaseTag)),
+            { concurrency: 'unbounded' },
+        );
+        return Array.findFirst(found, Predicate.isNotNull);
+    }),
     deliveries: Effect.fnUntraced(function* (projectGraph: ProjectGraph, projects: readonly string[]) {
         const { tasks, dependencies } = createTaskGraph(projectGraph, {}, [...projects], [...DELIVERY], 'release', {});
         const cycle = findCycle({ dependencies });
@@ -66,7 +64,6 @@ const Release = {
                     platforms: NxWorkspace.Platform.literals.filter((platform) => needs.every(({ platforms }) => platforms.includes(platform))),
                     credentials: Array.dedupe(needs.flatMap(Struct.get('credentials'))),
                     technologies: Array.dedupe(needs.flatMap(Struct.get('technologies'))),
-                    after: Array.dedupe(own.filter(publishes).flatMap(awaited).filter(publishes).map(({ target }) => target.project)),
                 };
             }),
         );

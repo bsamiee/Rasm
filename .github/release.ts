@@ -149,10 +149,6 @@ const preview = Effect.fnUntraced(function* (client: ReleaseClient, { GITHUB_OUT
 const publish = Effect.fnUntraced(function* (client: ReleaseClient, context: Context, deliveries: readonly Delivery[], dispatch: Dispatch) {
     const resumed = Option.liftPredicate(yield* git('rev-parse', 'HEAD'), (head) => head !== dispatch.GITHUB_SHA);
     const notes = yield* resumed.pipe(Option.match({ onNone: () => version(client), onSome: (commit) => recover(commit, dispatch) }));
-    const released = notes.map(Struct.get('project'));
-    const awaited = Array.difference(Array.dedupe(deliveries.filter(({ project }) => released.includes(project)).flatMap(Struct.get('after'))), released);
-    const unreleased = yield* Effect.filter(awaited, (project) => Effect.map(Release.latestTag(context, project), Option.isNone), { concurrency: 4 });
-    assert.equal(unreleased.length, 0, `Publishing waits on projects with no release: ${unreleased.join(', ')}`);
     yield* Array.match(notes, {
         onEmpty: () => Effect.void,
         onNonEmpty: Effect.fnUntraced(function* (changed) {

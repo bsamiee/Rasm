@@ -30,7 +30,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Dispatch from `main` with a version or conventional-commit bump and project filters. Dry runs report the next versions
 - Empty filters select every project Linux delivers. A named project that needs another system fails before any tag
 - Versioning commits and tags against current `main`. Reruns recover their original commit for publication
-- Packages publish after the packages they depend on. Planning fails before any tag when they wait on each other or on a project with no release
+- Packages publish after the packages they depend on. Planning fails before any tag when they wait on each other
 - Chromium installs only when a selected extension captures store media
 - Unreal plugins build per engine on the self-hosted Unreal runner. Failed jobs upload the CMake logs, AutomationTool logs and crashes of their engine
 - Registry jobs use workload identity or release credentials, and a missing credential fails the run
