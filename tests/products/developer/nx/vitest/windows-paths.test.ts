@@ -35,5 +35,5 @@ test('keeps forward slashes in the roots, inputs, and outputs Nx receives for li
         ),
         graph.nodes['c']?.data.targets?.['test']?.inputs,
         Workspace.unportable(graph),
-    ]).toStrictEqual([{ a: 'packages/a', b: 'packages/b', c: 'libs/deep/c' }, expect.arrayContaining([{ json: '{workspaceRoot}/tsconfig.shared.json', fields: ['compilerOptions'] }]), []]);
+    ]).toStrictEqual([{ a: 'packages/a', b: 'packages/b', c: 'libs/deep/c' }, expect.arrayContaining([{ json: '{workspaceRoot}/tsconfig.shared.json', fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] }]), []]);
 });

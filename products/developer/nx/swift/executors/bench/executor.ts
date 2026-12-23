@@ -4,11 +4,11 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
 import { Array, Cause, Config, Console, Effect, FileSystem, Iterable, Match, Option, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
-import { CommandLine } from 'effect/process';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
@@ -157,10 +157,9 @@ const bench = Object.assign(
             buildCachePath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds' }),
             outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where the suite report is written' }),
             base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }),
-            dryRun: executor.dryRun,
             ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01 }),
         }).annotate({ description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics' }),
-        function* ({ packagePath, mode, target, executable, buildCachePath, outputDir, base, dryRun, __unparsed__: words, ...gating }, context) {
+        function* ({ packagePath, mode, target, executable, buildCachePath, outputDir, base, __unparsed__: words, ...gating }, context) {
             const { root, project, nxJsonConfiguration } = context;
             const cwd = join(root, packagePath);
             const scratch = resolve(root, SwiftPackage.scratch(yield* SwiftPackage.cacheRoot)(packagePath));
@@ -183,41 +182,17 @@ const bench = Object.assign(
                 const { environment, traits, flags } = MODES[selected];
                 const traited = SwiftPackage.traited(at.scratch, traits);
                 const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', ...buildCache, 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
-                return dryRun ? Effect.as(Console.log(`would run: BENCHMARK_MODE=${environment} ${CommandLine.display(argv)}`), Option.none<string[]>()) : Effect.asSome(execute(argv, environment, at.cwd));
+                return execute(argv, environment, at.cwd);
             };
-            const measure = (phases: readonly (keyof typeof MODES)[], at = head) =>
-                Effect.fnUntraced(function* (prefix: string) {
-                    const runs = Array.getSomes(
-                        yield* Effect.forEach(phases, (phase) => {
-                            const folder = `${prefix}-${phase}`;
-                            return invoke(phase, [...EXPORT_FLAGS, '--path', folder], at).pipe(
-                                Effect.flatMap((out) =>
-                                    out.pipe(
-                                        Option.map((lines) => decodeRun({ mode: phase, folder, output: lines })),
-                                        Effect.transposeOption,
-                                    ),
-                                ),
-                            );
-                        }),
-                    );
-                    return Array.isReadonlyArrayNonEmpty(runs)
-                        ? Option.some(
-                              yield* Effect.map(
-                                  decodeRuns(runs),
-                                  (suites) => new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) }),
-                              ),
-                          )
-                        : Option.none<Suite>();
-                });
             const scratchFolder = fs.makeTempDirectoryScoped({ prefix: 'bench-swift-' });
-            yield* dryRun || report === undefined ? Effect.void : fs.remove(report, { recursive: true, force: true });
+            yield* report === undefined ? Effect.void : fs.remove(report, { recursive: true, force: true });
             return yield* Match.value(mode).pipe(
                 Match.when('executable', () =>
                     Effect.fromNullishOr(executable).pipe(
                         Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
                         Effect.flatMap((companion) => {
                             const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', ...buildCache, '-c', 'release', companion, ...words] as const;
-                            return dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }));
+                            return Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }));
                         }),
                     ),
                 ),
@@ -228,18 +203,20 @@ const bench = Object.assign(
                         const ref = base ?? getBaseRef(nxJsonConfiguration);
                         const phases = ['instructions', 'counted', 'timed'] as const;
                         const folder = yield* scratchFolder;
-                        return yield* dryRun
-                            ? Effect.andThen(measure(phases)(join(folder, 'head')), Console.log(`would compare Swift benchmarks at HEAD and its merge base with ${ref}`))
-                            : Effect.gen(function* () {
-                                  const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
-                                  const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
-                                  const gate = yield* BenchGate.open({ ecosystem: 'swift', suite: project.name, gpu, toolchain, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
-                                  const { sha, tree } = yield* BenchGate.base({ root, ref, prepare: NxWorkspace.restore(context) });
-                                  const prior = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
-                                  const side = (label: string, at: typeof head) => (index: number) =>
-                                      measure(phases, at)(join(folder, `${label}-${index + 1}`)).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports' }, label)), onSome: Effect.succeed })));
-                                  yield* gate.paired({ base: side('base', prior), head: side('head', head), baseCommit: sha });
-                              });
+                        const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
+                        const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
+                        const gate = yield* BenchGate.open({ ecosystem: 'swift', suite: project.name, gpu, toolchain, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
+                        const { sha, tree } = yield* BenchGate.base({ root, ref, prepare: restore(context) });
+                        const prior = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
+                        const side = (label: string, at: typeof head) =>
+                            Effect.fnUntraced(function* (index: number) {
+                                const suites = yield* Effect.forEach(phases, (phase) => {
+                                    const exported = `${join(folder, `${label}-${index + 1}`)}-${phase}`;
+                                    return invoke(phase, [...EXPORT_FLAGS, '--path', exported], at).pipe(Effect.flatMap((output) => decodeRun({ mode: phase, folder: exported, output })));
+                                }).pipe(Effect.flatMap(decodeRuns));
+                                return new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) });
+                            });
+                        yield* gate.paired({ base: side('base', prior), head: side('head', head), baseCommit: sha });
                     }).pipe(Effect.scoped),
                 ),
                 Match.when('stacks', () => Effect.asVoid(invoke('stacks', []))),

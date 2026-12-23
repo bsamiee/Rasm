@@ -6,9 +6,14 @@ Workspace configuration and operations for Nx plugins.
 
 - Register a workspace plugin in `nx.json`. Its `createNodes` glob matches project markers, and its inferred targets read the tool’s own configuration
 - `@rasm/nx/plugin` assembles inferred targets. `@rasm/nx/workspace` provides paths and file operations for executors
-- Rows stating `merge: true` join one target per operation, each tool a step of `@rasm/nx:run` in plugin order, and `-c <tool>` runs one step alone (`nx check rasm -c jscpd`)
+- Rows stating `merge: true` keep their own executor, inputs, weight and prerequisites under a target of their own, which the operation's target runs
+- Operation targets are uncached `nx:noop` joins stating every file one of their rows reads. `nx check <project>` is the one call, and reruns changed rows alone
+- `variant` separates rows of one tool on different systems or programs
+- Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
+- Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
+- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
-- TypeScript projects emit under `build`, or under `build--typescript` beside a Vite config, and that emit is their type check
+- TypeScript projects type-check through their emit, which runs apart from the bundle of a project with a Vite config
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
@@ -34,7 +39,10 @@ Workspace configuration and operations for Nx plugins.
 - Use JSON field inputs for commands that read specific manifest fields
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
-- `Plugin` traces loaded executor modules and adds them to inputs
+- `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
+- Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
+- Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
+- Nx applies an exclusion to every fileset of its scope, so a row states exclusions of its own files and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
@@ -48,8 +56,9 @@ Workspace configuration and operations for Nx plugins.
 
 - `nx affected -t build check test` selects tasks whose inputs match the changes and runs their scheduled dependencies
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
-- Aggregate targets need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
+- Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
+- Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects every npm reader
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
 - Task cache hits restore declared outputs when the inputs match
@@ -59,14 +68,22 @@ Workspace configuration and operations for Nx plugins.
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
 - `@rasm/nx:codegen` builds a flake package, passes a private folder and the store path to each command, and publishes all declared outputs at once
 - Portable packages name their builder (`packages.x86_64-linux.<name>`), and packages of the running system go by name alone
-- Run `nx sync` to write generated workspace configuration. Local tasks apply pending changes from their own sync generators
+- Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
-- A discrete task reserves its `weight` in slots, capped at the run’s `--parallel` limit. Tasks that fit can start while a heavier task waits. Batch and continuous tasks use separate scheduling
+- Tasks of `weight` w reserve `min(p, max(1, ceil(w × p / cores)))` of p `--parallel` slots, 1 without a weight
+- Nx takes 3 slots where `parallel` is unset
+- Batches reserve slots once for the summed weight of their tasks and run beside other tasks. Continuous tasks reserve none
+- Tasks that fit can start while a heavier one waits
 - Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
-- Playwright targets use their resolved worker count and set `parallelism: false` unless they wait on a `webServer` task
+- Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
+- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight. `fileParallelism: false` orders files of one suite alone
+- Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
+- Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
-- After `nx clean rasm -c cache` succeeds, `nx reset` clears the shared Nx cache and database, and this checkout’s workspace data and daemon state
+- `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
+- After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
+- Task results, package stores and compiler servers serve every checkout and stay, as Forge maintains them
 - Graph and plugin state stay per checkout in the ignored `.nx/workspace-data`
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
 
