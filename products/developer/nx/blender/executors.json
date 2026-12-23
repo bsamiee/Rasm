@@ -1,6 +1,10 @@
 {
     "executors": {
-        "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, bundling the wheels local packages built and the locked registry wheels of each platform" },
+        "pack": {
+            "implementation": "./dist/executors/pack/executor#pack",
+            "schema": "./executors/pack/schema.json",
+            "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per platform its uv.lock requires, bundling the wheels local packages built and the locked registry wheels"
+        },
         "install": { "implementation": "./dist/executors/install/executor#install", "schema": "./executors/install/schema.json", "description": "Installs the packed Blender extension archive matching the host platform through blender --command extension install-file" },
         "test-host": {
             "implementation": "./dist/executors/test-host/executor#testHost",

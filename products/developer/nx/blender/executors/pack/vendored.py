@@ -9,18 +9,19 @@
 
 import ast
 from collections import Counter
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 import copy
 from email.parser import BytesParser
 from functools import partial, reduce
+from io import BytesIO
 from itertools import accumulate, filterfalse, pairwise
 from pathlib import Path, PurePath, PurePosixPath
 import re
 import shutil
 import stat
 import sys
+from tokenize import detect_encoding
 import tomllib
-from typing import Literal
 from zipfile import ZipFile, ZipInfo
 
 from anyio import amap, run
@@ -28,63 +29,21 @@ from anyio.to_thread import run_sync
 import msgspec
 from packaging.markers import Environment
 from packaging.metadata import Metadata
-from packaging.pylock import Package, PackageWheel, Pylock
-from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag, Tag
+from packaging.pylock import Package, PackageDirectory, PackageWheel, Pylock
+from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_PURE = parse_tag("py3-none-any")
-_SYSTEMS = frozendict(darwin=("posix", "Darwin"), linux=("posix", "Linux"), win32=("nt", "Windows"))
-_LEGACY_MANYLINUX = frozendict({17: "manylinux2014", 12: "manylinux2010", 5: "manylinux1"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Target(msgspec.Struct, frozen=True):
-    """Platform an archive loads on, its fields named by the environment markers they answer."""
-
-    platform: str
-    sys_platform: Literal["darwin", "linux", "win32"]
-    platform_machine: str
-
-    def platforms(self, glibc: Version, macos: Version, /) -> tuple[str, ...]:
-        """Platform tags loading here, newest first, `packaging` deriving Linux ones from the running host alone."""
-        match self.sys_platform:
-            case "darwin":
-                return tuple(mac_platforms((macos.major, macos.minor), self.platform_machine))
-            case "linux":
-                names = (name for minor in range(glibc.minor, 4, -1) for name in (f"manylinux_{glibc.major}_{minor}", _LEGACY_MANYLINUX.get(minor)) if name is not None)
-                return (*(f"{name}_{self.platform_machine}" for name in names), f"linux_{self.platform_machine}")
-            case "win32":
-                return (f"win_{self.platform_machine.lower()}",)
-
-    def environment(self, python: Version, /) -> Environment:
-        os_name, system = _SYSTEMS[self.sys_platform]
-        return Environment(
-            implementation_name="cpython",
-            implementation_version=f"{python}.0",
-            os_name=os_name,
-            platform_machine=self.platform_machine,
-            platform_python_implementation="CPython",
-            platform_release="",
-            platform_system=system,
-            platform_version="",
-            python_full_version=f"{python}.0",
-            python_version=str(python),
-            sys_platform=self.sys_platform,
-        )
-
-
 class _Request(msgspec.Struct, frozen=True):
-    """Locked closure of an extension, the wheels its local packages built, and the oldest systems its archives load on."""
+    """Locked closure of an extension, the wheels its local packages built, and what its `uv.lock` requires of each platform."""
 
     lock: str
     wheels: tuple[str, ...]
-    targets: tuple[_Target, ...]
-    glibc: str
-    macos: str
+    environments: Mapping[str, str]
+    glibc: str | None = None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -106,10 +65,6 @@ def _sole[T](items: Iterable[T], subject: str, /) -> T:
             raise ValueError(f"{subject}: expected 1 entry, found {len(found)}")
 
 
-def _tags(values: Iterable[str], /) -> frozenset[Tag]:
-    return frozenset(tag for value in values for tag in parse_tag(value))
-
-
 def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
     staged = tuple(map(partial(_stage_wheel, stage), wheels))
     imports = sorted((name, path) for origins, _ in staged for name, path in origins.items())
@@ -126,7 +81,7 @@ def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
 
 def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tuple[Path, bytes], ...]]:
     name, version, _, tags = parse_wheel_filename(wheel.name)
-    _require(((not tags >= _PURE, f"{wheel}: expected py3-none-any wheel tags"),))
+    _require(((not tags >= parse_tag("py3-none-any"), f"{wheel}: expected py3-none-any wheel tags"),))
 
     with ZipFile(wheel) as archive:
         members = archive.infolist()
@@ -136,7 +91,7 @@ def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tup
         dist_info = metadata_file.removesuffix("/METADATA")
         metadata = Metadata.from_email(archive.read(metadata_file))
         wheel_info = BytesParser().parsebytes(archive.read(f"{dist_info}/WHEEL"))
-        tagged = _tags(wheel_info.get_all("Tag", ()))
+        tagged = frozenset(tag for value in wheel_info.get_all("Tag", ()) for tag in parse_tag(value))
         portions = _import_fields(metadata.import_names or ())
         namespaces = _import_fields(metadata.import_namespaces or ())
         roots = {PurePosixPath(*portion.split(".")): portion for portion in portions}
@@ -189,9 +144,12 @@ def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | 
 
 
 def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> bytes:
-    """Point each import of a vendored portion at the copy staged under the extension's own package."""
+    """Point each import of a vendored portion at the copy staged under the extension's own package, editing the UTF-8 form `ast` counts columns in."""
     roots = frozenset(portion.partition(".")[0] for portion in portions)
-    lines = (0, *accumulate(map(len, source.splitlines(keepends=True))))
+    encoding, _ = detect_encoding(BytesIO(source).readline)
+    text = source.decode(encoding)
+    encoded = text.encode()
+    lines = (0, *accumulate(map(len, encoded.splitlines(keepends=True))))
     levels = len(module.parts)
 
     def held(*names: str) -> None:
@@ -213,15 +171,15 @@ def _rebound(source: bytes, portions: frozenset[str], module: PurePath, /) -> by
         match node:
             case ast.ImportFrom(level=0, module=str(name), names=names) if (root := name.partition(".")[0]) in roots:
                 held(*(f"{name}.{alias.name}" for alias in names))
-                start = source.index(root.encode(), lines[node.lineno - 1] + node.col_offset + len("from"))
+                start = encoded.index(root.encode(), lines[node.lineno - 1] + node.col_offset + len("from"))
                 return start, start, b"." * levels
             case ast.Import(names=names, end_lineno=int(last), end_col_offset=int(end)) if any(alias.name.partition(".")[0] in roots for alias in names):
                 return lines[node.lineno - 1] + node.col_offset, lines[last - 1] + end, "; ".join(map(bound, names)).encode()
             case _:
                 return None
 
-    edits = (found for node in ast.walk(ast.parse(source, str(module))) if (found := edit(node)) is not None)
-    return reduce(lambda text, found: text[: found[0]] + found[2] + text[found[1] :], sorted(edits, reverse=True), source)
+    edits = (found for node in ast.walk(ast.parse(text, str(module))) if (found := edit(node)) is not None)
+    return reduce(lambda held, found: held[: found[0]] + found[2] + held[found[1] :], sorted(edits, reverse=True), encoded).decode().encode(encoding)
 
 
 def _write(added: Collection[Path], entry: tuple[Path, bytes], /) -> None:
@@ -231,39 +189,63 @@ def _write(added: Collection[Path], entry: tuple[Path, bytes], /) -> None:
         stream.write(contents)
 
 
-def _selected(lock: Pylock, request: _Request, /) -> tuple[PackageWheel, ...]:
-    """Choose the locked wheel of each registry package on each target, one entry per archive."""
-    match re.fullmatch(r"==(\d+\.\d+)\.\*", str(lock.requires_python)):
+def _environment(python: str, marker: str, /) -> Environment:
+    """Answer markers for a required environment, leaving what it does not state empty in place of this host's value, as `uv` states each system by `sys_platform` alone."""
+    stated = dict(re.findall(r"(\w+) == '([^']+)'", marker))
+    known = {
+        "implementation_name": "cpython",
+        "implementation_version": f"{python}.0",
+        "os_name": "nt" if stated.get("sys_platform") == "win32" else "posix",
+        "platform_python_implementation": "CPython",
+        "python_full_version": f"{python}.0",
+        "python_version": python,
+    }
+    return msgspec.convert(dict.fromkeys(Environment.__required_keys__, "") | known | stated, Environment)
+
+
+def _platforms(environment: Environment, glibc: str | None, locked: Collection[str], /) -> Iterable[str]:
+    """Order the platform tags an environment loads, newest system first and none under a lock stating no oldest system, as Darwin 22 is macOS 13 and both share one number from 27 on."""
+    machine = environment["platform_machine"]
+    match environment["sys_platform"], environment["platform_release"], glibc:
+        case "darwin", release, _ if release:
+            darwin = Version(release).major
+            return mac_platforms((darwin - 9 if darwin < 25 else max(darwin, 26), 0), machine)
+        case "linux", _, str(oldest):
+            tagged = ((Version(f"{found[1] or 0}.{found[2]}"), found[0]) for name in locked if (found := re.fullmatch(rf"manylinux(?:_(\d+)_)?(\d+)_{machine}", name)) is not None)
+            return (*(name for needed, name in sorted(tagged, reverse=True) if needed <= Version(oldest)), f"linux_{machine}")
+        case "win32", _, _:
+            return (f"win_{machine.lower()}",)
+        case _:
+            return ()
+
+
+def _selected(lock: Pylock, request: _Request, /) -> Iterator[PackageWheel]:
+    """Choose the locked wheel of each registry package per required environment, or the one loading everywhere under a lock requiring none."""
+    match re.fullmatch(r"==((\d+)\.(\d+))\.\*", str(lock.requires_python)):
         case None:
             raise ValueError(f"requires-python {lock.requires_python}: expected a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in")
         case minor:
-            python = Version(minor[1])
-    interpreter = f"cp{python.major}{python.minor}"
-    glibc, macos = Version(request.glibc), Version(request.macos)
-    ranked = copy.replace(lock, packages=tuple(map(_ranked, lock.packages)))
-    chosen = {
-        wheel.hashes["sha256"]: wheel
-        for target in request.targets
-        for platforms in (target.platforms(glibc, macos),)
-        for tags in ((*cpython_tags((python.major, python.minor), (interpreter,), platforms), *compatible_tags((python.major, python.minor), interpreter, platforms)),)
-        for package, source in ranked.select(environment=target.environment(python), tags=tags)
-        if package.directory is None
-        for wheel in (_wheel(package, source, target),)
-    }
-    return tuple(sorted(chosen.values(), key=lambda wheel: wheel.filename))
+            python, version, interpreter = minor[1], (int(minor[2]), int(minor[3])), f"cp{minor[2]}{minor[3]}"
+    locked = {tag.platform for package in lock.packages for wheel in package.wheels or () for tag in parse_wheel_filename(wheel.filename)[3]}
+    packages = tuple(map(_ranked, lock.packages))
+    everywhere = copy.replace(lock, environments=None, packages=tuple(copy.replace(package, marker=None) for package in packages))
+    ranked = copy.replace(lock, packages=packages) if request.environments else everywhere
+    for platform, marker in (request.environments or {"every platform": ""}).items():
+        environment = _environment(python, marker)
+        platforms = tuple(_platforms(environment, request.glibc, locked))
+        for package, source in ranked.select(environment=environment, tags=(*cpython_tags(version, (interpreter,), platforms), *compatible_tags(version, interpreter, platforms))):
+            match source:
+                case PackageWheel(url=str()):
+                    yield source
+                case PackageDirectory():
+                    continue
+                case _:
+                    raise ValueError(f"{package.name} {package.version}: no locked wheel loads on {platform} from the oldest system `required-environments` and `minimum-libc-version` state")
 
 
 def _ranked(package: Package, /) -> Package:
     """Order wheels by build number, highest first, as selection keeps the first of equal tags."""
     return copy.replace(package, wheels=sorted(package.wheels, key=lambda wheel: parse_wheel_filename(wheel.filename)[2], reverse=True)) if package.wheels is not None else package
-
-
-def _wheel(package: Package, source: object, target: _Target, /) -> PackageWheel:
-    match source:
-        case PackageWheel(url=str()):
-            return source
-        case _:
-            raise ValueError(f"{package.name} {package.version}: no locked wheel loads on {target.platform}")
 
 
 def _stage(stage: Path, /) -> None:
@@ -274,7 +256,8 @@ def _stage(stage: Path, /) -> None:
     _require(((bool(local - built.keys()), f"no build wrote a wheel of {', '.join(sorted(local - built.keys()))}"),))
     if local:
         _vendor(stage, tuple(built[name] for name in sorted(local)))
-    sys.stdout.buffer.write(msgspec.json.encode(tuple({"url": wheel.url, "sha256": wheel.hashes["sha256"], "file": wheel.filename} for wheel in _selected(lock, request))))
+    chosen = {wheel.hashes["sha256"]: wheel for wheel in _selected(lock, request)}
+    sys.stdout.buffer.write(msgspec.json.encode([{"url": wheel.url, "sha256": digest, "file": wheel.filename} for digest, wheel in chosen.items()]))
 
 
 def _seal(folder: Path, built: Path, /) -> None:

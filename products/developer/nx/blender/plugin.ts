@@ -71,9 +71,9 @@ const plugin = Plugin({
                 { concurrency: 'unbounded' },
             ),
         );
-        const locks = new Map(yield* Effect.forEach(lockedFiles, ({ root, file }) => Effect.map(NxWorkspace.decodeFile(Manifest.Lock, file, { root: workspaceRoot, parse: Toml.parse }), (lock) => [root, { file, lock }] as const), { concurrency: 'unbounded' }));
-        const locked = (workspace: string) => [...Array.fromNullishOr(locks.get(workspace)?.file), posix.join(workspace, Pyproject.file)].map((file) => NxWorkspace.fileset(file));
-        const owners = new Map([...locks].toReversed().flatMap(([root, { lock }]) => Manifest.members(root, lock).map((dir) => [dir, root] as const)));
+        const workspaces = new Map(yield* Effect.forEach(lockedFiles, ({ root }) => Effect.map(UvWorkspace.read(context, root), (workspace) => [root, workspace] as const), { concurrency: 'unbounded' }));
+        const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((file) => NxWorkspace.fileset(workspace, file));
+        const owners = new Map([...workspaces].toReversed().flatMap(([root, { members }]) => [root, ...members.map(Struct.get('root'))].map((dir) => [dir, root] as const)));
         const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0];
         const nameOf = (dir: string) => decodedPyprojects.get(dir)?.project?.name;
         const builderIdentity = Option.getOrUndefined(Manifest.builderDigest());
@@ -85,9 +85,10 @@ const plugin = Plugin({
             const projectName = nameOf(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
-            const closure = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.succeed([]), onDefined: (at) => Effect.map(UvWorkspace.read(context, at), (workspace) => workspace.localDependencies(root)) });
-            const supported = declared.locked(owner === undefined ? undefined : locks.get(owner)?.lock);
-            const platforms = Manifest.hosts(supported ?? []);
+            const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
+            const lock = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, posix.join(at, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }) });
+            const { platforms: supported } = declared.locked(lock);
+            const platforms = Array.dedupe(Array.getSomes(supported.map(NxWorkspace.platform)));
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const wheelStore = resolveOutput(options.wheelStore ?? posix.join(context.cacheRoot, 'blender', 'wheels', '{projectName}'), root, projectName);
@@ -116,7 +117,7 @@ const plugin = Plugin({
                         name: projectName,
                         ...hosted(ownSuites),
                         clean: { cachePatterns: [wheelStore, ...(Array.isReadonlyArrayNonEmpty(ownSuites) ? [environments(root, projectName)] : [])].map(escapeGlob) },
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(supported !== undefined && { platforms: supported }) } } } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supported) && { platforms: supported }) } } } }),
                         targets: [
                             {
                                 verb: 'pack',
@@ -126,7 +127,7 @@ const plugin = Plugin({
                                     cache: true,
                                     ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectAt), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
-                                    outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],
+                                    outputs: [NxWorkspace.fileset(outputPath, '*.zip')],
                                     options: { outputPath, wheelStore, ...(owner !== undefined && { workspace: owner }), ...(builderIdentity !== undefined && { builderIdentity }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
@@ -184,7 +185,7 @@ const plugin = Plugin({
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
-                sources: Array.dedupe([escapeGlob(file), ...lockedFiles.map((lock) => escapeGlob(lock.file)), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
+                sources: Array.dedupe([escapeGlob(file), ...lockedFiles.map((held) => escapeGlob(held.file)), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
                 executables: ['uv', 'blender_ext.py'],
             };

@@ -71,7 +71,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
         .install(PLUGIN)
         .write({
             '.gitignore': IGNORED,
-            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2", "shapes==1.0.0 ; sys_platform == 'linux'"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
+            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2", "shapes==1.0.0 ; sys_platform == 'linux'"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release == '22.0.0'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
             ...extension('apps/marker', pyproject('marker-tools', ['shapes', 'numpy-core'])),
             ...files,
         });
@@ -86,7 +86,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
             .filter(({ file }) => file !== BUNDLED)
             .map(({ sha256 }) => `${sha256}.whl`)
             .toSorted(),
-        run: (held: Parameters<typeof workspace.context>[0] = task, overrides?: object) => workspace.execute(pack, held, { hostDistributions: ['numpy-core'], ...overrides }),
+        run: (overrides?: object) => workspace.execute(pack, task, { hostDistributions: ['numpy-core'], ...overrides }),
     };
 });
 
@@ -134,7 +134,7 @@ describe('registry wheels', () => {
         Effect.gen(function* () {
             const { locked, run, stored, task } = yield* indexed(workspace);
 
-            yield* Effect.promise(() => run(undefined, { hostDistributions: 'constraints' }));
+            yield* Effect.promise(() => run({ hostDistributions: 'constraints' }));
 
             const sources = ['__init__.py', 'blender_manifest.toml'];
             const archives = { linux: join(workspace.root, 'packed/marker_tools-1.2.3-linux_x64.zip'), macos: join(workspace.root, 'packed/marker_tools-1.2.3-macos_arm64.zip') };
@@ -153,22 +153,6 @@ describe('registry wheels', () => {
             yield* Effect.promise(() => workspace.execute(install, { ...task, target: 'install' }, { blenderBin: 'blender' }));
 
             assert.strictEqual(readFileSync(join(workspace.root, 'installed'), 'utf-8').trimEnd().split('\n').at(-1), archives.macos);
-        }),
-    );
-
-    it.live('go into a separate archive when one platform is packed, and an unsupported platform is refused', ({ workspace }) =>
-        Effect.gen(function* () {
-            const { run, task } = yield* indexed(workspace, { 'apps/marker/project.json': '{ "targets": { "pack": { "configurations": { "macos": { "platform": "macos-arm64" } } } } }' });
-            const macos = { ...task, configuration: 'macos' };
-
-            yield* Effect.promise(() => run(macos));
-
-            assert.deepStrictEqual([...workspace.cached(macos)], ['packed/macos-arm64/marker_tools-1.2.3-macos_arm64.zip']);
-            assert.deepStrictEqual(
-                [...workspace.files()].filter((file) => file.startsWith('packed/')),
-                [...workspace.cached(macos)],
-            );
-            yield* Effect.promise(() => expect(run(task, { platform: 'windows-x64' })).rejects.toThrow(/one of linux-x64, macos-arm64/v));
         }),
     );
 

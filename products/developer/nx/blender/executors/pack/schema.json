@@ -13,12 +13,10 @@
             "description": "Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock"
         },
         "wheelStore": { "type": "string", "minLength": 1, "description": "Workspace-relative or absolute directory of this extension holding downloaded third-party wheels by SHA-256" },
-        "platform": { "type": "string", "minLength": 1, "description": "Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory" },
-        "macosDeploymentTarget": { "type": "string", "minLength": 1, "description": "Oldest macOS release the bundled wheels load on, the one Blender builds against", "default": "13.0" },
         "builderIdentity": { "type": "string", "minLength": 1, "description": "Graph-stamped SHA-256 digest of blender_ext.py for cache keying" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["outputPath", "wheelStore"],
     "additionalProperties": true,
-    "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, bundling the wheels local packages built and the locked registry wheels of each platform"
+    "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per platform its uv.lock requires, bundling the wheels local packages built and the locked registry wheels"
 }

@@ -20,7 +20,7 @@ const VENDORED = ['uv', '--color', 'never', 'run', '--locked', '--script', fileU
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Wheels = Schema.Struct({ url: Schema.String, sha256: Schema.String, file: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
-const Request = Schema.fromJsonString(Schema.Struct({ lock: Schema.String, wheels: Schema.Array(Schema.String), targets: Schema.Array(Schema.Struct({ platform: Schema.String, sys_platform: Schema.String, platform_machine: Schema.String })), glibc: Schema.String, macos: Schema.String }));
+const Request = Schema.fromJsonString(Schema.Struct({ lock: Schema.String, wheels: Schema.Array(Schema.String), environments: Schema.Record(Schema.String, Schema.String), glibc: Schema.optionalKey(Schema.String) }));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -30,14 +30,12 @@ const pack = executor(
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
         hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock' })),
         wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory of this extension holding downloaded third-party wheels by SHA-256' }),
-        platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
-        macosDeploymentTarget: executor.defaulted(Schema.NonEmptyString, '13.0', 'Oldest macOS release the bundled wheels load on, the one Blender builds against'),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
-    }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, bundling the wheels local packages built and the locked registry wheels of each platform' }),
-    function* ({ outputPath, workspace, hostDistributions = [], wheelStore, platform, macosDeploymentTarget, __unparsed__ }, { files, project, projectGraph, root }) {
+    }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per platform its uv.lock requires, bundling the wheels local packages built and the locked registry wheels' }),
+    function* ({ outputPath, workspace, hostDistributions = [], wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const owner = path.join(root, workspace ?? project.data.root);
-        const output = path.resolve(root, outputPath, platform ?? '.');
+        const output = path.resolve(root, outputPath);
         const store = path.resolve(root, wheelStore);
         const manifest = path.join(project.data.root, Manifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
@@ -45,11 +43,7 @@ const pack = executor(
         const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
         const lock = yield* UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, path.join(root, at, 'uv.lock'), { parse: Toml.parse }) });
         const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) => found.pipe(Option.map(NxWorkspace.decode(Pyproject, pyprojectFile, { parse: Toml.parse })), Effect.transposeOption));
-        const derived = declared.locked(lock);
-        const platforms = yield* UndefinedOr.match(platform, {
-            onUndefined: () => Effect.succeed(derived),
-            onDefined: (requested) => (derived?.includes(requested) === true ? Effect.succeed([requested]) : Effect.fail(NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: requested }, manifest))),
-        });
+        const { environments, platforms } = declared.locked(lock);
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
         const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
@@ -72,7 +66,7 @@ const pack = executor(
                     .map((file) => path.resolve(root, file));
                 const repositoryLicense = path.join(root, 'LICENSE');
                 yield* upstream.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
-                const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, targets: Manifest.targets(platforms), glibc: lock?.options?.['minimum-libc-version']?.glibc ?? '2.28', macos: macosDeploymentTarget });
+                const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, environments, ...lock?.options?.['minimum-libc-version'] });
                 const chosen = yield* run([...VENDORED, 'stage', stage], { cwd: owner, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
                 yield* Effect.all([fs.makeDirectory(store, { recursive: true }), fs.makeDirectory(path.join(stage, 'wheels'), { recursive: true })], { discard: true });
                 yield* Effect.forEach(
@@ -95,8 +89,8 @@ const pack = executor(
             }),
         });
         const wheels = Array.dedupe([...(declared.wheels ?? []), ...bundled]).toSorted();
-        yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(platforms !== undefined && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
-        yield* run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms ?? []) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
+        yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
+        yield* run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
         const archives = yield* Effect.filterOrFail(fs.glob(archivePattern, { root: built }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest));
         yield* run([...VENDORED, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root });
         const stale = Array.difference(yield* fs.glob(archivePattern, { root: output }), archives);
