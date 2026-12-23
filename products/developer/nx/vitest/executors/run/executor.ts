@@ -8,7 +8,6 @@ import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
-import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -29,7 +28,6 @@ const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.
 const decodeHostMeta = Schema.decodeUnknownOption(Schema.Struct({ host: Suite.fields.host }));
 const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) }));
 const decodeEntry = Schema.decodeUnknownResult(Entry);
-const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -175,19 +173,9 @@ const run = Object.assign(
         const workers = Semaphore.makeUnsafe(cores);
         return Stream.fromIterable(tasks).pipe(
             Stream.mapEffect(
-                ({ id, launch, options, project }) => {
+                ({ id, launch, options }) => {
                     const maxWorkers = Number.min(cores, taskGraph?.tasks[id]?.weight ?? 1);
-                    const forked = decodePlatforms(project.data.metadata?.['platforms']).pipe(
-                        Option.getOrElse(() => [platform]),
-                        Effect.succeed,
-                        Effect.filterOrFail(
-                            (platforms) => platforms.includes(platform),
-                            (platforms) => NxError.of({ _tag: 'Unsupported', expected: platforms.join(', '), actual: platform }, project.name),
-                        ),
-                        Effect.andThen(fork({ ...options, root, words: options.__unparsed__, maxWorkers })),
-                        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
-                        Effect.catchCause(failure),
-                    );
+                    const forked = fork({ ...options, root, words: options.__unparsed__, maxWorkers }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
                     return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
                         workers.withPermits(maxWorkers),
                         Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),

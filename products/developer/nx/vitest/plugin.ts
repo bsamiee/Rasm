@@ -10,6 +10,7 @@ import { Array, Cause, Effect, HashMap, Number, Option, Record, Result, Schema, 
 
 const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const PackageSettings = Schema.Struct({ nx: ProjectSettings });
+const Limits = Schema.Struct({ os: Schema.Array(Schema.String) });
 const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
 const FilePatterns = Schema.Struct(Struct.Record(['include', 'exclude'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
@@ -121,6 +122,7 @@ const plugin = Plugin({
                                   const { metadata: { host } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () => readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx')))).pipe(
                                       Option.getOrElse((): typeof ProjectSettings.Type => ({})),
                                   );
+                                  const platforms = readJson(posix.join(root, 'package.json'), Limits).pipe(Option.match({ onNone: Array.empty, onSome: ({ os }) => NxWorkspace.platforms(os) }));
                                   const sharedInputs = Array.dedupe([
                                       ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap((home) => [NxWorkspace.fileset(home, '**/*'), `!${NxWorkspace.fileset(home, '**/*.md')}`]),
                                       ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
@@ -150,6 +152,7 @@ const plugin = Plugin({
                                           const excluded = [...benches.flatMap(Struct.get('positive')), ...pools.flatMap((other) => [...other.files.difference(files)]).map(escapeGlob)];
                                           return {
                                               verb: 'test',
+                                              platforms,
                                               merge: mixed || Plugin.hasConfig(join(workspaceRoot, root), 'playwright'),
                                               technology: 'vitest',
                                               ...(mixed && { variant: pool }),
@@ -176,13 +179,16 @@ const plugin = Plugin({
                                       }),
                                       ...(benched.length > 0 && !Option.exists(benchExecutor, (named) => named !== executor('bench'))
                                           ? [
-                                                Plugin.bench(context, {
-                                                    technology: 'vitest',
-                                                    help: `${exec()} vitest bench --help`,
-                                                    dependsOn: [...configInput.dependsOn, ...benchReads.dependsOn],
-                                                    inputs: Array.dedupe(['default', ...sharedInputs, runtimeInput(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
-                                                    options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
-                                                }),
+                                                {
+                                                    platforms,
+                                                    ...Plugin.bench(context, {
+                                                        technology: 'vitest',
+                                                        help: `${exec()} vitest bench --help`,
+                                                        dependsOn: [...configInput.dependsOn, ...benchReads.dependsOn],
+                                                        inputs: Array.dedupe(['default', ...sharedInputs, runtimeInput(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
+                                                        options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
+                                                    }),
+                                                },
                                             ]
                                           : []),
                                   ];

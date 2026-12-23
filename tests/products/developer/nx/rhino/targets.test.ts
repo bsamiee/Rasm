@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import process from 'node:process';
 import plugin from '@rasm/nx-rhino';
 import { packYak } from '@rasm/nx-rhino/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -10,14 +11,12 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
-const only = (platform: string) => `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${platform}" />\n  </ItemGroup>\n`;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('pack', () => {
     it.for([
-        { case: 'a plug-in supporting macOS alone', files: { 'Arches/Arches.csproj': rhinoPlugIn({}, only('macOS')) }, platform: 'mac' },
-        { case: 'a Grasshopper assembly supporting Windows alone', files: { 'Arches/Arches.csproj': rhinoPlugIn({ TargetExt: '.gha' }, only('Windows')) }, platform: 'win' },
+        { case: 'a Grasshopper assembly dropping macOS', files: { 'Arches/Arches.csproj': rhinoPlugIn({ TargetExt: '.gha' }, '  <ItemGroup>\n    <SupportedPlatform Remove="macOS" />\n  </ItemGroup>\n') }, platform: 'win' },
         {
             case: 'a plug-in whose Directory.Build.props names its extension and whose project drops Windows from the SDK platforms',
             files: {
@@ -31,6 +30,15 @@ describe('pack', () => {
         const graph = await workspace.write(files).graph(plugin, { outputPath: 'out/package' });
 
         await expect(workspace.targetOptions(packYak.options, { graph, project: 'Arches', target: 'pack' })).resolves.toMatchObject({ platform });
+    });
+
+    it.for([
+        { supported: 'macOS', system: 'darwin' },
+        { supported: 'Windows', system: 'win32' },
+    ])('packs a plug-in supporting $supported alone on that system', async ({ supported, system }, { workspace }) => {
+        const { nodes } = await workspace.write({ 'Arches/Arches.csproj': rhinoPlugIn({}, `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${supported}" />\n  </ItemGroup>\n`) }).graph(plugin);
+
+        expect(Record.has(nodes['Arches']?.data.targets ?? {}, 'pack')).toBe(process.platform === system);
     });
 
     it.for([
