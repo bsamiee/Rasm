@@ -1,31 +1,35 @@
 use core::cell::{OnceCell, RefCell};
 use core::hash::Hash;
-use core::iter;
 use core::ops::ControlFlow;
+use core::{iter, mem};
 use std::rc::Rc;
 
+use clippy_utils::consts::ConstEvalCtxt;
+use clippy_utils::macros::macro_backtrace;
 use clippy_utils::res::MaybeQPath as _;
-use clippy_utils::source::SpanExt as _;
-use clippy_utils::{SpanlessEq, over, tokenize_with_text};
+use clippy_utils::source::{SpanExt as _, walk_span_to_context};
+use clippy_utils::{SpanlessEq, over, sym, tokenize_with_text};
 use itertools::{Either, Itertools as _};
+use rustc_ast::Label;
 use rustc_data_structures::fingerprint::Fingerprint;
 use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxIndexMap};
 use rustc_data_structures::stable_hash::{StableHash as _, StableHasher};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor as _};
-use rustc_hir::{AnonConst, BinOpKind, Block, Expr, ExprKind, HirId, ItemId, StmtKind};
+use rustc_hir::{AnonConst, BinOpKind, Block, Expr, ExprKind, HirId, HirIdMap, ItemId, Pat, QPath, StmtKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lexer::TokenKind::{BlockComment, CloseBrace, LineComment, OpenBrace, Semi, Whitespace};
 use rustc_lint::LateContext;
+use rustc_middle::hir::nested_filter;
 use rustc_middle::ty::{
     self, Binder, BottomUpFolder, Clauses, FnSig, GenericArgKind, GenericArgs, PolyFnSig, Ty, TyCtxt, TypeFoldable, TypeFolder, TypeSuperFoldable as _, TypeVisitableExt as _, TypeckResults,
     TypingEnv, Unnormalized,
 };
-use rustc_span::{Pos as _, SyntaxContext, kw};
+use rustc_span::{Pos as _, Span, SyntaxContext, kw};
 use rustc_trait_selection::traits::{ObligationCause, ObligationCtxt};
 
-use crate::bodies::{constructed, parameters_match};
+use crate::bodies::{constructed, parameters_match, patterns_match};
 use crate::definitions::impl_owner;
 use crate::types::awaited_output;
 
@@ -38,6 +42,13 @@ enum Resolved<'tcx> {
     ConstParameter(u32),
     Body(usize),
     Ordered(BinOpKind, [&'tcx Expr<'tcx>; 2]),
+}
+
+enum Syntax<'tcx> {
+    Open(&'tcx Expr<'tcx>),
+    Close,
+    Block(&'tcx Block<'tcx>),
+    Pattern(&'tcx Pat<'tcx>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,7 +102,7 @@ impl<'tcx> Bodies<'tcx> {
         })
     }
 
-    pub(crate) fn equal<F, E>(&self, cx: &LateContext<'tcx>, left_function: LocalDefId, right_function: LocalDefId, mut differ: F, equivalent: E) -> Option<Vec<(HirId, HirId)>>
+    pub(crate) fn equal<F, E>(&self, cx: &LateContext<'tcx>, left_function: LocalDefId, right_function: LocalDefId, differ: F, equivalent: E) -> Option<Vec<(HirId, HirId)>>
     where
         F: FnMut(&TypeckResults<'tcx>, &Expr<'_>, &TypeckResults<'tcx>, &Expr<'_>) -> bool,
         E: Fn(Ty<'tcx>, Ty<'tcx>) -> bool,
@@ -113,74 +124,11 @@ impl<'tcx> Bodies<'tcx> {
         })
         .then_some(())?;
 
-        let [left_body, right_body] = [left_function, right_function].map(|function| cx.tcx.hir_body_owned_by(function));
-        let bodies = RefCell::new(vec![(left_body.id(), right_body.id())]);
-        let differences = RefCell::new(Vec::new());
-        let identity = |typeck: &TypeckResults<'tcx>, expr: &Expr<'_>| {
-            let path = expr.res(typeck);
-            const_parameter(cx.tcx, typeck, path).map(Either::Right).or_else(|| path.opt_def_id().map(Either::Left))
-        };
-        let mut spanless = SpanlessEq::new(cx).expr_fallback(|left_typeck, left_expr, right_typeck, right_expr| match (left_expr.kind, right_expr.kind) {
-            (ExprKind::Closure(left_closure), ExprKind::Closure(right_closure))
-                if left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind =>
-            {
-                bodies.borrow_mut().push((left_closure.body, right_closure.body));
-                true
-            }
-            (ExprKind::Path(_), ExprKind::Path(_))
-                if let Some(left) = identity(left_typeck, left_expr)
-                    && Some(left) == identity(right_typeck, right_expr)
-                    && same_type(left_typeck.expr_ty(left_expr), right_typeck.expr_ty(right_expr)) =>
-                true,
-            _ if differ(left_typeck, left_expr, right_typeck, right_expr) => {
-                differences.borrow_mut().push((left_expr.hir_id, right_expr.hir_id));
-                true
-            }
-            _ => false,
-        });
-        let mut inter = spanless.inter_expr(SyntaxContext::root());
-        let trivia = |gap: &str| {
-            tokenize_with_text(gap).all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
-        };
-        let call_statements = |block: &Block<'_>| {
-            let span = block.span;
-            let atom = |expr: &Expr<'_>| matches!(expr.kind, ExprKind::Path(_) | ExprKind::Lit(_));
-            (block.expr.is_none()
-                && !block.stmts.is_empty()
-                && !span.from_expansion()
-                && block.stmts.iter().all(|statement| {
-                    span.contains(statement.span)
-                        && statement.span.ctxt() == span.ctxt()
-                        && match statement.kind {
-                            StmtKind::Semi(Expr { kind: ExprKind::Call(callee, args) | ExprKind::MethodCall(_, callee, args, _), .. }) => atom(callee) && args.iter().all(atom),
-                            _ => false,
-                        }
-                }))
-            .then_some(())?;
-            let range = span.get_source_range(cx)?;
-            let source = range.as_str()?;
-            iter::once(span.shrink_to_lo())
-                .chain(block.stmts.iter().map(|statement| statement.span))
-                .chain([span.shrink_to_hi()])
-                .tuple_windows()
-                .all(|(left, right)| source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()).is_some_and(trivia))
-                .then_some(())
-        };
-        let ordered = |operation: &Resolved<'tcx>| match *operation {
-            Resolved::Ordered(_, operands) => Some(operands),
-            Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) => None,
-        };
-
-        (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {
-            parameters_match(cx.tcx, &mut inter.locals, left, right)
-                && match (cx.tcx.hir_body(left).value.kind, cx.tcx.hir_body(right).value.kind) {
-                    (ExprKind::Block(left, None), ExprKind::Block(right, None)) if left.rules == right.rules && call_statements(left).is_some() && call_statements(right).is_some() =>
-                        over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
-                    _ => inter.eq_body(left, right),
-                }
-        }) && iter::zip(left_operations.iter().filter_map(ordered), right_operations.iter().filter_map(ordered))
-            .all(|(left, right)| iter::zip(left, right).all(|(left, right)| inter.eq_expr(left, right))))
-        .then(|| differences.take())
+        match [left_function, right_function].map(|function| desugared_syntax(cx.tcx, function)) {
+            [None, None] => spanless_differences(cx, [left_function, right_function], [&left_operations, &right_operations], differ, same_type),
+            [Some(left_syntax), Some(right_syntax)] => desugared_differences(cx, [left_function, right_function], [&left_syntax, &right_syntax], differ, same_type),
+            [Some(_), None] | [None, Some(_)] => None,
+        }
     }
 
     fn operations(&self, tcx: TyCtxt<'tcx>, owner: LocalDefId) -> Option<Rc<[Resolved<'tcx>]>> {
@@ -195,11 +143,8 @@ impl<'tcx> Bodies<'tcx> {
 
             fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) -> Self::Result {
                 let Self { tcx, typeck, .. } = *self;
-                let atomic = |operand: &Expr<'_>| matches!(operand.kind, ExprKind::Path(_) | ExprKind::Lit(_)) && typeck.expr_ty_adjusted(operand).is_primitive();
                 let ordered = match ex.kind {
-                    ExprKind::Binary(operator, left, right)
-                        if !(matches!(operator.node, BinOpKind::Sub | BinOpKind::Rem | BinOpKind::Div | BinOpKind::Shl | BinOpKind::Shr) || atomic(left) && atomic(right)) =>
-                        Some(Resolved::Ordered(operator.node, [left, right])),
+                    ExprKind::Binary(operator, left, right) if swapped(operator.node).is_some() && commuted(typeck, ex).is_none() => Some(Resolved::Ordered(operator.node, [left, right])),
                     _ => None,
                 };
                 let path = ex.res(typeck);
@@ -277,6 +222,235 @@ impl<'tcx> Bodies<'tcx> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [COMPARISON]
+
+fn spanless_differences<'tcx, F, S>(
+    cx: &LateContext<'tcx>,
+    [left_function, right_function]: [LocalDefId; 2],
+    [left_operations, right_operations]: [&[Resolved<'tcx>]; 2],
+    mut differ: F,
+    same_type: S,
+) -> Option<Vec<(HirId, HirId)>>
+where
+    F: FnMut(&TypeckResults<'tcx>, &Expr<'_>, &TypeckResults<'tcx>, &Expr<'_>) -> bool,
+    S: Fn(Ty<'tcx>, Ty<'tcx>) -> bool,
+{
+    let [left_body, right_body] = [left_function, right_function].map(|function| cx.tcx.hir_body_owned_by(function));
+    let bodies = RefCell::new(vec![(left_body.id(), right_body.id())]);
+    let differences = RefCell::new(Vec::new());
+    let mut spanless = SpanlessEq::new(cx).expr_fallback(|left_typeck, left_expr, right_typeck, right_expr| match (left_expr.kind, right_expr.kind) {
+        (ExprKind::Closure(left_closure), ExprKind::Closure(right_closure))
+            if left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind =>
+        {
+            bodies.borrow_mut().push((left_closure.body, right_closure.body));
+            true
+        }
+        (ExprKind::Path(_), ExprKind::Path(_))
+            if let Some(left) = identity(cx.tcx, left_typeck, left_expr)
+                && Some(left) == identity(cx.tcx, right_typeck, right_expr)
+                && same_type(left_typeck.expr_ty(left_expr), right_typeck.expr_ty(right_expr)) =>
+            true,
+        _ if differ(left_typeck, left_expr, right_typeck, right_expr) => {
+            differences.borrow_mut().push((left_expr.hir_id, right_expr.hir_id));
+            true
+        }
+        _ => false,
+    });
+    let mut inter = spanless.inter_expr(SyntaxContext::root());
+    let trivia = |gap: &str| {
+        tokenize_with_text(gap).all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
+    };
+    let call_statements = |block: &Block<'_>| {
+        let span = block.span;
+        let atom = |expr: &Expr<'_>| matches!(expr.kind, ExprKind::Path(_) | ExprKind::Lit(_));
+        (block.expr.is_none()
+            && !block.stmts.is_empty()
+            && !span.from_expansion()
+            && block.stmts.iter().all(|statement| {
+                span.contains(statement.span)
+                    && statement.span.ctxt() == span.ctxt()
+                    && match statement.kind {
+                        StmtKind::Semi(Expr { kind: ExprKind::Call(callee, args) | ExprKind::MethodCall(_, callee, args, _), .. }) => atom(callee) && args.iter().all(atom),
+                        _ => false,
+                    }
+            }))
+        .then_some(())?;
+        let range = span.get_source_range(cx)?;
+        let source = range.as_str()?;
+        iter::once(span.shrink_to_lo())
+            .chain(block.stmts.iter().map(|statement| statement.span))
+            .chain([span.shrink_to_hi()])
+            .tuple_windows()
+            .all(|(left, right)| source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()).is_some_and(trivia))
+            .then_some(())
+    };
+    let ordered = |operation: &Resolved<'tcx>| match *operation {
+        Resolved::Ordered(_, operands) => Some(operands),
+        Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) => None,
+    };
+
+    (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {
+        parameters_match(cx.tcx, &mut inter.locals, left, right)
+            && match (cx.tcx.hir_body(left).value.kind, cx.tcx.hir_body(right).value.kind) {
+                (ExprKind::Block(left, None), ExprKind::Block(right, None)) if left.rules == right.rules && call_statements(left).is_some() && call_statements(right).is_some() =>
+                    over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
+                _ => inter.eq_body(left, right),
+            }
+    }) && iter::zip(left_operations.iter().filter_map(ordered), right_operations.iter().filter_map(ordered))
+        .all(|(left, right)| iter::zip(left, right).all(|(left, right)| inter.eq_expr(left, right))))
+    .then(|| differences.take())
+}
+
+fn desugared_syntax<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<Vec<Syntax<'tcx>>> {
+    struct Outline<'tcx> {
+        tcx: TyCtxt<'tcx>,
+        typeck: &'tcx TypeckResults<'tcx>,
+        syntax: Vec<Syntax<'tcx>>,
+    }
+
+    impl<'tcx> intravisit::Visitor<'tcx> for Outline<'tcx> {
+        type NestedFilter = nested_filter::OnlyBodies;
+
+        fn maybe_tcx(&mut self) -> Self::MaybeTyCtxt { self.tcx }
+
+        fn visit_block(&mut self, b: &'tcx Block<'tcx>) {
+            self.syntax.push(Syntax::Block(b));
+            intravisit::walk_block(self, b);
+        }
+
+        fn visit_pat(&mut self, p: &'tcx Pat<'tcx>) {
+            self.syntax.push(Syntax::Pattern(p));
+            intravisit::walk_pat(self, p);
+        }
+
+        fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+            self.syntax.push(Syntax::Open(ex));
+            match ex.kind {
+                ExprKind::Unary(_, Expr { kind: ExprKind::Lit(_), .. }) => {}
+                ExprKind::Binary(..) if commuted(self.typeck, ex).is_some() => {}
+                _ => intravisit::walk_expr(self, ex),
+            }
+            self.syntax.push(Syntax::Close);
+        }
+    }
+
+    let mut outline = Outline { tcx, typeck: tcx.typeck(function), syntax: Vec::new() };
+    outline.visit_body(tcx.hir_body_owned_by(function));
+    let Outline { syntax, .. } = outline;
+    syntax.iter().any(|node| matches!(node, Syntax::Open(expr) if expr.span.desugaring_kind().is_some())).then_some(syntax)
+}
+
+fn desugared_differences<'tcx, F, S>(cx: &LateContext<'tcx>, functions: [LocalDefId; 2], [left_syntax, right_syntax]: [&[Syntax<'tcx>]; 2], mut differ: F, same_type: S) -> Option<Vec<(HirId, HirId)>>
+where
+    F: FnMut(&TypeckResults<'tcx>, &Expr<'_>, &TypeckResults<'tcx>, &Expr<'_>) -> bool,
+    S: Fn(Ty<'tcx>, Ty<'tcx>) -> bool,
+{
+    let [left_typeck, right_typeck] = functions.map(|function| cx.tcx.typeck(function));
+    let [left_eval, right_eval] = [left_typeck, right_typeck].map(|typeck| ConstEvalCtxt::with_env(cx.tcx, TypingEnv::non_body_analysis(cx.tcx, typeck.hir_owner.def_id), typeck));
+    let same_types = |left: &Expr<'_>, right: &Expr<'_>| same_type(left_typeck.expr_ty(left), right_typeck.expr_ty(right));
+    let same_constant = |left: &Expr<'_>, right: &Expr<'_>| left_eval.eval(left).zip(right_eval.eval(right)).is_some_and(|(left_value, right_value)| left_value == right_value);
+    let variant = |typeck: &TypeckResults<'tcx>, expr: &Expr<'_>, path: &QPath<'_>| {
+        typeck.expr_ty(expr).ty_adt_def().map(|adt| adt.variant_index_with_id(adt.variant_of_res(typeck.qpath_res(path, expr.hir_id)).def_id))
+    };
+    let label = |held: Option<Label>| held.map(|label| label.ident.name);
+    let same_expansion = |left: &Expr<'_>, right: &Expr<'_>| match (macro_backtrace(left.span).last(), macro_backtrace(right.span).last()) {
+        (None, None) => true,
+        (Some(left_call), Some(right_call)) =>
+            left_call.def_id == right_call.def_id
+                && !matches!(cx.tcx.get_diagnostic_name(left_call.def_id), Some(sym::todo_macro | sym::unimplemented_macro))
+                && written(cx, left_call.span).is_some_and(|text| Some(text) == written(cx, right_call.span)),
+        (Some(_), None) | (None, Some(_)) => false,
+    };
+    let same_path = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| match (left.res(left_typeck), right.res(right_typeck)) {
+        (Res::Local(left_local), Res::Local(right_local)) => locals.get(&left_local) == Some(&right_local),
+        (Res::SelfCtor(_), Res::SelfCtor(_)) => true,
+        _ => identity(cx.tcx, left_typeck, left).is_some_and(|item| Some(item) == identity(cx.tcx, right_typeck, right)) && same_types(left, right),
+    };
+    let same_kind = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| match (&left.kind, &right.kind) {
+        (ExprKind::Path(_), ExprKind::Path(_)) => same_path(locals, left, right),
+        (ExprKind::Lit(_), ExprKind::Lit(_)) | (ExprKind::Unary(_, Expr { kind: ExprKind::Lit(_), .. }), ExprKind::Unary(_, Expr { kind: ExprKind::Lit(_), .. })) =>
+            same_types(left, right) && same_constant(left, right),
+        (ExprKind::Unary(left_op, _), ExprKind::Unary(right_op, _)) => left_op == right_op,
+        (ExprKind::Binary(left_op, ..), ExprKind::Binary(right_op, ..)) => left_op.node == right_op.node,
+        (ExprKind::AssignOp(left_op, ..), ExprKind::AssignOp(right_op, ..)) => left_op.node == right_op.node,
+        (ExprKind::AddrOf(left_kind, left_mutability, _), ExprKind::AddrOf(right_kind, right_mutability, _)) => left_kind == right_kind && left_mutability == right_mutability,
+        (ExprKind::Field(_, left_field), ExprKind::Field(_, right_field)) => left_field.name == right_field.name,
+        (ExprKind::Break(left_target, _), ExprKind::Break(right_target, _)) | (ExprKind::Continue(left_target), ExprKind::Continue(right_target)) =>
+            label(left_target.label) == label(right_target.label),
+        (ExprKind::Loop(_, left_label, left_source, _), ExprKind::Loop(_, right_label, right_source, _)) => label(*left_label) == label(*right_label) && left_source == right_source,
+        (ExprKind::Match(_, _, left_source), ExprKind::Match(_, _, right_source)) => mem::discriminant(left_source) == mem::discriminant(right_source),
+        (ExprKind::Closure(left_closure), ExprKind::Closure(right_closure)) =>
+            left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind,
+        (ExprKind::Struct(left_path, left_fields, left_tail), ExprKind::Struct(right_path, right_fields, right_tail)) =>
+            variant(left_typeck, left, left_path) == variant(right_typeck, right, right_path)
+                && over(left_fields, right_fields, |left_field, right_field| left_field.ident.name == right_field.ident.name)
+                && mem::discriminant(left_tail) == mem::discriminant(right_tail),
+        (ExprKind::Cast(..), ExprKind::Cast(..)) | (ExprKind::Type(..), ExprKind::Type(..)) | (ExprKind::Repeat(..), ExprKind::Repeat(..)) => same_types(left, right),
+        (ExprKind::Block(_, left_label), ExprKind::Block(_, right_label)) => label(*left_label) == label(*right_label),
+        (ExprKind::Array(_), ExprKind::Array(_))
+        | (ExprKind::Assign(..), ExprKind::Assign(..))
+        | (ExprKind::Call(..), ExprKind::Call(..))
+        | (ExprKind::ConstBlock(_), ExprKind::ConstBlock(_))
+        | (ExprKind::DropTemps(_), ExprKind::DropTemps(_))
+        | (ExprKind::If(..), ExprKind::If(..))
+        | (ExprKind::Index(..), ExprKind::Index(..))
+        | (ExprKind::Let(_), ExprKind::Let(_))
+        | (ExprKind::MethodCall(..), ExprKind::MethodCall(..))
+        | (ExprKind::Ret(_), ExprKind::Ret(_))
+        | (ExprKind::Tup(_), ExprKind::Tup(_))
+        | (ExprKind::Use(..), ExprKind::Use(..))
+        | (ExprKind::Yield(..), ExprKind::Yield(..)) => true,
+        _ => false,
+    };
+    let same = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| same_expansion(left, right) && same_kind(locals, left, right);
+
+    let mut locals = HirIdMap::default();
+    let mut differences = Vec::new();
+    let mut agree = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| {
+        same(locals, left, right)
+            || same_expansion(left, right) && differ(left_typeck, left, right_typeck, right) && {
+                differences.push((left.hir_id, right.hir_id));
+                true
+            }
+    };
+    over(left_syntax, right_syntax, |left_node, right_node| match (left_node, right_node) {
+        (Syntax::Open(left), Syntax::Open(right)) => match (commuted(left_typeck, left), commuted(right_typeck, right)) {
+            (Some((left_swapped, [left_first, left_last])), Some((_, [right_first, right_last]))) =>
+                same_expansion(left, right)
+                    && (matches!(right.kind, ExprKind::Binary(right_op, ..) if right_op.node == left_swapped) && same(&locals, left_last, right_first) && same(&locals, left_first, right_last)
+                        || same_kind(&locals, left, right) && agree(&locals, left_first, right_first) && agree(&locals, left_last, right_last)),
+            _ => agree(&locals, left, right),
+        },
+        (Syntax::Close, Syntax::Close) => true,
+        (Syntax::Block(left), Syntax::Block(right)) =>
+            left.rules == right.rules
+                && left.expr.is_some() == right.expr.is_some()
+                && over(left.stmts, right.stmts, |left_statement, right_statement| mem::discriminant(&left_statement.kind) == mem::discriminant(&right_statement.kind))
+                && (left.span.from_expansion() && right.span.from_expansion() || unlowered(cx, left).is_some_and(|tokens| Some(tokens) == unlowered(cx, right))),
+        (&Syntax::Pattern(left), &Syntax::Pattern(right)) =>
+            same_type(left_typeck.pat_ty(left), right_typeck.pat_ty(right)) && patterns_match(cx.tcx, &mut locals, [left_typeck, right_typeck], [(left, right)]),
+        (Syntax::Open(_) | Syntax::Close | Syntax::Block(_) | Syntax::Pattern(_), Syntax::Open(_) | Syntax::Close | Syntax::Block(_) | Syntax::Pattern(_)) => false,
+    })
+    .then_some(differences)
+}
+
+fn unlowered(cx: &LateContext<'_>, block: &Block<'_>) -> Option<Vec<String>> {
+    let span = block.span;
+    (!span.from_expansion()).then_some(())?;
+    iter::once(Some(span.shrink_to_lo()))
+        .chain(block.stmts.iter().map(|statement| statement.span).chain(block.expr.map(|tail| tail.span)).map(|node| walk_span_to_context(node, span.ctxt())))
+        .chain([Some(span.shrink_to_hi())])
+        .tuple_windows()
+        .map(|(left, right)| written(cx, left?.between(right?)))
+        .collect()
+}
+
+fn written(cx: &LateContext<'_>, span: Span) -> Option<String> {
+    let range = span.get_source_range(cx)?;
+    let source = range.as_str()?;
+    Some(tokenize_with_text(source).filter(|(kind, ..)| !matches!(kind, Whitespace)).map(|(_, token, _)| token).join(" "))
+}
+
 // --- [GROUPING]
 
 pub(crate) fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
@@ -304,9 +478,35 @@ pub(crate) fn resolved_item<'tcx>(tcx: TyCtxt<'tcx>, called: DefId, arguments: G
     }
 }
 
+fn identity(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, expr: &Expr<'_>) -> Option<Either<DefId, u32>> {
+    let path = expr.res(typeck);
+    const_parameter(tcx, typeck, path).map(Either::Right).or_else(|| path.opt_def_id().map(Either::Left))
+}
+
 fn const_parameter(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, path: Res) -> Option<u32> {
     match path {
         Res::Def(DefKind::ConstParam, parameter) => tcx.generics_of(typeck.hir_owner.def_id).param_def_id_to_index(tcx, parameter),
+        _ => None,
+    }
+}
+
+// --- [OPERAND_ORDER]
+
+const fn swapped(operator: BinOpKind) -> Option<BinOpKind> {
+    match operator {
+        BinOpKind::Sub | BinOpKind::Rem | BinOpKind::Div | BinOpKind::Shl | BinOpKind::Shr => None,
+        BinOpKind::Lt => Some(BinOpKind::Gt),
+        BinOpKind::Le => Some(BinOpKind::Ge),
+        BinOpKind::Ge => Some(BinOpKind::Le),
+        BinOpKind::Gt => Some(BinOpKind::Lt),
+        BinOpKind::Add | BinOpKind::Mul | BinOpKind::And | BinOpKind::Or | BinOpKind::BitXor | BinOpKind::BitAnd | BinOpKind::BitOr | BinOpKind::Eq | BinOpKind::Ne => Some(operator),
+    }
+}
+
+fn commuted<'hir>(typeck: &TypeckResults<'_>, expr: &Expr<'hir>) -> Option<(BinOpKind, [&'hir Expr<'hir>; 2])> {
+    let atomic = |operand: &Expr<'_>| matches!(operand.kind, ExprKind::Path(_) | ExprKind::Lit(_)) && typeck.expr_ty_adjusted(operand).is_primitive();
+    match expr.kind {
+        ExprKind::Binary(operator, left, right) if atomic(left) && atomic(right) => Some((swapped(operator.node)?, [left, right])),
         _ => None,
     }
 }
