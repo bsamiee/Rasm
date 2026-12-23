@@ -1,1 +1,5 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "types": ["node"] }, "references": [{ "path": "../../../../libs/typescript/developer/nx" }, { "path": "../../../../libs/typescript/observability/metrics" }, { "path": "../../../../libs/typescript/system/process" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "types": ["node"] },
+    "references": [{ "path": "../../../../libs/typescript/observability/telemetry" }, { "path": "../../../../libs/typescript/system/process" }, { "path": "../../../../libs/typescript/developer/nx" }, { "path": "../../../../libs/typescript/observability/metrics" }]
+}

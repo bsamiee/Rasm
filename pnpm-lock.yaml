@@ -3891,6 +3891,9 @@ importers:
       '@nx/js':
         specifier: catalog:peers
         version: 24.2.0-beta.8(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-beta.8(patch_hash=50344e0b07a257865c3c4638f92f24269985e2c0689019fe8add200dd4842bf0)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
       '@rasm/metrics':
         specifier: workspace:*
         version: link:../../../../libs/typescript/observability/metrics
@@ -3900,6 +3903,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rasm/telemetry':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/observability/telemetry
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
