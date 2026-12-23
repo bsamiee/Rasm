@@ -17,7 +17,7 @@ import headless.Result.Outcome;
 
 import org.apache.commons.lang3.stream.Streams;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Apply extends ReportScript {
     private record Target(Function function, Row.Procedure row) {}

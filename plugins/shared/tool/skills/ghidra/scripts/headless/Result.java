@@ -4,9 +4,12 @@ import module java.base;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed interface Result<T> {
+
+    // --- [VARIANTS]
+
     record Success<T>(T value) implements Result<T> {}
 
     record Failure<T>(List<Fault> faults) implements Result<T> {
@@ -20,9 +23,13 @@ public sealed interface Result<T> {
         }
     }
 
+    // --- [OUTPUTS]
+
     record Parts<T>(List<T> values, List<Fault> faults) {}
 
     record Outcome<E extends Enum<E>>(E status, String row) {}
+
+    // --- [REFUSALS]
 
     final class Refusal extends IllegalArgumentException {
         @Serial private static final long serialVersionUID = 1L;
@@ -35,7 +42,14 @@ public sealed interface Result<T> {
         }
     }
 
-    // --- [CONSTRUCTORS]
+    default T orThrow() {
+        return switch (this) {
+            case Success(var value) -> value;
+            case Failure(var faults) -> throw new Refusal(faults);
+        };
+    }
+
+    // --- [CONSTRUCTION]
 
     static <T> Result<T> of(Optional<T> value, Fault absent) {
         return value.<Result<T>>map(Success::new).orElseGet(() -> new Failure<>(absent));
@@ -114,13 +128,6 @@ public sealed interface Result<T> {
             case Success(var value) -> other.map(each -> combine.apply(value, each));
             case Failure(var faults) ->
                     new Failure<>(Stream.concat(faults.stream(), other.faults().stream()).toList());
-        };
-    }
-
-    default T orThrow() {
-        return switch (this) {
-            case Success(var value) -> value;
-            case Failure(var faults) -> throw new Refusal(faults);
         };
     }
 

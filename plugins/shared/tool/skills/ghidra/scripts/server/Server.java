@@ -12,9 +12,12 @@ import headless.Script;
 
 import org.apache.commons.io.IOUtils;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Server {
+
+    // --- [FIELDS]
+
     private static final int BACKLOG = 32;
     private static final int REQUEST_LIMIT = 64 * 1024;
     private static final Pattern LINE = Pattern.compile("([^\n]*)\n");
@@ -23,13 +26,6 @@ public final class Server {
     private final Path socket;
     private final Function<Run, Result<Optional<String>>> handler;
     private final Consumer<String> log;
-
-    public Server(
-            Path socket, Function<Run, Result<Optional<String>>> handler, Consumer<String> log) {
-        this.socket = socket;
-        this.handler = handler;
-        this.log = log;
-    }
 
     // --- [PROTOCOL]
 
@@ -73,6 +69,15 @@ public final class Server {
                                             Collectors.joining(
                                                     "; ", "failed %s ".formatted(seconds), "\n"));
         };
+    }
+
+    // --- [CONSTRUCTION]
+
+    public Server(
+            Path socket, Function<Run, Result<Optional<String>>> handler, Consumer<String> log) {
+        this.socket = socket;
+        this.handler = handler;
+        this.log = log;
     }
 
     // --- [LISTENING]

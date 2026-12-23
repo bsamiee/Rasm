@@ -5,9 +5,12 @@ import module java.base;
 import ghidra.app.script.GhidraScript;
 import ghidra.util.task.TaskMonitor;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract class Script extends GhidraScript {
+
+    // --- [EXECUTION]
+
     public static final ScopedValue<TaskMonitor> MONITOR = ScopedValue.newInstance();
 
     @Override

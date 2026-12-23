@@ -10,7 +10,7 @@ import headless.Fault;
 import headless.Result;
 import headless.Script;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Analyzers extends Script {
     @Override

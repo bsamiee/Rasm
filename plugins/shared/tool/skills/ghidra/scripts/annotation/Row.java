@@ -16,16 +16,17 @@ import headless.Result;
 
 import org.apache.commons.lang3.EnumUtils;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed interface Row {
+
+    // --- [FIELDS]
+
     Pattern LOCAL_PATTERN =
             Pattern.compile(
                     "\\s*(?<local>(?<regex>re:)?(?<pattern>.*?))\\s*=\\s*(?<name>[^:=]*?)\\s*(?::\\s*(?<type>[^=]*?)\\s*)?");
 
-    Address address();
-
-    Optional<String> namespace();
+    // --- [VARIANTS]
 
     record Procedure(
             Address address,
@@ -43,31 +44,9 @@ public sealed interface Row {
     record Label(Address address, Optional<String> namespace, String name, Optional<String> comment)
             implements Row {}
 
-    enum Kind {
-        FUNCTION,
-        LABEL;
+    Address address();
 
-        private Result<Row> row(Address start, Cells cells) {
-            Optional<String> namespace = cells.symbol(Cell.NAMESPACE);
-            Optional<String> name = cells.symbol(Cell.NAME);
-            Optional<String> comment = cells.text(Cell.COMMENT);
-            return switch (this) {
-                case FUNCTION ->
-                        locals(cells.text(Cell.LOCALS))
-                                .map(locals ->
-                                        new Procedure(
-                                                start,
-                                                namespace,
-                                                name,
-                                                cells.text(Cell.PROTOTYPE),
-                                                comment,
-                                                locals));
-                case LABEL ->
-                        Result.of(name, new Fault.Refused("label row names no label"))
-                                .map(label -> new Label(start, namespace, label, comment));
-            };
-        }
-    }
+    Optional<String> namespace();
 
     // --- [LOCALS]
 
@@ -79,6 +58,14 @@ public sealed interface Row {
         String text() {
             return "%s -> %s".formatted(local, type.map(each -> name + ":" + each).orElse(name));
         }
+    }
+
+    private static Result<List<Local>> locals(Optional<String> cell) {
+        return Result.all(
+                cell.stream()
+                        .flatMap(text -> Arrays.stream(text.split(";")))
+                        .filter(Predicate.not(String::isBlank))
+                        .map(Row::local));
     }
 
     private static Result<Local> local(String entry) {
@@ -155,11 +142,7 @@ public sealed interface Row {
         }
     }
 
-    private static <E extends Enum<E>> String names(Class<E> cases, String form, String delimiter) {
-        return Arrays.stream(cases.getEnumConstants())
-                .map(each -> form.formatted(each.name().toLowerCase(Locale.ROOT)))
-                .collect(Collectors.joining(delimiter));
-    }
+    // --- [USAGE]
 
     static String form() {
         return """
@@ -171,7 +154,39 @@ public sealed interface Row {
                 .formatted(names(Cell.class, "<%s>", " "), names(Kind.class, "%s", " | "));
     }
 
+    private static <E extends Enum<E>> String names(Class<E> cases, String form, String delimiter) {
+        return Arrays.stream(cases.getEnumConstants())
+                .map(each -> form.formatted(each.name().toLowerCase(Locale.ROOT)))
+                .collect(Collectors.joining(delimiter));
+    }
+
     // --- [PARSING]
+
+    enum Kind {
+        FUNCTION,
+        LABEL;
+
+        private Result<Row> row(Address start, Cells cells) {
+            Optional<String> namespace = cells.symbol(Cell.NAMESPACE);
+            Optional<String> name = cells.symbol(Cell.NAME);
+            Optional<String> comment = cells.text(Cell.COMMENT);
+            return switch (this) {
+                case FUNCTION ->
+                        locals(cells.text(Cell.LOCALS))
+                                .map(locals ->
+                                        new Procedure(
+                                                start,
+                                                namespace,
+                                                name,
+                                                cells.text(Cell.PROTOTYPE),
+                                                comment,
+                                                locals));
+                case LABEL ->
+                        Result.of(name, new Fault.Refused("label row names no label"))
+                                .map(label -> new Label(start, namespace, label, comment));
+            };
+        }
+    }
 
     static Result<List<Row>> read(Path file, Program program) {
         return Result.attempt(() -> Files.readAllLines(file), IOException.class)
@@ -203,13 +218,5 @@ public sealed interface Row {
                                 new Fault.Invalid("Kind", kind, "names no kind")),
                         Start::new)
                 .flatMap(start -> start.kind().row(start.address(), cells));
-    }
-
-    private static Result<List<Local>> locals(Optional<String> cell) {
-        return Result.all(
-                cell.stream()
-                        .flatMap(text -> Arrays.stream(text.split(";")))
-                        .filter(Predicate.not(String::isBlank))
-                        .map(Row::local));
     }
 }

@@ -12,9 +12,12 @@ import org.apache.commons.io.FilenameUtils;
 
 import util.CollectionUtils;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Catalog extends ReportScript {
+
+    // --- [REPORT]
+
     @Override
     protected List<Section> sections(List<String> operands) {
         none(operands);
@@ -53,12 +56,6 @@ public class Catalog extends ReportScript {
 
     // --- [ROWS]
 
-    private static String prototype(Function external) {
-        return FilenameUtils.getName(external.getExternalLocation().getLibraryName())
-                + " "
-                + external.getPrototypeString(false, false);
-    }
-
     private record Row(long rank, String text) {
         static final Comparator<Row> ORDER =
                 Comparator.comparingLong(Row::rank).reversed().thenComparing(Row::text);
@@ -89,5 +86,11 @@ public class Catalog extends ReportScript {
         static Section section(String name, Stream<Row> rows) {
             return new Section(name, rows.sorted(ORDER).map(Row::text).toList());
         }
+    }
+
+    private static String prototype(Function external) {
+        return FilenameUtils.getName(external.getExternalLocation().getLibraryName())
+                + " "
+                + external.getPrototypeString(false, false);
     }
 }

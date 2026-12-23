@@ -34,9 +34,12 @@ import headless.Script;
 
 import org.apache.commons.lang3.function.Failable;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
+
+    // --- [FIELDS]
+
     static final ScopedValue<Run> RUN = ScopedValue.newInstance();
 
     private final Memory memory;
@@ -44,6 +47,8 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
     private final Map<Address, Stub> stubs;
     private final PcodeExpression target;
     private final InstructionCache cache;
+
+    // --- [ACTIVITY]
 
     public record Call(long step, String stub, Address from) {}
 
@@ -76,6 +81,8 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
         }
     }
 
+    // --- [INSTRUCTION_CACHE]
+
     static final class InstructionCache {
         private final Map<Key, InstructionBlock> blocks = Maps.newHashMap();
         private final AddressSet decoded = new AddressSet();
@@ -100,6 +107,8 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
         }
     }
 
+    // --- [CONSTRUCTION]
+
     Recorder(
             Program program,
             Map<Address, Stub> stubs,
@@ -114,15 +123,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
                         (SleighLanguage) program.getLanguage(), convention.target());
     }
 
-    // --- [STEPS]
-
-    private static void step(PcodeThread<byte[]> thread) {
-        Run run = RUN.get();
-        run.steps++;
-        thread.setSuspended(run.steps >= run.budget || Script.MONITOR.get().isCancelled());
-    }
-
-    // --- [CALLBACKS]
+    // --- [MEMORY]
 
     @Override
     public <A, U> AddressSetView readUninitialized(
@@ -177,6 +178,8 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
         cache.written(address, length);
     }
 
+    // --- [EXECUTION]
+
     @Override
     public void beforeExecuteInject(
             PcodeThread<byte[]> thread, Address address, PcodeProgram program) {
@@ -203,6 +206,14 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
         RUN.get().executed.add(instruction.getMinAddress(), instruction.getMaxAddress());
         step(thread);
     }
+
+    private static void step(PcodeThread<byte[]> thread) {
+        Run run = RUN.get();
+        run.steps++;
+        thread.setSuspended(run.steps >= run.budget || Script.MONITOR.get().isCancelled());
+    }
+
+    // --- [USEROPS]
 
     @Override
     public boolean handleMissingUserop(

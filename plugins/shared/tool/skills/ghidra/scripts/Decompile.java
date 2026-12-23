@@ -20,9 +20,12 @@ import ghidra.program.model.listing.Function;
 import headless.ReportScript;
 import headless.Result;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Decompile extends ReportScript {
+
+    // --- [REPORT]
+
     private static final Set<Setting> SETTINGS = EnumSet.allOf(Setting.class);
 
     @Override

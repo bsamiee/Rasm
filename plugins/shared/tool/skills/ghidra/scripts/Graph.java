@@ -12,9 +12,12 @@ import headless.ReportScript;
 
 import util.CollectionUtils;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Graph extends ReportScript {
+
+    // --- [REPORT]
+
     @Override
     protected List<Section> sections(List<String> operands) {
         none(operands);

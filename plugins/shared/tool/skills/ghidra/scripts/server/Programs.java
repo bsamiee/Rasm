@@ -14,9 +14,12 @@ import headless.Script;
 
 import org.apache.commons.lang3.Strings;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Programs implements AutoCloseable {
+
+    // --- [CONSTRUCTION]
+
     private static final DefaultDomainFileFilter PROGRAM_FILES =
             new DefaultDomainFileFilter(Program.class, true);
 
@@ -31,6 +34,8 @@ public final class Programs implements AutoCloseable {
         this.current = current;
         opened.put(current.getDomainFile().getPathname(), current);
     }
+
+    // --- [OPENING]
 
     public Result<Program> open(String name) {
         String path = Strings.CS.prependIfMissing(name, DomainFolder.SEPARATOR);
@@ -60,6 +65,8 @@ public final class Programs implements AutoCloseable {
                                 IOException.class,
                                 UsrException.class));
     }
+
+    // --- [CLOSING]
 
     @Override
     public void close() {

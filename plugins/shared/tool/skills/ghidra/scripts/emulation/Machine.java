@@ -23,9 +23,12 @@ import ghidra.program.model.listing.Program;
 
 import headless.Fault;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Machine extends PcodeEmulator {
+
+    // --- [CONSTRUCTION]
+
     private final Program program;
     private final Layout layout;
     private final Convention convention;
@@ -51,17 +54,6 @@ public final class Machine extends PcodeEmulator {
 
     // --- [DECODING]
 
-    @Override
-    protected BytesPcodeThread createThread(String name) {
-        return new BytesPcodeThread(name, this) {
-            @Override
-            protected SleighInstructionDecoder createInstructionDecoder(
-                    PcodeExecutorState<byte[]> sharedState) {
-                return new CachingDecoder(Machine.this.getLanguage(), sharedState, cache);
-            }
-        };
-    }
-
     private static final class CachingDecoder extends SleighInstructionDecoder {
         private final Recorder.InstructionCache cache;
 
@@ -85,6 +77,17 @@ public final class Machine extends PcodeEmulator {
             super.parseNewBlock(address, context);
             cache.put(address, context, block);
         }
+    }
+
+    @Override
+    protected BytesPcodeThread createThread(String name) {
+        return new BytesPcodeThread(name, this) {
+            @Override
+            protected SleighInstructionDecoder createInstructionDecoder(
+                    PcodeExecutorState<byte[]> sharedState) {
+                return new CachingDecoder(Machine.this.getLanguage(), sharedState, cache);
+            }
+        };
     }
 
     // --- [RUNS]

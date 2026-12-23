@@ -22,19 +22,20 @@ import util.CollectionUtils;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public final class Functions {
+
+    // --- [FIELDS]
+
     public static final Comparator<Function> BY_ENTRY =
             Comparator.comparing(Function::getEntryPoint);
 
+    // --- [CONSTRUCTION]
+
     private Functions() {}
 
-    // --- [MEMBERS]
+    // --- [LISTING]
 
     public static Stream<Function> internal(Program program) {
         return CollectionUtils.asStream(program.getFunctionManager().getFunctions(true));
-    }
-
-    public static boolean isForwarder(Function function) {
-        return function.isThunk() || MessageStubs.isStub(function);
     }
 
     public static boolean isDecompilable(Function function) {
@@ -46,6 +47,10 @@ public final class Functions {
     }
 
     // --- [TARGETS]
+
+    public static boolean isForwarder(Function function) {
+        return function.isThunk() || MessageStubs.isStub(function);
+    }
 
     public static Function thunked(Function function) {
         return function.isThunk() ? function.getThunkedFunction(true) : function;
@@ -73,17 +78,17 @@ public final class Functions {
         return function.getCallingFunctions(Script.MONITOR.get()).stream();
     }
 
-    private static List<Function> forwarders(Function function) {
-        return Stream.concat(thunks(function), calling(function).filter(Functions::isForwarder))
-                .toList();
-    }
-
     public static Stream<Function> callers(Function function) {
         return Streams.stream(
                         Traverser.<Function>forGraph(Functions::forwarders).breadthFirst(function))
                 .flatMap(Functions::calling)
                 .filter(Predicate.not(Functions::isForwarder))
                 .distinct();
+    }
+
+    private static List<Function> forwarders(Function function) {
+        return Stream.concat(thunks(function), calling(function).filter(Functions::isForwarder))
+                .toList();
     }
 
     public static Stream<Function> callees(Function function) {

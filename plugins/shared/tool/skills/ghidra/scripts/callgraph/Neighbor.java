@@ -6,9 +6,12 @@ import com.google.common.collect.Streams;
 
 import ghidra.program.model.listing.Function;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Neighbor(Function function, Neighbor.Role role) {
+
+    // --- [ROLES]
+
     public sealed interface Role {
         record Seed() implements Role {}
 

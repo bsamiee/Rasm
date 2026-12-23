@@ -10,7 +10,7 @@ import emulation.Trace;
 import headless.ReportScript;
 import headless.Result;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Emu extends ReportScript {
     private record Launch(List<Stub> stubs, List<Plan.Run> runs) {}

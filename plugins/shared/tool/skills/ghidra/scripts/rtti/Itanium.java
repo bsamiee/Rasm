@@ -22,9 +22,12 @@ import org.apache.commons.io.function.IOStream;
 
 import util.CollectionUtils;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Itanium {
+
+    // --- [CONSTRUCTION]
+
     private static final Pattern TYPEINFO_SYMBOL = Pattern.compile("^_*ZTI");
     private static final long NON_UNIQUE = Long.MIN_VALUE;
 
@@ -43,7 +46,7 @@ public final class Itanium {
         this.code = program.getMemory().getExecuteSet();
     }
 
-    // --- [READING]
+    // --- [PROGRAM]
 
     private <T> Result<T> decode(
             Address address, String subject, BinaryReader.ReaderFunction<T> parse) {

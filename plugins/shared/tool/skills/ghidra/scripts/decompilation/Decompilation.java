@@ -21,6 +21,9 @@ import org.apache.commons.lang3.StringUtils;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public final class Decompilation {
+
+    // --- [CONSTRUCTION]
+
     private Decompilation() {}
 
     // --- [OPTIONS]
@@ -35,14 +38,6 @@ public final class Decompilation {
             payload.ifPresent(options::setMaxPayloadMBytes);
             return options;
         }
-    }
-
-    private static Fault fault(DecompileResults results, DecompileOptions options) {
-        return results.isTimedOut()
-                ? new Fault.Exceeded("Decompile", options.getDefaultTimeout(), "seconds")
-                : new Fault.Refused(
-                        StringUtils.defaultIfBlank(
-                                results.getErrorMessage(), "stopped without a message"));
     }
 
     // --- [RUNS]
@@ -98,5 +93,13 @@ public final class Decompilation {
                             .sorted(Comparator.comparing(Decompiled::entry))
                             .map(Decompiled::result));
         }
+    }
+
+    private static Fault fault(DecompileResults results, DecompileOptions options) {
+        return results.isTimedOut()
+                ? new Fault.Exceeded("Decompile", options.getDefaultTimeout(), "seconds")
+                : new Fault.Refused(
+                        StringUtils.defaultIfBlank(
+                                results.getErrorMessage(), "stopped without a message"));
     }
 }

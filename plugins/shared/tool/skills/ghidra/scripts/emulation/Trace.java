@@ -8,7 +8,7 @@ import ghidra.util.NumericUtilities;
 
 import headless.Fault;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Trace(
         String id,
@@ -17,6 +17,9 @@ public record Trace(
         Map<Register, BigInteger> results,
         Map<Address, byte[]> reads,
         Recorder.Activity activity) {
+
+    // --- [STOPS]
+
     public sealed interface Stop {
         record Returned() implements Stop {}
 
@@ -25,7 +28,7 @@ public record Trace(
         record Faulted(Fault fault) implements Stop {}
     }
 
-    // --- [SECTIONS]
+    // --- [ROWS]
 
     public enum Column {
         RUNS,

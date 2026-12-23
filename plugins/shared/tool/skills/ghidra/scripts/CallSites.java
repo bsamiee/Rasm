@@ -21,9 +21,12 @@ import headless.Result;
 
 import objc.MessageStubs;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class CallSites extends ReportScript {
+
+    // --- [REPORT]
+
     private static final Set<Setting> SETTINGS = EnumSet.of(Setting.TIMEOUT, Setting.PAYLOAD);
 
     @Override

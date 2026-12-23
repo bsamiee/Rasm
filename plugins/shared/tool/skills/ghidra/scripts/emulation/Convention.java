@@ -15,10 +15,13 @@ import headless.Result;
 
 import util.CollectionUtils;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Convention(
         String target, int size, int pushed, String stack, int pop, Register result) {
+
+    // --- [CONSTRUCTION]
+
     public static Result<Convention> of(Program program) {
         CompilerSpec spec = program.getCompilerSpec();
         PrototypeModel model = spec.getDefaultCallingConvention();

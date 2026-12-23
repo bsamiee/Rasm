@@ -12,7 +12,7 @@ import headless.Script;
 import server.Programs;
 import server.Server;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Serve extends Script {
     @Override

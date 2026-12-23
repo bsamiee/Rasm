@@ -23,10 +23,13 @@ import ghidra.program.model.pcode.HighLocal;
 import ghidra.program.model.pcode.HighSymbol;
 import ghidra.program.model.pcode.Varnode;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Block(
         Function function, String body, List<Block.Global> globals, List<DataType> types) {
+
+    // --- [GLOBALS]
+
     public record Global(Address address, String name, DataType type, Optional<String> value) {
         public String row() {
             String row = "// %s %s %s".formatted(address, type.getDisplayName(), name);

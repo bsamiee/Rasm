@@ -6,7 +6,7 @@ import ghidra.program.model.data.DataTypeManager;
 import headless.ReportScript;
 import headless.Result.Outcome;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Drop extends ReportScript {
     enum Removal {

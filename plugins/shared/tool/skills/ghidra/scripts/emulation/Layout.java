@@ -11,9 +11,12 @@ import ghidra.program.model.mem.MemoryBlock;
 import headless.Fault;
 import headless.Result;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Layout(Address sentinel, Address traps, Address top) {
+
+    // --- [CONSTRUCTION]
+
     private static final long REGION = 0x100_0000L;
     private static final long TRAPS = 0x1000L;
 
@@ -39,6 +42,8 @@ public record Layout(Address sentinel, Address traps, Address top) {
                                 "leaves no region above its last block for the sentinel, traps, and"
                                         + " stack"));
     }
+
+    // --- [ROWS]
 
     public List<String> rows() {
         return List.of("sentinel " + sentinel, "traps " + traps, "stack " + top);

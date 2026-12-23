@@ -9,7 +9,7 @@ import rtti.Itanium;
 import rtti.Itanium.Vtable;
 import rtti.TypeInfo;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Rtti extends ReportScript {
     @Override

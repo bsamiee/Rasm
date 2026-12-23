@@ -35,17 +35,11 @@ import headless.Result;
 import headless.Result.Outcome;
 import headless.Script;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Edits {
-    private final Program program;
-    private final DataTypeParser parser;
 
-    public Edits(Program program) {
-        DataTypeManager types = program.getDataTypeManager();
-        this.program = program;
-        this.parser = new DataTypeParser(types, types, null, AllowedDataTypes.ALL);
-    }
+    // --- [STATUSES]
 
     public enum Status {
         NAMED,
@@ -61,7 +55,18 @@ public final class Edits {
         }
     }
 
-    // --- [NAMES]
+    // --- [CONSTRUCTION]
+
+    private final Program program;
+    private final DataTypeParser parser;
+
+    public Edits(Program program) {
+        DataTypeManager types = program.getDataTypeManager();
+        this.program = program;
+        this.parser = new DataTypeParser(types, types, null, AllowedDataTypes.ALL);
+    }
+
+    // --- [SYMBOLS]
 
     public Result<Outcome<Status>> name(Row row) {
         return switch (row) {
@@ -74,15 +79,6 @@ public final class Edits {
                             procedure.address(),
                             Result.attempt(() -> place(procedure), UsrException.class));
         };
-    }
-
-    private Namespace namespace(Row row) throws UsrException {
-        Namespace created =
-                NamespaceUtils.createNamespaceHierarchy(
-                        row.namespace().orElse(null), null, program, SourceType.USER_DEFINED);
-        return created.getSymbol().getSymbolType().equals(SymbolType.NAMESPACE)
-                ? NamespaceUtils.convertNamespaceToClass(created)
-                : created;
     }
 
     private String place(Row.Label row) throws UsrException {
@@ -118,6 +114,15 @@ public final class Edits {
         return Optional.ofNullable(command.getFunction())
                 .orElseThrow(
                         () -> new InvalidInputException("No function starts or disassembles here"));
+    }
+
+    private Namespace namespace(Row row) throws UsrException {
+        Namespace created =
+                NamespaceUtils.createNamespaceHierarchy(
+                        row.namespace().orElse(null), null, program, SourceType.USER_DEFINED);
+        return created.getSymbol().getSymbolType().equals(SymbolType.NAMESPACE)
+                ? NamespaceUtils.convertNamespaceToClass(created)
+                : created;
     }
 
     // --- [SIGNATURES]
@@ -159,6 +164,8 @@ public final class Edits {
                 : new Result.Failure<>(new Fault.Refused(command.getStatusMsg()));
     }
 
+    // --- [LOCALS]
+
     private static Stream<Result<String>> removed(Function function, Row.Removal removal) {
         var matched =
                 List.of(
@@ -173,8 +180,6 @@ public final class Edits {
                                         "Local", removal.local(), "matches no stored local")))
                 : names.stream().map(Result.Success::new);
     }
-
-    // --- [LOCALS]
 
     public Result<Outcome<Status>> rename(LocalSymbolMap symbols, Row.Rename rename) {
         var symbol =

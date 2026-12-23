@@ -29,6 +29,9 @@ import util.CollectionUtils;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public final class MessageStubs {
+
+    // --- [CONSTRUCTION]
+
     private MessageStubs() {}
 
     // --- [RECOGNITION]

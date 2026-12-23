@@ -23,16 +23,13 @@ import headless.Result;
 
 import org.apache.commons.lang3.StringUtils;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Plan(Long steps, Map<String, String> stubs, List<Plan.Run> runs) {
-    private static final long STEPS = 100_000;
 
-    public Plan {
-        steps = Objects.requireNonNullElse(steps, STEPS);
-        stubs = Objects.requireNonNullElse(stubs, Map.of());
-        runs = Objects.requireNonNullElse(runs, List.of());
-    }
+    // --- [CONSTRUCTION]
+
+    private static final long STEPS = 100_000;
 
     public record Run(
             String id,
@@ -61,6 +58,12 @@ public record Plan(Long steps, Map<String, String> stubs, List<Plan.Run> runs) {
                     reads,
                     results);
         }
+    }
+
+    public Plan {
+        steps = Objects.requireNonNullElse(steps, STEPS);
+        stubs = Objects.requireNonNullElse(stubs, Map.of());
+        runs = Objects.requireNonNullElse(runs, List.of());
     }
 
     // --- [READING]
@@ -125,7 +128,7 @@ public record Plan(Long steps, Map<String, String> stubs, List<Plan.Run> runs) {
                                 found, new Fault.Invalid("Bytes", text, "are no hex bytes")));
     }
 
-    // --- [CHECKS]
+    // --- [RUNS]
 
     public Result<List<Run>> check() {
         Stream<Fault> repeated =

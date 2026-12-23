@@ -6,9 +6,12 @@ import ghidra.program.model.address.Address;
 
 import org.apache.commons.lang3.StringUtils;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed interface Fault {
+
+    // --- [VARIANTS]
+
     record Refused(String reason) implements Fault {}
 
     record Invalid(String noun, Object value, String reason) implements Fault {}
@@ -24,6 +27,8 @@ public sealed interface Fault {
     record AtLine(Path file, long line, Fault fault) implements Fault {}
 
     record AtAddress(Address address, String subject, Fault fault) implements Fault {}
+
+    // --- [RENDERING]
 
     default String text() {
         return switch (this) {

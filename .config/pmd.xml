@@ -1,61 +1,62 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ruleset name="rasm" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+<ruleset name="Java"
+    xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.github.io/schema/ruleset_2_0_0.xsd">
     <description>Java rules for Ghidra scripts</description>
 
-    <!-- [RULES] ───────────────────────────────────────────────────────────────────── -->
+    <!-- [BEST_PRACTICES] ──────────────────────────────────────────────────────────── -->
 
-    <!-- [BEST_PRACTICES] -->
+    <rule ref="category/java/bestpractices.xml" />
 
-    <rule ref="category/java/bestpractices.xml">
-        <exclude name="UnusedFormalParameter" />
-    </rule>
     <rule ref="category/java/bestpractices.xml/UnusedFormalParameter">
         <properties>
             <property name="checkAll" value="true" />
         </properties>
     </rule>
 
-    <!-- [CODE_STYLE] -->
+    <!-- [CODE_STYLE] ──────────────────────────────────────────────────────────────── -->
 
     <rule ref="category/java/codestyle.xml">
-        <exclude name="AtLeastOneConstructor" /> <!-- Ghidra can instantiate scripts with Java's default constructor -->
-        <exclude name="CommentDefaultAccessModifier" /> <!-- PMD asks for a comment on every package-private member, text no reader needs -->
-        <!-- Java recognizes effectively final locals and parameters without `final` -->
-        <exclude name="LocalVariableCouldBeFinal" />
-        <exclude name="LocalVariableDeclarationShouldBeAtStartOfBlock" /> <!-- Declare locals at first use in dependency order -->
-        <exclude name="MethodArgumentCouldBeFinal" />
+        <exclude name="AtLeastOneConstructor" /> <!-- Java's default constructor suffices for Ghidra scripts -->
+        <exclude name="CommentDefaultAccessModifier" /> <!-- Java syntax already indicates package access -->
+        <exclude name="LocalVariableCouldBeFinal" /> <!-- Java recognizes effectively final locals -->
+        <exclude name="LocalVariableDeclarationShouldBeAtStartOfBlock" /> <!-- Initialize locals near first use -->
+        <exclude name="MethodArgumentCouldBeFinal" /> <!-- Java recognizes effectively final parameters -->
         <exclude name="NoPackage" /> <!-- Ghidra loads default-package scripts from script directories -->
-        <exclude name="OnlyOneReturn" /> <!-- Shortest silencing edit assigns a mutable result local in place of returning the expression -->
-        <!-- Length limits report field terms shorter than the limit (`Row`, `Role`) -->
-        <exclude name="ShortClassName" />
-        <exclude name="ShortMethodName" />
-        <exclude name="ShortVariable" />
-        <exclude name="UseExplicitTypes" /> <!-- `var` takes a local's type from its initializer -->
+        <exclude name="OnlyOneReturn" /> <!-- Branches can return values directly -->
+        <exclude name="ShortClassName" /> <!-- Domain terms include short names like `Row` -->
+        <exclude name="ShortMethodName" /> <!-- Operation names include short verbs like `map` -->
+        <exclude name="ShortVariable" /> <!-- Domain notation includes short names like `id` -->
+        <exclude name="UseExplicitTypes" /> <!-- Use `var` when the initializer makes the type clear -->
     </rule>
 
-    <!-- [DESIGN] -->
+    <!-- [DESIGN] ──────────────────────────────────────────────────────────────────── -->
 
     <rule ref="category/java/design.xml">
-        <!-- Size, count, coupling, and complexity metrics push single-caller method extraction -->
-        <exclude name="AvoidDeeplyNestedIfStmts" />
-        <exclude name="CognitiveComplexity" />
-        <exclude name="CouplingBetweenObjects" />
-        <exclude name="CyclomaticComplexity" />
-        <exclude name="ExcessiveImports" />
-        <exclude name="ExcessiveParameterList" />
-        <exclude name="ExcessivePublicCount" />
-        <exclude name="GodClass" />
-        <exclude name="NcssCount" />
-        <exclude name="NPathComplexity" />
-        <exclude name="SwitchDensity" />
-        <exclude name="TooManyFields" />
-        <exclude name="TooManyMethods" />
+        <exclude name="AvoidDeeplyNestedIfStmts" /> <!-- Keep dependent branches together -->
+        <exclude name="CognitiveComplexity" /> <!-- Extracting branches can obscure a single decision -->
+        <exclude name="CouplingBetweenObjects" /> <!-- Review dependency direction and purpose -->
+        <exclude name="CyclomaticComplexity" /> <!-- Group branches by the decision they implement -->
+        <exclude name="ExcessiveImports" /> <!-- Import counts depend on the APIs each operation needs -->
+        <exclude name="ExcessiveParameterList" /> <!-- Independent inputs can belong in one signature -->
+        <exclude name="ExcessivePublicCount" /> <!-- A cohesive API can expose many operations -->
+        <exclude name="GodClass" /> <!-- Review whether operations belong to their type -->
         <exclude name="LawOfDemeter" /> <!-- Ghidra exposes program state through accessor chains -->
-        <exclude name="LoosePackageCoupling" /> <!-- PMD reports a configuration error when the package list is empty -->
+        <exclude name="LoosePackageCoupling" /> <!-- Requires a package policy for restricted imports -->
+        <exclude name="NcssCount" /> <!-- Split operations by responsibility -->
+        <exclude name="NPathComplexity" /> <!-- A decision can have many execution paths -->
         <exclude name="SignatureDeclareThrowsException" /> <!-- `GhidraScript.run` declares `throws Exception` -->
+        <exclude name="SwitchDensity" /> <!-- A switch can own all cases of one decision -->
+        <exclude name="TooManyFields" /> <!-- Related fields can belong to a single type -->
+        <exclude name="TooManyMethods" /> <!-- Group operations by the type they serve -->
     </rule>
-    <rule name="ForwardingMethod" language="java" message="`${methodName}` forwards its parameters unchanged to another method, widen that method to the visibility of `${methodName}`, call it directly, and delete `${methodName}`" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
-        <description>Call the target method at each call site in place of a private or static method whose one statement passes its parameters through in order</description>
+
+    <rule name="ForwardingMethod"
+        language="java"
+        message="Call the target directly where `${methodName}` only forwards arguments"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>Reports private or static methods that pass their parameters through unchanged and in order</description>
         <priority>1</priority>
         <properties>
             <property name="xpath">
@@ -80,50 +81,46 @@
         </properties>
     </rule>
 
-    <!-- [ERROR_PRONE] -->
+    <!-- [ERROR_PRONE] ─────────────────────────────────────────────────────────────── -->
 
-    <rule ref="category/java/errorprone.xml">
-        <exclude name="AvoidCatchingGenericException" />
-        <exclude name="CloseResource" />
-        <exclude name="EmptyCatchBlock" />
-        <exclude name="NonSerializableClass" />
-    </rule>
+    <rule ref="category/java/errorprone.xml" />
+
     <rule ref="category/java/errorprone.xml/AvoidCatchingGenericException">
         <properties>
             <property name="violationSuppressXPath">
                 <value>
 <![CDATA[
-./ancestor::TryStatement[1]/Block//MethodCall[pmd-java:matchesSig('ghidra.app.script.GhidraScript#runScript(java.lang.String,java.lang.String[],ghidra.app.script.GhidraState)')]
-| (let $caught := ./ancestor::CatchClause[1]/CatchParameter/VariableId/@Name
-    return ./ancestor::CatchClause[1]/Block/ReturnStatement/ConditionalExpression[
-        *[1][self::MethodCall][pmd-java:matchesSig('java.util.stream.Stream#anyMatch(_)')]
-            /ArgumentList/LambdaExpression/MethodCall[pmd-java:matchesSig('java.lang.Class#isInstance(java.lang.Object)')]
-            /ArgumentList/VariableAccess/@Name = $caught
-        and *[3][self::MethodCall][pmd-java:matchesSig('org.apache.commons.lang3.exception.ExceptionUtils#rethrow(java.lang.Throwable)')]
-            /ArgumentList/VariableAccess/@Name = $caught
-    ])
+let $catch := ancestor::CatchClause[1],
+    $caught := $catch/CatchParameter/VariableId/@Name
+return $catch/Block/ReturnStatement/ConditionalExpression[
+    *[1][self::MethodCall][pmd-java:matchesSig('java.util.stream.Stream#anyMatch(_)')]
+        /ArgumentList/LambdaExpression/MethodCall[pmd-java:matchesSig('java.lang.Class#isInstance(java.lang.Object)')]
+        /ArgumentList/VariableAccess/@Name = $caught
+    and *[3][self::MethodCall][pmd-java:matchesSig('org.apache.commons.lang3.exception.ExceptionUtils#rethrow(java.lang.Throwable)')]
+        /ArgumentList/VariableAccess/@Name = $caught
+]
 ]]>
                 </value>
             </property>
         </properties>
     </rule>
-    <rule ref="category/java/errorprone.xml/CloseResource">
-        <properties>
-            <!-- Accepted channels outlive the accepting method in the connection set and close in callbacks -->
-            <property name="violationSuppressXPath" value="./ancestor-or-self::LocalVariableDeclaration[VariableDeclarator/MethodCall[pmd-java:matchesSig('java.nio.channels.ServerSocketChannel#accept()')]]" />
-        </properties>
-    </rule>
+
     <rule ref="category/java/errorprone.xml/EmptyCatchBlock">
         <properties>
             <property name="allowExceptionNameRegex" value="^$" />
         </properties>
     </rule>
+
     <rule ref="category/java/errorprone.xml/NonSerializableClass">
         <properties>
             <property name="violationSuppressXPath" value="./ancestor::*[pmd-java:nodeIs('TypeDeclaration')][1][self::EnumDeclaration]" />
         </properties>
     </rule>
-    <rule name="EmptyStringForAbsence" language="java" message="Empty string fallback hides absence, handle absence explicitly" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+
+    <rule name="EmptyStringForAbsence"
+        language="java"
+        message="Empty string fallback hides absence, handle absence explicitly"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
         <description>Keep absence in an `Optional` or empty collection. Select complete text for each case with `map` and `orElse`</description>
         <priority>1</priority>
         <properties>
@@ -140,20 +137,11 @@
             </property>
         </properties>
     </rule>
-    <rule name="UncheckedOptionalAccess" language="java" message="Direct Optional.get() call, choose an operation that handles absence" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
-        <description>Use `map`, `ifPresent`, `orElseGet`, or `orElseThrow` to handle both cases of an `Optional`</description>
-        <priority>1</priority>
-        <properties>
-            <property name="xpath">
-                <value>
-<![CDATA[
-//MethodCall[pmd-java:matchesSig('java.util.Optional#get()')]
-]]>
-                </value>
-            </property>
-        </properties>
-    </rule>
-    <rule name="UncheckedDecompilerOpen" language="java" message="Unchecked decompiler open, check DecompInterface.openProgram()" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+
+    <rule name="UncheckedDecompilerOpen"
+        language="java"
+        message="Unchecked decompiler open, check DecompInterface.openProgram()"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
         <description>`DecompilerCallback` ignores the `openProgram` result. Check the same program in a probe before allocating pooled decompilers, or check it in the configurer</description>
         <priority>1</priority>
         <properties>
@@ -176,16 +164,37 @@
         </properties>
     </rule>
 
-    <!-- [MULTITHREADING] -->
-
-    <rule ref="category/java/multithreading.xml">
-        <exclude name="DoNotUseThreads" /> <!-- PMD targets J2EE containers. Ghidra runs scripts in its JVM -->
+    <rule name="UncheckedOptionalAccess"
+        language="java"
+        message="Direct Optional.get() call, choose an operation that handles absence"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>Use `map`, `ifPresent`, `orElseGet`, or `orElseThrow` to handle both cases of an `Optional`</description>
+        <priority>1</priority>
+        <properties>
+            <property name="xpath">
+                <value>
+<![CDATA[
+//MethodCall[pmd-java:matchesSig('java.util.Optional#get()')]
+]]>
+                </value>
+            </property>
+        </properties>
     </rule>
 
-    <!-- [PERFORMANCE] -->
+    <!-- [MULTITHREADING] ──────────────────────────────────────────────────────────── -->
+
+    <rule ref="category/java/multithreading.xml">
+        <exclude name="DoNotUseThreads" /> <!-- Ghidra scripts can manage threads outside a Java EE container -->
+    </rule>
+
+    <!-- [PERFORMANCE] ─────────────────────────────────────────────────────────────── -->
 
     <rule ref="category/java/performance.xml" />
-    <rule name="EagerStreamQuery" language="java" message="Stream evaluated or sorted before an element query, use `anyMatch` with `Objects.equals` for membership, existence predicates, or terminal `findFirst`, `min`, or `max` selection" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+
+    <rule name="EagerStreamQuery"
+        language="java"
+        message="Stream evaluated or sorted before an element query, use `anyMatch` with `Objects.equals` for membership, existence predicates, or terminal `findFirst`, `min`, or `max` selection"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
         <description>Query the stream itself: `anyMatch` or `noneMatch` in place of a `count` compared with zero or one or a collected `isEmpty`, `contains`, `getFirst`, or `get(0)`, and `min` or `max` in place of `sorted` before `findFirst`, `findAny`, or `limit(1)`</description>
         <priority>1</priority>
         <properties>
@@ -209,7 +218,11 @@
             </property>
         </properties>
     </rule>
-    <rule name="RecompiledConstantRegex" language="java" message="Constant regular expression recompiles on each evaluation, reuse a static final Pattern" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+
+    <rule name="RecompiledConstantRegex"
+        language="java"
+        message="Constant regular expression recompiles on each evaluation, reuse a static final Pattern"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
         <description>Use a `static final Pattern` for repeated matching and replacement</description>
         <priority>1</priority>
         <properties>
@@ -236,7 +249,7 @@
         </properties>
     </rule>
 
-    <!-- [SECURITY] -->
+    <!-- [SECURITY] ────────────────────────────────────────────────────────────────── -->
 
     <rule ref="category/java/security.xml" />
 </ruleset>

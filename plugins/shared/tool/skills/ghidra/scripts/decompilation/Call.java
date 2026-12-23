@@ -16,27 +16,21 @@ import ghidra.program.model.listing.Function;
 import headless.Fault;
 import headless.Result;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Call(Call.Callee callee, Function caller, Address address, String arguments) {
+
+    // --- [CALLEES]
+
     public sealed interface Callee {
-        Function function();
-
-        Function target();
-
         record Direct(Function function, Function target) implements Callee {}
 
         record Stub(Function function, Function target, Optional<String> selector)
                 implements Callee {}
-    }
 
-    public String row() {
-        String row = "%s %s: ".formatted(address, caller.getName(true));
-        return switch (callee) {
-            case Callee.Direct _ -> row + arguments;
-            case Callee.Stub(var _, var _, var selector) ->
-                    "%s$%s %s".formatted(row, selector.orElse("?"), arguments);
-        };
+        Function function();
+
+        Function target();
     }
 
     // --- [READING]
@@ -78,5 +72,16 @@ public record Call(Call.Callee callee, Function caller, Address address, String 
                                 && close.getClose() == open.getOpen()))
                 .map(token -> token instanceof ClangBreak ? " " : token.getText())
                 .collect(Collectors.joining());
+    }
+
+    // --- [ROWS]
+
+    public String row() {
+        String row = "%s %s: ".formatted(address, caller.getName(true));
+        return switch (callee) {
+            case Callee.Direct _ -> row + arguments;
+            case Callee.Stub(var _, var _, var selector) ->
+                    "%s$%s %s".formatted(row, selector.orElse("?"), arguments);
+        };
     }
 }

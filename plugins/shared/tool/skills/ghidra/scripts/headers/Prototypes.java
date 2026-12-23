@@ -25,7 +25,12 @@ import util.CollectionUtils;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public final class Prototypes {
+
+    // --- [CONSTRUCTION]
+
     private Prototypes() {}
+
+    // --- [APPLICATION]
 
     public static void apply(Program program, List<FunctionDefinition> definitions) {
         List<Category> categories =
@@ -39,6 +44,8 @@ public final class Prototypes {
                 new ApplyFunctionDataTypesCmd(category, null, SourceType.USER_DEFINED, true, false)
                         .applyTo(program, Script.MONITOR.get()));
     }
+
+    // --- [COMPARISON]
 
     public static Result.Parts<String> compare(
             Program program, List<FunctionDefinition> definitions) {

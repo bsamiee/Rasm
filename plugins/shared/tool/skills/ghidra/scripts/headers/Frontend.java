@@ -17,9 +17,12 @@ import headless.Script;
 import org.apache.commons.lang3.reflect.FieldUtils;
 import org.apache.commons.lang3.stream.Streams;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Frontend {
+
+    // --- [FIELDS]
+
     private static final List<String> BUILTINS =
             List.of(
                     "__has_cpp_attribute(x) 0",
@@ -48,6 +51,8 @@ public final class Frontend {
     private final PreProcessor preprocessor;
     private final CParser parser;
 
+    // --- [MACROS]
+
     private static final class MacroTable extends DefineTable {
         private static final Pattern LITERAL =
                 Pattern.compile("\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'");
@@ -68,6 +73,8 @@ public final class Frontend {
                     : rest.substring(0, super.getParams(masked, 0, endChar).length());
         }
     }
+
+    // --- [CONSTRUCTION]
 
     public Frontend(
             DataTypeManager types, List<Path> searchPath, List<String> defines, List<String> macros)

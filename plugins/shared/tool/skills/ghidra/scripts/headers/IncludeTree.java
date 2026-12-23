@@ -12,9 +12,12 @@ import headless.Result;
 
 import org.apache.commons.io.file.PathUtils;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class IncludeTree {
+
+    // --- [CONSTRUCTION]
+
     private static final Pattern DIRECTIVE =
             Pattern.compile(
                     "(?m)^[ \\t]*#[ \\t]*(?:include(?:_next)?|import)["
@@ -40,10 +43,6 @@ public final class IncludeTree {
         return Stream.concat(roots.stream().map(this::layer), roots.stream()).toList();
     }
 
-    private Path layer(Path root) {
-        return overlay.resolve(Integer.toString(roots.indexOf(root)));
-    }
-
     public Path target(Path file) {
         return roots.stream()
                 .filter(file::startsWith)
@@ -57,6 +56,10 @@ public final class IncludeTree {
                 .replaceAll(layer ->
                         Matcher.quoteReplacement(
                                 roots.get(Integer.parseInt(layer.group(1))).toString()));
+    }
+
+    private Path layer(Path root) {
+        return overlay.resolve(Integer.toString(roots.indexOf(root)));
     }
 
     private static Stream<Path> found(Stream<Path> directories, String name) {

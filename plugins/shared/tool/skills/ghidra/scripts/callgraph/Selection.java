@@ -19,10 +19,13 @@ import headless.Result;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.stream.Streams;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Selection(
         List<Function> seeds, int callees, int callers, Decompilation.Limits limits) {
+
+    // --- [OPERANDS]
+
     private sealed interface Operand {
         record Assigned(Setting setting, int value) implements Operand {}
 
@@ -145,7 +148,7 @@ public record Selection(
         }
     }
 
-    // --- [PARSING]
+    // --- [USAGE]
 
     public static String form(Set<Setting> accepted) {
         String settings =
@@ -158,6 +161,8 @@ public record Selection(
                         .collect(Collectors.joining(" | "));
         return "<seed>... %s\nseed: %s".formatted(settings, seeds);
     }
+
+    // --- [PARSING]
 
     public static Result<Selection> parse(
             Set<Setting> accepted, Program program, List<String> operands) {

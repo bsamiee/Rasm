@@ -8,7 +8,7 @@ import headless.Result.Outcome;
 
 import objc.MessageStubs;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public class Stubs extends ReportScript {
     @Override

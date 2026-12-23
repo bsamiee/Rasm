@@ -24,7 +24,7 @@ import headless.Result;
 
 import util.CollectionUtils;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record Stub(
         Address address,
@@ -32,12 +32,19 @@ public record Stub(
         Stub.Origin origin,
         PcodeProgram effect,
         List<Address> slots) {
+
+    // --- [FIELDS]
+
     private static final long STRIDE = 0x10L;
+
+    // --- [ORIGINS]
 
     public enum Origin {
         REQUESTED,
         FALLBACK
     }
+
+    // --- [CONSTRUCTION]
 
     private record Site(Address address, String name, List<Address> slots) {}
 
@@ -117,6 +124,8 @@ public record Stub(
                 .map(Data::getAddress)
                 .toList();
     }
+
+    // --- [ROWS]
 
     public String row() {
         return Stream.concat(

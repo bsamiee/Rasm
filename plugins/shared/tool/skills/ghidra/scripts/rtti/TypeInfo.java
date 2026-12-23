@@ -7,10 +7,13 @@ import com.google.common.collect.Sets;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.symbol.Symbol;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record TypeInfo(
         Address address, Address end, TypeInfo.Kind kind, String name, List<TypeInfo.Base> bases) {
+
+    // --- [KINDS]
+
     public enum Kind {
         CLASS("17__class_type_infoE"),
         SI("20__si_class_type_infoE"),
