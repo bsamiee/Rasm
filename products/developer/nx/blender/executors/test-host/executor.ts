@@ -2,7 +2,6 @@ import { platform } from 'node:process';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Launch } from '@rasm/nx/launch';
 import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -155,7 +154,7 @@ const testHost = executor(
               })
             : head.test();
     },
-).with(Launch);
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

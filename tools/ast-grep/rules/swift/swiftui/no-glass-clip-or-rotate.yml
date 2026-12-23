@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 utils:
     glass: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.glassEffect$' } }

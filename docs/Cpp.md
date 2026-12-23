@@ -275,19 +275,19 @@ Executables are classified once from the link graph:
 - Hosted executables reach a `.metal` source, a Metal, MetalFX, AppKit, or UIKit link, app frameworks, a GPU API, or a `hostPackages` entry
 - Benchmark executables reach `benchmark::benchmark` or `benchmark::benchmark_main`
 
-| [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                           |
-| :-----: | :---------- | :---------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `configure` | `rasm`                        | Every configure preset, `-c <preset>` one                                        |
-|  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                         |
-|  [03]   | `check`     | Member                        | Build in each lint preset holding it, `-c <preset>` one                          |
-|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`          |
-|  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds                |
-|  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
-|  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base     |
-|  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
-|  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
-|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches           |
-|  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
+| [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                       |
+| :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | `configure` | `rasm`                        | Every configure preset, `-c <preset>` one                                    |
+|  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                     |
+|  [03]   | `check`     | Member                        | Build in each lint preset holding it, `-c <preset>` one                      |
+|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`      |
+|  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds            |
+|  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                |
+|  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base |
+|  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix               |
+|  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                  |
+|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches       |
+|  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees and installed ports            |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out

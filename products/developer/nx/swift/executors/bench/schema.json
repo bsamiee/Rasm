@@ -10,7 +10,6 @@
         "buildCachePath": { "type": "string", "minLength": 1, "description": "Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds" },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where the suite report is written" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
-        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.01 },
         "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing", "default": 0.05 },

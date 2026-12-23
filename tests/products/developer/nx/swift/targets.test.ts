@@ -1,19 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
+import { ExecutorStep } from '@rasm/nx/command';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
-import { ExecutorStep } from '@rasm/nx/step';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { test } from '#/xcode-workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -114,7 +114,7 @@ describe('targets of Xcode applications', () => {
         { case: 'compiles Swift alone', files: {}, analyzed: undefined },
     ])('runs Xcode analysis for an application only where it $case', async ({ files, analyzed }, { workspace, xcode }) => {
         const graph = await workspace.write({ ...xcode, ...files }).graph(swiftPlugin);
-        const check = graph.nodes['Viewer']?.data.targets?.['check'] === undefined ? undefined : await workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' });
+        const check = graph.nodes['Viewer']?.data.targets?.['check--xcode'] === undefined ? undefined : await workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check--xcode' });
 
         expect(check?.runs.map(([tool, ...words]) => [tool, ...words.filter((word) => word === 'clean' || word === 'analyze')])).toStrictEqual(analyzed);
     });
@@ -205,10 +205,14 @@ describe('targets of native and shader modules', () => {
                 'Sources/Projection/include/standalone.h': 'int standalone_value(void);\n',
             })
             .graph(swiftPlugin);
-        const checked = await Promise.all(['Native', 'StandardCpp', 'StandaloneABI'].map((project) => workspace.targetOptions(run.options, { graph, project, target: 'check' })));
-        const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check' }, { dryRun: true });
-        const located = logged.mock.calls.map((call) => [/-isysroot (?<sdk>\S+)/v.exec(String(call.at(-1)))?.groups?.['sdk'], /-resource-dir (?<resources>\S+)/v.exec(String(call.at(-1)))?.groups?.['resources']]);
+        const checked = await Promise.all(['Native', 'StandardCpp', 'StandaloneABI'].map((project) => workspace.targetOptions(run.options, { graph, project, target: 'check--swift' })));
+        const calls = join(workspace.root, 'clang-tidy.txt');
+        workspace.commands({ 'clang-tidy': `printf '%s\\n' "$*" >> '${calls}'` });
+        const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check--swift' });
+        const located = readFileSync(calls, 'utf-8')
+            .trimEnd()
+            .split('\n')
+            .map((call) => [/-isysroot (?<sdk>\S+)/v.exec(call)?.groups?.['sdk'], /-resource-dir (?<resources>\S+)/v.exec(call)?.groups?.['resources']]);
 
         expect({ flags: checked.flatMap(({ checks = [] }) => checks.map((argv) => argv.slice(argv.indexOf('--') - 1))), success, located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))) }).toStrictEqual({
             flags: [

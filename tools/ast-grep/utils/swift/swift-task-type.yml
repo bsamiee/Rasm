@@ -1,5 +1,5 @@
 id: swift-task-type
-language: swiftlang
+language: swift
 rule:
     kind: user_type
     regex: '^(_Concurrency(\.|::))?Task<'

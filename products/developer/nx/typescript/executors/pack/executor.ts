@@ -4,7 +4,7 @@ import { detectPackageManager } from '@nx/devkit';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, FileSystem, Formatter, Record, Schema, Stream } from 'effect';
+import { Array, Cause, Effect, FileSystem, Record, Schema, Stream } from 'effect';
 import { Tar } from 'effect/encoding';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -12,11 +12,10 @@ import { Tar } from 'effect/encoding';
 const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative tarball, replaced in one rename by the finished archive' }),
-        published: executor.defaulted(Schema.Record(Schema.String, Schema.Unknown), {}, 'Manifest fields the archive states otherwise than package.json, each reference resolved, which key the archive and a dry run prints'),
+        published: executor.defaulted(Schema.Record(Schema.String, Schema.Unknown), {}, 'Manifest fields the archive states otherwise than package.json, each reference resolved, which key the archive'),
         assets: executor.defaulted(Schema.Record(Schema.String, Schema.String), {}, 'Package-relative folders archived whole, each from the workspace-relative folder it names'),
     }).annotate({ description: 'Packs a workspace package into a tarball using the workspace package manager' }),
-    function* ({ outputPath, published, assets, dryRun, __unparsed__ }, { root, project }) {
-        yield* dryRun ? Cause.done(`would pack: ${outputPath} publishing ${Formatter.formatJson(published, { space: 4 })}`) : Effect.void;
+    function* ({ outputPath, assets, __unparsed__ }, { root, project }) {
         const fs = yield* FileSystem.FileSystem;
         const destination = resolve(root, outputPath);
         const directory = dirname(destination);

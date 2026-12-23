@@ -10,7 +10,6 @@ import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Launch } from '@rasm/nx/launch';
 import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { SerializedError } from 'vitest';
@@ -171,35 +170,33 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const run = Object.assign(
-    executor
-        .batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' }), (tasks, { root, taskGraph }) => {
-            const cores = availableParallelism();
-            const workers = Semaphore.makeUnsafe(cores);
-            return Stream.fromIterable(tasks).pipe(
-                Stream.mapEffect(
-                    ({ id, launch, options, project }) => {
-                        const maxWorkers = Number.min(cores, taskGraph?.tasks[id]?.weight ?? 1);
-                        const forked = decodePlatforms(project.data.metadata?.['platforms']).pipe(
-                            Option.getOrElse(() => [platform]),
-                            Effect.succeed,
-                            Effect.filterOrFail(
-                                (platforms) => platforms.includes(platform),
-                                (platforms) => NxError.of({ _tag: 'Unsupported', expected: platforms.join(', '), actual: platform }, project.name),
-                            ),
-                            Effect.andThen(fork({ ...options, root, words: options.__unparsed__, maxWorkers })),
-                            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
-                            Effect.catchCause(failure),
-                        );
-                        return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
-                            workers.withPermits(maxWorkers),
-                            Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),
-                        );
-                    },
-                    { concurrency: 'unbounded', unordered: true },
-                ),
-            );
-        })
-        .with(Launch),
+    executor.batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' }), (tasks, { root, taskGraph }) => {
+        const cores = availableParallelism();
+        const workers = Semaphore.makeUnsafe(cores);
+        return Stream.fromIterable(tasks).pipe(
+            Stream.mapEffect(
+                ({ id, launch, options, project }) => {
+                    const maxWorkers = Number.min(cores, taskGraph?.tasks[id]?.weight ?? 1);
+                    const forked = decodePlatforms(project.data.metadata?.['platforms']).pipe(
+                        Option.getOrElse(() => [platform]),
+                        Effect.succeed,
+                        Effect.filterOrFail(
+                            (platforms) => platforms.includes(platform),
+                            (platforms) => NxError.of({ _tag: 'Unsupported', expected: platforms.join(', '), actual: platform }, project.name),
+                        ),
+                        Effect.andThen(fork({ ...options, root, words: options.__unparsed__, maxWorkers })),
+                        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
+                        Effect.catchCause(failure),
+                    );
+                    return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
+                        workers.withPermits(maxWorkers),
+                        Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),
+                    );
+                },
+                { concurrency: 'unbounded', unordered: true },
+            ),
+        );
+    }),
     { fork },
 );
 

@@ -1,4 +1,4 @@
 id: swift-declaration-scope
-language: swiftlang
+language: swift
 rule:
     kind: function_declaration, init_declaration, deinit_declaration, subscript_declaration, computed_property, computed_getter, computed_setter, computed_modify, willset_clause, didset_clause

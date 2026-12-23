@@ -1,7 +1,7 @@
 import { stderr } from 'node:process';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Cause, Effect, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { Metal } from '#/metal';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,13 +15,10 @@ const Group = Schema.Struct({
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const analyze = executor(
-    Schema.Struct({
-        config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
-        groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
-        dryRun: executor.dryRun,
-    }).annotate({ description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader groups' }),
-    function* ({ config, groups, dryRun }, { root, project }) {
-        yield* dryRun ? Cause.done(`would analyze ${groups.flatMap(({ units }) => units).length} Metal shaders with ${config}`) : Effect.void;
+    Schema.Struct({ config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }), groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }) }).annotate({
+        description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader groups',
+    }),
+    function* ({ config, groups }, { root, project }) {
         yield* Metal.analyze({ cwd: root, config, groups }).pipe(
             Effect.tap(({ diagnostics }) => (diagnostics.length > 0 ? Effect.sync(() => stderr.write(diagnostics)) : Effect.void)),
             Effect.filterOrFail(
