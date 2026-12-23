@@ -32,6 +32,7 @@
         "ms-dotnettools.csharp",
         "oxc.oxc-vscode",
         "typescriptteam.native-preview",
+        "xyqjay.vscode-modulemap",
 
         // --- [WEB]
 
