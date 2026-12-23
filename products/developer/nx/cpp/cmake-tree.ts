@@ -1,15 +1,16 @@
-import { type } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
+import { availableParallelism, type } from 'node:os';
+import { basename, delimiter, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import type { ProjectGraphProjectNode } from '@nx/devkit';
-import { hashFile, hashObject } from '@nx/devkit/internal';
+import { findProjectForPath, hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Bytes, Cause, Data, Effect, FileSystem, Function, identity, Match, Option, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Sink, String, Struct } from 'effect';
+import { ExitError } from '@rasm/process/errors';
+import { Array, Bytes, Cause, Data, Effect, Exit, FileSystem, Function, identity, Match, Option, type PlatformError, Predicate, Record, Ref, Result, Schema, SchemaTransformation, Sink, String, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,6 +26,7 @@ const VCPKG_CACHES = ['VCPKG_DEFAULT_BINARY_CACHE', 'VCPKG_DOWNLOADS', 'X_VCPKG_
 const LANGUAGES = ['C', 'CXX', 'OBJC', 'OBJCXX'] as const;
 const OUTPUTS = ['ARCHIVE', 'LIBRARY', 'RUNTIME'] as const;
 const NINJA = { NINJA_STATUS: '[%f/%t] ' } as const;
+const STEP = /(?=^\[\d+\/\d+\] )/mv;
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -125,6 +127,7 @@ const Registries = Schema.fromJsonString(
         features: Schema.Record(Schema.String, Schema.Struct({ dependencies: Dependencies })).pipe(Schema.optionalKey),
     }),
 );
+const Commands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependencies: Dependencies }));
 
 // --- [CONFIGURATION]
@@ -132,10 +135,6 @@ const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependen
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string }> {
     static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID'] as const;
     static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
-
-    static steps(output: string) {
-        return output.split(/(?=^\[\d+\/\d+\] )/mv).flatMap((text) => Array.fromNullishOr(/^\[\d+\/\d+\] (?<name>.*)/v.exec(text)?.groups?.['name']).map((name) => ({ name, text, failed: /^FAILED: /mv.test(text) })));
-    }
 
     get presets() {
         return readPresets(this.workspaceRoot, this.tree);
@@ -159,6 +158,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             );
             const marked = (directory: string) => join(directory, '.cmake', CLIENT, 'basis');
             const basis = configuration.basis(preset);
+            const analyzing = configuration.tidy(preset).length > 0;
             yield* Runtime.hold(join(binaryDir, '.cmake', CLIENT, 'build.lock'));
             yield* Effect.forEach(VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty), (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             const compatible = yield* Effect.all([fs.readFileString(marked(binaryDir)), this.reply(binaryDir)]).pipe(
@@ -177,7 +177,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     const queryDir = join(binaryDir, '.cmake/api/v1/query', CLIENT);
                     yield* fs.makeDirectory(queryDir, { recursive: true });
                     yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queryDir, kind), ''), { ...UNBOUNDED, discard: true });
-                    yield* run(['cmake', '--preset', preset, ...(Option.isNone(compatible) ? ['--fresh'] : []), ...words], { cwd, stdout: echo(process.stdout), stderr: echo(process.stderr) });
+                    yield* run(['cmake', '--preset', preset, ...(Option.isNone(compatible) ? ['--fresh'] : []), ...(analyzing ? ['-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'] : []), ...words], { cwd, stdout: echo(process.stdout), stderr: echo(process.stderr) });
                 }),
             });
             const configured = yield* this.reply(binaryDir);
@@ -203,7 +203,23 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 });
             });
             yield* Option.exists(compatible, ({ index }) => index === configured.index) ? Effect.void : settle;
-            const { folder, projects, targets, tidy, benchmarks, vcpkg, installPrefix } = configured;
+            const { folder, projects, targets, tidy, benchmarks, ninja, vcpkg, installPrefix } = configured;
+            const located = (at: string) => posix.relative(folder.replaceAll(sep, posix.sep), resolve(folder, at).replaceAll(sep, posix.sep));
+            const compiled = analyzing
+                ? Option.toArray(yield* NxWorkspace.decodeOptionalFile(Commands, join(folder, 'compile_commands.json')))
+                      .flat()
+                      .map(({ output }) => located(output))
+                : [];
+            const folders = new Map(projects.map(({ root, directory }) => [located(directory) || '.', root] as const));
+            const artifacts = new Map(targets.flatMap(({ root, artifacts: held = [] }) => held.map(({ path }) => [located(path), root] as const)));
+            const query = (...asked: readonly string[]) =>
+                ninja.pipe(
+                    Effect.fromOption,
+                    Effect.flatMap((program) => run([program, '-C', folder, '-f', join(folder, 'build.ninja'), ...asked], { cwd, env: NINJA })),
+                    Effect.map(({ stdout }) => Option.some(stdout)),
+                    Effect.catchTag(['ExitError', 'NoSuchElementError'], () => Effect.succeedNone),
+                );
+            const planned = (units: readonly string[]) => Effect.map(query('-n', ...units), (stdout) => Option.map(stdout, (text) => stepsOf(text).map(Struct.get('name'))));
             const installs = Effect.fnUntraced(function* (name: string) {
                 const lists = yield* vcpkg.pipe(
                     Option.map(({ installed, triplet }) =>
@@ -225,26 +241,70 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     const directories = Array.dedupe([...own.flatMap(({ paths }) => Array.fromNullishOr(paths?.build)).map((at) => resolve(folder, at)), ...projects.filter((project) => project.root === root).map(Struct.get('directory'))]);
                     yield* added || (yield* installs(name)) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Unsupported', expected: `a preset providing ${root}`, actual: preset }, name));
                     return {
-                        targets: Array.dedupe(own.map(Struct.get('name'))),
+                        root,
+                        units: Array.dedupe(
+                            own.flatMap((target) => {
+                                const objects = compiled.filter(String.startsWith(posix.join(target.paths?.build ?? '.', 'CMakeFiles', `${target.name}.dir/`)));
+                                return compiled.length === 0 || target.type === 'UTILITY' ? [target.name] : objects;
+                            }),
+                        ),
                         benchmarks: benchmarks.filter((held) => held.root === root).flatMap(Struct.get('executables')),
                         fixesDirs: Array.dedupe(tidy.filter(({ language }) => languages.size === 0 || languages.has(language)).flatMap(({ fixesDir }) => (isAbsolute(fixesDir) ? [fixesDir] : directories.map((directory) => resolve(directory, fixesDir))))),
                     };
                 }),
-                planned: (names: readonly string[]) =>
-                    configured.ninja.pipe(
-                        Option.map((program) => run([program, '-C', folder, '-f', join(folder, 'build.ninja'), '-n', ...names], { cwd, env: NINJA })),
-                        Effect.transposeOption,
-                        Effect.map(Option.map(({ stdout }) => CMakeTree.steps(stdout).map(Struct.get('name')))),
-                        Effect.catchTag('ExitError', () => Effect.succeedNone),
-                    ),
-                build: (held: readonly string[], names: Array.NonEmptyReadonlyArray<string>, forwarded: readonly string[], observe?: (output: string) => Effect.Effect<void>) =>
-                    run(['cmake', '--build', ...held, '--target', ...names, ...forwarded], { cwd, env: NINJA, stdout: echo(process.stdout, observe), stderr: echo(process.stderr) }),
+                build: Effect.fnUntraced(function* <M extends { readonly root: string; readonly units: readonly string[] }>(held: readonly string[], members: Array.NonEmptyReadonlyArray<M>, forwarded: readonly string[], report: (member: M, exit: Exit.Exit<string, Error>) => Effect.Effect<unknown> = () => Effect.void) {
+                    const units = Array.dedupe(members.flatMap(Struct.get('units')));
+                    const total = members.length > 1 ? Option.map(yield* planned(units), tally) : Option.none();
+                    const plans = yield* Effect.forEach(members, (member) => Effect.map(Option.isSome(total) ? planned(member.units) : Effect.succeedNone, (plan) => ({ member, plan })), { concurrency: availableParallelism() });
+                    const told = (plan: Option.Option<readonly string[]>, ended: ReturnType<typeof stepsOf>) => ended.flatMap(({ name, text }) => (text.trim().includes('\n') && Option.match(plan, { onNone: Function.constTrue, onSome: Array.contains(name) }) ? [text] : [])).join('');
+                    const progress = yield* Ref.make({ tail: '', ended: stepsOf('') });
+                    const observe = Effect.fnUntraced(function* (chunk: string) {
+                        const { ended } = yield* Ref.updateAndGet(progress, ({ tail, ended: earlier }) => {
+                            const parts = `${tail}${chunk}`.split(STEP);
+                            return { tail: parts.at(-1) ?? '', ended: [...earlier, ...stepsOf(parts.slice(0, -1).join(''))] };
+                        });
+                        const done = tally(ended.flatMap(({ name, failed }) => (failed.length === 0 ? [name] : [])));
+                        const finished = plans.filter(({ plan }) => Option.exists(Option.all([plan, total]), ([names, all]) => names.every((name) => (done[name] ?? 0) >= (all[name] ?? 0))));
+                        yield* Effect.forEach(finished, ({ member, plan }) => report(member, Exit.succeed(told(plan, ended))), { discard: true });
+                    });
+                    const built = yield* run(['cmake', '--build', ...held, '--target', ...units, ...forwarded, ...(Option.isNone(total) ? [] : [...(forwarded.includes('--') ? [] : ['--']), '-k', '0'])], { cwd, env: NINJA, stdout: echo(process.stdout, observe), stderr: echo(process.stderr) }).pipe(
+                        Effect.map(Struct.get('stdout')),
+                        Effect.exit,
+                    );
+                    const attribute = Effect.fnUntraced(function* (error: ExitError, { member, plan }: (typeof plans)[number]) {
+                        const pending = yield* planned(member.units);
+                        const reached = new Set([...member.units, ...(yield* query('-t', 'inputs', ...member.units)).pipe(Option.getOrElse(() => '')).split('\n')]);
+                        const steps = stepsOf(error.stdout);
+                        const blocking = steps.filter(({ failed }) => failed.some((output) => reached.has(output))).map(({ text, failed: [output = ''] }) => ({ text, root: artifacts.get(located(output)) ?? findProjectForPath(located(output), folders) }));
+                        const own = blocking.filter(({ root }) => root === member.root);
+                        return yield* Match.value({ finished: Option.exists(pending, Array.isReadonlyArrayEmpty), stopped: own.length === 0 && blocking.some(({ root }) => members.some((each) => each.root === root)) }).pipe(
+                            Match.when({ finished: true }, () => Effect.succeed(told(plan, steps))),
+                            Match.when({ stopped: true }, () => Effect.interrupt),
+                            Match.orElse(() => Effect.fail(blocking.length === 0 ? error : ExitError.of({ ...error, stdout: (own.length === 0 ? blocking : own).map(Struct.get('text')).join('') }))),
+                        );
+                    });
+                    return yield* Effect.forEach(
+                        plans,
+                        Effect.fnUntraced(function* (each) {
+                            const exit = yield* built.pipe(
+                                Effect.map((stdout) => told(each.plan, stepsOf(stdout))),
+                                Effect.catchTag('ExitError', (error) => (Option.isNone(total) ? Effect.fail(error) : attribute(error, each))),
+                                Effect.exit,
+                            );
+                            yield* report(each.member, exit);
+                            return { member: each.member, exit };
+                        }),
+                    );
+                }),
             };
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const tally = (names: readonly string[]): Record.ReadonlyRecord<string, number> => Record.map(Array.groupBy(names, identity), Array.length);
+const stepsOf = (output: string) => output.split(STEP).flatMap((text) => Array.fromNullishOr(/^\[\d+\/\d+\] (?<name>.*)/v.exec(text)?.groups?.['name']).map((name) => ({ name, text, failed: /^FAILED: (?:\[code=\d+\] )?(?<outputs>.*)$/mv.exec(text)?.groups?.['outputs']?.trim().split(' ') ?? [] })));
 
 const echo = (live: NodeJS.WriteStream, observe: (output: string) => Effect.Effect<void> = () => Effect.void) => {
     const decoder = new TextDecoder();

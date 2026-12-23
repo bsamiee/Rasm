@@ -226,6 +226,7 @@ Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees compile each header a member's folder holds as its own unit once, `.h` as C and the rest in the target's language
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
+- Shared libraries assembled from object libraries hold no unit. Their headers join a set of the object library compiling their folder, and their own `INTERFACE` set, as CMake compiles no file a `HEADERS` set of another target there lists
 - Every unit depends on the clang-tidy program and its config file, and a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
@@ -273,7 +274,8 @@ Tasks configure what they need, with no step before them:
 - Each configure that runs ends with `ninja -t cleandead`, removing every output no rule of the new build file writes, and drops trees of undeclared presets
 - Nx groups compatible tasks by tree, preset and arguments. Each group locks its binary directory through configure, build and follow-up steps
 - Builds without follow-up steps report each project once its last Ninja step ends, and Nx caches it then
-- Failed groups give each project the output of its own steps, or the whole output where no failed step is its own
+- Failed steps belong to the project holding their output. Projects such a step stops end as `skipped` beside it, and fail with its output alone
+- Groups of more than one project keep building past a failure
 - Steps without a build or follow-up command always run CMake
 - Configure steps run `cmake --fresh` after a failed run or a change to a preset's lineage, environment, or toolchain files
 - Every other change configures in place and keeps the cache, earlier `-D` arguments included
@@ -288,8 +290,8 @@ Executables are classified by the words their targets and the targets they link 
 | :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
 |  [01]   | `configure` | `rasm`                        | Every configure preset at once, for editors, `-c <preset>` one               |
 |  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                     |
-|  [03]   | `check`     | Member                        | Build in `lint` or `xcode-lint`, `-c <preset>` the other                     |
-|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`      |
+|  [03]   | `check`     | Member                        | Own units alone in `lint` or `xcode-lint`, linking nothing                   |
+|  [04]   | `fix`       | Member                        | Own units in `fix` or `xcode-fix`, then `clang-apply-replacements --format`  |
 |  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds            |
 |  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                |
 |  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base |
@@ -407,6 +409,7 @@ Add a suite or benchmark:
 ## [09]-[TRAPS]
 
 Cases that cost sessions time:
+- Test text or table reading as zeros -> hold its array at namespace scope, as Clang 23 writes a `static constexpr` array of a `consteval` function out as zeros
 - `nx test <project>` finds no target -> run `nx test-host <project>`, where a hosted executable moves its suite
 - Task ending as `skipped` -> the preset it names leaves the member out, by a condition of root `CMakeLists.txt` other than a system
 - Target or edge missing from a project -> name it in the project's list file or a function the tree defines, as the graph reads those
