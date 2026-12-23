@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "module": "preserve", "types": ["chrome", "vite/client", "web"] }, "include": ["**/*", "_locales/*/messages.json"], "references": [{ "path": "../../../../libs/typescript/web/extension" }] }

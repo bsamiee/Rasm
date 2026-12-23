@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "include": ["sdk/browser.ts"], "references": [{ "path": "../metrics/tsconfig.lib.json" }, { "path": "./tsconfig.lib.json" }] }

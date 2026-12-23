@@ -88,14 +88,14 @@
                     }
                 ],
                 "outputs": [
-                    "{workspaceRoot}/.artifacts/claude-code/{projectName}/index.d.ts",
-                    "{workspaceRoot}/.artifacts/claude-code/{projectName}/tools.d.ts"
+                    "{projectRoot}/claude-code/index.d.ts",
+                    "{projectRoot}/claude-code/tools.d.ts"
                 ],
                 "metadata": {
                     "technologies": [
                         "claude-code"
                     ],
-                    "description": "Starts one interactive session of the claude-code flake package on a temporary mod and writes the declarations it lays out to .artifacts/claude-code/@rasm/claude-harness"
+                    "description": "Starts one interactive session of the claude-code flake package on a temporary mod and writes the declarations it lays out to claude-code/"
                 }
             }
         }

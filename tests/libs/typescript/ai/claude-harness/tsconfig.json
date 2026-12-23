@@ -1,1 +1,0 @@
-{ "extends": ["../../../../tsconfig.base.json", "../../../../../libs/typescript/ai/claude-harness/tsconfig.base.json"], "references": [{ "path": "../../../../../libs/typescript/ai/claude-harness" }, { "path": "../../../../../libs/typescript/system/shell" }] }

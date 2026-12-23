@@ -3,8 +3,8 @@
     "extends": "./.config/tsconfig.effect.json",
     "compilerOptions": {
         "composite": true,
-        "outDir": "${configDir}/dist",
-        "noEmitOnError": true,
+        "declarationDir": "${configDir}/.cache/.build/tsc",
+        "emitDeclarationOnly": true,
         "noErrorTruncation": true,
         "lib": ["esnext"],
         "target": "esnext",

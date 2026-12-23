@@ -17,39 +17,19 @@ const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => dat
 const { it } = Workspace;
 
 const ROOT = { 'package.json': '{ "name": "root", "workspaces": ["libs/*", "libs/*/*"] }', 'package-lock.json': '' };
-const WORKSPACE = {
-    'package.json': '{"name":"root","workspaces":["libs/*","apps/*"]}',
-    'package-lock.json': '',
-    'tsconfig.base.json': '{"compilerOptions":{"strict":true,"noEmit":true}}',
-    'apps/app/package.json': '{"name":"app"}',
-    'apps/app/tsconfig.json': '{"extends":"../../tsconfig.base.json","files":["main.ts"],"references":[{"path":"../../libs/shared"}],"compilerOptions":{"module":"preserve"}}',
-    'apps/app/main.ts': "export * from './helper';\n",
-    'apps/app/helper.ts': 'export const helper = 1;\n',
-    'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.one.json"}]}',
-    'libs/shared/tsconfig.one.json': '{"files":["index.ts"]}',
-    'libs/shared/tsconfig.two.json': '{"files":["index.ts"]}',
-    'libs/shared/index.ts': 'export {};\n',
-    'libs/lib/package.json': '{"name":"lib"}',
-    'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"noEmit":true}}',
-    'libs/lib/src/index.ts': 'export {};\n',
-};
+const SOLUTION = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }', 'tsconfig.base.json': '{ "compilerOptions": { "composite": true } }', 'tsconfig.node.json': '{ "extends": "./tsconfig.base.json", "include": ["**/*.ts"] }' };
+const WORKSPACE = { ...ROOT, ...SOLUTION, 'tsconfig.page.json': '{ "extends": "./tsconfig.layer.json", "include": ["**/*.page.ts"] }', 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/concept/index.ts': 'export {};\n', 'libs/bare/package.json': '{ "name": "bare" }' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
-    { place: 'beside a package.json the root workspaces cover', root: 'libs/lib', manifest: 'package.json', checked: ['lib'] },
+    { place: 'in a package the root workspaces cover', root: 'libs/lib', manifest: 'package.json', checked: ['lib'] },
     { place: 'beside a project.json', root: 'apps/app', manifest: 'project.json', checked: ['app'] },
-    { place: 'beside a package.json outside the root workspaces', root: 'tools/tool', manifest: 'package.json', checked: [] },
-    { place: 'at the workspace root, as a solution referencing the programs of other projects alone', root: 'libs/lib', manifest: 'package.json', solution: true, checked: ['lib'] },
-])('type-checks $checked for a tsconfig.json $place', async ({ root, manifest, solution, checked }, { workspace }) => {
-    const sources = { 'index.ts': 'export {};' };
+    { place: 'in a package outside the root workspaces', root: 'tools/tool', manifest: 'package.json', checked: ['root'] },
+])('type-checks with $checked a TypeScript file $place', async ({ root, manifest, checked }, { workspace }) => {
     const graph = await workspace
         .install(Workspace.typescript)
-        .write({
-            ...ROOT,
-            ...Record.mapEntries({ ...sources, [manifest]: Formatter.formatJson({ name: posix.basename(root) }), 'tsconfig.json': Formatter.formatJson({ files: Record.keys(sources), compilerOptions: { noEmit: true } }) }, (text, name) => [posix.join(root, name), text]),
-            ...(solution && { 'tsconfig.json': Formatter.formatJson({ files: [], references: [{ path: `./${root}` }] }) }),
-        })
+        .write({ ...ROOT, ...SOLUTION, [posix.join(root, manifest)]: Formatter.formatJson({ name: posix.basename(root) }), [posix.join(root, 'index.ts')]: 'export {};' })
         .graph(plugin);
 
     expect(Record.keys(Record.filter(graph.nodes, ({ data }) => 'check' in (data.targets ?? {})))).toStrictEqual(checked);
@@ -79,15 +59,10 @@ it.for([
 });
 
 it.for([
-    { edit: 'missing tsconfig another folder references appears', before: { 'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.one.json"},{"path":"./tsconfig.four.json"}]}' }, files: { 'libs/shared/tsconfig.four.json': '{"files":["index.ts"]}' } },
-    { edit: 'listed file starts importing file no files entry names', before: {}, files: { 'apps/app/helper.ts': "export * from './extra';\n", 'apps/app/extra.ts': 'export const extra = 2;\n' } },
-    { edit: 'tsconfig another folder holds references another program', before: {}, files: { 'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.two.json"}]}' } },
-    {
-        edit: 'nested project takes ownership of referenced program',
-        before: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src/tsconfig.lib.json"}]}', 'libs/lib/src/tsconfig.lib.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' },
-        files: { 'libs/lib/src/project.json': '{"name":"nested"}' },
-    },
-    { edit: 'extended base config turns emitting on', before: {}, files: { 'tsconfig.base.json': '{"compilerOptions":{"strict":true,"outDir":"dist"}}' } },
+    { edit: 'root solution references another runtime', before: {}, files: { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.page.json" }] }' } },
+    { edit: 'missing config a runtime extends appears', before: { 'tsconfig.node.json': '{ "extends": "./tsconfig.page.json", "include": ["**/*.ts"] }' }, files: { 'tsconfig.layer.json': '{ "extends": "./tsconfig.base.json" }' } },
+    { edit: 'package without TypeScript files gains one', before: {}, files: { 'libs/bare/index.ts': 'export {};\n' } },
+    { edit: 'nested project takes ownership of the files in its folder', before: {}, files: { 'libs/lib/concept/project.json': '{ "name": "nested" }' } },
 ])('infers from its cache what a cold read infers after a $edit', async ({ before, files }, { workspace }) => {
     workspace.install(Workspace.typescript).write({ ...WORKSPACE, ...before });
     const initial = targets(await workspace.graph(plugin));
@@ -104,14 +79,14 @@ it('reuses its cache across source body edits, even once the compiler stops reso
     workspace.install(Workspace.typescript).write(WORKSPACE);
     const fresh = targets(await workspace.graph(plugin));
 
-    const cached = targets(await workspace.write({ 'libs/lib/src/index.ts': 'export const edited = 1;\n', 'node_modules/typescript': null }).graph(plugin));
+    const cached = targets(await workspace.write({ 'libs/lib/concept/index.ts': 'export const edited = 1;\n', 'node_modules/typescript': null }).graph(plugin));
 
-    expect([fresh['app']?.['check'], fresh['lib']?.['check']]).not.toContain(undefined);
+    expect(fresh['lib']?.['check']).toBeDefined();
     expect(cached).toStrictEqual(fresh);
 });
 
 it('refuses the graph naming a compiler package that does not resolve', async ({ workspace }) => {
-    workspace.install(Workspace.typescript).write({ ...ROOT, 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': '{ "files": ["index.ts"] }', 'libs/lib/index.ts': 'export {};' });
+    workspace.install(Workspace.typescript).write(WORKSPACE);
 
     await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(matchError(/@absent\/compiler does not resolve/v));
 });

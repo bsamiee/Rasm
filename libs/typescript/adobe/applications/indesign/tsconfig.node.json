@@ -1,6 +1,0 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "emitDeclarationOnly": true, "types": ["node"] },
-    "include": ["**/*.node.ts", "protocol.d.ts"],
-    "references": [{ "path": "../../platform/uxp/tsconfig.node.json" }, { "path": "../../../data/search" }, { "path": "../../platform/object-model/tsconfig.node.json" }, { "path": "../../../macos/automation/tsconfig.node.json" }, { "path": "../../../data/format" }, { "path": "../../platform/installation" }]
-}

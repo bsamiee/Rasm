@@ -1,5 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"] },
-    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/web/hosting" }, { "path": "../../../../../libs/typescript/web/media" }, { "path": "../../../../../libs/typescript/web/ui" }]
-}

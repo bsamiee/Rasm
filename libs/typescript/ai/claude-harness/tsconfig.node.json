@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "types": ["node"] }, "include": ["**/*.node.ts"], "references": [{ "path": "../../developer/vite" }, { "path": "../../system/process" }, { "path": "../../data/errors" }, { "path": "./tsconfig.shared.json" }] }

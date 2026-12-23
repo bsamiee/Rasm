@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../support/typescript/nx" }, { "path": "../../../../../products/developer/nx/docker" }] }

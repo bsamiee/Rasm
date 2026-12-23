@@ -1,3 +1,4 @@
+import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { D1 } from '@rasm/database/dialects/sqlite/d1';
@@ -7,13 +8,23 @@ import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Array, Effect, Function, Layer, Number, Predicate, Ref, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
+import type config from '#/cloudflare.config';
 import { relationalCases } from '#/relational-cases';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const { DB } = env;
 const failed = /(?<kind>CHECK|FOREIGN KEY|UNIQUE) constraint failed/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+declare global {
+    namespace Cloudflare {
+        interface Env {
+            readonly DB: InferEnv<UnwrapConfig<UnwrapConfig<typeof config>['worker']>>['DB'];
+        }
+    }
+}
 
 const people = Table.make('people', { id: Schema.String, label: Schema.String });
 const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', renamed: { title: 'label' } });
@@ -36,7 +47,7 @@ const seeded = Effect.andThen(Catalog.reconcile(Catalog.make({ tables: [people] 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
+layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
     relationalCases.register(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
 
     it.effect(

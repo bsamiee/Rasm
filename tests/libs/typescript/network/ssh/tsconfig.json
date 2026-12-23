@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/network/ssh" }, { "path": "../../../../../libs/typescript/system/process" }] }

@@ -1,1 +1,0 @@
-{ "extends": "../../../../../tsconfig.base.json", "files": [], "references": [{ "path": "./tsconfig.extendscript.json" }, { "path": "./tsconfig.lib.json" }] }

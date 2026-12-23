@@ -3,18 +3,13 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "programs": {
-            "type": "array",
-            "minItems": 1,
-            "description": "Programs compiled in order, each config relative to cwd and its build information relative to the workspace root",
-            "items": [{ "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "state": { "type": "string", "minLength": 1 } }, "required": ["config", "state"], "additionalProperties": true }],
-            "additionalItems": { "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "state": { "type": "string", "minLength": 1 } }, "required": ["config", "state"], "additionalProperties": true }
-        },
-        "emitted": { "type": "string", "minLength": 1, "description": "Workspace-relative record of the files each program emits, which binds its build information to them and names those a later build removes" },
-        "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
+        "compiler": { "type": "string", "minLength": 1, "description": "Package whose async API compiles", "default": "typescript" },
+        "solution": { "type": "string", "minLength": 1, "description": "Workspace-relative config whose references name one program per runtime", "default": "tsconfig.json" },
+        "outDir": { "type": "string", "minLength": 1, "description": "Workspace-relative folder the output of the project replaces once no diagnostic is left" },
+        "emitDeclarationOnly": { "type": "boolean", "description": "Writes the declarations dependents are hashed by, and no JavaScript", "default": false },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["programs"],
+    "required": ["outDir"],
     "additionalProperties": true,
-    "description": "Compiles TypeScript programs on one thread each from their build information, then removes each file only an earlier build emitted"
+    "description": "Checks the files of each batched project under every runtime whose config lists them, in one compiler process, leaving out dependents of projects whose declarations stay the same"
 }

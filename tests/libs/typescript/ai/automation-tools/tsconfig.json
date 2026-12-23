@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../../libs/typescript/ai/mcp" }, { "path": "../../../../../libs/typescript/macos/automation" }, { "path": "../../../../../libs/typescript/macos/darwin" }, { "path": "../../../../../libs/typescript/ai/automation-tools" }] }

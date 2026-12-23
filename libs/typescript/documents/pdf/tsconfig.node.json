@@ -1,6 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "types": ["node"] },
-    "include": ["**/*.node.ts"],
-    "references": [{ "path": "../../graphics/vector" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../web/ui/tsconfig.node.json" }, { "path": "../../developer/vite" }, { "path": "./tsconfig.lib.json" }]
-}

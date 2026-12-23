@@ -1,6 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"], "types": ["vite/client"] },
-    "exclude": ["dist", "**/*.worker.ts", "**/*.node.ts"],
-    "references": [{ "path": "../../graphics/vector" }, { "path": "../../typography/typesetting/tsconfig.lib.json" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../web/ui/tsconfig.lib.json" }, { "path": "../../developer/vite" }]
-}

@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"], "types": ["chrome"] }, "exclude": ["dist", "**/*.node.ts"], "references": [{ "path": "../../data/errors" }], "nx": { "sync": { "ignoredDependencies": ["@rasm/iconography", "@rasm/process", "@rasm/vite"] } } }

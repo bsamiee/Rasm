@@ -1,7 +1,0 @@
-{
-    "extends": "../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "types": ["node"] },
-    "include": ["**/*", "package.json", "Pulumi.json"],
-    "exclude": ["sdks"],
-    "references": [{ "path": "../libs/typescript/web/hosting" }, { "path": "../libs/typescript/system/process" }, { "path": "../libs/typescript/developer/nx" }, { "path": "../libs/typescript/data/errors" }]
-}

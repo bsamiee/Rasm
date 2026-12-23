@@ -1,5 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "types": ["node"] },
-    "references": [{ "path": "../../data/errors" }, { "path": "../../data/search" }, { "path": "../mcp" }, { "path": "../../macos/automation" }, { "path": "../../macos/darwin" }, { "path": "../../observability/metrics" }, { "path": "../../observability/telemetry" }]
-}

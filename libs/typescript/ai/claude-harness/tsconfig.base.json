@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "module": "preserve" }, "files": ["../../../../.artifacts/claude-code/@rasm/claude-harness/index.d.ts", "../../../../.artifacts/claude-code/@rasm/claude-harness/tools.d.ts"], "include": ["${configDir}/**/*"] }

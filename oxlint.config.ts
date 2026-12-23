@@ -267,6 +267,7 @@ export default defineConfig({
         'typescript/no-inferrable-types': ['error', { ignoreParameters: true }],
         'typescript/no-invalid-void-type': 'off',
         'typescript/no-misused-spread': 'off',
+        'typescript/no-namespace': ['error', { allowDeclarations: true }],
         'typescript/no-unnecessary-type-arguments': 'off',
         'typescript/no-unnecessary-type-parameters': 'off',
         'typescript/no-unsafe-class-instance-assignment': 'off',
