@@ -1,11 +1,9 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const rust = createRequire(import.meta.url)(join(process.cwd(), 'grammar.js'));
-
-// --- [EXPORTS] -------------------------------------------------------------------------
 
 export default grammar(rust, {
     name: rust.grammar.name,

@@ -1,15 +1,12 @@
 import { dirname, relative, sep } from 'node:path';
 import root from '#/package.json' with { type: 'json' };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WORKSPACE = dirname(import.meta.dirname);
-const SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v;
+
 /** @type {(target: unknown) => unknown} */
-const dist = (target) =>
+const rewriteTargets = (target) =>
     target === undefined
         ? target
         : JSON.parse(
@@ -20,9 +17,11 @@ const dist = (target) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const WORKSPACE = dirname(import.meta.dirname);
+
 const hooks = {
     /** @type {(pkg: Readonly<{ exports?: unknown; imports?: unknown }>, dir: string) => object} */
-    beforePacking: (pkg, dir) => ({ ...pkg, exports: dist(pkg.exports), imports: dist(pkg.imports), license: root.license, repository: { ...root.repository, directory: relative(WORKSPACE, dir).replaceAll(sep, '/') } }),
+    beforePacking: (pkg, dir) => ({ ...pkg, exports: rewriteTargets(pkg.exports), imports: rewriteTargets(pkg.imports), license: root.license, repository: { ...root.repository, directory: relative(WORKSPACE, dir).replaceAll(sep, '/') } }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

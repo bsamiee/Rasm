@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, resolve, sep } from '
 import process from 'node:process';
 import { locks } from 'node:worker_threads';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const boardTail = ['.system_generated', 'swarm', 'board.jsonl'];
 const boardLayouts = [
@@ -19,7 +19,13 @@ const boardPatterns = boardLayouts.map((layout) => join(...layout));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PATHS]
+
 const validDir = (raw) => (typeof raw === 'string' && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/v.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
+
+const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
+
+// --- [BOARDS]
 
 const parseJson = (raw) => {
     try {
@@ -28,29 +34,6 @@ const parseJson = (raw) => {
         return null;
     }
 };
-
-const report = (context) => (error) => {
-    process.stderr.write(`[swarm_notifier] ${context}: ${Error.isError(error) ? error.message : JSON.stringify(error)}\n`);
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const rawCooldown = Number(process.env.SWARM_NOTIFIER_COOLDOWN_MS);
-const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
-const execDir = validDir(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
-const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/v.exec(execDir)?.groups?.parent;
-const roots =
-    process.platform === 'darwin'
-        ? [...new Set([validDir(process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))]
-        : [];
-
-const decoder = new TextDecoder();
-const controller = new AbortController();
-const { signal } = controller;
-const offsets = new Map();
-const cooldowns = new Map();
-const rootWatchers = new Map();
-const guards = new Map();
 
 const inspectBoard = (boardPath, initial = false) =>
     locks
@@ -62,6 +45,7 @@ const inspectBoard = (boardPath, initial = false) =>
             const start = initial ? size : priorOffset;
             await using handle = size > start ? await open(boardPath, constants.O_RDONLY | constants.O_NONBLOCK) : null;
             const { buffer, bytesRead } = handle === null ? { buffer: new Uint8Array(0), bytesRead: 0 } : await handle.read({ buffer: new Uint8Array(size - start), position: start });
+
             const complete = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
             offsets.set(boardPath, info?.isFile() ? { dev: info.dev, ino: info.ino, offset: start + complete } : undefined);
             const candidates = decoder
@@ -79,12 +63,14 @@ const inspectBoard = (boardPath, initial = false) =>
                     return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
                 })
                 .toArray();
+
             const swarmDir = dirname(boardPath);
             const { title, members } = parseJson(candidates.length === 0 || signal.aborted ? '' : await readFile(join(swarmDir, 'members.json'), 'utf-8').catch(() => '')) ?? {};
             const subtitle = (typeof title === 'string' && title.trim()) || 'Swarm';
             const swarmId = basename(dirname(dirname(swarmDir)));
             const coordinatorId = members?.coordinator?.conversation_id;
             const isOwned = typeof coordinatorId !== 'string' || coordinatorId === '' || coordinatorId === swarmId;
+
             const now = performance.now();
             cooldowns
                 .entries()
@@ -115,7 +101,7 @@ const scanRoot = async (root, initial, patterns = boardPatterns) => {
     await Promise.all(files.map((rel) => inspectBoard(join(root, rel), initial)));
 };
 
-const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
+// --- [WATCHERS]
 
 const hold = (held, root, identity, start) => {
     const current = held.get(root);
@@ -161,6 +147,37 @@ const refreshRoot = (root, initial) =>
             return { watcher, opened: scanRoot(root, initial) };
         });
     }).catch(report(`failed watching ${root}`));
+
+// --- [DIAGNOSTICS]
+
+const report = (context) => (error) => {
+    process.stderr.write(`[swarm_notifier] ${context}: ${Error.isError(error) ? error.message : JSON.stringify(error)}\n`);
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [SETTINGS]
+
+const rawCooldown = Number(process.env.SWARM_NOTIFIER_COOLDOWN_MS);
+const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
+const execDir = validDir(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
+const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/v.exec(execDir)?.groups?.parent;
+const roots =
+    process.platform === 'darwin'
+        ? [...new Set([validDir(process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))]
+        : [];
+
+// --- [STATE]
+
+const decoder = new TextDecoder();
+const controller = new AbortController();
+const { signal } = controller;
+const offsets = new Map();
+const cooldowns = new Map();
+const rootWatchers = new Map();
+const guards = new Map();
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 process.once('SIGTERM', () => controller.abort());
 process.once('SIGINT', () => controller.abort());

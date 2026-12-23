@@ -1,10 +1,8 @@
-const hidden = new Set(['press', 'part', 'uuid']);
-const drawn = new Map();
-const dispatches = Array.prototype.keys.call({ length: Number.MAX_SAFE_INTEGER });
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-function same(left, right) {
-    return JSON.stringify(left) === JSON.stringify(right);
-}
+const dispatches = Array.prototype.keys.call({ length: Number.MAX_SAFE_INTEGER });
+const drawn = new Map();
+const hidden = new Set(['press', 'part', 'uuid']);
 
 async function observed($, e, next) {
     const order = dispatches.next().value;
@@ -37,10 +35,20 @@ async function observed($, e, next) {
     return answer;
 }
 
+function same(left, right) {
+    return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 /** @type {import('claude-code').Register} */
-export function register(on) {
+function register(on) {
     return [
         ...['ui.render', 'ui.press', 'ui.input', 'ui.select'].map((event) => on(event, { plugin: '*' }, observed)),
         ...['ui.toast', 'ui.status', 'ui.notice', 'ui.notify', 'ui.offer', 'ui.open', 'ui.close', 'ui.place', 'theme.set', 'audio.play', 'audio.speak', 'session.append', 'prompt.context'].map((event) => on(event, observed)),
     ];
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { register };

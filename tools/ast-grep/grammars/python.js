@@ -1,11 +1,9 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const python = createRequire(import.meta.url)(join(process.cwd(), 'grammar.js'));
-
-// --- [EXPORTS] -------------------------------------------------------------------------
 
 export default grammar(python, {
     name: python.grammar.name,

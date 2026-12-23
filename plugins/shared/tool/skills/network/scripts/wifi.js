@@ -7,16 +7,27 @@ ObjC.import('signal');
 ObjC.import('stdlib');
 ObjC.import('unistd');
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+// --- [ARGUMENTS]
+
+const CLI_FLAGS = new Map([
+    ['--cached', 'cached'],
+    ['-h', 'help'],
+    ['--help', 'help'],
+    ['-i', 'iface'],
+    ['--interface', 'iface'],
+    ['--no-scan', 'none'],
+    ['-w', 'watch'],
+    ['--watch', 'watch'],
+]);
+const CLI_MODES = { cached: 'cached', none: 'none', watch: 'none' };
+const CLI_VALUES = new Set(['iface', 'watch']);
+
+// --- [CHANNELS]
 
 const BAND_LABELS = { 1: '2.4GHz', 2: '5GHz', 3: '6GHz' };
 const CHANNEL_WIDTHS = { 1: 20, 2: 40, 3: 80, 4: 160 };
-const INTERFACE_MODES = ['none', 'station', 'ibss', 'hostAP'];
-const SEVERITY_LABELS = ['none', 'low', 'moderate', 'high', 'severe'];
-const PHY_LABELS = ['none', '802.11a', '802.11b', '802.11g', '802.11n', '802.11ac', '802.11ax', '802.11be'];
-const PHY_PRIORITY = [7, 6, 5, 4, 3, 1, 2];
-const ATOMIC_SECURITIES = [12, 11, 14, 9, 4, 7, 2, 6, 1, 0];
-const SECURITY_LABELS = ['none', 'wep', 'wpaPersonal', 'wpaPersonalMixed', 'wpa2Personal', 'personal', 'dynamicWEP', 'wpaEnterprise', 'wpaEnterpriseMixed', 'wpa2Enterprise', 'enterprise', 'wpa3Personal', 'wpa3Enterprise', 'wpa3Transition', 'owe', 'oweTransition'];
 const FIVE_GHZ_STARTS = { 160: [36, 100, 149], 80: [36, 52, 100, 116, 132, 149, 165], 40: [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165, 173] };
 const CANDIDATE_SPECS = [
     { band: 1, width: 20, starts: [1, 6, 11], slots: { ghz24Width20: null } },
@@ -24,32 +35,18 @@ const CANDIDATE_SPECS = [
     { band: 2, width: 160, starts: FIVE_GHZ_STARTS[160], slots: { ghz5NonDfsWidth160: false, ghz5DfsWidth160: true } },
     { band: 3, width: 160, starts: [5, 37, 69, 101, 133, 165, 197], slots: { ghz6Width160: null } },
 ];
-const CLI_FLAGS = new Map([
-    ['-h', 'help'],
-    ['--help', 'help'],
-    ['-i', 'iface'],
-    ['--interface', 'iface'],
-    ['--no-scan', 'none'],
-    ['--cached', 'cached'],
-    ['-w', 'watch'],
-    ['--watch', 'watch'],
-]);
-const CLI_MODES = { none: 'none', cached: 'cached', watch: 'none' };
-const CLI_VALUES = new Set(['iface', 'watch']);
-const NO_OVERLAP = { count: 0, strongest: null, aggregate: null, rank: 0 };
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [RADIO]
 
-const fail = (exitCode, message) => {
-    throw Object.assign(new Error(message), { exitCode });
-};
+const INTERFACE_MODES = ['none', 'station', 'ibss', 'hostAP'];
+const PHY_LABELS = ['none', '802.11a', '802.11b', '802.11g', '802.11n', '802.11ac', '802.11ax', '802.11be'];
+const PHY_PRIORITY = [7, 6, 5, 4, 3, 1, 2];
+const SECURITY_LABELS = ['none', 'wep', 'wpaPersonal', 'wpaPersonalMixed', 'wpa2Personal', 'personal', 'dynamicWEP', 'wpaEnterprise', 'wpaEnterpriseMixed', 'wpa2Enterprise', 'enterprise', 'wpa3Personal', 'wpa3Enterprise', 'wpa3Transition', 'owe', 'oweTransition'];
+const ATOMIC_SECURITIES = [12, 11, 14, 9, 4, 7, 2, 6, 1, 0];
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const airPort = (store, target) => {
-    const raw = store ? $.SCDynamicStoreCopyValue(store, $.SCDynamicStoreKeyCreateNetworkInterfaceEntity(null, $.kSCDynamicStoreDomainState, $(target), $.kSCEntNetAirPort)) : null;
-    return raw ? ObjC.castRefToObject(raw) : null;
-};
+// --- [SNAPSHOTS]
 
 const snapshot = (ctx, scanMode, assoc) => {
     const { iface, hardwareAddress, supports6GHz, store, defaults } = ctx;
@@ -148,58 +145,12 @@ const snapshot = (ctx, scanMode, assoc) => {
     return { report: compactObject({ scanMode: effectiveMode, current, coexistence }), assoc: state, effectiveMode, observations, matchedIdx, ownSsid, channel: currentChannel, rssi, bssColor: match?.bssColor ?? null };
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const nonNil = (value) => (value && !value.isNil() ? value : null);
-const nsStr = (value) => nonNil(value)?.js ?? null;
-const nonZero = (value) => (value === 0 ? null : value);
-const posNum = (value) => (value > 0 ? value : null);
-const nsArray = (array) => (nonNil(array) ? Array.from({ length: Number(array.count) }, (_, index) => array.objectAtIndex(index)) : []);
-const objAt = (dict, key) => nonNil(nonNil(dict)?.objectForKey(key));
-const at = (dict, key, coerce) => {
-    const value = objAt(dict, key);
-    return value ? coerce(value.js) : null;
-};
-const compactObject = (fields) => {
-    const keys = Object.keys(fields).toSorted();
-    return Object.fromEntries(keys.flatMap((key) => (fields[key] === null || fields[key] === undefined ? [] : [[key, fields[key]]])));
-};
-const writeFd = (fd, text) => {
-    const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
-    return Number($.write(fd, data.bytes, data.length)) === Number(data.length);
-};
-const packWords = (length, ...writes) => {
-    const bytes = new Uint8Array(length);
-    const view = new DataView(bytes.buffer);
-    Array.from({ length: writes.length / 3 }, (_, idx) => idx * 3).forEach((pos) => {
-        view[`set${String(writes[pos + 1])}`](writes[pos], writes[pos + 2], true);
-    });
-    return $(String.fromCharCode(...bytes)).dataUsingEncoding($.NSISOLatin1StringEncoding);
+const airPort = (store, target) => {
+    const raw = store ? $.SCDynamicStoreCopyValue(store, $.SCDynamicStoreKeyCreateNetworkInterfaceEntity(null, $.kSCDynamicStoreDomainState, $(target), $.kSCEntNetAirPort)) : null;
+    return raw ? ObjC.castRefToObject(raw) : null;
 };
 
-const channelFields = (cw) => ({ band: Number(cw.channelBand), number: Number(cw.channelNumber), widthMHz: CHANNEL_WIDTHS[Number(cw.channelWidth)] ?? 0 });
-const sameChannel = (lhs, rhs) => lhs === rhs || (lhs !== null && rhs !== null && lhs.band === rhs.band && lhs.number === rhs.number && lhs.widthMHz === rhs.widthMHz);
-const makeChannel = ({ band, number, widthMHz, htOffset }) => {
-    const step = widthMHz / 5;
-    const fiveStart = band === 2 ? (FIVE_GHZ_STARTS[widthMHz] ?? []).find((lo) => number >= lo && number <= lo + step - 4) : undefined;
-    const base6 = Math.floor((number - 1) / step) * step + 1;
-    const span =
-        [
-            [band === 1 && widthMHz === 20 && number >= 1 && number <= 14, [Math.max(1, number - 2), Math.min(14, number + 2)]],
-            [band === 1 && widthMHz === 40 && (htOffset === 1 || (htOffset === null && number >= 1 && number <= 4)), [Math.max(1, number - 2), Math.min(14, number + 6)]],
-            [band === 1 && widthMHz === 40 && (htOffset === 3 || (htOffset === null && number >= 10 && number <= 14)), [Math.max(1, number - 6), Math.min(14, number + 2)]],
-            [(band === 2 || band === 3) && widthMHz === 20 && number >= 1, [number, number]],
-            [fiveStart !== undefined, [fiveStart ?? 0, (fiveStart ?? 0) + step - 4]],
-            [band === 3 && widthMHz >= 40 && number >= 1, [base6, base6 + step - 4]],
-        ].find(([hit]) => hit)?.[1] ?? null;
-    const inDfs = span === null ? number >= 52 && number <= 144 : span[0] <= 144 && span[1] >= 52;
-    return { band, number, widthMHz, span, dfs: band === 2 && inDfs };
-};
-
-const channelFromCW = (cw, htOffset = null) => (nonNil(cw) ? makeChannel({ ...channelFields(cw), htOffset }) : null);
-const channelOverlaps = (lhs, rhs) => lhs.band === rhs.band && (lhs.span === null || rhs.span === null ? lhs.number === rhs.number : lhs.span[0] <= rhs.span[1] && rhs.span[0] <= lhs.span[1]);
-const channelJSON = (ch) => (ch ? compactObject({ band: BAND_LABELS[ch.band] ?? 'unknown', number: ch.number, widthMHz: ch.widthMHz, spanLow: ch.span === null ? null : ch.span[0], spanHigh: ch.span === null ? null : ch.span[1], dfs: ch.dfs }) : null);
-const candidateJSON = (item) => (item ? compactObject({ channel: channelJSON(item.block), overlappingCount: item.metrics.count, strongestOverlapRssi: item.metrics.strongest, aggregateOverlapRssi: item.metrics.aggregate, severity: SEVERITY_LABELS[item.metrics.rank] }) : null);
+// --- [NETWORKS]
 
 const observeNetwork = (network) => {
     const cw = nonNil(network.wlanChannel);
@@ -218,6 +169,36 @@ const observeNetwork = (network) => {
     return { network, ssid, rssi: Number(network.rssiValue), noise: Number(network.noiseMeasurement), channel: channelFromCW(cw, at(objAt(record, 'HT_IE'), 'HT_SECONDARY_CHAN_OFFSET', Number)), bssColor, beacon };
 };
 
+// --- [CHANNELS]
+
+const makeChannel = ({ band, number, widthMHz, htOffset }) => {
+    const step = widthMHz / 5;
+    const fiveStart = band === 2 ? (FIVE_GHZ_STARTS[widthMHz] ?? []).find((lo) => number >= lo && number <= lo + step - 4) : undefined;
+    const base6 = Math.floor((number - 1) / step) * step + 1;
+    const span =
+        [
+            [band === 1 && widthMHz === 20 && number >= 1 && number <= 14, [Math.max(1, number - 2), Math.min(14, number + 2)]],
+            [band === 1 && widthMHz === 40 && (htOffset === 1 || (htOffset === null && number >= 1 && number <= 4)), [Math.max(1, number - 2), Math.min(14, number + 6)]],
+            [band === 1 && widthMHz === 40 && (htOffset === 3 || (htOffset === null && number >= 10 && number <= 14)), [Math.max(1, number - 6), Math.min(14, number + 2)]],
+            [(band === 2 || band === 3) && widthMHz === 20 && number >= 1, [number, number]],
+            [fiveStart !== undefined, [fiveStart ?? 0, (fiveStart ?? 0) + step - 4]],
+            [band === 3 && widthMHz >= 40 && number >= 1, [base6, base6 + step - 4]],
+        ].find(([hit]) => hit)?.[1] ?? null;
+    const inDfs = span === null ? number >= 52 && number <= 144 : span[0] <= 144 && span[1] >= 52;
+    return { band, number, widthMHz, span, dfs: band === 2 && inDfs };
+};
+
+const channelFromCW = (cw, htOffset = null) => (nonNil(cw) ? makeChannel({ ...channelFields(cw), htOffset }) : null);
+const channelFields = (cw) => ({ band: Number(cw.channelBand), number: Number(cw.channelNumber), widthMHz: CHANNEL_WIDTHS[Number(cw.channelWidth)] ?? 0 });
+const channelOverlaps = (lhs, rhs) => lhs.band === rhs.band && (lhs.span === null || rhs.span === null ? lhs.number === rhs.number : lhs.span[0] <= rhs.span[1] && rhs.span[0] <= lhs.span[1]);
+const sameChannel = (lhs, rhs) => lhs === rhs || (lhs !== null && rhs !== null && lhs.band === rhs.band && lhs.number === rhs.number && lhs.widthMHz === rhs.widthMHz);
+const channelJSON = (ch) => (ch ? compactObject({ band: BAND_LABELS[ch.band] ?? 'unknown', number: ch.number, widthMHz: ch.widthMHz, spanLow: ch.span === null ? null : ch.span[0], spanHigh: ch.span === null ? null : ch.span[1], dfs: ch.dfs }) : null);
+
+// --- [INTERFERENCE]
+
+const NO_OVERLAP = { count: 0, strongest: null, aggregate: null, rank: 0 };
+const SEVERITY_LABELS = ['none', 'low', 'moderate', 'high', 'severe'];
+
 const evaluateOverlap = (rssis) => {
     const strongest = rssis.reduce((best, val) => Math.max(best, val), -Infinity);
     const aggregate = Math.round(10 * Math.log10(rssis.reduce((sum, val) => sum + 10 ** (val / 10), 0)));
@@ -225,7 +206,40 @@ const evaluateOverlap = (rssis) => {
     return rssis.length === 0 ? NO_OVERLAP : { count: rssis.length, strongest, aggregate, rank };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const candidateJSON = (item) => (item ? compactObject({ channel: channelJSON(item.block), overlappingCount: item.metrics.count, strongestOverlapRssi: item.metrics.strongest, aggregateOverlapRssi: item.metrics.aggregate, severity: SEVERITY_LABELS[item.metrics.rank] }) : null);
+
+// --- [CONVERSIONS]
+
+const nonNil = (value) => (value && !value.isNil() ? value : null);
+const nsArray = (array) => (nonNil(array) ? Array.from({ length: Number(array.count) }, (_, index) => array.objectAtIndex(index)) : []);
+const nsStr = (value) => nonNil(value)?.js ?? null;
+const objAt = (dict, key) => nonNil(nonNil(dict)?.objectForKey(key));
+
+const at = (dict, key, coerce) => {
+    const value = objAt(dict, key);
+    return value ? coerce(value.js) : null;
+};
+
+const nonZero = (value) => (value === 0 ? null : value);
+const posNum = (value) => (value > 0 ? value : null);
+
+const compactObject = (fields) => {
+    const keys = Object.keys(fields).toSorted();
+    return Object.fromEntries(keys.flatMap((key) => (fields[key] === null || fields[key] === undefined ? [] : [[key, fields[key]]])));
+};
+
+// --- [PROCESS]
+
+const writeFd = (fd, text) => {
+    const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
+    return Number($.write(fd, data.bytes, data.length)) === Number(data.length);
+};
+
+const fail = (exitCode, message) => {
+    throw Object.assign(new Error(message), { exitCode });
+};
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 globalThis.run = (argv) => {
     $.signal(13, 1);
@@ -263,6 +277,15 @@ globalThis.run = (argv) => {
         const ctx = { iface: selected, hardwareAddress: nsStr(selected.hardwareAddress), supports6GHz: supChannels.some((cw) => Number(cw.channelBand) === 3), store: $.SCDynamicStoreCreate(null, $('wifi.js'), null, null), defaults: $.NSUserDefaults.alloc.initWithSuiteName('com.apple.sharingd') };
 
         if (watchMs !== null) {
+            const packWords = (length, ...writes) => {
+                const bytes = new Uint8Array(length);
+                const view = new DataView(bytes.buffer);
+                Array.from({ length: writes.length / 3 }, (_, idx) => idx * 3).forEach((pos) => {
+                    view[`set${String(writes[pos + 1])}`](writes[pos], writes[pos + 2], true);
+                });
+                return $(String.fromCharCode(...bytes)).dataUsingEncoding($.NSISOLatin1StringEncoding);
+            };
+
             $.signal(2, 1);
             $.signal(15, 1);
             ObjC.bindFunction('kqueue', ['int', []]);

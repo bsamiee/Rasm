@@ -11,14 +11,20 @@ export const meta = {
     ],
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+// --- [ARGUMENTS]
 
 const { guidance, files, focus, base } = args;
+
+// --- [REVIEWERS]
 
 const REVIEWERS = ['claude', 'codex', 'antigravity'];
 const OUT = `.artifacts/delegate/refine-round/${Array.from(focus.toLowerCase().matchAll(/[0-9a-z]+/gv), ([word]) => word)
     .join('-')
     .slice(0, 40)}-${[...files.join('\n')].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
+
+// --- [INSTRUCTIONS]
 
 const READ = `Read in full, every file under a folder: ${guidance.join(', ')}.`;
 
@@ -38,15 +44,20 @@ const EDITS = `New text states the form positively and completely, each snippet 
 
 const HOLD = 'Commit nothing: the working tree is the record the next agent reads.';
 
-const commit = (hunks) => `Commit ${hunks} alone with a conventional subject: \`git diff -U0 -- <path>\` filtered to those hunks, applied with \`git apply --cached --unidiff-zero\`, and committed from an index holding nothing else, as other sessions edit the same files.`;
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [BUILDERS]
 
-const text = { type: 'string' };
-const line = { type: 'integer', minimum: 1 };
 const choice = (values) => ({ type: 'string', enum: values });
 const list = (items) => ({ type: 'array', items });
 const strict = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+
+// --- [PRIMITIVES]
+
+const line = { type: 'integer', minimum: 1 };
+const text = { type: 'string' };
+
+// --- [REPORTS]
 
 const AT = { file: choice(files), line };
 const WRITTEN = strict({ loaded: list(text) });
@@ -60,9 +71,17 @@ const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PROMPTS]
+
+const commit = (hunks) => `Commit ${hunks} alone with a conventional subject: \`git diff -U0 -- <path>\` filtered to those hunks, applied with \`git apply --cached --unidiff-zero\`, and committed from an index holding nothing else, as other sessions edit the same files.`;
+
+// --- [PATHS]
+
 const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/(?<!\/)\/+$/v, '')}/`));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [REBUILDS]
 
 const lanes = await pipeline(
     files,
@@ -99,6 +118,8 @@ log(
             .join(', ') || 'none'
     }`,
 );
+
+// --- [REVIEWS]
 
 const brief = `Judge guidance by the code rebuilt from it. Edit no file and start no agent of your own.
 
@@ -153,6 +174,8 @@ ${command(brief)}
 const missing = REVIEWERS.filter((name) => reports[name] === null);
 
 log(`missing reviewers: ${missing.join(', ') || 'none'}`);
+
+// --- [EDITS]
 
 const edits = Object.groupBy(
     Object.entries(
@@ -209,6 +232,8 @@ ${RULES}
                 ),
         ),
 ]);
+
+// --- [RESULT]
 
 return {
     verdicts: files.map((file) => ({ file, ...Object.fromEntries(REVIEWERS.map((name) => [name, (reports[name]?.files ?? []).find((judged) => judged.file === file)?.verdict ?? null])) })),
