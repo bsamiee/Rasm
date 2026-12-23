@@ -1,4 +1,3 @@
-import { tmpdir } from 'node:os';
 import { join, parse, posix } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Struct } from 'effect';
@@ -9,7 +8,6 @@ import { vi } from 'vitest';
 const test = Workspace.it
     .extend('serverless', { auto: true }, ({}) => {
         vi.stubEnv('UseSharedCompilation', 'false');
-        vi.stubEnv('TESTINGPLATFORM_PIPE_DIRECTORY', tmpdir());
     })
     .extend(
         'projectFile',
