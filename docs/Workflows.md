@@ -6,13 +6,13 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 [Deploy](../.github/workflows/deploy.yml) applies cloud stacks from `main`.
 
-- Non-Markdown pushes, Doppler webhooks and manual applies share one queue. A new pending apply replaces the previous pending apply
-- Manual dispatch previews every stack by default. Previews use a separate queue and never advance the comparison base
-- Each apply checks out current `main` and finds the newest first-parent commit covered by a successful apply, including `HEAD`
-- Git lists paths touched since that commit, including reversions. Nx selects the affected deployment targets
-- Deploy tracks Doppler changes separately. A dispatch after the last successful app reconciliation adds every hosted app's configuration to the changed paths, even when another run replaced the dispatch
-- The runner comes from the pinned Forge plan in [runners.json](../.github/workflows/runners.json). With no applied ancestor, Deploy selects every stack
-- After the selected operations succeed, Deploy records the checkout SHA and highest included Doppler dispatch ID as a GitHub deployment. Retries compare those records against the first-parent history of the checkout
+- Non-Markdown pushes, the daily run and manual applies share one queue. A new pending apply replaces the previous pending apply
+- Pushes apply stacks affected since the newest first-parent commit with a successful push run. Git lists every path touched since that commit, including reversions
+- Daily runs, manual applies and pushes with no successful run in their history select every stack
+- Daily runs copy new 1Password values to Doppler and GitHub, and restore declared settings changed by hand
+- Manual dispatch previews every stack by default. Previews use a separate queue
+- Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
+- When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
 - Infrastructure applies first. When a registered webhook path changes, Deploy publishes the new receiver path, switches the endpoint and redeploys the Worker with the replacement secret
 - Google workload identity uses environment `deploy`. Cloud previews and applies refresh provider state. The summary includes the checkout SHA and locked Forge revision
 
@@ -40,4 +40,4 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [04]-[MAINTENANCE]
 
-Run `nx upgrade rasm -- platform` after publishing Forge to advance that input. A full `nx upgrade rasm` also updates the other inputs and third-party actions. The workspace target stages the flake lock, Nix action revision, runner plan, Actions lock and hk version together. Preview with the target's dry-run option.
+Run `nx upgrade rasm -- platform` after publishing Forge to advance that input. A full `nx upgrade rasm` also updates the other inputs and third-party actions. The workspace target stages the flake lock, Nix action revision, Actions lock and hk version together. Preview with the target's dry-run option.

@@ -445,6 +445,7 @@
                   "wasm"
                 ];
                 packages = [
+                  pkgs._1password-cli
                   pkgs.doppler
                 ];
               };

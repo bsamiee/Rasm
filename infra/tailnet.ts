@@ -46,8 +46,8 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleSer
             aclsExternallyManagedOn: true,
             aclsExternalLink: `https://github.com/${repository}/blob/HEAD/${relative(workspaceRoot, import.meta.filename)}`,
         }),
-        dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true, aliases: [{ type: 'tailscale:index/dnsPreferences:DnsPreferences' }] }),
-        deviceKeys: devices.filter(({ isExternal, user, tags }) => !isExternal && (tags.length > 0 || logins.has(user))).map(({ name, nodeId }) => new DeviceKey(nodeId, { deviceId: nodeId, keyExpiryDisabled: true }, { aliases: [{ name }] })),
+        dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true }),
+        deviceKeys: devices.filter(({ isExternal, user, tags }) => !isExternal && (tags.length > 0 || logins.has(user))).map(({ nodeId }) => new DeviceKey(nodeId, { deviceId: nodeId, keyExpiryDisabled: true })),
         webhook: new Webhook('tailnet', { endpointUrl: webhookUrl, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }, { ignoreChanges: deferEndpoint ? ['endpointUrl'] : [] }),
     };
 });

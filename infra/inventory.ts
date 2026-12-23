@@ -25,7 +25,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         nixCacheUrl: Schema.URLFromString,
         nxCacheUrl: Schema.NonEmptyString,
         ciRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ runner: Schema.NonEmptyString, timeout: Schema.Int })),
-        repositories: Schema.Record(Schema.NonEmptyString, Schema.Struct({ owner: Schema.NonEmptyString, doppler: Schema.NullOr(Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString))) })),
+        repositories: Schema.Record(Schema.NonEmptyString, Schema.Struct({ doppler: Schema.NullOr(Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString))) })),
     }),
 ) {
     static readonly read = read(Inventory);

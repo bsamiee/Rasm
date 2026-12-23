@@ -376,7 +376,7 @@ jobs:
             image: ghcr.io/epicgames/unreal-engine:dev-slim-${{ matrix.engine }}
             credentials:
                 username: ${{ github.repository_owner }}
-                password: ${{ secrets.EPIC_GHCR_TOKEN }}
+                password: ${{ secrets.GH_PROJECTS_TOKEN }}
             options: --memory=20g
             volumes:
                 - /nix:/nix:ro

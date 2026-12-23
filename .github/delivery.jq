@@ -34,13 +34,6 @@ def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tos
 
 # --- [DEPLOY] ---------------------------------------------------------------------------
 
-def deployed($history; $watermark):
-    INDEX($history | to_entries[]; .value) as $ancestors
-    | map(select($ancestors[.sha] != null)) as $applied
-    | ($applied | min_by($ancestors[.sha].key)) as $base
-    | ([$applied[].watermark] | max // 0) as $included
-    | "commit=\($base.sha // "")", "checkout=\($history[0])", "watermark=\([$included, $watermark] | max)", "secrets=\($watermark > $included)";
-
 def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^(?:@[^/]+/)?nx-(.+)$")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
 def stacks($program):

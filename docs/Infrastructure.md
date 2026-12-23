@@ -1,15 +1,19 @@
 # [INFRASTRUCTURE]
 
-Forge describes the machines and their services. The [cloud program](../infra/cloud.ts) reads the standalone Forge flake selected by [the lock](../flake.lock) and manages the fleet and application resources in Pulumi Cloud. The [repository definitions](../infra/repositories.ts) select cloud projects, environments, release destinations and cache writers.
+Forge describes the machines and their services. The [cloud program](../infra/cloud.ts) reads the standalone Forge flake selected by [the lock](../flake.lock) and manages the fleet and application resources in Pulumi Cloud. The [repository definitions](../infra/repositories.ts) hold every repository's settings, environments, variables and secret names.
 
 ## [01]-[CLOUD]
 
 First apply runs locally with `nx deploy @rasm/infra`. The command creates or selects `bsamiee/rasm-infra/rasm`. Preview and destroy select existing stacks. Preview with `nx dry-run @rasm/infra`. Both preview and apply refresh provider state.
 
 - Start with the Pulumi organization, GitHub repository, Google project, Cloudflare account, zone and Zero Trust organization, Tailscale account, Doppler projects and each owner's GitHub integration, 1Password vault and cache signing key already in place
-- Sign in with `gcloud auth login --update-adc`. Doppler config `deploy` supplies provider credentials, `PULUMI_ACCESS_TOKEN` and the provider's `DOPPLER_IAC_TOKEN`. The publisher's `ci` config supplies the pins app credentials
+- Sign in with `gcloud auth login --update-adc`. Doppler config `deploy` supplies provider credentials, `PULUMI_ACCESS_TOKEN`, the provider's `DOPPLER_IAC_TOKEN` and `OP_SERVICE_ACCOUNT_TOKEN`. Enter those by hand for the first apply
 - Import existing provider objects under their declared resource names before managing them. Associate each DNS address with its address-based resource name and each owner device with its node ID. The stack owns the entire tailnet DNS configuration, including global and split resolvers
-- After the initial apply, GitHub Actions uses environment `deploy`. The Google trust condition binds the immutable repository ID and the service accounts bind individual environments. Doppler syncs `ci` and `release` separately
+- After the initial apply, GitHub Actions uses environment `deploy`. The Google trust condition binds the immutable repository ID and the service accounts bind individual environments
+- 1Password holds each secret as item `<NAME>` with field `token`. Applies read every named item in one `op inject` call
+- Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
+- Previews read no item, so a changed value first shows in an apply
+- To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
 - `nx deploy <project>` selects production when `origin/main` contains `HEAD` and preview otherwise. Nx passes the hosted configs and tracks their imports and package manifests. One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
 - Each stack operation writes its checkout, platform pin, result, change summary, link and public outputs to `$ARTIFACTS_DIR/pulumi/<stack>.json`
 

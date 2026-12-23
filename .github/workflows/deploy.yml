@@ -2,14 +2,14 @@
 
 name: Deploy
 description: Previews or applies cloud stacks from main
-run-name: ${{ case(inputs.preview == true, 'Preview all stacks', 'Apply stacks changed since the last deploy') }}
+run-name: ${{ case(inputs.preview == true, 'Preview all stacks', github.event_name == 'push', 'Apply stacks changed since the last deploy', 'Apply all stacks') }}
 
 on:
     push:
         branches: [main]
         paths-ignore: ['**/*.md']
-    repository_dispatch:
-        types: [doppler]
+    schedule:
+        - cron: '23 9 * * *'
     workflow_dispatch:
         inputs:
             preview:
@@ -31,39 +31,19 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [RUNNERS]
-
-    runners:
-        name: Select the deployment runner
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        permissions:
-            contents: read
-        outputs:
-            linux: ${{ steps.read.outputs.linux }}
-        steps:
-            - name: Read the runner plan
-              id: read
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |-
-                  gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/runners.json?ref=${GITHUB_SHA}" --header 'Accept: application/vnd.github.raw+json' --jq '"linux=\(.["x86_64-linux"].runner)"' >>"${GITHUB_OUTPUT}"
-
     # --- [DEPLOY]
 
     deploy:
-        needs: runners
         name: ${{ case(inputs.preview == true, 'Preview stacks', 'Apply stacks') }}
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ${{ needs.runners.outputs.linux }}
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
         environment:
             name: deploy
             deployment: false
         permissions:
             contents: read
-            actions: read # Doppler dispatch history
-            deployments: write # Applied checkout records
+            actions: read # Successful deploy history
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -79,10 +59,6 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - id: base
-              name: Find deployed state
-              if: ${{ inputs.preview != true }}
-              uses: $/.github/actions/compare-base
             - name: Set up Nix
               uses: $/.github/actions/nix-env
               with:
@@ -92,28 +68,24 @@ jobs:
                   dev-setup pnpm
                   jq -er -L .github 'include "delivery";
                       "NX_DISABLE_PLUGINS=\(disable_for(["pulumi", "typescript", "vite"]))",
-                      "PROGRAM=\(.name)", "APP_CONFIG=\(.nx.metadata.pulumi.appConfig)"
+                      "PROGRAM=\(.name)"
                   ' infra/package.json >> "${GITHUB_ENV}"
 
             # --- [STACKS]
 
             - id: cloud
-              name: ${{ case(steps.base.outputs.commit != '', 'Select changed stacks', 'Select all stacks') }}
+              name: ${{ case(github.event_name == 'push', 'Select changed stacks', 'Select all stacks') }}
               env:
-                  BASE: ${{ steps.base.outputs.commit }}
-                  SECRETS: ${{ steps.base.outputs.secrets == 'true' }}
+                  GH_TOKEN: ${{ github.token }}
               run: |-
                   projects=(nx show projects -t deploy --json)
-                  if [[ -z "${BASE}" ]]; then
-                      "${projects[@]}"
+                  history="$(git rev-list --first-parent HEAD)"
+                  deployed="$(gh run list --workflow "${GITHUB_WORKFLOW}" --event push --status success --limit 100 --json headSha --jq '.[].headSha')"
+                  if [[ "${GITHUB_EVENT_NAME}" == push ]] && base="$(grep -m1 -xFf <(printf '%s\n' "${deployed}") <<< "${history}")"; then
+                      # A run applies newest main, which can be past its trigger. Include intervening edits even after a revert.
+                      git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u | "${projects[@]}" --affected --stdin
                   else
-                      # A writer can check out newer main than its trigger. Include intervening edits even after a revert.
-                      {
-                          git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${BASE}..HEAD" &&
-                          if [[ "${SECRETS}" == true ]]; then
-                              git ls-files -- ":(glob)**/${APP_CONFIG}"
-                          fi
-                      } | sort -u | "${projects[@]}" --affected --stdin
+                      "${projects[@]}"
                   fi | jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM)' >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
@@ -148,17 +120,6 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.apps }}
                   RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
               run: nx run-many --targets=deploy --projects="${PROJECTS}${PROJECTS:+${RECEIVER:+,}}${RECEIVER}"
-            - name: Record the applied checkout
-              if: ${{ inputs.preview != true }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  WATERMARK: ${{ steps.base.outputs.watermark }}
-                  APPLIED: ${{ steps.base.outputs.checkout }}
-              run: |-
-                  deployments="repos/${GITHUB_REPOSITORY}/deployments"
-                  id=$(jq -n '{ref: env.APPLIED, environment: "infrastructure", task: "applied", auto_merge: false, required_contexts: [], payload: {doppler: (env.WATERMARK | tonumber)}}' |
-                      gh api "${deployments}" --input - --jq .id)
-                  gh api "${deployments}/${id}/statuses" -f state=success --silent
 
             # --- [REPORTS]
 

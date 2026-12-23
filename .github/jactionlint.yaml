@@ -27,9 +27,6 @@ shellcheck:
 # --- [IGNORES] --------------------------------------------------------------------------
 
 ignores:
-    - rule: self-hosted-runner
-      job: unreal
-      reason: Release versioning runs on main before the Unreal job can start
     - rule: unpinned-images
       job: unreal
       reason: Image tags are Unreal Engine versions from .uproject EngineAssociation and nx-unreal metadata.engines, which hold no digest
