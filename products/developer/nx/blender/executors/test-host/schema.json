@@ -8,6 +8,7 @@
         "mode": { "type": "string", "enum": ["headless", "ui", "bench", "viewport"], "description": "Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks" },
         "testSupport": { "type": "string", "minLength": 1 },
         "testDependencies": { "type": "boolean", "description": "Expose harness dependencies before enabling a test probe extension" },
+        "environmentPath": { "type": "string", "minLength": 1, "description": "Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse" },
         "suitePackage": { "type": "string", "minLength": 1, "description": "Owning uv workspace package of a host suite, whose dependencies include the support package" },
         "blenderBin": { "type": "string", "minLength": 1, "description": "Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH" },
         "artifactsPath": { "type": "string", "minLength": 1, "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or the workspace artifacts directory" },
@@ -24,7 +25,7 @@
         "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts", "default": 0.05 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["manifest", "workspace", "mode", "testSupport"],
+    "required": ["manifest", "workspace", "mode", "testSupport", "environmentPath"],
     "additionalProperties": true,
     "description": "Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds"
 }

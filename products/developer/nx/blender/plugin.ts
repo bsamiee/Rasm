@@ -91,7 +91,8 @@ const plugin = Plugin({
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const wheelStore = resolveOutput(options.wheelStore ?? posix.join(context.cacheRoot, 'blender', 'wheels', '{projectName}'), root, projectName);
-            const suiteTargets = ({ dir, workspace, dependsOn }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
+            const environments = (dir: string, name: string) => resolveOutput(posix.join(context.cacheRoot, 'blender', 'environments', '{projectName}'), dir, name);
+            const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) =>
                     Struct.keys(SUITES)
                         .filter((group) => matched(dir, PATTERNS).some((each) => posix.basename(each).startsWith(`${group}_`)))
@@ -99,7 +100,7 @@ const plugin = Plugin({
                             const { mode, runs, configurations, ui } = SUITES[group];
                             const suitePackage = ownerOf(dir) === workspace ? nameOf(dir) : undefined;
                             const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, NxWorkspace.fileset(support, '**/*'), ...locked(workspace)];
-                            const sharedOptions = { manifest: file, workspace, testSupport: support, mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
+                            const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             const target = { executor: executor('test-host'), weight: context.cores, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
@@ -107,14 +108,14 @@ const plugin = Plugin({
                         }),
                 );
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
-            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, workspace, dependsOn: [packTarget] }));
+            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, name: projectName, workspace, dependsOn: [packTarget] }));
             const extraSuites = suiteDirs(file);
             return {
                 projects: {
                     [root]: {
                         name: projectName,
                         ...hosted(ownSuites),
-                        clean: { cachePatterns: [escapeGlob(wheelStore)] },
+                        clean: { cachePatterns: [wheelStore, ...(Array.isReadonlyArrayNonEmpty(ownSuites) ? [environments(root, projectName)] : [])].map(escapeGlob) },
                         ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(supported !== undefined && { platforms: supported }) } } } }),
                         targets: [
                             {
@@ -177,10 +178,10 @@ const plugin = Plugin({
                         extraSuites
                             .flatMap((dir) => {
                                 const suiteName = nameOf(dir) ?? `${declared.id}-tests`;
-                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets({ dir, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }] }) }));
+                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets({ dir, name: suiteName, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }] }) }));
                             })
                             .filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
-                        ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), targets }],
+                        ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
                 sources: Array.dedupe([escapeGlob(file), ...lockedFiles.map((lock) => escapeGlob(lock.file)), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
