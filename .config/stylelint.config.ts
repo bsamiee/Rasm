@@ -8,74 +8,84 @@ import wallace from '@projectwallace/stylelint-plugin';
 import webUi from '@rasm/web-ui/package.json' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Result, Schema, String } from 'effect';
+import { Array, Match, Result, Schema, String, Struct } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import defensive from 'stylelint-plugin-defensive-css';
 import taraz from 'stylelint-taraz';
 import { themeReference } from 'stylelint-taraz/theme-loader';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const VENDOR_PREFIX = /^-(?!-)/v;
-const TOP = dirname(import.meta.dirname);
 const IGNORED = ['**/dist/**', 'tests/benchmarks/typescript/stylelint/fixtures/**'];
+const rulePlugins = [...defensive, ...wallace];
+const VENDOR_PREFIX = /^-(?!-)/v;
+const WORKSPACE_ROOT = dirname(import.meta.dirname);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.String));
-const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.String), dependencies: Dependencies, devDependencies: Dependencies, peerDependencies: Dependencies })));
-
-// --- [GRAMMAR] -------------------------------------------------------------------------
+// --- [CSS_GRAMMAR]
 
 const { lexer } = fork(patches.next);
 
-const leaves = (node: DSNode): readonly DSNode[] =>
-    Match.value(node).pipe(
-        Match.discriminators('type')({ Group: ({ terms }) => terms.flatMap(leaves), Multiplier: ({ term }) => leaves(term), Type: ({ name }) => (name.endsWith('()') ? [node] : Array.fromNullishOr(lexer.getType(name)?.syntax).flatMap(leaves)) }),
-        Match.orElse(() => [node]),
-    );
-
-const grammar = (name: string) => leaves({ type: 'Type', name, opts: null });
+const grammar = (name: string): readonly DSNode[] => Array.fromNullishOr(lexer.getType(name)?.syntax).flatMap(leaves);
+const leaves: (node: DSNode) => readonly DSNode[] = Match.type<DSNode>().pipe(
+    Match.discriminators('type')({ Group: ({ terms }) => terms.flatMap(leaves), Multiplier: ({ term }) => leaves(term), Type: (node) => (node.name.endsWith('()') ? [node] : grammar(node.name)) }),
+    Match.orElse((node) => [node]),
+);
 const keywords = (name: string) =>
     grammar(name)
         .flatMap((node) => (node.type === 'Keyword' ? [RegExp.escape(node.name)] : []))
         .join('|');
-const systemColors = keywords('system-color');
-const easings = keywords('easing-function');
 const colorFunctions = grammar('color-function')
     .flatMap((node) => (node.type === 'Type' && node.name !== 'oklch()' && node.name !== 'alpha()' ? [RegExp.escape(node.name.slice(0, -2))] : []))
     .join('|');
+const easings = keywords('easing-function');
+const systemColors = keywords('system-color');
 
-// --- [SHEETS] --------------------------------------------------------------------------
+// --- [STYLESHEET_REFERENCES]
 
-const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
-const defaultTheme = themeAt(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), (module: { readonly Theme: typeof Theme }) => module.Theme.default);
-const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: TOP, encoding: 'utf-8' })
+const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['dependencies', 'devDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))), name: Schema.optionalKey(Schema.String) })));
+
+const themeCss = (theme: Theme) => Result.getOrThrow(theme.toCss());
+const defaultTheme = themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), async () => themeCss((await import('@rasm/web-ui/theme')).Theme.default));
+const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
     .split('\0')
     .filter(String.isNonEmpty)
-    .map((file) => join(TOP, file))
+    .map((file) => join(WORKSPACE_ROOT, file))
     .filter(existsSync);
 
-const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].flatMap(([manifest = join(TOP, 'package.json'), files]) => {
+const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].flatMap(([manifest = join(WORKSPACE_ROOT, 'package.json'), files]) => {
     const config = join(dirname(manifest), 'theme.config.ts');
     const { name, ...dependencies } = decodeManifest(readFileSync(manifest, 'utf-8'));
     const defaults = name === webUi.name || Object.values(dependencies).some((declared) => Object.hasOwn(declared, webUi.name)) ? [defaultTheme] : [];
-    const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : defaults;
+    const themes = existsSync(config) ? [themeReference(config, (target) => import(pathToFileURL(target).href).then((module: { readonly default: Theme }) => themeCss(module.default)))] : defaults;
     return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));
 });
 
-// --- [STYLELINT] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const stylelintConfig: Config = {
-    extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
-    plugins: [...defensive, ...wallace, 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-high-performance-animation', 'stylelint-gamut', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', '@csstools/stylelint-no-invalid-at-import-rules-when-bundling'],
+    // --- [DEFAULTS]
+
     ignoreDisables: true,
-    ignoreFiles: IGNORED.map((glob) => join(TOP, glob)),
     languageOptions: { ...taraz.languageOptions, directionality: { block: 'top-to-bottom', inline: 'left-to-right' } },
-    overrides,
+
+    // --- [INPUTS]
+
+    ignoreFiles: IGNORED.map((glob) => join(WORKSPACE_ROOT, glob)),
+
+    // --- [DEPENDENCIES]
+
+    extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
+    plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-gamut', 'stylelint-high-performance-animation', 'stylelint-order'],
+
+    // --- [RULES]
+
     rules: {
-        ...Object.fromEntries([...defensive, ...wallace].flatMap((plugin) => ('ruleName' in plugin && !/\/m(?:ax|in)-/v.test(plugin.ruleName) ? [[plugin.ruleName, true]] : []))),
+        // --- [PLUGIN_RULES]
+
+        ...Object.fromEntries(rulePlugins.flatMap((plugin) => ('ruleName' in plugin && !/\/m(?:ax|in)-/v.test(plugin.ruleName) ? [[plugin.ruleName, true]] : []))),
         '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': true,
         '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': true,
         'a11y/content-property-no-static-value': null,
@@ -84,10 +94,6 @@ const stylelintConfig: Config = {
         'a11y/media-prefers-reduced-motion': null,
         'a11y/no-display-none': null,
         'a11y/selector-pseudo-class-focus': null,
-        'alpha-value-notation': 'number',
-        'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
-        'custom-property-pattern': /^[a-z][0-9a-z]*(?:-(?:-\d+|[0-9a-z]+))*$/v,
-        'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w\-])all(?![\w\-])/iv] },
         'defensive-css/no-fixed-sizes': null,
         'defensive-css/no-mixed-vendor-prefixes': null,
         'defensive-css/no-user-select-none': null,
@@ -101,20 +107,7 @@ const stylelintConfig: Config = {
         'defensive-css/require-prefers-reduced-motion': null,
         'defensive-css/require-pure-selectors': null,
         'defensive-css/require-scrollbar-gutter': null,
-        'display-notation': 'short',
-        'font-weight-notation': ['numeric', { ignore: ['relative'] }],
-        'function-disallowed-list': [VENDOR_PREFIX, new RegExp(`^(?:${colorFunctions}|device-cmyk)$`, 'iu')],
-        'function-no-unknown': true,
-        'function-url-no-scheme-relative': true,
-        'function-url-scheme-allowed-list': ['data'],
         'gamut/color-no-out-gamut-range': true,
-        'import-notation': 'string',
-        'keyframe-selector-notation': 'percentage',
-        'media-feature-name-disallowed-list': [/^(?:max-|min-)?device-(?:aspect-ratio|height|width)$/iv, VENDOR_PREFIX],
-        'media-feature-name-no-vendor-prefix': null,
-        'no-descending-specificity': null,
-        'no-unknown-animations': true,
-        'number-max-precision': null,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
         'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
@@ -127,6 +120,26 @@ const stylelintConfig: Config = {
         'projectwallace/no-invalid-z-index': null,
         'projectwallace/no-property-shorthand': null,
         'projectwallace/no-pseudo-elements-in-is-where': null,
+
+        // --- [CORE_RULES]
+
+        'alpha-value-notation': 'number',
+        'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
+        'custom-property-pattern': /^[a-z][0-9a-z]*(?:-(?:-\d+|[0-9a-z]+))*$/v,
+        'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w\-])all(?![\w\-])/iv] },
+        'display-notation': 'short',
+        'font-weight-notation': ['numeric', { ignore: ['relative'] }],
+        'function-disallowed-list': [VENDOR_PREFIX, new RegExp(`^(?:${colorFunctions}|device-cmyk)$`, 'iu')],
+        'function-no-unknown': true,
+        'function-url-no-scheme-relative': true,
+        'function-url-scheme-allowed-list': ['data'],
+        'import-notation': 'string',
+        'keyframe-selector-notation': 'percentage',
+        'media-feature-name-disallowed-list': [/^(?:max-|min-)?device-(?:aspect-ratio|height|width)$/iv, VENDOR_PREFIX],
+        'media-feature-name-no-vendor-prefix': null,
+        'no-descending-specificity': null,
+        'no-unknown-animations': true,
+        'number-max-precision': null,
         'property-disallowed-list': [VENDOR_PREFIX],
         'property-layout-mappings': 'flow-relative',
         'property-no-vendor-prefix': null,
@@ -141,6 +154,10 @@ const stylelintConfig: Config = {
         'value-keyword-layout-mappings': 'flow-relative',
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', new RegExp(`^(?:${systemColors}|${easings})$`, 'iu')] }],
     },
+
+    // --- [OVERRIDES]
+
+    overrides,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
