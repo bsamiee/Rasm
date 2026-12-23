@@ -81,6 +81,8 @@ jobs:
                   git checkout --detach "${commit:-${GITHUB_SHA}}"
             - name: Select newest Xcode
               uses: $/.github/actions/apple-toolchain
+              with:
+                  metal: 'false'
             - &setup-release
               name: Set up Nix
               timeout-minutes: *net-timeout
@@ -121,7 +123,7 @@ jobs:
               with:
                   if-no-files-found: ignore
                   include-hidden-files: true
-                  name: ${{ github.job }}-reports
+                  name: ${{ github.job }}-${{ strategy.job-index }}-reports
                   overwrite: true
                   path: |-
                       .cache/.build/cmake/*/*.log
@@ -166,7 +168,7 @@ jobs:
             - name: Install workspace dependencies
               run: dev-setup pnpm
             - name: Install Chromium for extension media
-              if: ${{ env.ATTACH != '' }}
+              if: ${{ fromJSON(needs.version.outputs.browser).media }}
               run: playwright install --with-deps --no-shell chromium
 
             # --- [PUBLISH]
@@ -194,7 +196,7 @@ jobs:
               env:
                   CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
-              run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
+              run: nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects="${PUBLISH}"
 
             # --- [REPORTS]
 
@@ -203,10 +205,15 @@ jobs:
     # --- [PACKAGES]
 
     packages:
-        name: Packages and apps
+        name: Packages and apps ${{ matrix.name }}
         needs: version
         if: ${{ needs.version.outputs.packages != '' }}
-        runs-on: ${{ case(fromJSON(needs.version.outputs.packages).darwin, fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner, fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner) }}
+        strategy:
+            fail-fast: ${{ fromJSON(needs.version.outputs.packages).ordered }}
+            max-parallel: ${{ case(fromJSON(needs.version.outputs.packages).ordered, 1, 2) }}
+            matrix:
+                include: ${{ fromJSON(needs.version.outputs.packages).rows }}
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: 120
         environment: *release
         permissions:
@@ -214,31 +221,30 @@ jobs:
             contents: write # Release asset uploads
             id-token: write # NuGet and crates.io trusted publishing
         env:
-            ATTACH: ${{ fromJSON(needs.version.outputs.packages).attach }}
-            PUBLISH: ${{ fromJSON(needs.version.outputs.packages).publish }}
-            RETAINED_ARCHIVE: retained-packages-${{ needs.version.outputs.commit }}.tar
-            RETAINED_ATTACH: ${{ fromJSON(needs.version.outputs.packages).retained.attach }}
-            RETAINED_PACK: ${{ fromJSON(needs.version.outputs.packages).retained.projects }}
-            RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.packages).retained.publish }}
+            ATTACH: ${{ matrix.attach }}
+            PUBLISH: ${{ matrix.publish }}
+            RETAINED_ARCHIVE: retained-packages-${{ matrix.name }}-${{ needs.version.outputs.commit }}.tar
+            RETAINED_ATTACH: ${{ matrix.retained.attach }}
+            RETAINED_PACK: ${{ matrix.retained.projects }}
         steps:
 
             # --- [SETUP]
 
             - *checkout
             - name: Select newest Xcode
-              if: ${{ fromJSON(needs.version.outputs.packages).darwin }}
+              if: ${{ matrix.system == 'aarch64-darwin' }}
               uses: $/.github/actions/apple-toolchain
             - *setup-release
             - name: Install workspace dependencies
               env:
-                  CMAKE: ${{ fromJSON(needs.version.outputs.packages).cmake }}
+                  CMAKE: ${{ matrix.cmake }}
               run: |-
                   case ${CMAKE} in
                       true) dev-setup vcpkg pnpm ;;
                       *) dev-setup pnpm ;;
                   esac
             - name: Configure Xcode CMake presets
-              if: ${{ fromJSON(needs.version.outputs.packages).cmake }}
+              if: ${{ matrix.cmake }}
               run: nx run-many --targets=configure --configuration=xcode
 
             # --- [ARTIFACT_RECOVERY]
@@ -268,8 +274,8 @@ jobs:
             - id: development
               name: Import Apple Development certificate
               if: &needs-signing >-
-                  ${{ fromJSON(needs.version.outputs.packages).codesign && (env.ATTACH != '' || env.PUBLISH != ''
-                  || (steps.retained.outputs.status != 'found' && fromJSON(needs.version.outputs.packages).retained.notarize)) }}
+                  ${{ matrix.codesign && (env.ATTACH != ''
+                  || (steps.retained.outputs.status != 'found' && matrix.retained.notarize)) }}
               uses: apple-actions/import-codesign-certs@v7.2.0
               with:
                   p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
@@ -288,14 +294,14 @@ jobs:
             - name: Build retained packages
               if: &build-retained ${{ env.RETAINED_PACK != '' && steps.retained.outputs.status != 'found' }}
               env:
-                  ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_ISSUER_ID, '') }}
-                  ASC_API_KEY_ID: &notary-id ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_ID, '') }}
-                  ASC_API_KEY_P8: &notary-key ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_P8, '') }}
+                  ASC_API_ISSUER_ID: &notary-issuer ${{ case(matrix.codesign, secrets.ASC_API_ISSUER_ID, '') }}
+                  ASC_API_KEY_ID: &notary-id ${{ case(matrix.codesign, secrets.ASC_API_KEY_ID, '') }}
+                  ASC_API_KEY_P8: &notary-key ${{ case(matrix.codesign, secrets.ASC_API_KEY_P8, '') }}
               run: nx run-many --targets=pack --configuration=release --projects="${RETAINED_PACK}"
             - name: Archive retained packages
               if: *build-retained
               env:
-                  PACK_OUTPUTS: ${{ toJSON(fromJSON(needs.version.outputs.packages).retained.outputs) }}
+                  PACK_OUTPUTS: ${{ toJSON(matrix.retained.outputs) }}
               run: |-
                   shopt -s dotglob globstar lastpipe
                   jq --raw-output0 '.[]' <<< "${PACK_OUTPUTS}" | mapfile -d '' -t patterns
@@ -331,25 +337,25 @@ jobs:
               run: nx run-many --targets=attach --configuration=release --excludeTaskDependencies --projects="${RETAINED_ATTACH}"
             - id: nuget
               name: Get NuGet API key
-              if: ${{ fromJSON(needs.version.outputs.packages).oidc.nuget }}
+              if: ${{ matrix.oidc.nuget }}
               timeout-minutes: *net-timeout
               uses: NuGet/login@v1.2.0
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
               name: Get crates.io token
-              if: ${{ fromJSON(needs.version.outputs.packages).oidc.crates }}
+              if: ${{ matrix.oidc.crates }}
               timeout-minutes: *net-timeout
               uses: rust-lang/crates-io-auth-action@v1.0.6
             - name: Check registry credentials
-              if: ${{ env.PUBLISH != '' || env.RETAINED_PUBLISH != '' }}
+              if: ${{ env.PUBLISH != '' }}
               env: &registry
                   ASC_API_ISSUER_ID: *notary-issuer
                   ASC_API_KEY_ID: *notary-id
                   ASC_API_KEY_P8: *notary-key
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
-                  CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.packages).credentials) }}
+                  CREDENTIALS: ${{ toJSON(matrix.credentials) }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
                   RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
                   RCLONE_S3_ENDPOINT: ${{ vars.RCLONE_S3_ENDPOINT }}
@@ -359,14 +365,10 @@ jobs:
                   SPARKLE_REMOTE: ${{ vars.SPARKLE_REMOTE }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
               run: jq -n -L .github 'include "delivery"; credentials'
-            - name: Publish packages
+            - name: Publish packages and Sparkle feeds
               if: ${{ env.PUBLISH != '' }}
               env: *registry
-              run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
-            - name: Publish retained packages and Sparkle feeds
-              if: ${{ env.RETAINED_PUBLISH != '' }}
-              env: *registry
-              run: nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects="${RETAINED_PUBLISH}"
+              run: nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects="${PUBLISH}"
 
             # --- [REPORTS]
 
@@ -413,8 +415,8 @@ jobs:
               with:
                   dev-shell: ci-unreal
                   install: skip
-            - name: Install JavaScript packages
-              run: dev-setup pnpm
+            - name: Install workspace dependencies
+              run: dev-setup vcpkg pnpm
 
             # --- [PUBLISH]
 
@@ -427,10 +429,11 @@ jobs:
               uses: actions/upload-artifact@v7.0.2
               with:
                   if-no-files-found: ignore
+                  include-hidden-files: true
                   name: unreal-${{ matrix.engine }}-reports
                   overwrite: true
                   path: |-
-                      .artifacts/unreal/*/report
+                      .artifacts/unreal/*/log
                       **/Saved/Crashes
 
     # --- [FINALIZE]
