@@ -107,7 +107,8 @@ Nix and NuGet ownership:
 - Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
 - Metal apps run on CoreCLR
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
-- Each binding set writes `<Set>.inputs` from tool versions, its arguments, interface headers, digest entry and library metadata, and a change to any regenerates it
+- Each binding set writes `<Set>.inputs`, and a change to it regenerates the set
+- `.inputs` holds tool versions, arguments, interface headers, digest entry and library metadata
 
 ## [03]-[MANIFESTS]
 
