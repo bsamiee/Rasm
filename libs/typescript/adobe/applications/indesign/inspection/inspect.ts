@@ -12,9 +12,12 @@ import { Properties } from '#/scripting/properties';
 import { findChange } from '#/search/find-change';
 import { TextSettings } from '#/text/settings';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const view = Inspection.cases.Object.fields.view.from.schema;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const extremes = Struct.makeReducer({ top: Number.ReducerMin, left: Number.ReducerMin, bottom: Number.ReducerMax, right: Number.ReducerMax });
 const extent = Effect.fn('extent')(function* (page: Page) {
     const { AnchorPoint, BoundingBoxLimits, CoordinateSpaces } = yield* InDesign;

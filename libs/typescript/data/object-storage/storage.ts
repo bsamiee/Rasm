@@ -38,14 +38,7 @@ interface Backend {
     readonly sign?: (request: typeof Presigned.Request.Type, options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Presigned, ObjectStorageError>;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class ByteRange extends Schema.Opaque<ByteRange>()(Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start))) {}
-
-const isByteRange = Schema.is(ByteRange);
-const isOperation = Schema.is(ObjectStorageError.fields.operation);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
     make: ({
@@ -97,8 +90,6 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             }),
         }),
 }) {
-    // --- [MODELS]
-
     static readonly awsEnvConfig = Config.all({
         endpoint: Config.NonEmptyString('AWS_ENDPOINT_URL_S3'),
         publicEndpoint: Config.option(Config.NonEmptyString('S3_PUBLIC_ENDPOINT_URL')),
@@ -108,6 +99,11 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         sessionToken: Config.option(Config.Redacted('AWS_SESSION_TOKEN')),
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isByteRange = Schema.is(ByteRange);
+const isOperation = Schema.is(ObjectStorageError.fields.operation);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

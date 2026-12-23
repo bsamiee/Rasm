@@ -3,15 +3,15 @@ import { Array, Boolean, ByteSize, Cause, Config, ConfigProvider, type Data, Def
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENV_FLAG = Config.Boolean();
+const SAME_ROWS = Record.makeEquivalence(Equivalence.strictEqual<string>());
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type AgentOutcome = { readonly answer: string; readonly reason: TurnCompleteReason };
 type AgentSpec = Parameters<EngineInterface['agent']['register']>[0];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SAME_ROWS = Record.makeEquivalence(Equivalence.strictEqual<string>());
-const ENV_FLAG = Config.Boolean();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,8 +31,6 @@ const registerAll = <A, R extends { readonly dispose: () => Promise<void> }>(eve
 
 const readMessages = <A>(subject: string, run: () => Promise<readonly A[] | { readonly deny: string }>): Effect.Effect<readonly A[], HarnessError> =>
     HostCall.engine('session.messages', subject, { run, refusal: (answer) => ('deny' in answer ? answer.deny : undefined) }).pipe(Effect.filterOrElse((answer): answer is readonly A[] => !('deny' in answer), Effect.die));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makeEngine(
     $: EngineInterface,

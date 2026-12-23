@@ -9,12 +9,7 @@ import { Array, Effect, Equal, flow, Number, Option, Predicate, Record, Schema, 
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type MemberName<E> = Extract<keyof E, Uppercase<string>>;
-type Placed = InDesignDOMObject<unknown> & Pick<TextDefault, 'paragraphDirection'>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NUMBERING = {
     DEFAULT_DIGITS: null,
@@ -85,7 +80,10 @@ const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph
     Record.ReadonlyRecord<string, keyof TextDefault>
 >;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type MemberName<E> = Extract<keyof E, Uppercase<string>>;
+type Placed = InDesignDOMObject<unknown> & Pick<TextDefault, 'paragraphDirection'>;
 
 const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decode(SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
 const DirectionMember = Schema.Literals(['LEFT_TO_RIGHT_DIRECTION', 'RIGHT_TO_LEFT_DIRECTION'] as const satisfies readonly MemberName<typeof ParagraphDirectionOptions>[]).transform(['LTR', 'RTL']);

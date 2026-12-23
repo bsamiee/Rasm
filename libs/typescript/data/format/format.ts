@@ -1,11 +1,6 @@
 import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, Iterable, Match, Option, Predicate, type Record, Result, Schema, UndefinedOr } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Amount = number | bigint | BigDecimal.BigDecimal;
-type Instant = DateTime.DateTime | Intl.FormattableTemporalObject;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RELATIVE_UNITS = Array.map(
     [
@@ -26,9 +21,11 @@ const DURATION_PRECISION = [
     [Duration.minutes(1), { milliseconds: 'numeric', fractionalDigits: 1 }],
     [Duration.infinity, { milliseconds: 'numeric', fractionalDigits: 0 }],
 ] as const satisfies Array.NonEmptyReadonlyArray<readonly [Duration.Duration, Intl.DurationFormatOptions]>;
-const decodeNumericLiteral = Schema.decodeUnknownOption(Schema.TemplateLiteral([Schema.Finite]));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Amount = number | bigint | BigDecimal.BigDecimal;
+type Instant = DateTime.DateTime | Intl.FormattableTemporalObject;
 
 class Format extends Data.Class<{
     readonly locales?: Intl.LocalesArgument;
@@ -38,16 +35,12 @@ class Format extends Data.Class<{
     readonly relativeTimeFormat?: Intl.RelativeTimeFormatOptions;
     readonly dateTimeFormat?: Intl.DateTimeFormatOptions;
 }> {
-    // --- [FORMATTERS]
-
     static readonly #defaultNumber = Function.memoize((format: Format) => format.#number());
     static readonly #plural = Function.memoize((format: Format) => new Intl.PluralRules(format.locales, Format.#defaultNumber(format).resolvedOptions()));
     static readonly #ungrouped = Function.memoize(({ locales }: Format) => new Intl.NumberFormat(locales, { useGrouping: false }));
     static readonly #relative = Function.memoize(({ locales, relativeTimeFormat }: Format) => new Intl.RelativeTimeFormat(locales, relativeTimeFormat));
     static readonly #date = Function.memoize(({ locales, dateTimeFormat }: Format) => new Intl.DateTimeFormat(locales, dateTimeFormat));
     readonly #durations = Function.memoize((options: Intl.DurationFormatOptions) => new Intl.DurationFormat(this.locales, { ...this.durationFormat, ...options }));
-
-    // --- [OPERATIONS]
 
     number(amount: Amount, options?: Intl.NumberFormatOptions) {
         return (options === undefined ? Format.#defaultNumber(this) : this.#number(options)).format(toNumeric(amount));
@@ -122,6 +115,8 @@ class Format extends Data.Class<{
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeNumericLiteral = Schema.decodeUnknownOption(Schema.TemplateLiteral([Schema.Finite]));
 
 const toNumeric = (amount: Amount) =>
     BigDecimal.isBigDecimal(amount)

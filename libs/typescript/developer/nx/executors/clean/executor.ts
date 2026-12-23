@@ -7,7 +7,7 @@ import { expandOutputs } from 'nx/src/native';
 import { executor } from '#/executor';
 import { NxWorkspace } from '#/workspace';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parentDirs = (at: string) => NxWorkspace.ancestors(at).filter((dir) => dir !== '.');
 

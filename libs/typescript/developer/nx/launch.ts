@@ -6,27 +6,27 @@ import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, S
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
+const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], wpf: ['display'] };
+const PRIVATE =
+    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
+// Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
+const SEED_BITS = 31;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Channel = Schema.Literals(['containers', 'display', 'gpu', 'profile']);
 const Sampling = Schema.Struct({ environment: Schema.optionalKey(Schema.NonEmptyString), flags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) });
 const Policy = Schema.Struct({ suite: Schema.optionalKey(Schema.NonEmptyString), sampling: Schema.optionalKey(Sampling), fresh: Schema.optionalKey(Schema.Literal(true)) });
-const decodePolicy = Schema.decodeUnknownEffect(Policy);
-const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Channel));
-
-// Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
-const SEED_BITS = 31;
-const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
-const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], wpf: ['display'] };
-const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
-const PRIVATE =
-    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePolicy = Schema.decodeUnknownEffect(Policy);
+const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Channel));
+const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
+const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
 
 const freshSeed = (id: string) => SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)));
 
@@ -55,8 +55,6 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
               });
     return ChildProcessSpawner.make((command) => inherited.spawn(own(command)));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Launch = {
     Channel,

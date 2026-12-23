@@ -1,6 +1,6 @@
 import { Predicate, Schema, SchemaAST } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const makeHostObject = <const Fields extends Schema.Struct.Fields, Kind extends object = object>(fields: Fields, kind?: Predicate.Refinement<object, Kind>) => {
     const properties = SchemaAST.toType(Schema.Struct(fields).ast).propertySignatures.map(({ name, type }) => ({

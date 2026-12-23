@@ -1,7 +1,7 @@
 import { SearchError } from '@rasm/search/errors';
 import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const OptionalFlag = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
 const OptionalText = Schema.String.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone));

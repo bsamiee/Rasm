@@ -5,12 +5,13 @@ import { Array, Effect, FileSystem, Filter, Path, type PlatformError, Record, Sc
 
 type ClassCatalog = ReturnType<typeof Declaration.catalog<typeof Declaration.cases.Class.Type>>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const BooleanText = Schema.Literals(['true', 'false']).transform([true, false]);
 const Kind = Schema.Literals(['class', 'instance']).transform([true, false]);
 const Callable = Schema.Struct({ name: Schema.String, dataType: Declaration.TrimmedText, propKind: Kind, async: BooleanText, params: Schema.Array(Schema.Struct({ name: Schema.optionalKey(Schema.String), dataType: Declaration.TrimmedText, optional: BooleanText })) });
 const Constructor = Schema.Struct({ propKind: Schema.Literal('constructor') });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeManifest = Schema.decodeEffect(
     Schema.Struct({
         name: Schema.String,
@@ -18,8 +19,6 @@ const decodeManifest = Schema.decodeEffect(
         methods: Schema.Union([Callable, Constructor]).pipe(Schema.Array, Schema.NullOr),
     }).pipe(Schema.Array, Schema.fromJsonString),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isCallable = Schema.is(Callable);
 const MediaEncoderDeclarations: { readonly decode: (text: string) => Effect.Effect<ClassCatalog, Schema.SchemaError>; readonly read: (bundle: URL) => Effect.Effect<ClassCatalog, Schema.SchemaError | PlatformError.BadArgument | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> } = {

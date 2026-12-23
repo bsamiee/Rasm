@@ -7,7 +7,7 @@ import { Presigned } from '#/presigned';
 import { Provider } from '#/providers/provider';
 import { ObjectStorage } from '#/storage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 

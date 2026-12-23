@@ -10,12 +10,11 @@ import { HarnessError } from '#/errors';
 import { Mod } from '#/plugin/mod';
 import { Engine } from '#/session/engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COLLATOR = new Intl.Collator(undefined, { numeric: true });
-const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
     make: Effect.fnUntraced(function* (parser?: Pick<Shell['Service'], 'dialect' | 'read'>) {
@@ -114,6 +113,10 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
         };
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

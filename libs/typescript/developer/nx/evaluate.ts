@@ -11,12 +11,12 @@ import { Rpc, RpcClient, RpcGroup, RpcServer } from 'effect/rpc';
 import { Reach } from '#/reach';
 import { NxWorkspace } from '#/workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const POOL_MAX = Number.clamp(availableParallelism(), { minimum: 2, maximum: 8 });
 const MAX_GRAPH_ENTRIES = 512;
+const POOL_MAX = Number.clamp(availableParallelism(), { minimum: 2, maximum: 8 });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const EvaluateError = Schema.Struct({ message: Schema.String, stack: Schema.optionalKey(Schema.String) });
 const EvaluateRpc = RpcGroup.make(
@@ -27,18 +27,9 @@ const EvaluateRpc = RpcGroup.make(
     }),
 );
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const poolLayer = (fresh: boolean) => {
-    const options = { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } };
-    return RpcClient.layerProtocolWorker(fresh ? { size: 1, concurrency: 1 } : { minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: Duration.millis(500) }).pipe(
-        Layer.provide(Layer.unwrap(Effect.promise(() => import('@effect/platform-node/NodeWorker')).pipe(Effect.map(({ layer }) => layer(() => new Worker(new URL(import.meta.url), options)))))),
-    );
-};
-const pooled = ManagedRuntime.make(poolLayer(false));
 const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.isError(cause) ? { message: cause.message, ...(cause.stack !== undefined && { stack: cause.stack }) } : { message: Formatter.format(cause) });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(spec: { readonly worker: string; readonly reply: S; readonly task?: Record.ReadonlyRecord<string, unknown>; readonly fresh?: boolean; readonly source?: { readonly workspaceRoot: string; readonly file: string } }) {
     const { worker, reply, task = {}, fresh = false, source } = spec;
@@ -51,8 +42,6 @@ const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
     const answer = yield* fresh ? Effect.provide(call, poolLayer(true)) : Effect.provideContext(call, yield* pooled.contextEffect);
     return { ...(yield* Schema.decodeUnknownEffect(reply)(answer.value)), loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => NxWorkspace.relativize(source.workspaceRoot, at))]).filter(NxWorkspace.isWorkspacePath) };
 });
-
-// --- [WORKER] --------------------------------------------------------------------------
 
 const runWorker = Effect.fnUntraced(function* () {
     const staticGraph = new Map<string, Map<string, string>>();
@@ -145,6 +134,18 @@ const runWorker = Effect.fnUntraced(function* () {
     const runner = yield* Effect.promise(() => import('@effect/platform-node/NodeWorkerRunner'));
     return yield* RpcServer.make(EvaluateRpc, { concurrency: 1 }).pipe(Effect.provide([handlers, RpcServer.layerProtocolWorkerRunner.pipe(Layer.provide(runner.layer))]));
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const poolLayer = (fresh: boolean) => {
+    const options = { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } };
+    return RpcClient.layerProtocolWorker(fresh ? { size: 1, concurrency: 1 } : { minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: Duration.millis(500) }).pipe(
+        Layer.provide(Layer.unwrap(Effect.promise(() => import('@effect/platform-node/NodeWorker')).pipe(Effect.map(({ layer }) => layer(() => new Worker(new URL(import.meta.url), options)))))),
+    );
+};
+const pooled = ManagedRuntime.make(poolLayer(false));
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [runWorker]
     .filter(() => import.meta.main && parentPort !== null)

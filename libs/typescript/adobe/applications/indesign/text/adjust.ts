@@ -7,18 +7,16 @@ import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 import { TextSettings } from '#/text/settings';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Glyphs = ReturnType<typeof glyphsOf>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MARK = /^\p{M}$/v;
 const SEPARATOR = /^[\p{Default_Ignorable_Code_Point}\p{White_Space}]$/v;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [GAPS]
+type Glyphs = ReturnType<typeof glyphsOf>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const glyphsOf = ({ characters }: Pick<Text, 'characters'>) => {
     const laid = (at: number) =>
@@ -45,8 +43,6 @@ const gap = (glyphs: Glyphs, boundary: number) =>
             Match.orElse(() => Option.none()),
         );
     });
-
-// --- [WRITES]
 
 const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: RequestPayloads['Adjust']['deltas']) {
     const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;

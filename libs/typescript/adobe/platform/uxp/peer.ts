@@ -7,7 +7,7 @@ import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Predicate
 import { Rpc, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
 import type { UxpManifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Result = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
 const Failure = Schema.Union([SearchError, ObjectModelError, Schema.ErrorInstance()]);
@@ -15,12 +15,8 @@ const EvaluateGroup = RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struc
 const RenderGroup = RpcGroup.make(Rpc.make('render', { payload: Schema.Struct({ target: Specifier.FromString }), success: Schema.Struct({ image: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }), error: Failure }));
 
 class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({ application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]), plugin: Schema.String }) {
-    // --- [CONSTANTS]
-
     static readonly path = '/link' as const;
     static readonly origin = 'file://' as const;
-
-    // --- [SCHEMAS]
 
     static readonly Event = Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) });
     static readonly Failure = Failure;
@@ -36,7 +32,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
     });
     static readonly Render = Object.assign(RenderGroup, { bind: <E extends typeof Failure.Type, R = never>(render: (target: Specifier) => Effect.Effect<Rpc.Success<RpcGroup.Rpcs<typeof RenderGroup>>, E, R>) => [RenderGroup, RenderGroup.toLayer({ render: ({ target }) => render(target) })] as const });
 
-    // --- [OPERATIONS]
+    // --- [CONNECTIONS]
 
     static readonly group = <R extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<R>) => UxpPeer.Events.merge(rpcs.middleware(Dialogs));
     static readonly connect = Effect.fnUntraced(function* <const Protocol extends readonly (readonly [RpcGroup.Any, Layer.Any])[], EA, RA, RD = never, EE extends Error = never, RE = never>(
@@ -76,12 +72,12 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
             Predicate.isString(application) ? application === name : application.href === url.href;
 }
 
+const Dialogs = RpcMiddleware.Service<{ readonly _tag: '@rasm/uxp/peer/Dialogs' }>()('@rasm/uxp/peer/Dialogs', { error: ObjectModelError });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeWebSocketUrl = Schema.decodeOption(Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:')));
 const encodePeer = Schema.encodeEffect(UxpPeer);
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const Dialogs = RpcMiddleware.Service<{ readonly _tag: '@rasm/uxp/peer/Dialogs' }>()('@rasm/uxp/peer/Dialogs', { error: ObjectModelError });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

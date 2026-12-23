@@ -11,11 +11,9 @@ import { sharedDataDirectory, workspaceDataDirectoryForWorkspace } from 'nx/src/
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { NxError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const PLATFORMS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = { darwin: 'darwin', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux', windows: 'win32' };
 const MACHINE_COMMAND = /\b(?:hostname|sw_vers|whoami)\b|\bid\s+-un\b|\buname\s+-n\b|\/(?:Users|opt\/homebrew)\//v;
-const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'HOME',
     'USER',
@@ -45,10 +43,11 @@ const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP',
 ]);
+const PLATFORMS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = { darwin: 'darwin', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux', windows: 'win32' };
+const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
 class Dependencies extends Schema.Opaque<Dependencies>()(
     Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))))),
 ) {
@@ -56,6 +55,8 @@ class Dependencies extends Schema.Opaque<Dependencies>()(
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
 
 const findManifest = (specifier: string, base?: string | URL) =>
     Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, base)).pipe(
@@ -75,8 +76,6 @@ const readPackageManifest = (moduleUrl: string) =>
         Result.flatMap((m) => decodePackageManifest(createRequire(moduleUrl)(m))),
         Result.getOrThrow,
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,

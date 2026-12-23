@@ -1,11 +1,11 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SEVERITY = { Undecodable: 'Error', Missing: 'Warn', Mismatch: 'Error', Refused: 'Error', Unsupported: 'Error', Unavailable: 'Warn', Ambiguous: 'Error' } as const satisfies Record<NxError['reason']['_tag'], LogLevel.Severity>;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class NxError extends ReasonError.tagged<NxError>()('NxError', {
     Undecodable: { files: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey) },
@@ -16,8 +16,6 @@ class NxError extends ReasonError.tagged<NxError>()('NxError', {
     Unavailable: {},
     Ambiguous: { candidates: Schema.NonEmptyArray(Schema.String) },
 }) {
-    // --- [REPORTING]
-
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return SEVERITY[this.reason._tag];
     }

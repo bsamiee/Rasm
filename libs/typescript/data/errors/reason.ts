@@ -4,43 +4,7 @@ import { Array, ByteSize, Duration, ErrorReporter, Filter, Formatter, flow, type
 
 type AttributePrimitive = string | number | boolean;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-
-const nonEmpty = Option.liftPredicate(String.isNonEmpty);
-const renderValue: (value: unknown, describe: typeof ReasonError.describe) => Option.Option<string> = Match.fn((value: unknown, describe: typeof ReasonError.describe) => ({ value, description: describe(value) })).pipe(
-    Match.when({ description: Predicate.isString }, ({ description }) => nonEmpty(description)),
-    Match.when({ value: Predicate.isNullish }, Option.none<string>),
-    Match.when({ value: Duration.isDuration }, ({ value }) => value.pipe(Duration.format, Option.some)),
-    Match.when({ value: ByteSize.isByteSize }, ({ value }) => Option.some(ByteSize.format(value))),
-    Match.when({ value: Option.isOption }, ({ value }, _input, describe) => Option.flatMap(value, (inner) => renderValue(inner, describe))),
-    Match.when({ value: isArray }, ({ value }, _input, describe) =>
-        nonEmpty(
-            Array.filterMap(
-                value,
-                Filter.fromPredicateOption((item) => renderValue(item, describe)),
-            ).join(', '),
-        ),
-    ),
-    Match.when({ value: Predicate.isString }, ({ value }) => nonEmpty(value)),
-    Match.when({ value: Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBoolean, Predicate.isBigInt)) }, ({ value }) => Option.some(`${value}`)),
-    Match.orElse(({ value }) => nonEmpty(Formatter.format(value))),
-);
-
-const toPrimitiveAttribute: (value: unknown) => Option.Option<AttributePrimitive> = Match.type<unknown>().pipe(
-    Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
-    Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
-    Match.when(Option.isOption, (option) => Option.flatMap(option, toPrimitiveAttribute)),
-    Match.when(Predicate.or(Predicate.isString, Predicate.or(Predicate.isNumber, Predicate.isBoolean)), (primitive) => Option.some(primitive)),
-    Match.orElse(Option.none<AttributePrimitive>),
-);
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
 class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique symbol }>('ReasonError')({ reason: Schema.Struct({ _tag: Schema.String }), subject: Schema.String, cause: Schema.optionalKey(Schema.Defect()), message: Schema.String }) {
-    // --- [CONSTRUCTORS]
-
     static tagged<Self>() {
         return <const Tag extends string, const Cases extends Record.ReadonlyRecord<string, Schema.Struct.Fields>>(tag: Tag, cases: Cases) =>
             ReasonError.extend<
@@ -97,6 +61,38 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
         return ReasonError.attributes(this);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
+
+const nonEmpty = Option.liftPredicate(String.isNonEmpty);
+const renderValue: (value: unknown, describe: typeof ReasonError.describe) => Option.Option<string> = Match.fn((value: unknown, describe: typeof ReasonError.describe) => ({ value, description: describe(value) })).pipe(
+    Match.when({ description: Predicate.isString }, ({ description }) => nonEmpty(description)),
+    Match.when({ value: Predicate.isNullish }, Option.none<string>),
+    Match.when({ value: Duration.isDuration }, ({ value }) => value.pipe(Duration.format, Option.some)),
+    Match.when({ value: ByteSize.isByteSize }, ({ value }) => Option.some(ByteSize.format(value))),
+    Match.when({ value: Option.isOption }, ({ value }, _input, describe) => Option.flatMap(value, (inner) => renderValue(inner, describe))),
+    Match.when({ value: isArray }, ({ value }, _input, describe) =>
+        nonEmpty(
+            Array.filterMap(
+                value,
+                Filter.fromPredicateOption((item) => renderValue(item, describe)),
+            ).join(', '),
+        ),
+    ),
+    Match.when({ value: Predicate.isString }, ({ value }) => nonEmpty(value)),
+    Match.when({ value: Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBoolean, Predicate.isBigInt)) }, ({ value }) => Option.some(`${value}`)),
+    Match.orElse(({ value }) => nonEmpty(Formatter.format(value))),
+);
+
+const toPrimitiveAttribute: (value: unknown) => Option.Option<AttributePrimitive> = Match.type<unknown>().pipe(
+    Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
+    Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
+    Match.when(Option.isOption, (option) => Option.flatMap(option, toPrimitiveAttribute)),
+    Match.when(Predicate.or(Predicate.isString, Predicate.or(Predicate.isNumber, Predicate.isBoolean)), (primitive) => Option.some(primitive)),
+    Match.orElse(Option.none<AttributePrimitive>),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

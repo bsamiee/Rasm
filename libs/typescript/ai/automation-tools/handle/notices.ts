@@ -17,14 +17,12 @@ interface Observed {
     readonly targets: readonly Target[];
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt']));
 const DIALOG = Schema.is(Element.cases.container.fields.kind.pick(['dialog', 'sheet', 'prompt']));
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 const encodeNotice = Schema.encodeEffect(Notice);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

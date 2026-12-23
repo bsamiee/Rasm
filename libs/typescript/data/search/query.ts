@@ -3,6 +3,13 @@ import { Digits } from '@rasm/format/digits';
 import { Array, Chunk, Data, Equivalence, Function, Iterable, Number, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
 import { Grammar } from '#/grammar';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const WORD_CHAR = /[\p{L}\p{Nd}]/v;
+const COMBINING_MARKS = /\p{M}/gv;
+const LEADING_DASHES = /(?<=^|\s)-+/gv;
+const SCORES = { base: 10, substringBase: 24, exact: 20, prefix: 12, wholeTerm: 8, leftBoundary: 6, leftSubBoundary: 3, rightBoundary: 4, rightSubBoundary: 2, contiguous: 6, maxIntraPenalty: 5, proximityBase: 10, proximityCeiling: 16, proximityStep: 2, inOrder: 4 } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface IndexField<A> extends Struct.Lambda {
@@ -15,19 +22,7 @@ interface ResolveSpans<A> extends Struct.Lambda {
     readonly '~lambda.out': this['~lambda.in'] extends ReturnType<typeof indexField<A, infer V extends string | readonly string[]>> ? (V extends readonly string[] ? readonly (readonly (readonly [start: number, end: number])[])[] : readonly (readonly [start: number, end: number])[]) : never;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WORD_CHAR = /[\p{L}\p{Nd}]/v;
-const COMBINING_MARKS = /\p{M}/gv;
-const LEADING_DASHES = /(?<=^|\s)-+/gv;
-const SPAN_ORDER = Order.Tuple([Number.Order, Number.Order]);
-const SCORES = { base: 10, substringBase: 24, exact: 20, prefix: 12, wholeTerm: 8, leftBoundary: 6, leftSubBoundary: 3, rightBoundary: 4, rightSubBoundary: 2, contiguous: 6, maxIntraPenalty: 5, proximityBase: 10, proximityCeiling: 16, proximityStep: 2, inOrder: 4 } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly outOfOrder?: number; readonly scores?: { readonly [K in keyof typeof SCORES]?: number } }> {
-    // --- [FIELDS]
-
     static readonly default = new Query({});
     static readonly #engine = Function.memoize(({ locales, sensitivity = 'base', outOfOrder = 3, scores }: Query) => {
         const collator = new Intl.Collator(locales, { usage: 'search', sensitivity, ignorePunctuation: true });
@@ -51,8 +46,6 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
             }),
         };
     });
-
-    // --- [OPERATIONS]
 
     static readonly segments = (text: string, ranges: readonly (readonly [start: number, end: number])[]): readonly { readonly text: string; readonly matched: boolean }[] => {
         const bounds = { minimum: 0, maximum: text.length };
@@ -219,6 +212,8 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const SPAN_ORDER = Order.Tuple([Number.Order, Number.Order]);
 
 const indexField = <A, V extends string | readonly string[]>(candidates: readonly A[], { value, weight }: { readonly value: (item: A) => V; readonly weight: number }) => ({
     value,

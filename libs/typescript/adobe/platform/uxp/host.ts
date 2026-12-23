@@ -11,27 +11,16 @@ import { Clock, Context, Effect, Function, flow, Inspectable, Option, Path, Pred
 import { Url } from 'effect/http';
 import { imageSize } from 'image-size';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^\/])$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeImageSize = Schema.decodeEffect(Schema.Struct({ width: Schema.Int, height: Schema.Int }));
-const decodeGlobalRequire = Schema.decodeUnknownEffect(Schema.Struct({ require: HostObject.Callable }));
-const decodeHostApplication = Schema.decodeUnknownEffect(Schema.Struct({ applicationPath: Schema.NonEmptyString }));
-const isCallable = Schema.is(HostObject.Callable);
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; readonly fs: typeof fs }>()('@rasm/uxp/host/UxpHost') {
-    // --- [SCHEMAS]
-
     static readonly Entry = Schema.Struct({ isEntry: Schema.Literal(true), url: Schema.Union([Schema.String, Schema.URL]) });
     static readonly Collection = HostObject({ length: Schema.Int });
     static readonly Application = UxpHost.Entry.mapFields(Struct.assign({ url: Schema.Union([Schema.URLFromString, Schema.URL]).pipe(Schema.decode({ decode: SchemaGetter.transform((url: URL) => Url.setPathname(url, url.pathname.replace(BUNDLE, '/'))), encode: SchemaGetter.passthrough() })) }));
-
-    // --- [OPERATIONS]
 
     static readonly require = <S extends Schema.Top>(module: string, schema: S) => {
         const refusal = ObjectModelError.refused(`require('${module}')`);
@@ -110,6 +99,13 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         );
     };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeImageSize = Schema.decodeEffect(Schema.Struct({ width: Schema.Int, height: Schema.Int }));
+const decodeGlobalRequire = Schema.decodeUnknownEffect(Schema.Struct({ require: HostObject.Callable }));
+const decodeHostApplication = Schema.decodeUnknownEffect(Schema.Struct({ applicationPath: Schema.NonEmptyString }));
+const isCallable = Schema.is(HostObject.Callable);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

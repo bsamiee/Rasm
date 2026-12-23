@@ -7,21 +7,19 @@ import { Csv } from 'effect/encoding';
 import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaName, type SurahAyah, surahNamesAr, surahNamesEn } from 'quran-meta';
 import { QuranError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MUSHAF_RIWAYAH = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
+const SEPARATOR = { field: '\u{0}', record: '\u{1}', line: '\u{20}' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Selection = typeof Corpus.Selection.Type;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SEPARATOR = { field: '\u{0}', record: '\u{1}', line: '\u{20}' } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schema.Struct(Struct.Record(Struct.keys(row.fields), Schema.String));
 const AyahRow = Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String });
 const SurahRow = Schema.Struct({ number: Digits.Numeral, name: Schema.String });
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const MUSHAF_RIWAYAH = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
 const Riwayah = Schema.Literals(Record.values(MUSHAF_RIWAYAH));
 const Bounds = Schema.Struct({ from: Schema.OptionFromOptionalKey(Ordinal), to: Schema.OptionFromOptionalKey(Ordinal) });
 class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')({ number: Schema.Int, text: Schema.String, basmalah: Schema.OptionFromOptionalKey(Schema.String) }) {
@@ -39,7 +37,6 @@ class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')
     }
 }
 class Surah extends Schema.Class<Surah, { readonly brand: unique symbol }>('Surah')({ number: Schema.Int, names: Schema.NonEmptyArray(Schema.String), ayahs: Schema.Array(Ayah) }) {}
-const decodeAnnotations = Schema.decodeUnknownEffect(Schema.Struct({ edition: Schema.Struct({ sha256: Schema.String }), ruleIds: Schema.Array(Schema.String), spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))) }));
 const annotationsUnreadable = QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations');
 
 class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Corpus')(
@@ -56,8 +53,6 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         ),
     ),
 ) {
-    // --- [SCHEMAS]
-
     static readonly Columns = Schema.Struct({ ayahs: headers(AyahRow), surahs: headers(SurahRow) });
     static readonly Selection = Schema.TaggedUnion({ Surah: { surah: Schema.String, ...Bounds.fields }, Part: { part: Schema.Literals([...partNames, 'hizb']), number: Ordinal, ...Bounds.fields } });
     static readonly Render = Schema.Struct({ marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)])), lines: Schema.optionalKey(Schema.Boolean) });
@@ -130,8 +125,6 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         );
     }
 
-    // --- [TEXT]
-
     text<E, R>(selection: Selection, { separator, covers, digits }: { readonly separator: string; readonly covers: (marks: string) => Effect.Effect<(text: string) => boolean, E, R>; readonly digits: Option.Option<Digits> }) {
         return Effect.gen({ self: this }, function* () {
             const ayahs = yield* this.select(selection);
@@ -140,7 +133,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         });
     }
 
-    // --- [TAJWEED]
+    // --- [ANNOTATIONS]
 
     static readonly #annotations = Effect.tryPromise({ try: () => import('@quran.ws/tajwid-annotations', { with: { type: 'json' } }), catch: annotationsUnreadable }).pipe(
         Effect.flatMap(({ default: annotations }) => Effect.mapError(decodeAnnotations(annotations), annotationsUnreadable)),
@@ -174,6 +167,8 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAnnotations = Schema.decodeUnknownEffect(Schema.Struct({ edition: Schema.Struct({ sha256: Schema.String }), ruleIds: Schema.Array(Schema.String), spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))) }));
 
 const sameNumber: Equivalence.Equivalence<{ readonly number: number }> = Equivalence.mapInput(Equivalence.Number, Struct.get('number'));
 const titled = (number: number, names: Array.NonEmptyReadonlyArray<string>) =>

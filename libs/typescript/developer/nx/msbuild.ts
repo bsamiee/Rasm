@@ -10,15 +10,15 @@ import which from 'which';
 import { NxError } from '#/errors';
 import { NxWorkspace } from '#/workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
+const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
 const SOURCES = '{*.csproj,**/*.cs,packages.lock.json}';
-const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const VERSION = /^<Version\b(?:[^"'>]|"[^"]*"|'[^']*')*>(?<body>(?:<!--[\s\S]*?-->|[^<])*?)<\/Version\s*>/dv;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents'], Schema.Array(Schema.String)) });
 const Limits = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) });
@@ -177,8 +177,6 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
             }).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: 'Version in a PropertyGroup' }, file))),
         ),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const MSBuild = {
     maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),

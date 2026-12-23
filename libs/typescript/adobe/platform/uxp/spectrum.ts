@@ -24,8 +24,6 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, fields: Partial<
     return Object.assign(node, fields);
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Spectrum = {
     element,
     picker: <A>(label: string, options: readonly (readonly [string, A])[]) => {

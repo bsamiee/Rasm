@@ -4,12 +4,10 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Context, Effect, Option, Predicate, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Module = Schema.declare((module: unknown): module is premierepro => Array.every(['Project', 'Exporter', 'EventManager', 'Constants'] satisfies readonly (keyof premierepro)[], (key) => Predicate.hasProperty(module, key)));
 const Guided = Schema.Struct({ guid: Schema.Unknown });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/scripting/application/PremierePro', { make: UxpHost.require('premierepro', Module) }) {
     static readonly snapshot = Effect.gen(function* () {

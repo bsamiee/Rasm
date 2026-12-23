@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { Array, Effect, FileSystem, Option, Order, String } from 'effect';
 import { UxpPackage } from '#/package.node';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
 

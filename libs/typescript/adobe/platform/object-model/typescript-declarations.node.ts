@@ -5,11 +5,9 @@ import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind
 import { Array, Effect, Filter, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Declaration } from '#/declaration';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Range = Schema.TemplateLiteralParser([Schema.String, '(Range: ', Schema.Finite, ' to ', Schema.Finite, ')', Schema.String]);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class DeclarationReader {
     readonly #checker: Checker;

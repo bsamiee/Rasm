@@ -1,7 +1,7 @@
 import { Array, ErrorReporter, type LogLevel, Option, Record, Result, Schema, String } from 'effect';
 import { Headers } from 'effect/http';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readonly brand: unique symbol }>()('ObjectStorageError', {
     reason: Schema.TaggedUnion({ NotFound: {}, PreconditionFailed: {}, RangeNotSatisfiable: {}, InvalidKey: {}, ExpiryOutOfRange: {}, Unsupported: {}, AccessDenied: {}, Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.RetryAfter) }, Unavailable: {} }),
@@ -10,8 +10,6 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    // --- [CONSTRUCTORS]
-
     static readonly of =
         (reason: ObjectStorageError['reason'], operation: ObjectStorageError['operation'], key?: string) =>
         (cause?: unknown): ObjectStorageError =>
@@ -42,8 +40,6 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
                     }),
                 );
     };
-
-    // --- [REPORTING]
 
     static readonly #is = Schema.is(ObjectStorageError);
     static readonly #severity = { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn', AccessDenied: 'Error', Unavailable: 'Error' } as const satisfies Record<

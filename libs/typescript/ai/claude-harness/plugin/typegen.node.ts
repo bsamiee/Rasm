@@ -8,7 +8,7 @@ import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 import { HarnessError } from '#/errors';
 import { Mod } from '#/plugin/mod';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DECLARATIONS = { [Mod.module]: 'index.d.ts', 'claude-code-tools': 'tools.d.ts' } as const;
 const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
@@ -16,9 +16,12 @@ const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, 
     linux: (argv) => Result.map(CommandLine.join(argv), (line) => ['script', '-e', '-q', '-c', line, '/dev/null']),
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) })) }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const encodeTrusted = Schema.encodeEffect(Trusted);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -71,5 +74,7 @@ const main = Effect.gen(function* () {
     yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(mod, laid), path.join(into, file)), { discard: true });
     yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(main.pipe(Effect.provide(layer)));

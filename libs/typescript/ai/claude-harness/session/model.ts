@@ -13,8 +13,6 @@ interface ForkParsedEnum extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: Exclude<ForkParsedReply, { readonly _tag: 'Answered' }> | (Omit<Extract<ForkParsedReply, { readonly _tag: 'Answered' }>, 'value'> & Record.ReadonlyRecord<'value', this['A']>);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Model extends Context.Service<Model, ModelService>()('@rasm/claude-harness/session/model') {
     static readonly Reply = Data.taggedEnum<Effect.Success<ReturnType<ModelService['complete']>>>();
     static readonly ForkReply = Data.taggedEnum<Effect.Success<ReturnType<ModelService['fork']>>>();

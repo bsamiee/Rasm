@@ -10,9 +10,7 @@ import { FindChangeMode } from '#/search/mode';
 type Value<Leaf = Enumerated | Located> = Leaf | string | number | boolean | null | readonly Value<Leaf>[] | { readonly [field: string]: Value<Leaf> };
 type RequestPayloads = { readonly [K in keyof typeof RequestPayloads]: (typeof RequestPayloads)[K]['Type'] };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [VALUES]
+// --- [ENCODING]
 
 class Enumerated extends Schema.Opaque<Enumerated>()(Schema.Struct({ type: Schema.String, member: Schema.String })) {}
 class Located extends Schema.Opaque<Located>()(Schema.Struct({ specifier: Specifier.FromString })) {}
@@ -22,7 +20,7 @@ const Codec: Schema.Codec<Value, Value<Enumerated | { readonly specifier: string
 });
 const Value = Object.assign(Codec, { Fields: Schema.Record(Schema.String, Codec) });
 
-// --- [OBJECTS]
+// --- [REQUESTS]
 
 class Slice extends Schema.Class<Slice, Brand.Brand<'Slice'>>('Slice')({ offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))), limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) }) {
     of<A>(items: readonly A[]): readonly A[] {
@@ -51,8 +49,6 @@ class Call extends Schema.Opaque<Call>()(
     static readonly label = (request: Call): string => `Call ${[...Option.toArray(request.collection), request.method].join(' ')} of ${request.target.leaf}`;
 }
 
-// --- [SEARCH]
-
 class FindChange extends Schema.Opaque<FindChange>()(
     Schema.Struct({
         mode: FindChangeMode,
@@ -69,8 +65,6 @@ class Preflight extends Schema.Opaque<Preflight>()(Schema.Struct({ document: Sch
     static readonly Result = Schema.Array(preflight.PreflightProcess.Run);
 }
 
-// --- [TYPESETTING]
-
 class Adjust extends Schema.Opaque<Adjust>()(
     Schema.Struct({
         target: Schema.String.annotate({ description: 'Text or text container specifier, / for text defaults' }),
@@ -84,8 +78,6 @@ class Adjust extends Schema.Opaque<Adjust>()(
 ) {
     static readonly Result = Written;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const RequestPayloads = { Adjust, Call, Change, Enumerated, FindChange, Inspect, Located, Preflight } as const;
 

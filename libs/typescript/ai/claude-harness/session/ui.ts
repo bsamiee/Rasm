@@ -2,18 +2,16 @@ import type { RasterProps } from 'claude-code';
 import { type Array, Context, Data, type Effect, type Record } from 'effect';
 import type { makeUi } from '#/host/ui';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const UNSET = 0x01_00_00_00;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Asked = Effect.Success<ReturnType<makeUi['Service']['ask']>>;
 interface Answers extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: Exclude<Asked, { readonly _tag: 'Picked' }> | (Omit<Extract<Asked, { readonly _tag: 'Picked' }>, 'labels'> & Record.ReadonlyRecord<'labels', Array.NonEmptyReadonlyArray<this['A']>>);
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const UNSET = 0x01_00_00_00;
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Ui extends Context.Service<Ui, makeUi['Service']>()('@rasm/claude-harness/session/ui') {
     static readonly Answer = Data.taggedEnum<Answers>();

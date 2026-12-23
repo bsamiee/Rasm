@@ -6,11 +6,11 @@ import { DateTime, Function, Match, Number, Option, Predicate, Record, Schema } 
 import { postgresDialect } from '#/dialects/postgres/dialect';
 import { Engine } from '#/engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+\-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Timestamptz = Schema.Struct({
     year: Schema.FiniteFromString,

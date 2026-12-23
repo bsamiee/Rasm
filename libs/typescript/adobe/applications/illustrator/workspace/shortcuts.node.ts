@@ -3,13 +3,12 @@ import { Array, Effect, FileSystem, Match, Option, Path, Record, Schema, SchemaG
 import { Dictionary } from '#/dictionary.node';
 import { readPreferences } from '#/preferences.node';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const KEYS = { modifiers: { shift: 32, command: 64, option: 128 }, tab: 9, functions: 13 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeKey = Schema.decodeOption(Element.Shortcut.fields.key);
 const Key = Schema.Struct({ Modifiers: Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int)), Key: Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int)) }).pipe(
     Schema.decodeTo(Schema.Struct({ shortcut: Schema.optionalKey(Element.Shortcut) }), {
         decode: SchemaGetter.transformEffect(({ Modifiers, Key: code }: { readonly Modifiers: number; readonly Key: number }) => {
@@ -33,9 +32,11 @@ const Key = Schema.Struct({ Modifiers: Schema.FiniteFromString.pipe(Schema.decod
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schema.Record(Schema.String, Key) }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeKey = Schema.decodeOption(Element.Shortcut.fields.key);
+const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schema.Record(Schema.String, Key) }))));
 
 const readIllustratorShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof readPreferences>[0]) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);

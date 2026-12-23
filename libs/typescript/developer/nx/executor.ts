@@ -18,8 +18,6 @@ import { NxWorkspace } from '#/workspace';
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 type TaskContext = ExecutorContext & { readonly launch?: Effect.Success<ReturnType<typeof Launch.prepare>> };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Run = Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 type RunState = typeof Run.Type;
 
@@ -50,8 +48,6 @@ class Command extends Schema.Opaque<Command>()(
 }
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
-const decodeStepOptions = Schema.decodeUnknownEffect(Options);
-const decodeRun = Schema.decodeUnknownEffect(Run);
 
 class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean), seedFlags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) })) {
     static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: TaskContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
@@ -75,8 +71,6 @@ class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmp
         return yield* isStep(entry) ? Step.run(entry, options) : Effect.asVoid(Command.run(entry, options));
     });
 }
-
-const isStep = Schema.is(Step);
 
 class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.String, directory: Schema.optionalKey(Schema.String), home: Schema.optionalKey(Schema.String) })) {
     static readonly remove = Effect.fnUntraced(function* (paths: readonly string[], { root, dryRun }: { readonly root: string; readonly dryRun: boolean }) {
@@ -123,6 +117,11 @@ class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.St
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeStepOptions = Schema.decodeUnknownEffect(Options);
+const decodeRun = Schema.decodeUnknownEffect(Run);
+
+const isStep = Schema.is(Step);
+
 const isBooleanAst = (ast: SchemaAST.AST): boolean =>
     SchemaAST.isBoolean(ast) ||
     (SchemaAST.isSuspend(ast) && isBooleanAst(ast.thunk())) ||
@@ -150,8 +149,6 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
 };
 
 const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const executor = Object.assign(
     <S extends ExecutorOptions>(

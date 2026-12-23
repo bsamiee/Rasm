@@ -1,9 +1,12 @@
 import { Array, Effect, Function, Result, Schema } from 'effect';
 import { executor } from '#/executor';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Move extends Schema.Opaque<Move>()(Schema.Struct({ apply: executor.Command.fields.command, preview: executor.Command.fields.command.pipe(Schema.optionalKey), env: executor.Command.fields.env, cwd: executor.Command.fields.cwd })) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const isMove = Schema.is(Move);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

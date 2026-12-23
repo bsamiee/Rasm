@@ -1,7 +1,7 @@
 import type { Grid } from '@rasm/iconography/rendition/grid';
 import { Array, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const hosts = {
     ID: { product: 'IDSN', pluginsInfo: true, opacity: 0.65 },
@@ -15,7 +15,7 @@ const themes = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark'
 const iconSizes = { toolbar: 23, pluginList: 24 } as const;
 const spectrum = { canvas: { width: 20, height: 20 }, padding: 1, stroke: { width: 1.5, cap: 'round', join: { _tag: 'Round' } }, subdivision: 1 / 4, paint: { _tag: 'Outline' } } as const satisfies typeof Grid.Encoded;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !SemVer.isPrerelease(version) && !SemVer.hasBuild(version), { expected: 'major.minor.patch' }));
 const Flag = Schema.optionalKey(Schema.Boolean);
@@ -73,16 +73,12 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         featureFlags: Schema.optionalKey(Schema.Struct(Struct.Record(['unhandledRejection', 'uncaughtException', 'enableFillAsCustomAttribute', 'enableSWCSupport', 'enableAlerts', 'allowFocusOnClickForPanels', 'enableResizeObserver', 'enableUpdatedResizeBehavior'], Flag))),
     }).check(Schema.makeFilter(({ addon, manifestVersion, requiredPermissions: { enableAddon } }) => addon === undefined || (manifestVersion === 6 && enableAddon === true) || `addon requires manifestVersion 6 and requiredPermissions.enableAddon, received ${manifestVersion} and ${enableAddon ?? 'unset'}`)),
 ) {
-    // --- [CONSTANTS]
-
     static readonly hosts = hosts;
     static readonly themes = themes;
     static readonly iconSizes = iconSizes;
     static readonly grid = { pluginList: spectrum, toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 } } as const satisfies Record<keyof typeof iconSizes, typeof Grid.Encoded>;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
-
-    // --- [SCHEMAS]
 
     static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);

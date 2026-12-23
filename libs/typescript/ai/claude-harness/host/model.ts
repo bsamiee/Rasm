@@ -3,6 +3,14 @@ import { Array, Data, Effect, Formatter, Function, Match, Option, Predicate, Rec
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const JSON_FENCE = /```(?:json)?[\t ]*\r?\n/v;
+const SCHEMA_MAP_KEYS: ReadonlySet<string> = new Set(['properties', '$defs', 'definitions', 'patternProperties', 'dependentSchemas']);
+const SCHEMA_LIST_KEYS: ReadonlySet<string> = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
+const SCHEMA_CHILD_KEYS: ReadonlySet<string> = new Set(['items', 'additionalProperties', 'not', 'if', 'then', 'else', 'contains', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems']);
+const STRIPPED_STRING_KEYWORDS: ReadonlySet<string> = new Set(['minLength', 'maxLength']);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ReplyMeta = { readonly model: Option.Option<string>; readonly effort: Option.Option<ModelEffort>; readonly usage: ModelUsage };
@@ -19,16 +27,6 @@ interface ForkParsedEnum extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: ForkParsed<this['A']>;
 }
 type StreamEvent = Data.TaggedEnum<{ Chunk: { readonly text: string }; Done: { readonly reply: Reply } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const JSON_FENCE = /```(?:json)?[\t ]*\r?\n/v;
-const SCHEMA_MAP_KEYS: ReadonlySet<string> = new Set(['properties', '$defs', 'definitions', 'patternProperties', 'dependentSchemas']);
-const SCHEMA_LIST_KEYS: ReadonlySet<string> = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
-const SCHEMA_CHILD_KEYS: ReadonlySet<string> = new Set(['items', 'additionalProperties', 'not', 'if', 'then', 'else', 'contains', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems']);
-const STRIPPED_STRING_KEYWORDS: ReadonlySet<string> = new Set(['minLength', 'maxLength']);
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Reply = Data.taggedEnum<Reply>();
 const ForkReply = Data.taggedEnum<ForkReply>();
@@ -88,8 +86,6 @@ const parse = <S extends Schema.Top & { readonly DecodingServices: never }>(sche
         EmptyReply: ({ model, effort, usage }) => Effect.succeed(Parsed.EmptyReply<S['Type']>({ model, effort, usage })),
         Aborted: ({ model, effort, usage }) => Effect.succeed(Parsed.Aborted<S['Type']>({ model, effort, usage })),
     });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makeModel($: EngineInterface) {
     const complete = (request: ModelCompleteRequest): Effect.Effect<Reply, HarnessError> => HostCall.engine('model.complete', request.model, (signal) => $.model.complete(request, { signal })).pipe(Effect.map(toReply));

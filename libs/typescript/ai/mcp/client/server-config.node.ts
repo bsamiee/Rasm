@@ -1,7 +1,7 @@
 import { SearchError } from '@rasm/search/errors';
 import { Effect, FileSystem, Option, Path, Record, Schema, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ServerEntry = Schema.Struct({
     type: Schema.optionalKey(Schema.String),

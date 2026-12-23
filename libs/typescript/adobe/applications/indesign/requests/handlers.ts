@@ -23,8 +23,6 @@ const native = (value: unknown): ReturnType<ReturnType<typeof Properties.decode>
     );
 const nativeFields = (values: Record.ReadonlyRecord<string, unknown>) => Effect.all(Record.map(values, native));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Handlers = {
     change: Effect.fn('change')(function* (request: RequestPayloads['Change']) {
         const [located, values] = yield* Effect.all([InDesign.locate(request.target), nativeFields(request.values)]);

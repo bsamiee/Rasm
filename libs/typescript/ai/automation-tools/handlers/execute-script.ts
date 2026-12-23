@@ -6,7 +6,7 @@ import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Script = Context.Reference<{ readonly description: string; readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<Tool.Success<typeof Tools.execute_script>, Error, AutomationClient> }>('@rasm/automation-tools/handlers/execute-script/Script', {
     defaultValue: () => ({

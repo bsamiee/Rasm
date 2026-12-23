@@ -7,17 +7,17 @@ import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowS
 import { Array, Cause, Effect, Function, flow, identity, Match, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PROPERTIES = 'properties' satisfies keyof InDesignDOMObject<unknown>;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Properties<Host, Computed extends string = never> = Partial<Record.ReadonlyRecord<Extract<keyof Host, string> | Computed, unknown>>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PROPERTIES = 'properties' satisfies keyof InDesignDOMObject<unknown>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ENCODING]
+// --- [READS]
 
 const isPlain = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && Object.prototype.toString.call(value) === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype;
 const encoding: Parameters<typeof encode>[1] = {
@@ -86,8 +86,6 @@ const isObjectModelError = Schema.is(ObjectModelError);
 const read = <S extends Schema.Top>(schema: S, subject: string, value: () => unknown) =>
     Effect.try({ try: () => encoded(value()), catch: (cause) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
 
-// --- [READS]
-
 const unavailable = Match.fn((object: InDesignDOMObject<unknown>, field: string, access: 'read' | 'write') => ({ object, field, access })).pipe(
     Match.when(
         {
@@ -103,6 +101,8 @@ const unavailable = Match.fn((object: InDesignDOMObject<unknown>, field: string,
     ),
     Match.option,
 );
+
+const decodeOptionalString = Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String));
 
 // --- [WRITES]
 
@@ -161,9 +161,8 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
     ).pipe(Effect.map(Array.flatten));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ACCESS]
 
-const decodeOptionalString = Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String));
 const Properties = {
     encoded,
     read,

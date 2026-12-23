@@ -5,7 +5,7 @@ import { ObjectStorageError } from '#/errors';
 import { Provider } from '#/providers/provider';
 import { ObjectStorage } from '#/storage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TEMPORARY = '.object-storage-tmp-';
 

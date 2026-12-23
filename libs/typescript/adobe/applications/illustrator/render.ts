@@ -5,12 +5,13 @@ import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema } from 'effect';
 import { Illustrator } from '#/scripting/application';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Rect = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]);
-const decodeBounds = Schema.decodeUnknownOption(Schema.Union([Schema.Struct({ bounds: Rect }).pipe(Schema.encodeKeys({ bounds: 'artboardRect' })), Schema.Struct({ bounds: Rect }).pipe(Schema.encodeKeys({ bounds: 'visibleBounds' }))]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeBounds = Schema.decodeUnknownOption(Schema.Union([Schema.Struct({ bounds: Rect }).pipe(Schema.encodeKeys({ bounds: 'artboardRect' })), Schema.Struct({ bounds: Rect }).pipe(Schema.encodeKeys({ bounds: 'visibleBounds' }))]));
 
 const decodeDocument = Schema.decodeUnknownOption(Illustrator.Document);
 const render = Effect.fnUntraced(function* (target: Specifier, written: File) {

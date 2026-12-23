@@ -9,7 +9,7 @@ import { GithubRemoteReleaseClient } from 'nx/src/command-line/release/utils/rem
 import { ReleaseVersion } from 'nx/src/command-line/release/utils/shared';
 import { NxError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COMMIT = /^g?[\da-f]{7,40}$/v;
 
@@ -19,8 +19,6 @@ const config = Effect.fnUntraced(function* ({ nxJsonConfiguration, projectGraph 
     const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release));
     return error === null ? nxReleaseConfig : yield* Effect.promise(() => handleNxReleaseConfigError(error));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Release = {
     isDefaultVersionActions: (path: string | undefined): boolean => path === DEFAULT_VERSION_ACTIONS_PATH,

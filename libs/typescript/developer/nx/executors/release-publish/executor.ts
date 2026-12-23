@@ -7,14 +7,15 @@ import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { Release } from '#/release';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const CommandTemplate = Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String)]);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeNpmManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, publishConfig: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })));
 const decodeNpmVersions = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Schema.String, Schema.Array(Schema.String)])));
 const npmNotFound = Schema.decodeUnknownOption(Schema.Struct({ stdout: Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.Literal('E404') }) })) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const substitute =
     (values: Record.ReadonlyRecord<string, string>) =>

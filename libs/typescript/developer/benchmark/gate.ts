@@ -7,15 +7,13 @@ import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
 import { Suite } from '#/suite';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Report = Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite), comparisons: Policy.Comparison.pipe(Schema.Array, Schema.optionalKey) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeReport = Schema.encodeSync(Report);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BenchGate = {
     options: <const K extends keyof typeof Policy.thresholds>(defaults: Readonly<Record<K, number>>) => ({

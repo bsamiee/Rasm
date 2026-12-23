@@ -6,9 +6,12 @@ import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
 import { Release } from '#/release';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Asset = Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodePublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Asset) }) })) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString, Schema.decodeEffect);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

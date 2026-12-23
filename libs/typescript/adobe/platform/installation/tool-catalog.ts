@@ -2,7 +2,7 @@ import type { Installation } from '@rasm/macos-automation/application/installati
 import { Array, Effect, FileSystem, Option, Path, PathFilter, Result, Schema, String } from 'effect';
 import { Url } from 'effect/http';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeToolCatalog = Schema.decodeEffect(
     Schema.fromJsonString(
@@ -12,8 +12,6 @@ const decodeToolCatalog = Schema.decodeEffect(
         }),
     ),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readToolCatalog = Effect.fnUntraced(function* (product: Pick<Installation, 'url' | 'urlSchemes'>) {
     const schemes = new Set(Option.getOrElse(product.urlSchemes, Array.empty).values().map(String.toLowerCase));

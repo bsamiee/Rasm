@@ -14,15 +14,13 @@ import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NUMBERS = new Intl.ListFormat('en');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Side = GlobalFlag.Setting('longest-side')({ flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')) });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly image: string; readonly windows: Array.NonEmptyReadonlyArray<number>; readonly bounds: Option.Option<ReturnType<typeof bounds>> }>>(
     '@rasm/automation-tools/handlers/view/FrameStore',
@@ -132,8 +130,6 @@ const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pic
     yield* Effect.forEach(taken, ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
     return new Map(Array.zipWith(taken, images, (frame, ref) => [frame, { ...Struct.omit(frame, ['png']), ...Option.match(ref, { onNone: () => ({}), onSome: ([, { image }]) => ({ image }) }) }] as const));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const View = {
     run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, space, annotations = false, text = false, duration, frames, into }: Tool.Parameters<typeof Tools.viewWithObject>) {

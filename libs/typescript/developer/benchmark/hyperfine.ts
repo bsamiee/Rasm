@@ -5,7 +5,7 @@ import { CommandLine } from 'effect/process';
 import { BenchmarkError } from '#/errors';
 import { Suite } from '#/suite';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const METRICS = {
     time_wall_clock: { name: 'wall_ns', scale: 1e9, series: { unit: 'ns', budget: 'latency' } },
@@ -18,13 +18,13 @@ const METRICS = {
 } as const;
 const SELECTED = Record.keys(Record.filter(METRICS, (row) => !('hosts' in row) || row.hosts.some((host) => host === platform))).join(',');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Measurement = Schema.Struct({ exit_code: Schema.NullOr(Schema.Int), ...Record.map(METRICS, () => Schema.optionalKey(Schema.Struct({ value: Schema.Finite }))) });
 const ResultRow = Schema.Struct({ command: Schema.NonEmptyString, name: Schema.optionalKey(Schema.NonEmptyString), measurements: Schema.NonEmptyArray(Measurement) });
 const Export = Schema.fromJsonString(Schema.Struct({ schema_version: Schema.Literal(2), results: Schema.NonEmptyArray(ResultRow) }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Hyperfine = {
     measure: Effect.fnUntraced(function* (

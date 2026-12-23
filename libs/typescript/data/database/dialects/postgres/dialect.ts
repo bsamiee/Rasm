@@ -10,17 +10,7 @@ import type { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
 import { Table } from '#/schema/table';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface ColumnStorage {
-    readonly type: string;
-    readonly extract: '#>' | '#>>';
-    readonly element: (sql: SqlClient.SqlClient, text: Statement.Fragment) => Statement.Fragment;
-    readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[];
-}
-type MatchedPgTable = Reconciliation<PgTable>['matched'][number];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const trigram = { extension: 'pg_trgm', classes: { gin: 'gin_trgm_ops', gist: 'gist_trgm_ops' } } as const;
 const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Record.ReadonlyRecord<Table['references'][number]['onDelete'], string>;
@@ -47,9 +37,16 @@ const opclasses: Record.ReadonlyRecord<Table['indexes'][number]['method'], Parti
     brin: Struct.omit(defaultOpclasses, ['json', 'boolean']),
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeColumnRef = Schema.decodeUnknownOption(Schema.Struct({ fields: Schema.NonEmptyArray(Schema.Unknown) }));
+interface ColumnStorage {
+    readonly type: string;
+    readonly extract: '#>' | '#>>';
+    readonly element: (sql: SqlClient.SqlClient, text: Statement.Fragment) => Statement.Fragment;
+    readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[];
+}
+type MatchedPgTable = Reconciliation<PgTable>['matched'][number];
+
 const Environment = Schema.Struct({
     migrator: Schema.String,
     path: Schema.String,
@@ -122,12 +119,12 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
 }
 const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct({ tables: Schema.Array(PgTable), staged: Schema.Array(PgTable) })) });
 
-const decodeEnvironment = Schema.decodeUnknownEffect(Environment);
-const decodeCatalog = Schema.decodeUnknownEffect(ObservedPg);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [IDENTIFIERS]
+const decodeColumnRef = Schema.decodeUnknownOption(Schema.Struct({ fields: Schema.NonEmptyArray(Schema.Unknown) }));
+
+const decodeEnvironment = Schema.decodeUnknownEffect(Environment);
+const decodeCatalog = Schema.decodeUnknownEffect(ObservedPg);
 
 const identifier = (parts: readonly string[]) => {
     const name = parts.join('_');
@@ -137,7 +134,7 @@ const identifier = (parts: readonly string[]) => {
     return encoder.encodeInto(name, buffer).read === name.length ? name : `${name.slice(0, encoder.encodeInto(name, buffer.subarray(suffix.length)).read)}${suffix}`;
 };
 
-// --- [SEARCH]
+// --- [TEXT_SEARCH]
 
 const textSearchConfig = ({ configuration, filters }: { readonly configuration: string; readonly filters: readonly string[] }) => identifier([configuration, ...filters]);
 const textSearchDocument = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<Table['search']>): Statement.Fragment => {
@@ -145,7 +142,7 @@ const textSearchDocument = (sql: SqlClient.SqlClient, { columns, tokenizer }: Op
     return Table.Tokenizer.$is('Words')(tokenizer) ? sql`to_tsvector(${sql.literal(Reconciliation.literal(textSearchConfig(tokenizer)))}, ${joined})` : joined;
 };
 
-// --- [RECONCILE]
+// --- [RECONCILIATION]
 
 const ignoreConnectionError = <A>(effect: Effect.Effect<A, SqlError.SqlError>) =>
     effect.pipe(
@@ -244,8 +241,6 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
     role: (sql) => readRole(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('role'))),
     transactional: true,
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined } }, { batched, singleConnection }: { readonly batched: boolean; readonly singleConnection: boolean }) {
     const writes = Engine.Writes.of({

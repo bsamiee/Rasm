@@ -18,26 +18,25 @@ import { View } from '#/handlers/view';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Edges = { down: HashSet.add, up: HashSet.remove };
+const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: { readonly button: NonNullable<(typeof Action.Step.cases.pointer.Type)['button']> }; Wheel: object }>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const Edges = { down: HashSet.add, up: HashSet.remove };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Contact = Data.taggedEnum<Contact>();
-const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isScopedReference = Schema.is(InterfaceQuery.Reference);
 const isSample = Schema.is(Action.PointerInput.fields.pointer);
 const isValue = Schema.is(Element.Value);
 const isOpening = Event.InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
 const mayHaveRun = AutomationError.refuses('UnansweredMayHaveRun');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const targetRef = Action.Step.match({ key: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber), press: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), hold: () => Option.none<number>() });
 const edgeContact = Action.Step.matchOrElse(
@@ -53,8 +52,6 @@ const ended = ({ outcomes }: Pick<typeof Action.Outcome.Type, 'outcomes'>) => ou
 const responding = Instance.State.matchOrElse({ running: ({ status }) => Instance.State.Status.guards.responding(status) }, Function.constFalse);
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const read = (target: Effect.Success<typeof Target.current>) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Act = {
     run: Effect.fnUntraced(function* ({ steps, record = false, ...policy }: Tool.Parameters<typeof Tools.act>) {

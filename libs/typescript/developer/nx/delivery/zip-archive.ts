@@ -4,7 +4,7 @@ import { ZipFile } from 'node:zlib';
 import { Array, Cause, Effect, FileSystem, Formatter, Order, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ZipArchive = {
     isFinished: (file: string) => extname(file) === '.zip' && !basename(file).startsWith('.'),

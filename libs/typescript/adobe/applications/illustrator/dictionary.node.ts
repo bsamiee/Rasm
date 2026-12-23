@@ -1,15 +1,13 @@
 import { Effect, Record, Result, Schema, SchemaGetter, SchemaIssue, UndefinedOr } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Value = string | { readonly [name: string]: Value };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ESCAPED = /\\(?<escaped>.)/gv;
 const TOKEN = /(?<token>\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)|(?<open>\{)|(?<close>\})|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)|(?<invalid>\S))\s*/givy;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Value = string | { readonly [name: string]: Value };
 
 const Dictionary = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {

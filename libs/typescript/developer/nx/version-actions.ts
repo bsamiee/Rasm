@@ -8,6 +8,10 @@ import { NxError } from '#/errors';
 import { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DEPENDENCY_REASONS: ReadonlySet<string> = new Set(['DEPENDENCY_WAS_BUMPED', 'DEPENDENCY_ACROSS_GROUPS_WAS_BUMPED', 'OTHER_PROJECT_IN_FIXED_GROUP_WAS_BUMPED_DUE_TO_DEPENDENCY']);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type DependencyCollection = Extract<VersionActions['finalConfigForProject']['preserveMatchingDependencyRanges'], readonly string[]>[number];
@@ -28,12 +32,11 @@ type Members<O, A, F> = Partial<{
     readonly updateDependencies: (ctx: ActionsContext<O, A, F>, update: { readonly projectGraph: ProjectGraph; readonly dependenciesToUpdate: Record.ReadonlyRecord<string, string>; readonly resolveVersion: ResolveVersionForDependency | undefined }) => ActionEffect<readonly Source[]>;
 }>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEPENDENCY_REASONS: ReadonlySet<string> = new Set(['DEPENDENCY_WAS_BUMPED', 'DEPENDENCY_ACROSS_GROUPS_WAS_BUMPED', 'OTHER_PROJECT_IN_FIXED_GROUP_WAS_BUMPED_DUE_TO_DEPENDENCY']);
-const decodeStableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) => !SemVer.isPrerelease(version) && !SemVer.hasBuild(version), { expected: 'major.minor.patch' })).pipe(Schema.decodeEffect);
+type versionActions = { readonly Class: VersionActionsConstructor; readonly DependencyCollection: DependencyCollection };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeStableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) => !SemVer.isPrerelease(version) && !SemVer.hasBuild(version), { expected: 'major.minor.patch' })).pipe(Schema.decodeEffect);
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
 const commit = (tree: Tree, edits: readonly Source[]) =>
@@ -43,10 +46,6 @@ const commit = (tree: Tree, edits: readonly Source[]) =>
             tree.write(file, text);
             return `Updated ${file}`;
         });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-type versionActions = { readonly Class: VersionActionsConstructor; readonly DependencyCollection: DependencyCollection };
 
 const versionActions = Object.assign(
     <O, E, A, F extends Error | readonly Error[]>(spec: {

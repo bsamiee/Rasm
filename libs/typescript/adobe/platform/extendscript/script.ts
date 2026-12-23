@@ -5,13 +5,17 @@ import { type AnyNode, parse, type Token, tokTypes } from 'acorn';
 import { full } from 'acorn-walk';
 import { Array, Chunk, Effect, Match, MutableRef, Option, Order, Result, Schema, Struct, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HEADER = ['(function (self) {'] as const;
+const reserved = new Map<string, boolean>();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Line = Schema.String.check(Schema.isPattern(/^[^\n]+$/v));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeDiagnostic = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/v)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]));
 const decodeMapping = Schema.decodeEffect(
     Schema.fromJsonString(
@@ -24,9 +28,6 @@ const decodeMapping = Schema.decodeEffect(
     ),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const reserved = new Map<string, boolean>();
 const isReserved = (word: string) => reserved.getOrInsertComputed(word, (candidate) => ([3, 5] as const).some((ecmaVersion) => Result.isFailure(Result.try(() => parse(`a.${candidate}`, { ecmaVersion, allowReserved: 'never' })))));
 const pair = ({ start, end }: { readonly start: number; readonly end: number }, open: string, close: string) => [
     { at: start, end: start, text: open, opens: true, span: start - end },

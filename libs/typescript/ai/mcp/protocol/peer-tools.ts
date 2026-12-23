@@ -4,12 +4,13 @@ import { McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { RpcGroup } from 'effect/rpc';
 import { ToolCall } from '#/protocol/tool-call';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 const Rpcs = RpcGroup.make(McpSchema.ListTools, McpSchema.CallTool.setPayload(Schema.Struct({ ...McpSchema.CallTool.payloadSchema.fields, context: Schema.Struct({ clientId: Schema.Int, protocolVersion: Schema.String, clientCapabilities: McpSchema.ClientCapabilities }) })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 
 const PeerTools = {
     Rpcs,

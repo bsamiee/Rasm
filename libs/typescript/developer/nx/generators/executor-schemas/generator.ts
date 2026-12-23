@@ -3,11 +3,11 @@ import { loadTsFile, type PackageJson, requireWithTsconfigFallback, resolveImple
 import { Array, Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Runtime } from '#/runtime';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const WORDS = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const generate = (tree: Tree) =>
     Runtime(

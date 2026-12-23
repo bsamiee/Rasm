@@ -4,6 +4,10 @@ import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } 
 import { Engine } from '#/engine';
 import { Column } from '#/schema/column';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Methods = { btree: { suffix: [], orders: true }, gin: { suffix: ['gin'], orders: false }, gist: { suffix: ['gist'], orders: false }, brin: { suffix: ['brin'], orders: false } } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Fields = Record.ReadonlyRecord<string, Column['schema']>;
@@ -45,12 +49,6 @@ type Selection<F extends Fields> = {
 };
 type SelectParams<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const Methods = { btree: { suffix: [], orders: true }, gin: { suffix: ['gin'], orders: false }, gist: { suffix: ['gist'], orders: false }, brin: { suffix: ['brin'], orders: false } } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const ReferentialAction = Schema.Literals(['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT']);
 const ScalarWire = Schema.Union([Schema.String, Schema.Finite]);
 const WireValue = Schema.NullOr(ScalarWire);
@@ -77,14 +75,10 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     readonly mergeTree: { readonly expires: Option.Option<{ readonly column: string; readonly after: Duration.Duration }>; readonly version: Option.Option<string>; readonly codecs: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>> };
     readonly retired: { readonly columns: readonly string[]; readonly indexes: readonly (readonly string[])[] };
 }> {
-    // --- [CONSTRUCTORS]
-
     static readonly ReferentialAction = ReferentialAction;
     static readonly Tokenizer = Data.taggedEnum<Option.Option.Value<Table['search']>['tokenizer']>();
     static readonly make = <const F extends Fields, const O extends TableOptions<F> = object>(name: string, fields: F, ...[options]: 'id' extends NonNullKey<F> ? readonly [options?: O] : readonly [options: O & { readonly key: Array.NonEmptyReadonlyArray<NonNullKey<F>> }]): Table<F, CapabilitiesOf<F, O>> =>
         new Table<F, CapabilitiesOf<F, O>>(Schema.Struct(fields), { name, options: options ?? {}, rename: Function.identity });
-
-    // --- [OPERATIONS]
 
     static readonly insert = Effect.fn('Table.insert')(<F extends Fields, C extends TableCapabilities>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>) => table.#compiled.insert(rows).pipe(Effect.tap(invalidate(table.name))));
     static readonly upsert = Effect.fn('Table.upsert')(function* <F extends Fields, C extends TableCapabilities>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>, ...kept: readonly (keyof InsertRow<F, C> & string)[]) {
@@ -119,8 +113,6 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         const encoded = yield* Schema.encodeEffect(column.schema)(id);
         return yield* Engine.Tenant.use((tenant) => tenant(setting, encoded, effect));
     });
-
-    // --- [INSTANCE]
 
     readonly #spec: ConstructorParameters<typeof Table<Shape, Capabilities>>[1];
     #queries: ReturnType<typeof compileQueries<Shape>> | undefined;
@@ -192,12 +184,8 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DEFINITIONS]
-
 const parseConditions = (where: Where<Fields>, rename: (name: string) => string): ReturnType<typeof Column.Generated.Where>['where'] =>
     Record.collect(Record.filter(where, Predicate.isNotUndefined), (field, rule) => (rule !== null && 'not' in rule ? { column: rename(field), negated: true, values: Option.fromNullOr(rule.not) } : { column: rename(field), negated: false, values: Option.fromNullOr(rule) }));
-
-// --- [QUERIES]
 
 const invalidate = (name: string) => (rows: readonly unknown[]) => (Array.isReadonlyArrayNonEmpty(rows) ? Effect.serviceOption(Reactivity.Reactivity).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (reactivity) => reactivity.invalidate([name]) }))) : Effect.void);
 const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, declaredDocuments: Record.ReadonlyRecord<string, readonly Schema.Decoder<unknown>[] | undefined>) => {

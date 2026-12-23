@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Effect, Schema } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class BenchmarkError extends ReasonError.tagged<BenchmarkError>()('BenchmarkError', {
     Undecodable: { files: Schema.Array(Schema.String) },

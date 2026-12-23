@@ -12,8 +12,15 @@ import { defaultClientConditions, defaultServerConditions, normalizePath, type P
 import { UxpManifest } from '#/manifest';
 import { fill } from '#/manifest-theme';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
+const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'TextEncoderStream'] as const satisfies readonly (keyof {
+    readonly TextDecoder: typeof TextDecoder;
+    readonly TextDecoderStream: typeof TextDecoderStream;
+    readonly TextEncoder: typeof TextEncoder;
+    readonly TextEncoderStream: typeof TextEncoderStream;
+})[];
+const ENCODING_INJECT = Record.fromIterableWith(ENCODING_EXPORTS, (name: (typeof ENCODING_EXPORTS)[number]): readonly [string, [string, string]] => [name, [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]]);
 const HOST_MODULE = /^adobe:/v;
 const NODE_BUILTIN = new RegExp(
     `^(?:node:|(?:${builtinModules
@@ -23,18 +30,14 @@ const NODE_BUILTIN = new RegExp(
     'u',
 );
 const SCALES = [1, 2];
-const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'TextEncoderStream'] as const satisfies readonly (keyof {
-    readonly TextDecoder: typeof TextDecoder;
-    readonly TextDecoderStream: typeof TextDecoderStream;
-    readonly TextEncoder: typeof TextEncoder;
-    readonly TextEncoderStream: typeof TextEncoderStream;
-})[];
-const ENCODING_INJECT = Record.fromIterableWith(ENCODING_EXPORTS, (name: (typeof ENCODING_EXPORTS)[number]): readonly [string, [string, string]] => [name, [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]]);
 const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeManifest = Schema.decodeEffect(UxpManifest.Json);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeEffect(UxpManifest.Json);
 const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: { readonly config: URL; readonly server: string } | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
     const linked = Array.fromNullishOr(link).map(({ config, server }) => ({ config, server, file: fileURLToPath(config) }));
     return {

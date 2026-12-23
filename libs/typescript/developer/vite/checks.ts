@@ -4,12 +4,12 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Array, Effect, FileSystem, Function, Match, Predicate, Schema, String, UndefinedOr } from 'effect';
 import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 const LOCAL_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'MODULE_LEVEL_DIRECTIVE']);
+const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString) })));
 

@@ -7,13 +7,13 @@ import { Presigned } from '#/presigned';
 import { Provider } from '#/providers/provider';
 import { ObjectStorage } from '#/storage';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ListResponse = Schema.Struct({ data: Schema.Struct({ prefixes: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), nextPageToken: Schema.optionalKey(Schema.NonEmptyString) }) });
 
-const decodeList = Schema.decodeUnknownEffect(ListResponse);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeList = Schema.decodeUnknownEffect(ListResponse);
 
 const fail = ObjectStorageError.classify({}, (cause) => (cause instanceof GaxiosError ? { status: cause.status ?? cause.response?.status, headers: cause.response?.headers } : { status: Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? cause.code : undefined }));
 

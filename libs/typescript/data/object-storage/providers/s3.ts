@@ -25,7 +25,7 @@ import { Provider } from '#/providers/provider';
 import { SigV4 } from '#/providers/sigv4';
 import { ObjectStorage } from '#/storage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const S3_BATCH_LIMIT = 1000;
 

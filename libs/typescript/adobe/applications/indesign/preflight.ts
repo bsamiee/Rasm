@@ -6,7 +6,7 @@ import { Array, Effect, flow, Option, Predicate, Record, Result, Schema, String,
 import { InDesign } from '#/scripting/application';
 import type { Properties } from '#/scripting/properties';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Issue extends Schema.Opaque<Issue>()(Schema.Struct({ label: Schema.String, page: Schema.optionalKey(Schema.String), info: Schema.optionalKey(Schema.String), details: Schema.Record(Schema.String, Schema.String), rows: Schema.Array(Schema.suspend((): Schema.Codec<Issue> => Issue)) })) {}
 class PreflightProcess extends Schema.Opaque<PreflightProcess>()(

@@ -4,17 +4,14 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
 import { Context, Effect, Option, Predicate, Record, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Class = HostObject({ name: Schema.NonEmptyString }, (value): value is abstract new () => object => Predicate.isFunction(value));
 const Identified = Schema.Struct({ id: Schema.Int });
-const isPlaced = Schema.is(Schema.Struct({ containingComp: Identified }));
 const Project = HostObject({ items: UxpHost.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
 const Composition = HostObject({ ...Identified.fields, layers: UxpHost.Collection });
 const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
 const Module = Schema.Struct({ app: Application, CompItem: Class, FolderItem: Class, FootageItem: Class, ToolType: Schema.Record(Schema.String, Schema.Finite) });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/scripting/application/AfterEffects', {
     make: Effect.map(UxpHost.require('aftereffects', Module), ({ app, CompItem, FolderItem, FootageItem, ToolType }) => ({
@@ -48,6 +45,10 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
     static readonly suppressDialogs = AfterEffects.#bracket('dialog suppression', { begin: (app) => app.beginSuppressDialogs(), end: (app) => app.endSuppressDialogs(false) });
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => AfterEffects.#bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() }).pipe(Effect.andThen(call), Effect.scoped)));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isPlaced = Schema.is(Schema.Struct({ containingComp: Identified }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

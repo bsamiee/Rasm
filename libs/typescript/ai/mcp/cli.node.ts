@@ -21,40 +21,11 @@ import { UserDirectories } from 'effect/persistence';
 import { HandleStore } from '#/handle-store.node';
 import { Server } from '#/server';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const isListen = Schema.is(Schema.Struct({ 'mcp-method': Schema.Literal('subscriptions/listen') }));
-const isTextResource = Schema.is(McpSchema.TextResourceContents);
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
-const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
-const schemaOption = <const Name extends string, A, I>(name: Name, { base, schema, fallback }: { readonly base: (flag: Name) => Flag.Flag<I>; readonly schema: Schema.Codec<A, I>; readonly fallback: A }, description: string) =>
-    option(name, (flag, path) => base(flag).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, path)), Flag.withDefault(fallback)), description);
-const directoryOption = <const Name extends string>(name: Name, description: string) => option(name, (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), description);
-const Settings = {
-    output: directoryOption('output-dir', 'Folder of logs and files per application, platform log and cache folders when absent'),
-    state: directoryOption('state-dir', 'Folder of state kept across runs, platform data folder when absent'),
-    hosts: option(
-        'allowed-hosts',
-        (flag, path) =>
-            Flag.String(flag).pipe(
-                Flag.map(String.split(',')),
-                Flag.withFallbackConfig(Config.Array(Schema.String, path)),
-                Flag.withDefault(Array.empty<string>()),
-                Flag.map((values: readonly string[]) => values.values().map(String.trim).filter(String.isNonEmpty).toArray()),
-            ),
-        'Comma-separated Host headers accepted beyond loopback and the bound address',
-    ),
-    retention: schemaOption('retention', { base: Flag.String, schema: Schema.DurationFromString, fallback: Duration.hours(1) }, 'How long an idle handle stays'),
-    limit: schemaOption('notices', { base: Flag.Int, schema: Schema.Int.check(Schema.isGreaterThan(0)), fallback: 256 }, 'Notices a handle keeps before the oldest drop'),
-    within: schemaOption('answer-within', { base: Flag.String, schema: Schema.DurationFromString, fallback: Duration.seconds(50) }, 'How long a call runs before it returns early, its result leading a later one'),
-};
-const CallArguments = {
-    tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
-    given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.JsonObject)), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
-    handle: Flag.optional(Flag.String('handle').pipe(Flag.withDescription('Handle from an earlier result'))),
-};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string; readonly user: Pick<UserInfo<string>, 'username' | 'homedir'> }>()('@rasm/mcp/cli.node/Cli') {
     static readonly run = <A, E>(program: Effect.Effect<A, E, Command.Environment>) => program.pipe(Effect.provide(nodeServices), runMain({ teardown: NodeTelemetry.teardown }));
@@ -204,6 +175,13 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isListen = Schema.is(Schema.Struct({ 'mcp-method': Schema.Literal('subscriptions/listen') }));
+const isTextResource = Schema.is(McpSchema.TextResourceContents);
+const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
+const schemaOption = <const Name extends string, A, I>(name: Name, { base, schema, fallback }: { readonly base: (flag: Name) => Flag.Flag<I>; readonly schema: Schema.Codec<A, I>; readonly fallback: A }, description: string) =>
+    option(name, (flag, path) => base(flag).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, path)), Flag.withDefault(fallback)), description);
+const directoryOption = <const Name extends string>(name: Name, description: string) => option(name, (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), description);
+
 const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
 const serveHttp = Effect.fnUntraced(function* <E, R>(
     manifest: Parameters<typeof Server.routes>[0],
@@ -248,6 +226,32 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
     yield* Effect.addFinalizer(() => Deferred.succeed(draining, undefined).pipe(Effect.asVoid));
     yield* Deferred.succeed(handler, yield* building);
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Settings = {
+    output: directoryOption('output-dir', 'Folder of logs and files per application, platform log and cache folders when absent'),
+    state: directoryOption('state-dir', 'Folder of state kept across runs, platform data folder when absent'),
+    hosts: option(
+        'allowed-hosts',
+        (flag, path) =>
+            Flag.String(flag).pipe(
+                Flag.map(String.split(',')),
+                Flag.withFallbackConfig(Config.Array(Schema.String, path)),
+                Flag.withDefault(Array.empty<string>()),
+                Flag.map((values: readonly string[]) => values.values().map(String.trim).filter(String.isNonEmpty).toArray()),
+            ),
+        'Comma-separated Host headers accepted beyond loopback and the bound address',
+    ),
+    retention: schemaOption('retention', { base: Flag.String, schema: Schema.DurationFromString, fallback: Duration.hours(1) }, 'How long an idle handle stays'),
+    limit: schemaOption('notices', { base: Flag.Int, schema: Schema.Int.check(Schema.isGreaterThan(0)), fallback: 256 }, 'Notices a handle keeps before the oldest drop'),
+    within: schemaOption('answer-within', { base: Flag.String, schema: Schema.DurationFromString, fallback: Duration.seconds(50) }, 'How long a call runs before it returns early, its result leading a later one'),
+};
+const CallArguments = {
+    tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
+    given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.JsonObject)), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
+    handle: Flag.optional(Flag.String('handle').pipe(Flag.withDescription('Handle from an earlier result'))),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

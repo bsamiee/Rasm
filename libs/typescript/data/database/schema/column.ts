@@ -2,20 +2,8 @@ import { Array, Data, Filter, Function, Match, Option, Predicate, Record, Schema
 import { Statement } from 'effect/sql';
 import type { ReconciliationError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-type ColumnSchema = Schema.ConstraintCodec<unknown, string | number | Uint8Array | ArrayBuffer | readonly number[] | null>;
-type Generated = Data.TaggedEnum<{
-    Path: { readonly from: string; readonly path: Array.NonEmptyReadonlyArray<string>; readonly jsonPath: string };
-    Where: { readonly where: readonly { readonly column: string; readonly negated: boolean; readonly values: Option.Option<Array.NonEmptyReadonlyArray<string | number>> }[] };
-}>;
-type Collection = Data.TaggedEnum<{ Scalar: { readonly kind: keyof typeof kinds }; Array: { readonly element: Collection }; Map: { readonly value: Collection }; Structs: { readonly members: Record.ReadonlyRecord<string, Collection> } }>;
-type Limit = number | bigint | Date;
-type Range = Pick<SchemaRepresentation.FilterReviver<Partial<Record.ReadonlyRecord<'minimum' | 'maximum' | 'minCodePoints' | 'maxCodePoints' | 'minLength' | 'maxLength', Limit | undefined> & Record.ReadonlyRecord<'exclusiveMinimum' | 'exclusiveMaximum', Limit | true | undefined>>>, 'id' | 'payloadSchema'>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const isAsciiText = Schema.is(Schema.String.check(Schema.isAscii()));
 const asciiIds: ReadonlySet<string> = new Set(
     [
         SchemaRepresentation.isAsciiReviver,
@@ -36,10 +24,17 @@ const ranges = {
     codePoints: [SchemaRepresentation.isMinCodePointsReviver, SchemaRepresentation.isMaxCodePointsReviver, SchemaRepresentation.isBetweenCodePointsReviver],
     length: [SchemaRepresentation.isMinLengthReviver, SchemaRepresentation.isMaxLengthReviver, SchemaRepresentation.isBetweenLengthReviver],
 } satisfies Record.ReadonlyRecord<string, readonly Range[]>;
-const isFinite = Schema.is(Schema.Finite);
-const isLimit = Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBigInt, Predicate.isDate));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ColumnSchema = Schema.ConstraintCodec<unknown, string | number | Uint8Array | ArrayBuffer | readonly number[] | null>;
+type Generated = Data.TaggedEnum<{
+    Path: { readonly from: string; readonly path: Array.NonEmptyReadonlyArray<string>; readonly jsonPath: string };
+    Where: { readonly where: readonly { readonly column: string; readonly negated: boolean; readonly values: Option.Option<Array.NonEmptyReadonlyArray<string | number>> }[] };
+}>;
+type Collection = Data.TaggedEnum<{ Scalar: { readonly kind: keyof typeof kinds }; Array: { readonly element: Collection }; Map: { readonly value: Collection }; Structs: { readonly members: Record.ReadonlyRecord<string, Collection> } }>;
+type Limit = number | bigint | Date;
+type Range = Pick<SchemaRepresentation.FilterReviver<Partial<Record.ReadonlyRecord<'minimum' | 'maximum' | 'minCodePoints' | 'maxCodePoints' | 'minLength' | 'maxLength', Limit | undefined> & Record.ReadonlyRecord<'exclusiveMinimum' | 'exclusiveMaximum', Limit | true | undefined>>>, 'id' | 'payloadSchema'>;
 
 class Column extends Data.Class<{
     readonly name: string;
@@ -58,8 +53,6 @@ class Column extends Data.Class<{
     readonly generation: number;
     readonly retype: boolean;
 }> {
-    // --- [CONSTRUCTORS]
-
     static readonly Generated = Data.taggedEnum<Generated>();
     static readonly Collection = Data.taggedEnum<Collection>();
     static readonly Bound = Data.taggedEnum<Column['bounds'][number]>();
@@ -156,8 +149,6 @@ class Column extends Data.Class<{
         });
     };
 
-    // --- [SCHEMAS]
-
     static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.instanceOf(ArrayBuffer, { expected: ArrayBuffer.name }), Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(
         Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
     );
@@ -165,6 +156,10 @@ class Column extends Data.Class<{
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isAsciiText = Schema.is(Schema.String.check(Schema.isAscii()));
+const isFinite = Schema.is(Schema.Finite);
+const isLimit = Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBigInt, Predicate.isDate));
 
 const flatten = (node: SchemaRepresentation.Representation): readonly SchemaRepresentation.Representation[] => (node._tag === 'Union' ? node.types.flatMap(flatten) : [node]);
 const represent = (ast: SchemaAST.AST) => flatten(SchemaRepresentation.toRepresentation(ast, { referencePolicy: Function.constUndefined }).representation);

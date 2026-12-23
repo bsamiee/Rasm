@@ -3,7 +3,7 @@ import { Array, Effect, Filter, Order, Predicate, Record, Result, Schema, Struct
 import { BenchmarkError } from '#/errors';
 import { Suite } from '#/suite';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const MachineInfo = Schema.Struct({
     ...Struct.Record(['python_implementation', 'python_implementation_version'] as const, Schema.NonEmptyString),
@@ -13,9 +13,10 @@ const MachineInfo = Schema.Struct({
 });
 const BenchmarkItem = Schema.Struct({ name: Schema.NonEmptyString, fullname: Schema.optionalKey(Schema.NonEmptyString), stats: Schema.Struct({ data: Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))) }), extra_info: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 const PytestBenchmarkJson = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.NonEmptyString), machine_info: Schema.optionalKey(MachineInfo), benchmarks: Schema.NonEmptyArray(BenchmarkItem) }));
-const finiteMetric = Filter.fromPredicate(Schema.is(Schema.Finite));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const finiteMetric = Filter.fromPredicate(Schema.is(Schema.Finite));
 
 const Pytest = {
     decode: Effect.fnUntraced(function* (text: string, suite: string, subject: string) {

@@ -1,58 +1,14 @@
 import { Array, Equal, Function, Iterable, Number, Option, pipe } from 'effect';
 import { errorFunction, extentSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, probit, quantileSorted, wilcoxonRankSum } from 'simple-statistics';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const EXACT_SIGNED_RANK_MAX = 50;
-const EXACT_MANN_WHITNEY_MAX_PAIRS = 400;
-const DIRECT_RATIO_MAX_PAIRS = 1024;
 const BISECTION_STEPS = 64;
+const DIRECT_RATIO_MAX_PAIRS = 1024;
+const EXACT_MANN_WHITNEY_MAX_PAIRS = 400;
+const EXACT_SIGNED_RANK_MAX = 50;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const normalTail = (z: number): number => Number.clamp(1 - errorFunction(z / Math.SQRT2), { minimum: 0, maximum: 1 });
-const positive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
-const finite = (values: readonly number[]) =>
-    values
-        .values()
-        .filter((value) => globalThis.Number.isFinite(value))
-        .map((value) => value + 0)
-        .toArray();
-
-const doubledRanks = (sorted: readonly number[], key: (value: number) => number = Function.identity): readonly number[] =>
-    Array.match(sorted, {
-        onEmpty: () => [],
-        onNonEmpty: (values) =>
-            Array.mapAccum(
-                Array.groupWith(values, (left, right) => key(left) === key(right)),
-                0,
-                (offset, { length }) => [offset + length, Array.replicate(2 * offset + length + 1, length)],
-            )[1].flat(),
-    });
-
-const subsetSums = (ranks: readonly number[], maximum = Infinity): readonly number[] => ranks.reduce<readonly number[]>((counts, rank) => Array.makeBy(Number.min(counts.length + rank, maximum + 1), (sum) => (counts[sum] ?? 0) + (counts[sum - rank] ?? 0)), [1]);
-
-const rankSums = (ranks: readonly number[], size: number): readonly number[] =>
-    ranks.reduce<readonly (readonly number[])[]>(
-        (state, rank) => state.map((kept, chosen) => Array.match(state[chosen - 1] ?? [], { onEmpty: () => kept, onNonEmpty: (used) => Array.makeBy(Number.max(kept.length, used.length + rank), (sum) => (kept[sum] ?? 0) + (used[sum - rank] ?? 0)) })),
-        Array.makeBy(size + 1, (chosen) => (chosen === 0 ? [1] : [])),
-    )[size] ?? [];
-
-const criticalRank = (pairs: number, sigma: number, counts: Option.Option<readonly number[]>, alpha: number): number =>
-    Option.match(counts, {
-        onSome: (exact) => {
-            const tail = (alpha * Number.sumAll(exact)) / 2;
-            return Number.max(0, Iterable.size(Iterable.takeWhile(Iterable.scan(exact, 0, Number.sum), (ways) => ways <= tail)) - 2);
-        },
-        onNone: () => Number.clamp(Math.floor(pairs / 2 - 0.5 - sigma * probit(1 - alpha / 2)), { minimum: 0, maximum: Math.floor((pairs - 1) / 2) }),
-    });
-
-const upperBound = (sorted: readonly number[], target: number, low = 0, high = sorted.length): number => {
-    const mid = low + Math.floor((high - low) / 2);
-    return low >= high ? low : upperBound(sorted, target, ...((sorted[mid] ?? Infinity) <= target ? ([mid + 1, high] as const) : ([low, mid] as const)));
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Sample {
     readonly sorted: readonly number[];
@@ -159,6 +115,50 @@ class Sample {
         });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const normalTail = (z: number): number => Number.clamp(1 - errorFunction(z / Math.SQRT2), { minimum: 0, maximum: 1 });
+const positive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
+const finite = (values: readonly number[]) =>
+    values
+        .values()
+        .filter((value) => globalThis.Number.isFinite(value))
+        .map((value) => value + 0)
+        .toArray();
+
+const doubledRanks = (sorted: readonly number[], key: (value: number) => number = Function.identity): readonly number[] =>
+    Array.match(sorted, {
+        onEmpty: () => [],
+        onNonEmpty: (values) =>
+            Array.mapAccum(
+                Array.groupWith(values, (left, right) => key(left) === key(right)),
+                0,
+                (offset, { length }) => [offset + length, Array.replicate(2 * offset + length + 1, length)],
+            )[1].flat(),
+    });
+
+const subsetSums = (ranks: readonly number[], maximum = Infinity): readonly number[] => ranks.reduce<readonly number[]>((counts, rank) => Array.makeBy(Number.min(counts.length + rank, maximum + 1), (sum) => (counts[sum] ?? 0) + (counts[sum - rank] ?? 0)), [1]);
+
+const rankSums = (ranks: readonly number[], size: number): readonly number[] =>
+    ranks.reduce<readonly (readonly number[])[]>(
+        (state, rank) => state.map((kept, chosen) => Array.match(state[chosen - 1] ?? [], { onEmpty: () => kept, onNonEmpty: (used) => Array.makeBy(Number.max(kept.length, used.length + rank), (sum) => (kept[sum] ?? 0) + (used[sum - rank] ?? 0)) })),
+        Array.makeBy(size + 1, (chosen) => (chosen === 0 ? [1] : [])),
+    )[size] ?? [];
+
+const criticalRank = (pairs: number, sigma: number, counts: Option.Option<readonly number[]>, alpha: number): number =>
+    Option.match(counts, {
+        onSome: (exact) => {
+            const tail = (alpha * Number.sumAll(exact)) / 2;
+            return Number.max(0, Iterable.size(Iterable.takeWhile(Iterable.scan(exact, 0, Number.sum), (ways) => ways <= tail)) - 2);
+        },
+        onNone: () => Number.clamp(Math.floor(pairs / 2 - 0.5 - sigma * probit(1 - alpha / 2)), { minimum: 0, maximum: Math.floor((pairs - 1) / 2) }),
+    });
+
+const upperBound = (sorted: readonly number[], target: number, low = 0, high = sorted.length): number => {
+    const mid = low + Math.floor((high - low) / 2);
+    return low >= high ? low : upperBound(sorted, target, ...((sorted[mid] ?? Infinity) <= target ? ([mid + 1, high] as const) : ([low, mid] as const)));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -10,23 +10,7 @@ import { UxpHost } from '#/host';
 import { UxpManifest } from '#/manifest';
 import { fill } from '#/manifest-theme';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type HostServices = UxpHost | Path.Path | Socket.WebSocketConstructor;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MANIFEST = `plugin:/${UxpManifest.file}`;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeEntrypoints = Schema.decodeUnknownEffect(Schema.Struct({ setup: HostObject.Callable }));
-const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
-const decodeElement = Schema.decodeUnknownEffect(Schema.declare((value): value is HTMLElement => value instanceof HTMLElement));
-const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
-const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const host = Layer.mergeAll(
     Effect.map(Clock.Clock, (base) => {
@@ -38,10 +22,14 @@ const host = Layer.mergeAll(
     Path.layer,
     Socket.layerWebSocketConstructorGlobal,
 );
+const MANIFEST = `plugin:/${UxpManifest.file}`;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type HostServices = UxpHost | Path.Path | Socket.WebSocketConstructor;
+const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
 
 const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError));
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin', {
     make: UxpHost.use(({ fs: files }) => Effect.try({ try: () => files.readFileSync(MANIFEST, 'utf-8'), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: MANIFEST, cause }) }).pipe(Effect.flatMap(decodeIdentity))),
@@ -116,6 +104,13 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
         Effect.provide(host),
     );
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeEntrypoints = Schema.decodeUnknownEffect(Schema.Struct({ setup: HostObject.Callable }));
+const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
+const decodeElement = Schema.decodeUnknownEffect(Schema.declare((value): value is HTMLElement => value instanceof HTMLElement));
+const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

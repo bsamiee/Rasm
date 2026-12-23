@@ -1,6 +1,6 @@
 import { Array, Effect, ErrorReporter, Option, Record, Schema, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Reason = Schema.TaggedUnion({
     Unsupported: {
@@ -34,11 +34,7 @@ const Reason = Schema.TaggedUnion({
     RetainedReference: { target: Schema.String },
 });
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 class ReconciliationError extends Schema.TaggedError<ReconciliationError, { readonly brand: unique symbol }>()('ReconciliationError', { findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })), message: Schema.String }) {
-    // --- [CONSTRUCTORS]
-
     static readonly finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']) => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });
     static readonly unsupported = (table: string, refusal: (typeof Reason.cases.Unsupported.Type)['refusal'], columns: readonly string[]) => ReconciliationError.finding(table, columns, { _tag: 'Unsupported', refusal });
     static readonly raise = (findings: readonly ReconciliationError['findings'][number][]) =>
@@ -47,8 +43,6 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
             Effect.transposeOption,
             Effect.asVoid,
         );
-
-    // --- [REPORTING]
 
     override get [ErrorReporter.severity]() {
         return 'Error' as const;

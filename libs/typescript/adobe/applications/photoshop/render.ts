@@ -8,13 +8,11 @@ import { Effect, Option, Predicate, Schema } from 'effect';
 import type { Document } from 'photoshop/dom/Document';
 import { Photoshop } from '#/scripting/application';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isExportable = Schema.is(Schema.declare((input: unknown) => input instanceof app.Document || input instanceof app.Layer));
 const decodeStored = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is globalThis.File => Schema.is(UxpHost.Entry)(input)));
 const isClosing = Schema.is(Schema.Struct({ registerAutoCloseDocument: Schema.declare((input: unknown): input is (documentID: number) => Promise<void> => Predicate.isFunction(input)) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const lineage = (layer: Document['layers'][number] | null): readonly number[] => (layer === null ? [] : [layer.id, ...lineage(layer.parent)]);
 const isolate = (layers: readonly Document['layers'][number][], id: number, above: readonly number[]): Effect.Effect<void, ObjectModelError> =>

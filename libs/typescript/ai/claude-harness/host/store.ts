@@ -3,24 +3,23 @@ import { Boolean, Duration, Effect, Formatter, Match, Option, Predicate, Schedul
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CAS_RETRY_SCHEDULE = Schedule.exponential(Duration.millis(10)).pipe(Schedule.jittered, Schedule.upTo({ times: 6 }));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Lease = Schema.Struct({ owner: Schema.String, expiresAtMs: Schema.Finite });
-const decodeLease = Schema.decodeUnknownOption(Lease);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeLease = Schema.decodeUnknownOption(Lease);
 
 const decodeValue = <S extends Schema.Top & { readonly DecodingServices: never }>(key: string, schema: S, raw: unknown): Effect.Effect<S['Type'], HarnessError> =>
     Schema.decodeUnknownEffect(Schema.toCodecJson(schema))(raw).pipe(Effect.mapError((error) => HarnessError.of({ _tag: 'InvalidReply', detail: Formatter.format(error) }, key, error)));
 
 const encodeValue = <S extends Schema.Top & { readonly EncodingServices: never }>(key: string, schema: S, value: S['Type']): Effect.Effect<Schema.Json, HarnessError> =>
     Schema.encodeEffect(Schema.toCodecJson(schema))(value).pipe(Effect.mapError((error) => HarnessError.of({ _tag: 'InvalidReply', detail: Formatter.format(error) }, key, error)));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makeStore($: EngineInterface) {
     const getVersioned = (key: string): Effect.Effect<StoreRead, HarnessError> => HostCall.engine('store.get', key, () => $.store.get(key, { isVersioned: true }));

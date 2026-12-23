@@ -15,18 +15,19 @@ import { Server } from '@rasm/mcp/server';
 import { Array, Context, Effect, Match, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const EITHER = new Intl.ListFormat('en', { type: 'disjunction' });
+const frames = 6;
+const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
+const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
+const rows = 20;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Element.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const frames = 6;
-const rows = 20;
-const EITHER = new Intl.ListFormat('en', { type: 'disjunction' });
-const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [INPUTS]
 
 const At = Schema.Union([Element.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
 const ActionTarget = Schema.Union([Action.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from an Accessibility hit test' });
@@ -48,15 +49,7 @@ const timing = {
     count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
     edge: Action.Timing.edge.annotate({ description: 'Posts only that edge' }),
 };
-const Strain = Host.Pressure.mapFields(
-    Struct.evolve({
-        memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
-        thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),
-        advisory: (levels) => omitDefault(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
-        lowPowerMode: (flag) => omitDefault(flag, false),
-    }),
-);
-const condition = { session: Schema.optionalKey(Event.cases.session.fields.read.success), pressure: Schema.optionalKey(AutomationError.Result(Strain)) };
+
 const Step = Schema.Union([
     Action.Step.cases.key.mapFields(
         (fields) => ({
@@ -101,16 +94,27 @@ const Step = Schema.Union([
     Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: HoldModifiers, hold: timing.hold.schema })),
 ]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
-const isIdentified = Schema.is(Shown.pick(['document', 'object']));
-const isObject = Schema.is(Shown.pick(['object']));
 const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }));
-const isRectangle = Schema.is(Rectangle);
-const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
+
+// --- [RESULTS]
+
+const Strain = Host.Pressure.mapFields(
+    Struct.evolve({
+        memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
+        thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),
+        advisory: (levels) => omitDefault(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
+        lowPowerMode: (flag) => omitDefault(flag, false),
+    }),
+);
+const condition = { session: Schema.optionalKey(Event.cases.session.fields.read.success), pressure: Schema.optionalKey(AutomationError.Result(Strain)) };
 const Frame = Capture.Frame.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
-const isInt = Schema.is(Schema.Int);
+
 const Label = Schema.Union([Schema.String, Element.cases.control.fields.label.schema]).pipe(
     Schema.decodeTo(Schema.toType(Element.cases.control.fields.label.schema), SchemaTransformation.transform({ decode: (given) => (Predicate.isString(given) ? { text: given } : given), encode: (label) => (label.source === undefined ? label.text : label) })),
 );
+
+const isInt = Schema.is(Schema.Int);
+
 const ShownValue = Schema.Union([Element.Value, Element.AttributeValue]).pipe(
     Schema.decodeTo(
         Element.AttributeValue,
@@ -139,6 +143,13 @@ const item = Schema.revealCodec(ShownElement);
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Recalled = Schema.Struct({ ref: Element.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(Element.Value) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
+
+// --- [TOOLS]
+
+const isIdentified = Schema.is(Shown.pick(['document', 'object']));
+const isObject = Schema.is(Shown.pick(['object']));
+const isRectangle = Schema.is(Rectangle);
+
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
     const named = shown.literals.filter(isIdentified);
     const objects = named.some(isObject);

@@ -7,7 +7,7 @@ import { Zip } from 'effect/encoding';
 import { normalizePath, type Plugin } from 'vite';
 import { emitFiles } from '#/emit-files';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DIRNAME_REFERENCE = /\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^$`]+)`)\s*\)/gv;
 const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...string[]])[]>> = {

@@ -8,19 +8,17 @@ import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/proc
 import { HostCall } from '#/host/call';
 import { Mod } from '#/plugin/mod';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type EncodedBody = Pick<HttpInit, 'body' | 'headers'>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CHUNK_LIMIT = ByteSize.toNumberUnsafe(Mod.limits.transfer);
+const EMPTY_FILE_INFO = { ...Struct.Record(['atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), dev: 0n, mode: 0 };
 const ENCODER = new TextEncoder();
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
-const EMPTY_FILE_INFO = { ...Struct.Record(['atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), dev: 0n, mode: 0 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type EncodedBody = Pick<HttpInit, 'body' | 'headers'>;
 
 class TimeSlicedScheduler extends Scheduler.MixedScheduler {
     #fiberId = -1;
@@ -56,8 +54,6 @@ const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Ef
         Match.whenOr('inherit', 'overlapped', Match.number, Sink.isSink, () => unsupportedOption('ChildProcess', 'spawn', 'output inherit, overlapped, descriptor, or sink')),
         Match.orElse((config) => resolveOutput(config.stream)),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
     const stat = (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options));

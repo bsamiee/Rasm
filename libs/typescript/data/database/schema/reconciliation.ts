@@ -59,11 +59,7 @@ type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.ddl>>['tabl
 type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
 type Identity = typeof Reconciliation.Identity.Type;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Reconciliation<L extends ObservedTable = ObservedTable> {
-    // --- [CONSTRUCTORS]
-
     static readonly #isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
     static readonly Identity = class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
         static readonly decode = Schema.decodeOption(Schema.fromJsonString(Identity));
@@ -238,8 +234,6 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
         );
         return { tables, diff: <T extends ObservedTable>(observed: readonly T[]): Reconciliation<T> => new Reconciliation<T>({ sql, engine, catalog, tables, identifier }, observed) };
     });
-
-    // --- [INSTANCE]
 
     readonly created: ReturnType<typeof orderCreated>;
     readonly matched: readonly MatchedTable<L>[];

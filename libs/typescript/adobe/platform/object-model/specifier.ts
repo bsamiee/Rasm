@@ -1,13 +1,13 @@
 import { Array, Effect, Match, Option, Predicate, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const RANGE = ' to ';
-const QUOTE = /["\\]/gv;
 const ESCAPE = /\\(?:u(?<code>[\dA-Fa-f]{4})|(?<character>[\s\S]))/gv;
+const QUOTE = /["\\]/gv;
+const RANGE = ' to ';
 const STEP = /(?<separator>\/\/?)(?<kind>@?[A-Za-z][\w\-]*)(?:\[(?:(?<index>-?\d+)|@(?<key>[^"=\]]+)=(?:(?<number>-?\d+)|"(?<value>(?:[^"\\]|\\[\s\S])*)"))\])?/gvy;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Selector = Schema.TaggedUnion({ Index: { index: Schema.Int }, Key: { key: Schema.String.check(Schema.isPattern(/^[^"=\]]+$/v)), value: Schema.Union([Schema.Int, Schema.String]) } });
 class Step extends Schema.Opaque<Step>()(Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w\-]*$/v)), selector: Schema.optionalKey(Selector) })) {}

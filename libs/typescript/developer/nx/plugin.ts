@@ -59,6 +59,22 @@ import { Reach } from '#/reach';
 import type { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const activeGraph = new AsyncLocalStorage<ReturnType<typeof createGraphMemory>>();
+const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
+const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
+const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
+const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
+const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
+const RELEASE_PUBLISH = 'nx-release-publish';
+const RUN = `${NxWorkspace.library.name}:run`;
+const SCOPED_EXECUTORS = new Set([RUN, ...['clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`)]);
+const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns', 'channels']);
+const SUITES = new Set(['test', 'test-host']);
+const TS_SOURCE = /\.[cm]?tsx?$/v;
+const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:\{[^\}]*\}|\*(?:\s+as\s+[\p{ID_Continue}$]+)?|[\p{ID_Continue}$]+)|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\})\s*from\s*["'][^"']+["']\s*;?/gmv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
@@ -79,28 +95,18 @@ type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.Readonly
 type PluginContext<Options> = ReturnType<typeof makePluginContext> & { readonly options: Options };
 type PackageClosure = { readonly workspace: readonly { readonly name: string; readonly root: string }[]; readonly packages: readonly string[]; readonly installed: readonly string[] };
 type ImportResult = PackageClosure & { readonly files: readonly string[]; readonly dynamic: readonly (PackageClosure & { readonly name: string })[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const RELEASE_PUBLISH = 'nx-release-publish';
-const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
-const RUN = `${NxWorkspace.library.name}:run`;
-const SCOPED_EXECUTORS = new Set([RUN, ...['clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`)]);
-const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns', 'channels']);
-const SUITES = new Set(['test', 'test-host']);
-const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
-const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
-const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
-const TS_SOURCE = /\.[cm]?tsx?$/v;
-const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:\{[^\}]*\}|\*(?:\s+as\s+[\p{ID_Continue}$]+)?|[\p{ID_Continue}$]+)|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\})\s*from\s*["'][^"']+["']\s*;?/gmv;
-
-// --- [MODELS] --------------------------------------------------------------------------
+type Plugin<Options = unknown> = { readonly Context: PluginContext<Options>; readonly CleanContribution: CleanContribution; readonly ProjectDefinition: ProjectDefinition; readonly TargetRow: TargetRow; readonly NodeResult: NodeResult };
 
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array), manifest: Schema.optionalKey(Schema.String), manifestHash: Schema.String, code: Schema.String });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DECODING]
+
 const decodeTargetOverrides = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.NonEmptyString));
 const decodeDigestCache = Schema.decodeUnknownOption(DigestEntry);
 const decodeStatedOutputs = Schema.decodeUnknownOption(Schema.Struct({ outputs: Schema.Array(Schema.Unknown) }));
@@ -115,7 +121,7 @@ const decodeTsconfig = Schema.decodeUnknownOption(
     }),
 );
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [GRAPH_MEMORY]
 
 const createGraphMemory = () => ({
     cores: availableParallelism(),
@@ -129,23 +135,42 @@ const createGraphMemory = () => ({
     imports: { scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(), targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(), manifests: new Map<string, Map<string, string | undefined>>(), walks: new Map<string, ImportResult>() },
 });
 
-const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
-const activeGraph = new AsyncLocalStorage<ReturnType<typeof createGraphMemory>>();
 const memory = () => activeGraph.getStore() ?? createGraphMemory();
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isPluginDisabled = (name: string): boolean =>
-    Option.exists(Option.fromUndefinedOr(process.env['NX_DISABLE_PLUGINS']), (raw) =>
-        raw
-            .split(',')
-            .map(String.trim)
-            .filter(String.isNonEmpty)
-            .some((d) => d === name || d === NxWorkspace.slug(name) || d === name.replace(/^(?:@[^\/]+\/)?nx-/v, '')),
-    );
 const hashFileMemo = (at: string): string | null => memory().hashes.getOrInsertComputed(at, () => hashFile(at));
 const realpathMemo = (at: string): string => memory().realpaths.getOrInsertComputed(at, () => UndefinedOr.liftThrowable((f: string) => realpathSync(f))(at) ?? at);
-const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEffect(v) ? Effect.promise(() => import('#/runtime')).pipe(Effect.flatMap(({ Runtime }) => Runtime.provide(v))) : Effect.promise(() => Promise.resolve(v)));
+
+const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly StampTrackers[]) {
+    const mem = memory();
+    const sources = Array.match(entries, {
+        onEmpty: () => Effect.succeed(Array.empty<string>()),
+        onNonEmpty: (matched) =>
+            Effect.promise(() =>
+                hashMultiGlobWithWorkspaceContext(
+                    workspaceRoot,
+                    matched.map((entry) => [...entry.sources]),
+                ),
+            ),
+    });
+    const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
+    const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => (e.executables?.length ?? 0) > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
+    const env = Array.sortWith(Record.toEntries(Record.filter(process.env, Predicate.isString)), ([name]) => name, Order.String);
+    const names = Map.groupBy(env, ([name]) => name.toUpperCase());
+    return entries.map(({ installed, environment, executables = [] }, i) => {
+        const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, hashFileMemo(at)])));
+        const envPairs = environment.flatMap((entry): readonly (readonly [string, string | null])[] =>
+            Match.value(entry).pipe(
+                Match.when(Predicate.isString, (name) => (name.endsWith('*') ? env.filter(([key]) => key.startsWith(name.slice(0, -1))) : [[name, process.env[name] ?? null] as const])),
+                Match.orElse(({ ignoreCase }) => names.get(ignoreCase.toUpperCase()) ?? []),
+            ),
+        );
+        const bins =
+            executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
+        return hashArray([sourceHashes[i] ?? '', hashArray((listed[i] ?? []).flat().toSorted()), installedHash, hashObject(envPairs), ...bins]);
+    });
+});
+
+// --- [TARGETS]
+
 const extendDependencies = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
 const describe = ({ description, help }: Described): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example: { options: { dryRun: true } } } }) });
 const resolveTargetName = (options: unknown, verb: string): string => {
@@ -157,6 +182,45 @@ const quoteCommand = (cmd: unknown): unknown => {
     return Predicate.hasProperty(w, 'command') ? Struct.evolve(w, { command: quoteCommand }) : w;
 };
 const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map(quoteCommand) });
+
+const joinInputs = (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
+    const [external, kept] = Array.partition(inputs, (e) => (Predicate.hasProperty(e, 'externalDependencies') && Array.isArray(e.externalDependencies) ? Result.succeed(e.externalDependencies) : Result.fail(e)));
+    return [...Array.dedupe(kept), ...(external.length > 0 ? [{ externalDependencies: Array.dedupe(external.flat()) }] : [])];
+};
+
+const spreadTarget = (target: TargetConfiguration, allArrays = false): TargetConfiguration => {
+    const stated: unknown = target.options;
+    const scoped = SCOPED_EXECUTORS.has(target.executor ?? '') && Predicate.isObject(stated) && (Array.isArray(stated['commands']) || Array.isArray(stated['cacheCommands']));
+    const cwd = scoped && Predicate.isString(stated['cwd']) ? stated['cwd'] : undefined;
+    const shared = scoped && Predicate.isObject(stated['env']) ? stated['env'] : undefined;
+    const spreadRecord = (record: Record.ReadonlyRecord<string, unknown>, scopeCommands: boolean) =>
+        Record.filterMap(record, (v, k) => {
+            const shouldSpread = (allArrays || SPREAD_OPTION_KEYS.has(k)) && Array.isArray(v);
+            const entries =
+                shouldSpread && scopeCommands && (k === 'commands' || k === 'cacheCommands') && (cwd !== undefined || shared !== undefined)
+                    ? v.map((e: unknown) => {
+                          const cmd = Array.isArray(e) ? { command: e } : e;
+                          const ownCwd = Predicate.hasProperty(cmd, 'cwd') && Predicate.isString(cmd.cwd) ? cmd.cwd : cwd;
+                          const ownEnv = Predicate.hasProperty(cmd, 'env') && Predicate.isObject(cmd.env) ? { ...shared, ...cmd.env } : shared;
+                          return e === '...' || !Predicate.isObject(cmd) || 'executor' in cmd ? e : { ...cmd, ...(ownCwd !== undefined && { cwd: ownCwd }), ...(ownEnv !== undefined && { env: ownEnv }) };
+                      })
+                    : v;
+            return scopeCommands && ((k === 'cwd' && cwd !== undefined) || (k === 'env' && shared !== undefined)) ? Result.failVoid : Result.succeed(shouldSpread && Array.isArray(entries) ? extendDependencies(entries) : v);
+        });
+    return {
+        ...target,
+        ...(target.dependsOn !== undefined && { dependsOn: extendDependencies(target.dependsOn) }),
+        ...(target.inputs !== undefined && { inputs: extendDependencies(target.inputs) }),
+        ...(target.outputs !== undefined && { outputs: extendDependencies(target.outputs) }),
+        ...(allArrays && target.syncGenerators !== undefined && { syncGenerators: extendDependencies(target.syncGenerators) }),
+        ...(allArrays && target.metadata?.technologies !== undefined && { metadata: { ...target.metadata, technologies: extendDependencies(target.metadata.technologies) } }),
+        ...(Predicate.isObject(stated) && { options: spreadRecord(stated, true) }),
+        ...(allArrays && target.configurations !== undefined && { configurations: Record.map(target.configurations, (c: unknown) => (Predicate.isObject(c) ? spreadRecord(c, false) : c)) }),
+    };
+};
+
+// --- [INPUTS]
+
 const hasConfig = (folder: string, tool: string): boolean => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some((ext) => existsSync(join(folder, `${tool}.config.${ext}`)));
 const extendsChain = (at: string, jsonCache: RawTsconfigJsonCache): readonly (readonly [file: string, raw: unknown])[] => {
     const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
@@ -171,10 +235,7 @@ const extendsChain = (at: string, jsonCache: RawTsconfigJsonCache): readonly (re
     );
     return [...chain];
 };
-const joinInputs = (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
-    const [external, kept] = Array.partition(inputs, (e) => (Predicate.hasProperty(e, 'externalDependencies') && Array.isArray(e.externalDependencies) ? Result.succeed(e.externalDependencies) : Result.fail(e)));
-    return [...Array.dedupe(kept), ...(external.length > 0 ? [{ externalDependencies: Array.dedupe(external.flat()) }] : [])];
-};
+
 const readTsconfigEmit = (workspaceRoot: string, root: string, jsonCache: RawTsconfigJsonCache = new Map()): { readonly emitting: boolean; readonly sources: readonly string[]; readonly installed: readonly string[] } => {
     const packageDir = resolve(workspaceRoot, NxWorkspace.normalizeRoot(root));
     const config = join(packageDir, 'tsconfig.json');
@@ -276,66 +337,18 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
     return Predicate.isFunction(input.follow) ? walk() : state.walks.getOrInsertComputed(hashObject(input), walk);
 };
 
-const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly StampTrackers[]) {
-    const mem = memory();
-    const sources = Array.match(entries, {
-        onEmpty: () => Effect.succeed(Array.empty<string>()),
-        onNonEmpty: (matched) =>
-            Effect.promise(() =>
-                hashMultiGlobWithWorkspaceContext(
-                    workspaceRoot,
-                    matched.map((entry) => [...entry.sources]),
-                ),
-            ),
-    });
-    const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
-    const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => (e.executables?.length ?? 0) > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
-    const env = Array.sortWith(Record.toEntries(Record.filter(process.env, Predicate.isString)), ([name]) => name, Order.String);
-    const names = Map.groupBy(env, ([name]) => name.toUpperCase());
-    return entries.map(({ installed, environment, executables = [] }, i) => {
-        const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, hashFileMemo(at)])));
-        const envPairs = environment.flatMap((entry): readonly (readonly [string, string | null])[] =>
-            Match.value(entry).pipe(
-                Match.when(Predicate.isString, (name) => (name.endsWith('*') ? env.filter(([key]) => key.startsWith(name.slice(0, -1))) : [[name, process.env[name] ?? null] as const])),
-                Match.orElse(({ ignoreCase }) => names.get(ignoreCase.toUpperCase()) ?? []),
-            ),
-        );
-        const bins =
-            executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
-        return hashArray([sourceHashes[i] ?? '', hashArray((listed[i] ?? []).flat().toSorted()), installedHash, hashObject(envPairs), ...bins]);
-    });
-});
+// --- [PLUGIN]
 
-const spreadTarget = (target: TargetConfiguration, allArrays = false): TargetConfiguration => {
-    const stated: unknown = target.options;
-    const scoped = SCOPED_EXECUTORS.has(target.executor ?? '') && Predicate.isObject(stated) && (Array.isArray(stated['commands']) || Array.isArray(stated['cacheCommands']));
-    const cwd = scoped && Predicate.isString(stated['cwd']) ? stated['cwd'] : undefined;
-    const shared = scoped && Predicate.isObject(stated['env']) ? stated['env'] : undefined;
-    const spreadRecord = (record: Record.ReadonlyRecord<string, unknown>, scopeCommands: boolean) =>
-        Record.filterMap(record, (v, k) => {
-            const shouldSpread = (allArrays || SPREAD_OPTION_KEYS.has(k)) && Array.isArray(v);
-            const entries =
-                shouldSpread && scopeCommands && (k === 'commands' || k === 'cacheCommands') && (cwd !== undefined || shared !== undefined)
-                    ? v.map((e: unknown) => {
-                          const cmd = Array.isArray(e) ? { command: e } : e;
-                          const ownCwd = Predicate.hasProperty(cmd, 'cwd') && Predicate.isString(cmd.cwd) ? cmd.cwd : cwd;
-                          const ownEnv = Predicate.hasProperty(cmd, 'env') && Predicate.isObject(cmd.env) ? { ...shared, ...cmd.env } : shared;
-                          return e === '...' || !Predicate.isObject(cmd) || 'executor' in cmd ? e : { ...cmd, ...(ownCwd !== undefined && { cwd: ownCwd }), ...(ownEnv !== undefined && { env: ownEnv }) };
-                      })
-                    : v;
-            return scopeCommands && ((k === 'cwd' && cwd !== undefined) || (k === 'env' && shared !== undefined)) ? Result.failVoid : Result.succeed(shouldSpread && Array.isArray(entries) ? extendDependencies(entries) : v);
-        });
-    return {
-        ...target,
-        ...(target.dependsOn !== undefined && { dependsOn: extendDependencies(target.dependsOn) }),
-        ...(target.inputs !== undefined && { inputs: extendDependencies(target.inputs) }),
-        ...(target.outputs !== undefined && { outputs: extendDependencies(target.outputs) }),
-        ...(allArrays && target.syncGenerators !== undefined && { syncGenerators: extendDependencies(target.syncGenerators) }),
-        ...(allArrays && target.metadata?.technologies !== undefined && { metadata: { ...target.metadata, technologies: extendDependencies(target.metadata.technologies) } }),
-        ...(Predicate.isObject(stated) && { options: spreadRecord(stated, true) }),
-        ...(allArrays && target.configurations !== undefined && { configurations: Record.map(target.configurations, (c: unknown) => (Predicate.isObject(c) ? spreadRecord(c, false) : c)) }),
-    };
-};
+const isPluginDisabled = (name: string): boolean =>
+    Option.exists(Option.fromUndefinedOr(process.env['NX_DISABLE_PLUGINS']), (raw) =>
+        raw
+            .split(',')
+            .map(String.trim)
+            .filter(String.isNonEmpty)
+            .some((d) => d === name || d === NxWorkspace.slug(name) || d === name.replace(/^(?:@[^\/]+\/)?nx-/v, '')),
+    );
+
+const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEffect(v) ? Effect.promise(() => import('#/runtime')).pipe(Effect.flatMap(({ Runtime }) => Runtime.provide(v))) : Effect.promise(() => Promise.resolve(v)));
 
 const makePluginContext = ({ context, files, pluginName, raw, isProject }: { readonly context: CreateNodesContext; readonly files: readonly string[]; readonly pluginName: string; readonly raw: unknown; readonly isProject: (root: string) => boolean }) => {
     const { workspaceRoot } = context;
@@ -415,10 +428,6 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
         }),
     };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-type Plugin<Options = unknown> = { readonly Context: PluginContext<Options>; readonly CleanContribution: CleanContribution; readonly ProjectDefinition: ProjectDefinition; readonly TargetRow: TargetRow; readonly NodeResult: NodeResult };
 
 const Plugin = Object.assign(
     <Options, Encoded>(

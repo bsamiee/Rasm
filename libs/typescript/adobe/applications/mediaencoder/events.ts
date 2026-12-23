@@ -3,12 +3,13 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { Array, Effect, Exit, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { MediaEncoder } from '#/scripting/application';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeEmitter = Schema.decodeUnknownEffect(HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable }));
 class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeEmitter = Schema.decodeUnknownEffect(HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable }));
 
 const decodePayload = Schema.decodeUnknownEffect(Payload);
 const listen = (select: (service: MediaEncoder['Service']) => readonly [() => unknown, Array.NonEmptyReadonlyArray<string>]) =>

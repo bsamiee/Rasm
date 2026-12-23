@@ -1,20 +1,16 @@
 import { Array, Chunk, type Data, Filter, Function, Match, Option, Record, String, UndefinedOr } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ESCAPED_CHAR = /\\(?<escaped>.)/gv;
+const ESCAPED_CLOSING_QUOTE = /(?<!\\)(?:\\\\)*\\"$/v;
+const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|\S+)/gv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Span<S extends string, K extends string> = { readonly span: readonly [start: number, end: number] } & Data.TaggedEnum<{ Scope: { readonly scope: S }; Filter: { readonly key: K; readonly value: string; readonly negated: boolean } } & Record<'Negated' | 'Phrase' | 'Term', { readonly value: string }>>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|\S+)/gv;
-const ESCAPED_CLOSING_QUOTE = /(?<!\\)(?:\\\\)*\\"$/v;
-const ESCAPED_CHAR = /\\(?<escaped>.)/gv;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Grammar<S extends string = never, F extends string = never, G extends string = never> {
-    // --- [FIELDS]
-
     static readonly empty = new Grammar();
     readonly #scopes: ReadonlyMap<string, S>;
     readonly #fields: ReadonlyMap<string, F>;
@@ -29,8 +25,6 @@ class Grammar<S extends string = never, F extends string = never, G extends stri
         }),
     );
 
-    // --- [CONSTRUCTORS]
-
     constructor(
         options: { readonly scopes?: Record<S, { readonly prefixes: readonly string[] }> | undefined; readonly fields?: Record<F, { readonly aliases?: readonly string[] | undefined }> | undefined; readonly flags?: Record<G, { readonly key: string; readonly values?: readonly string[] | undefined }> | undefined } = {},
     ) {
@@ -41,8 +35,6 @@ class Grammar<S extends string = never, F extends string = never, G extends stri
             ({ key }) => key,
         );
     }
-
-    // --- [OPERATIONS]
 
     parse(input: string) {
         const sourceSpans = Array.filterMap(

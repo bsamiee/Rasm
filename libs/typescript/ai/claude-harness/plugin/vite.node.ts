@@ -11,25 +11,26 @@ import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, S
 import { normalizePath, type UserConfig } from 'vite';
 import { Mod } from '#/plugin/mod';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SHELL: Record.ReadonlyRecord<string, { readonly file: string; readonly parser: boolean }> = { 'sh-syntax': { file: 'lib/common.js', parser: false }, 'sh-syntax/sync': { file: 'lib/sync/processor.js', parser: true } };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const HooksManifestJson = Schema.StructWithRest(Schema.Struct({ modules: Schema.NonEmptyArray(Schema.NonEmptyString) }), [Schema.Record(Schema.String, Schema.Unknown)]);
 const HooksManifest = Schema.fromJsonString(HooksManifestJson);
 const HooksImport = Schema.Struct({ default: HooksManifestJson });
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.NonEmptyString) }));
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeHooksImport = Schema.decodeUnknownEffect(HooksImport);
 const decodeHooksManifest = Schema.decodeEffect(HooksManifest);
 const encodeHooksManifest = Schema.encodeEffect(HooksManifest);
 const decodePluginManifest = Schema.decodeEffect(PluginManifest);
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 const decodePackageName = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stem = (module: string) => posix.join(posix.dirname(module), posix.parse(module).name);
 const modules = (root: string) => {

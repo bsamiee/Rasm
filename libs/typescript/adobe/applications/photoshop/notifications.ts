@@ -4,12 +4,7 @@ import { action } from 'adobe:photoshop';
 import { Context, Effect, Function, Option, Record, Result, Schema, Stream, SubscriptionRef } from 'effect';
 import type { Photoshop } from '#/scripting/application';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
-const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({ level: Schema.Int, kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))), title: Schema.optionalKey(Schema.String) }));
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/notifications', {
     make: Effect.gen(function* () {
@@ -33,6 +28,9 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
+const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({ level: Schema.Int, kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))), title: Schema.optionalKey(Schema.String) }));
 
 const toEvent = (name: string, descriptor: unknown): Effect.Effect<Result.Result<{ readonly name: string; readonly target: Option.Option<string>; readonly detail: Option.Option<never> }, void>> =>
     Effect.succeed(

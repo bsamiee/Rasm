@@ -6,7 +6,7 @@ import { Collection } from '#/scripting/collection';
 import type { Properties } from '#/scripting/properties';
 import { TextSettings } from '#/text/settings';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [DOCUMENT]
 

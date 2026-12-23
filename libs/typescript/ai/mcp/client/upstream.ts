@@ -7,6 +7,13 @@ import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
 import { PeerTools } from '#/protocol/peer-tools';
 import { Server } from '#/server';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
+const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/v;
+const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*', '#': '*', '?': '', '&': '' };
+const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+.\/;?])?(?<names>[^\{\}]+)\}|[^\{]+/gv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Filter {
@@ -22,21 +29,7 @@ type Route<P> = (peers: Array.NonEmptyReadonlyArray<P>, given: Record.ReadonlyRe
 type ToolRoutes<P> = Record.ReadonlyRecord<string, { readonly tool: McpSchema.Tool; readonly sources: Array.NonEmptyReadonlyArray<Upstream<P>> }>;
 type Forward<P> = <B, E, R>(at: string, given: Record.ReadonlyRecord<string, unknown>, use: (source: Upstream<P>) => Effect.Effect<B, E, R>) => Effect.Effect<B, E | McpSchema.InternalError | McpSchema.InvalidParams, R>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
-const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+.\/;?])?(?<names>[^\{\}]+)\}|[^\{]+/gv;
-const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/v;
-const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*', '#': '*', '?': '', '&': '' };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Listing = Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), templates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) });
-const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
-const equivalentTools = Schema.toEquivalence(Schema.Record(Schema.String, McpSchema.Tool));
-const isInvalidParams = Schema.is(McpSchema.InvalidParams);
-const isMcpError = Schema.is(McpSchema.McpError);
-const isRpcError = Schema.is(RpcClientError.RpcClientError);
 
 class Upstream<P = unknown> extends Data.Class<
     typeof Listing.Type & {
@@ -191,29 +184,23 @@ class Upstream<P = unknown> extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const list = ({ client, ...connection }: { readonly client: McpClient.McpClient; readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation; readonly nextId: Effect.Effect<number> }) =>
-    Effect.all({
-        tools: client.listTools(),
-        resources: client.listResources(),
-        templates:
-            client.capabilities.resources === undefined
-                ? Effect.succeed([])
-                : Stream.runCollect(
-                      Stream.paginate({}, (params: { readonly cursor?: string }) =>
-                          Effect.map(request(connection, McpSchema.ListResourceTemplates, params), ({ resourceTemplates, nextCursor }) =>
-                              Tuple.make(
-                                  resourceTemplates,
-                                  Option.map(Option.fromUndefinedOr(nextCursor), (cursor) => ({ cursor })),
-                              ),
-                          ),
-                      ),
-                  ),
-        prompts: client.listPrompts(),
-    });
+const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
+const equivalentTools = Schema.toEquivalence(Schema.Record(Schema.String, McpSchema.Tool));
+const isInvalidParams = Schema.is(McpSchema.InvalidParams);
+const isMcpError = Schema.is(McpSchema.McpError);
+const isRpcError = Schema.is(RpcClientError.RpcClientError);
+
+// --- [FILTERS]
+
 const allows = (key: string, { allow, deny = [] }: Filter = {}) => {
     const hits = (pattern: string | RegExp) => (Predicate.isString(pattern) ? pattern === key : key.search(pattern) >= 0);
     return (allow?.some(hits) ?? true) && !deny.some(hits);
 };
+
+const exposeNamed = <A extends { readonly name: string }>(prefix: string, items: readonly A[], filter: Filter | undefined) => Record.fromEntries(Array.filterMap(items, (item) => (allows(item.name, filter) ? Result.succeed(Tuple.make(`${prefix}${item.name}`, item)) : Result.failVoid)));
+
+// --- [SESSIONS]
+
 const isSessionExpired = Match.type<McpClientError.McpClientErrorReason>().pipe(
     Match.tag('ClosedError', ({ sessionExpired }) => sessionExpired === true),
     Match.when({ _tag: 'HttpError', status: (status: number) => status === HttpStatus.fromLiteral('Unauthorized') || status === HttpStatus.fromLiteral('Forbidden') }, Function.constTrue),
@@ -234,6 +221,27 @@ const refuse = (fallback: string) =>
         ),
         Match.orElse(() => McpSchema.InternalError.make({ message: fallback })),
     );
+
+const list = ({ client, ...connection }: { readonly client: McpClient.McpClient; readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation; readonly nextId: Effect.Effect<number> }) =>
+    Effect.all({
+        tools: client.listTools(),
+        resources: client.listResources(),
+        templates:
+            client.capabilities.resources === undefined
+                ? Effect.succeed([])
+                : Stream.runCollect(
+                      Stream.paginate({}, (params: { readonly cursor?: string }) =>
+                          Effect.map(request(connection, McpSchema.ListResourceTemplates, params), ({ resourceTemplates, nextCursor }) =>
+                              Tuple.make(
+                                  resourceTemplates,
+                                  Option.map(Option.fromUndefinedOr(nextCursor), (cursor) => ({ cursor })),
+                              ),
+                          ),
+                      ),
+                  ),
+        prompts: client.listPrompts(),
+    });
+
 const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, implementation, nextId }: { readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation; readonly nextId: Effect.Effect<number> }, rpc: { readonly _tag: string; readonly successSchema: S }, params: object) {
     const invalid = (cause: unknown) => McpClientError.McpClientError.make({ reason: McpClientError.ValidationError.make({ description: `Invalid MCP ${rpc._tag} payload or result`, cause }) });
     const rpcDef = yield* Effect.fromOption(Option.filter(Option.fromUndefinedOr(transport.protocol.clientRpcs.requests.get(rpc._tag)), Rpc.isRpc), () =>
@@ -245,6 +253,9 @@ const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, 
     const response = yield* transport.request({ jsonrpc: '2.0', id: yield* nextId, method: rpc._tag, params: payload });
     return yield* 'error' in response ? McpClientError.McpClientError.make({ reason: McpClientError.ProtocolError.make({ code: response.error.code, data: response.error.data, description: response.error.message }) }) : Effect.mapError(Schema.decodeUnknownEffect(rpc.successSchema)(response.result), invalid);
 });
+
+// --- [ROUTING]
+
 const select = Effect.fnUntraced(function* <P>(route: Route<P>, at: string, rows: Array.NonEmptyReadonlyArray<Upstream<P>>, given: Record.ReadonlyRecord<string, unknown>) {
     const peers = Array.map(rows, Struct.get('peer'));
     const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
@@ -383,7 +394,6 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
         route: ({ label, event }) => Option.some({ notice: { event: { upstream: label, ...Result.match(event, { onSuccess: ({ name, target, detail }) => ({ event: name, ...Record.getSomes({ target, detail }) }), onFailure: ({ message }) => ({ events: 'ended', failure: message }) }) } } }),
     });
 });
-const exposeNamed = <A extends { readonly name: string }>(prefix: string, items: readonly A[], filter: Filter | undefined) => Record.fromEntries(Array.filterMap(items, (item) => (allows(item.name, filter) ? Result.succeed(Tuple.make(`${prefix}${item.name}`, item)) : Result.failVoid)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

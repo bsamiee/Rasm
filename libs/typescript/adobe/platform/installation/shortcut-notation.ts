@@ -1,9 +1,8 @@
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Array, Filter, Option, Record, Schema, SchemaGetter } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const MODIFIERS: Record.ReadonlyRecord<string, typeof Element.Modifier.Type> = { Cmd: 'command', Shift: 'shift', Opt: 'option', Ctrl: 'control', Control: 'control' };
 const KEYS: Record.ReadonlyRecord<string, (typeof Element.Shortcut.Type)['key']> = {
     'Up Arrow': 'up',
     'Down Arrow': 'down',
@@ -29,9 +28,10 @@ const KEYS: Record.ReadonlyRecord<string, (typeof Element.Shortcut.Type)['key']>
     'Num -': 0x4e,
     'Num /': 0x4b,
 };
+const MODIFIERS: Record.ReadonlyRecord<string, typeof Element.Modifier.Type> = { Cmd: 'command', Shift: 'shift', Opt: 'option', Ctrl: 'control', Control: 'control' };
 const SHORTCUT = new RegExp(`^(?<modifiers>(?:(?:${Record.keys(MODIFIERS).map(RegExp.escape).join('|')})\\+)*)(?:#Keyboard_)?(?<key>.+)$`, 'u');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ShortcutNotation = Schema.String.pipe(
     Schema.decodeTo(Element.Shortcut, {

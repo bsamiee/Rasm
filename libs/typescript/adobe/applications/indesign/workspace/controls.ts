@@ -16,8 +16,6 @@ const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.
 const rendered = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Controls = {
     workspace: {
         roots,

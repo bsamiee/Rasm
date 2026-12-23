@@ -8,12 +8,7 @@ import { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
 import type { Table } from '#/schema/table';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type MatchedTable = Reconciliation<ObservedTable & { readonly references: readonly never[] }>['matched'][number];
-type PlannedTable = Pick<MatchedTable, 'declared' | 'create' | 'identity'> & { readonly wanted: readonly (TableMetadata['parts'][number] & { readonly body: Statement.Fragment })[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const skipIndexTypes: Partial<Record.ReadonlyRecord<Table['indexes'][number]['method'], string>> = { brin: 'minmax', gin: 'bloom_filter' };
 const tableParts = {
@@ -23,9 +18,11 @@ const tableParts = {
 } as const;
 const integerWidths = [8n, 16n, 32n, 64n, 128n, 256n] as const;
 const boundEdges = { '>': { lower: true, round: Math.floor, step: 1n }, '>=': { lower: true, round: Math.ceil, step: 0n }, '<': { lower: false, round: Math.ceil, step: -1n }, '<=': { lower: false, round: Math.floor, step: 0n } } as const;
-const escapeIdentifier = Statement.defaultEscape('"');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type MatchedTable = Reconciliation<ObservedTable & { readonly references: readonly never[] }>['matched'][number];
+type PlannedTable = Pick<MatchedTable, 'declared' | 'create' | 'identity'> & { readonly wanted: readonly (TableMetadata['parts'][number] & { readonly body: Statement.Fragment })[] };
 
 const Part = Schema.Struct({ kind: Schema.Literals(Struct.keys(tableParts)), name: Schema.String, digest: Schema.String, columns: Schema.Array(Schema.String) });
 const MergeTree = Schema.Struct({ key: Schema.Array(Schema.String), version: Schema.optionalKey(Schema.String), partition: Schema.optionalKey(Schema.String) });
@@ -48,7 +45,9 @@ class ObservedTable extends Schema.Opaque<ObservedTable>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ROWS]
+// --- [COLUMNS]
+
+const escapeIdentifier = Statement.defaultEscape('"');
 
 const identifier = (name: string) => Statement.fragment([Statement.identifier(name)]);
 const escapeLiteral = (text: string) => Reconciliation.literal(text).replaceAll('\\', '$&$&');
@@ -107,7 +106,7 @@ const scalarCodecs: Record.ReadonlyRecord<Column['kind'], { readonly type: strin
     },
 };
 
-// --- [RECONCILE]
+// --- [RECONCILIATION]
 
 const inspectCatalog = SqlSchema.findOne({
     Request: Schema.Array(Schema.String),
@@ -176,8 +175,6 @@ const buildTable = (sql: SqlClient.SqlClient, entry: PlannedTable, { target, fie
 const samePart = Equivalence.Struct({ kind: Equivalence.String, name: Equivalence.String });
 const domainDrifted = ({ definition, found, recordedDigest }: MatchedTable['fields'][number]) =>
     Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(found, ({ type, preset }) => type === definition.type && Equal.equals(preset, definition.defaultSql));
-
-// --- [DIALECT]
 
 const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'rows'> = {
     type: columnType,

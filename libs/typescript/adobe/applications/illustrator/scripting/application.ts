@@ -3,7 +3,7 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
 import { Context, Effect, Path, Predicate, Schema, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Application = HostObject({ name: Schema.NonEmptyString, path: Schema.NonEmptyString, userInteractionLevel: Schema.String, documents: UxpHost.Collection, getSelectedToolName: HostObject.Callable, selectTool: HostObject.Callable });
 const Module = Schema.Struct({ app: Application });
@@ -13,11 +13,6 @@ const Identified = Schema.Struct({ uuid: Schema.String });
 const PageItem = Identified.mapFields(Struct.assign({ parentDocument: Schema.Unknown }));
 const Globals = Schema.Struct({ UserInteractionLevel: Schema.Struct({ DONTDISPLAYALERTS: Schema.String }), ImageCaptureOptions: Schema.declare((value: unknown): value is new (options: object) => object => Predicate.isFunction(value)) });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const readGlobals = Schema.decodeUnknownEffect(Globals);
-const isDocument = Schema.is(Document)<object>;
-const isPageItem = Schema.is(PageItem)<object>;
 class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/scripting/application/Illustrator', {
     make: Effect.map(Effect.all([UxpHost.require('illustrator', Module), Effect.suspend(() => readGlobals(globalThis))]), ([{ app }, globals]) => ({
         ...globals,
@@ -35,6 +30,12 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/scri
     static readonly suppressDialogs = Illustrator.use(({ app, UserInteractionLevel }) => UxpHost.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }));
     static readonly execute = (code: string) => Illustrator.use(({ containment }) => UxpHost.execute(containment, code));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readGlobals = Schema.decodeUnknownEffect(Globals);
+const isDocument = Schema.is(Document)<object>;
+const isPageItem = Schema.is(PageItem)<object>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

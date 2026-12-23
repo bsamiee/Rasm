@@ -2,7 +2,7 @@ import { Declaration } from '@rasm/object-model/declaration';
 import { Array, Effect, Record, Schema, Stream } from 'effect';
 import { Ndjson } from 'effect/encoding';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const DocumentationRow = Schema.Struct({
     name: Schema.String,

@@ -15,20 +15,19 @@ import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const NAMES = new Intl.ListFormat('en');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Tool.Success<typeof Tools.applications>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NAMES = new Intl.ListFormat('en');
-const isWindow = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const Opens = Context.Reference<{ readonly latest: number }>('@rasm/automation-tools/handlers/applications/Opens', { defaultValue: () => ({ latest: 0 }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isWindow = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
 
 const aimed = ({ held }: Target, rows: readonly Instance[]) =>
     held.pipe(
@@ -37,8 +36,6 @@ const aimed = ({ held }: Target, rows: readonly Instance[]) =>
     );
 
 const presenting = Instance.State.matchOrElse({ running: ({ windows }) => windows.some(({ onScreen, presented, minimized, prompting, kind, title }) => onScreen && presented && !minimized && (prompting || (kind === undefined ? Boolean(title?.trim()) : isWindow(kind)))) }, Function.constFalse);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Applications = {
     run: Effect.fnUntraced(function* ({ action = 'list', application, documents = [], installed = false, activate = false, wait, ...given }: Tool.Parameters<typeof Tools.applications>) {

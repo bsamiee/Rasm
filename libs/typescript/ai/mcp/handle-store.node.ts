@@ -8,7 +8,7 @@ import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';
 import { Server } from '#/server';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const tables = {
     servers: Table.make('servers', { scheme: Schema.String, sequence: Schema.Natural, secret: Schema.fromJsonString(Jwk.SecretJwk) }, { key: ['scheme'], withoutRowid: true }),
@@ -16,7 +16,7 @@ const tables = {
 };
 const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HandleStore = {
     layer: Layer.effect(

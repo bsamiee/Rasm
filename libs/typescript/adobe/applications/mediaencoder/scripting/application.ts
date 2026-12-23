@@ -3,7 +3,7 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Context, Effect, Function, Option, Schema, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Module = Schema.Struct({
     RenderQueue: HostObject.callable({ getInstance: HostObject.Callable, getJob: HostObject.Callable, getJobGroup: HostObject.Callable, RENDER_QUEUE_STATUS_CHANGED: Schema.String, NEXT_JOB_ENCODING_EVENT: Schema.String, MEDIA_ITEM_CREATED_EVENT: Schema.String, ENCODE_COMPLETE_EVENT: Schema.String }),
@@ -11,9 +11,7 @@ const Module = Schema.Struct({
     ProgressCategoryContainer: HostObject.callable({ getContainer: HostObject.Callable }),
     PresetManager: HostObject.callable({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }),
 });
-const isContainer = Schema.is(HostObject({ getAllProgressCategories: HostObject.Callable }));
-const isFormats = Schema.is(Schema.Array(Schema.String));
-const isListed = Schema.is(Schema.Array(Schema.Unknown));
+
 const Identified = Schema.Struct({ id: Schema.String });
 const Batched = Schema.Struct({ batchItemID: Schema.String });
 const JobGroup = Identified.mapFields(Struct.assign({ getOutputCount: HostObject.Callable }));
@@ -22,14 +20,6 @@ const Category = Identified.mapFields(Struct.assign({ getProgressItems: HostObje
 const Item = Schema.Struct({ referenceId: Schema.Unknown, getProgressState: HostObject.Callable });
 const Preset = Schema.Struct({ getID: HostObject.Callable, getFormatName: HostObject.Callable, getSummaryJSON: HostObject.Callable });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const isJobGroup = Schema.is(JobGroup)<object>;
-const isJob = Schema.is(Job)<object>;
-const isCollection = Schema.is(UxpHost.Collection);
-const isCategory = Schema.is(Category)<object>;
-const isItem = Schema.is(Item)<object>;
-const isPreset = Schema.is(Preset)<object>;
 class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/scripting/application/MediaEncoder', {
     make: Effect.map(UxpHost.require('mediaencoder', Module), (module) => {
         const { RenderQueue, ProgressCategoryContainer, PresetManager } = module;
@@ -56,6 +46,19 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/s
 }) {
     static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => UxpHost.execute(containment, code));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isContainer = Schema.is(HostObject({ getAllProgressCategories: HostObject.Callable }));
+const isFormats = Schema.is(Schema.Array(Schema.String));
+const isListed = Schema.is(Schema.Array(Schema.Unknown));
+
+const isJobGroup = Schema.is(JobGroup)<object>;
+const isJob = Schema.is(Job)<object>;
+const isCollection = Schema.is(UxpHost.Collection);
+const isCategory = Schema.is(Category)<object>;
+const isItem = Schema.is(Item)<object>;
+const isPreset = Schema.is(Preset)<object>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

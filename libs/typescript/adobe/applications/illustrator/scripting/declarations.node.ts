@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { Array, Cause, Effect, FileSystem, Option, Order, String } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DICTIONARIES = join('/', 'Library', 'Application Support', 'Adobe', 'Scripting Dictionaries CC');
 

@@ -35,6 +35,10 @@ import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 import type { Element } from '#/session/element';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[\s\S])*)/gv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Failure = Error | { readonly _tag: string };
@@ -70,18 +74,13 @@ interface makeUi<S = never, R = never> {
     readonly ThemeObservation: ThemeObservation;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[\s\S])*)/gv;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Answer = Data.taggedEnum<Answers>();
 class Answered extends Schema.Opaque<Answered>()(Schema.Struct({ answers: Schema.Record(Schema.String, Schema.String), annotations: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optional(Schema.String), unanswered: Schema.optional(Schema.String) }))) })) {}
-const decodeQuoted = Schema.decodeOption(Schema.fromJsonString(Schema.String));
-const decodeAnswered = Schema.decodeUnknownOption(Answered);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeQuoted = Schema.decodeOption(Schema.fromJsonString(Schema.String));
+const decodeAnswered = Schema.decodeUnknownOption(Answered);
 
 const isElement = <T>(value: T): value is Extract<T, Element<unknown>> => Predicate.isReadonlyObject(value) && Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && !Predicate.hasProperty(value, 'type');
 const runHandler = <R, E>(run: Runner<R>, e: UiPressArgument | UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, E, R>) =>
@@ -116,8 +115,6 @@ const lowerElement = <R>(table: Partial<Record.ReadonlyRecord<ElementName, { mak
               ),
           });
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
     return Effect.gen(function* () {

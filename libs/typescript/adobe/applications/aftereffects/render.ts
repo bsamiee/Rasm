@@ -7,12 +7,10 @@ import type { File } from 'adobe:uxp';
 import { Effect, Option, Schema } from 'effect';
 import { AfterEffects } from '#/scripting/application';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeComposition = Schema.decodeUnknownEffect(HostObject({ time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable }));
 const decodeDeferred = Schema.decodeUnknownEffect(HostObject({ wait: HostObject.Callable }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const render = Effect.fnUntraced(function* (target: Specifier, written: File) {
     const { containment, CompItem } = yield* AfterEffects;

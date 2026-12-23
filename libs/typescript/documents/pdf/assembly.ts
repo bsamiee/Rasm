@@ -5,15 +5,15 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
-const BASE = { ON: Option.some(false), OFF: Option.some(true), Unchanged: Option.none<boolean>() } as const;
-const SINGULAR = ['Annots', 'B', 'StructParents'] as const;
-const LISTED = ['Order', 'RBGroups', 'Locked', 'AS'] as const;
 const AGREED = ['Name', 'Creator', 'Intent', 'ListMode'] as const;
+const BASE = { ON: Option.some(false), OFF: Option.some(true), Unchanged: Option.none<boolean>() } as const;
+const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
+const LISTED = ['Order', 'RBGroups', 'Locked', 'AS'] as const;
+const SINGULAR = ['Annots', 'B', 'StructParents'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Source extends Schema.Opaque<Source>()(Schema.Struct({ bytes: Schema.Uint8Array, password: Schema.optionalKey(Schema.String), pages: Schema.Int.pipe(Schema.NonEmptyArray, Schema.optionalKey) })) {}
 
@@ -115,8 +115,6 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
     });
     return yield* Document.save(output, options);
 }, Effect.scoped);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Assembly = {
     Source,

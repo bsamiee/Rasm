@@ -12,6 +12,12 @@ import type { Rpc, RpcGroup } from 'effect/rpc';
 import { AutomationToolsError } from '#/errors';
 import type { Target } from '#/target';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const APPLICATION = Element.ReadScope.cases.application.make({});
+const ContainerKind = Element.cases.container.fields.kind;
+const WORD = /[\p{L}\p{Nd}]/v;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Current = Effect.Success<typeof Target.current>;
@@ -24,14 +30,6 @@ type Node = ReturnType<typeof trace> & { readonly token: Option.Option<string> }
         | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }> & { readonly trail: readonly string[] }>; readonly value: Option.Option<typeof Element.Value.Type> }
     );
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const APPLICATION = Element.ReadScope.cases.application.make({});
-const ContainerKind = Element.cases.container.fields.kind;
-const WORD = /[\p{L}\p{Nd}]/v;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/automation-tools/handle/interface-index/Last', { defaultValue: Option.none });
 const Source = Context.Reference<
     (row: Current['row']) => Effect.Effect<
@@ -41,8 +39,6 @@ const Source = Context.Reference<
         Error
     >
 >('@rasm/automation-tools/handle/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Aimed = Data.taggedEnum<Aimed>();
 class InterfaceIndex extends Data.Class<{
@@ -278,6 +274,12 @@ class InterfaceIndex extends Data.Class<{
 
 const isContainer = Element.isAnyOf(['container']);
 const isSearchError = Schema.is(SearchError);
+const rows = (collection: Extract<Element, { readonly _tag: 'control' }>) => Array.countBy(collection.children, (child) => child._tag === 'control' && child.kind === 'row');
+const holder = (node: Node) => Option.liftPredicate(node, (each) => !each.live).pipe(Option.map(({ containers }) => Array.lastNonEmpty(containers)));
+const menu = ({ containers }: Node) => InterfaceIndex.Kinds.menu(Array.lastNonEmpty<Pick<Container, 'kind'>>(containers).kind);
+
+// --- [PATHS]
+
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(' > ')) }) as const;
 const sameLast = (trail: readonly string[], title: Option.Option<string>) => Option.exists(title, (text) => Option.exists(Array.last(trail), (previous) => Query.default.equivalence(previous, text)));
@@ -305,6 +307,16 @@ const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
     return { segments, last: Option.getOrElse(Array.last(segments), () => ''), descends: under(Array.dropRight(segments, 1)) };
 };
+
+const lineage = (controls: Stored['controls'], at: Option.Option<string>, seen: HashSet.HashSet<string>): readonly string[] =>
+    Option.gen(function* () {
+        const held = yield* Option.filter(at, (locator) => !HashSet.has(seen, locator));
+        const control = yield* Record.get(controls, held);
+        return [...lineage(controls, control.parent, HashSet.add(seen, held)), ...Option.toArray(control.section), ...control.label.pipe(Option.map(Struct.get('text')), Option.flatMap(label), Option.toArray)];
+    }).pipe(Option.getOrElse(Array.empty<string>));
+
+// --- [NODES]
+
 const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Extract<Node, { readonly live: true }>[] =>
     elements.flatMap((element) => {
         const { named, value } = Element.match(element, {
@@ -335,12 +347,7 @@ const walk = Function.memoize((read: InterfaceIndex) => {
         located: Record.map(Array.groupBy(placed, Struct.get('at')), Array.map(Struct.get('node'))),
     };
 });
-const lineage = (controls: Stored['controls'], at: Option.Option<string>, seen: HashSet.HashSet<string>): readonly string[] =>
-    Option.gen(function* () {
-        const held = yield* Option.filter(at, (locator) => !HashSet.has(seen, locator));
-        const control = yield* Record.get(controls, held);
-        return [...lineage(controls, control.parent, HashSet.add(seen, held)), ...Option.toArray(control.section), ...control.label.pipe(Option.map(Struct.get('text')), Option.flatMap(label), Option.toArray)];
-    }).pipe(Option.getOrElse(Array.empty<string>));
+
 const remember = Function.memoize((read: InterfaceIndex) => {
     const { containers } = read.map;
     const { located } = walk(read);
@@ -385,6 +392,9 @@ const remember = Function.memoize((read: InterfaceIndex) => {
         ),
     };
 });
+
+// --- [SEARCH]
+
 const caption = (kind: Container['kind'], title: Option.Option<string>, ref: Option.Option<number>) => [kind, ...Option.toArray(title), ...Option.toArray(ref).map((held) => `${held}`)].join(' ');
 const show = (read: InterfaceIndex, locator: string) => Option.match(Record.get(walk(read).located, locator), { onNone: Array.empty<Container>, onSome: (held) => Array.filterMap(held, ({ element }) => Result.liftPredicate(element, isContainer, Function.constVoid)) });
 const refuse = (read: InterfaceIndex, { subject, locator, known }: { readonly subject: string; readonly locator: string; readonly known: string }) =>
@@ -444,8 +454,9 @@ const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option
         },
     });
 };
-const holder = (node: Node) => Option.liftPredicate(node, (each) => !each.live).pipe(Option.map(({ containers }) => Array.lastNonEmpty(containers)));
-const menu = ({ containers }: Node) => InterfaceIndex.Kinds.menu(Array.lastNonEmpty<Pick<Container, 'kind'>>(containers).kind);
+
+// --- [RECONCILIATION]
+
 const reconcile = (
     before: InterfaceIndex,
     { stated, cause, map, routes }: { readonly stated: typeof Element.InterfaceTree.Type; readonly cause: typeof Element.ReadScope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }; readonly map: InterfaceMap; readonly routes: InterfaceIndex['routes'] },
@@ -547,7 +558,6 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
         }),
     };
 });
-const rows = (collection: Extract<Element, { readonly _tag: 'control' }>) => Array.countBy(collection.children, (child) => child._tag === 'control' && child.kind === 'row');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -75,8 +75,6 @@ type Owned = {
     readonly aggregatedResults: PreflightProcess;
 } & Readonly<Record<`change${typeof FindChangeMode.Type}`, InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${typeof FindChangeMode.Type}`>>>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/application/InDesign', {
     make: Effect.zipWith(Schema.decodeEffect(Declaration.ModelJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [Listened, Event]>(), (declared, hub) => {
         const inherit: <T extends object>(prototype: T) => T = Object.create;
@@ -122,6 +120,8 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
         });
     }),
 }) {
+    static readonly stylisticSets = Array.makeBy(20, (index) => `ss${String(index + 1).padStart(2, '0')}`);
+
     // --- [PREDICATES]
 
     static readonly owning =
@@ -153,10 +153,6 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
     static readonly preflightProcess = InDesign.owning('aggregatedResults');
     static readonly enumerator = (value: unknown): value is Enumerator => value instanceof indesign.Enumerator;
     static readonly nothing = (value: unknown): boolean => InDesign.enumerator(value) && indesign.NothingEnum.NOTHING.equals(value);
-
-    // --- [TYPOGRAPHY]
-
-    static readonly stylisticSets = Array.makeBy(20, (index) => `ss${String(index + 1).padStart(2, '0')}`);
 
     // --- [OBJECTS]
 
@@ -227,7 +223,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
     static readonly reference = (object: InDesignDOMObject<unknown>) => Effect.try({ try: () => InDesign.referenceUnsafe(object), catch: ObjectModelError.refused('object reference') });
     static readonly collect = (items: Owned['everyItem']) => ({ type: items.constructorName, length: items.length, specifier: Option.map(Option.fromNullishOr(items.everyItem()), (every) => every.toSpecifier()) });
 
-    // --- [UNDO]
+    // --- [EXECUTION]
 
     static readonly suppressDialogs = InDesign.use(({ app, MeasurementUnits, UserInteractionLevels }) => UxpHost.preserve(app.scriptPreferences, { enableRedraw: false, measurementUnit: MeasurementUnits.POINTS, userInteractionLevel: UserInteractionLevels.NEVER_INTERACT }));
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | ObjectModelError, R | InDesign> =>

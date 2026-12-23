@@ -1,10 +1,10 @@
 import { ByteSize, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const multipart = { partSize: ByteSize.mebibytes(5), parts: 10_000 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PartNumber = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: multipart.parts }));
 const UploadRequest = Schema.Union([

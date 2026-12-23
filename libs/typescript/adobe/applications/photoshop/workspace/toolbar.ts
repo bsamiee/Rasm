@@ -18,17 +18,16 @@ interface Route {
     readonly draw: (drawn: { readonly document: Document; readonly points: Array.NonEmptyReadonlyArray<readonly [number, number]>; readonly mode: SelectionType; readonly bounds: Bounds }) => Promise<unknown>;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class ActionObject extends Schema.Opaque<ActionObject>()(Schema.StructWithRest(Schema.Struct({ _obj: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)])) {}
 const ToolOptions = Schema.Struct({ currentToolOptions: ActionObject });
 const Enumerated = Schema.Struct({ _enum: Schema.String, _value: Schema.String });
 const Unit = Schema.Struct({ _unit: Schema.String, _value: Schema.Finite });
 const Rectangle = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite });
-const decodeBounded = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is Bounds => Schema.is(Rectangle)(input)));
 const View = Schema.Struct({ viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Rectangle }) }), viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeBounded = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is Bounds => Schema.is(Rectangle)(input)));
 
 const leaf = Match.type<unknown>().pipe(
     Match.withReturnType<Pick<InterfaceDescription['containers'][number]['controls'][number], 'kind' | 'value' | 'selected'> & { readonly write: (to: unknown) => Option.Option<unknown> }>(),

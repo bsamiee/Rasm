@@ -5,8 +5,6 @@ import { McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
 
 type ProgressReport = Omit<Parameters<McpServer.McpServer['Service']['notifications']['notifications/progress']>[0], 'progressToken' | '_meta'>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const CurrentToolCall = Context.Reference<{
     readonly add: (block: McpSchema.ContentBlock) => Effect.Effect<void>;
     readonly progress: (report: ProgressReport) => Effect.Effect<void>;
@@ -35,8 +33,6 @@ const formatIssueLines = (issue: SchemaIssue.Issue, at: readonly PropertyKey[]):
         Match.orElse(() => [formatIssue(new SchemaIssue.Pointer(at, issue))]),
     );
 const invalidParams = (issue: SchemaIssue.Issue) => McpSchema.InvalidParams.make({ message: formatIssueLines(issue, []).join('\n') });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ToolCall = Object.assign(CurrentToolCall, {
     invalidParams,

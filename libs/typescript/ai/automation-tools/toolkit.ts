@@ -26,13 +26,13 @@ import { View } from '#/handlers/view';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: InterfaceIndex.Source } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Handle = Context.Service.Identifier<typeof Server.Handle>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: InterfaceIndex.Source } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

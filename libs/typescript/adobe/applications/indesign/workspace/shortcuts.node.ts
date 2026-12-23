@@ -3,11 +3,11 @@ import type { Installation } from '@rasm/macos-automation/application/installati
 import { Array, Effect, FileSystem, Path, PathFilter, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SETS = { folder: ['Presets', 'InDesign Shortcut Sets'], set: 'Default.indk', context: 'DefaultContext' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeShortcuts = Schema.decodeUnknownEffect(
     Schema.Array(
@@ -22,8 +22,6 @@ const decodeShortcuts = Schema.decodeUnknownEffect(
         }),
     ),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readInDesignShortcuts = Effect.fnUntraced(function* (product: Pick<Installation, 'url'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);

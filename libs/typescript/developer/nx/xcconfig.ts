@@ -2,24 +2,22 @@ import { homedir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { Array, Cause, Effect, FileSystem, Filter, Function, Iterable, Option, pipe, Record, Schema, String, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
+const COMMENT = /\/\/.*/gv;
+const CONDITION = /\[(?<key>[^=\]]+)=(?<value>[^\]]*)\]/gvy;
+const EXPANSION_DEPTH = 8;
 const HOME = /^~(?=\/|$)/v;
 const KEY = /^(?<name>[A-Z_a-z]\w*)(?<conditions>(?:\[[^=\]]+=[^\]]*\])*)$/v;
-const CONDITION = /\[(?<key>[^=\]]+)=(?<value>[^\]]*)\]/gvy;
-const COMMENT = /\/\/.*/gv;
+const MACRO = /\$[\(\{](?<name>\w*)[\)\}]/gv;
 const STATEMENT =
     /^[\s--[\n\r\u{2028}\u{2029}]]*(?:#include(?<optional>\?)?[\s--[\n\r\u{2028}\u{2029}]]*"(?<path>[^\n\r"\u{2028}\u{2029}]+)"[\s--[\n\r\u{2028}\u{2029}]]*|(?<key>[A-Z_a-z]\w*(?:\[[^\n\r\]\u{2028}\u{2029}]*\])*)[\s--[\n\r\u{2028}\u{2029}]]*=[\s--[\n\r\u{2028}\u{2029}]]*(?:(?<value>\S(?:.*?\S)??)[\s--[\n\r\u{2028}\u{2029}]]*)??(?:;[\s--[\n\r\u{2028}\u{2029}]]*)?)$/gmv;
-const MACRO = /\$[\(\{](?<name>\w*)[\)\}]/gv;
-const EXPANSION_DEPTH = 8;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeKey = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String, conditions: Schema.String }));
 const decodePair = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String, value: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.succeed(''))) }));
 const decodeInclude = Schema.decodeUnknownOption(Schema.Struct({ optional: Schema.UndefinedOr(Schema.String), path: Schema.String }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const locate = (base: string, rel: string): string => posix.join(isAbsolute(rel) || HOME.test(rel) ? '' : base, rel.replace(HOME, homedir()), '.');
 
@@ -83,8 +81,6 @@ const layers = (
             ),
         ),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Xcconfig = {
     locate,

@@ -2,15 +2,13 @@ import type { Args, Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Array, Context, Data, DateTime, Effect, Function, HashMap, Match, Option, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
 import { Bash } from '#/session/bash';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Facts = Partial<Pick<Use, 'commit' | 'background' | 'programs' | 'changes'>>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NOTIFIED_TASK = /<task-id>(?<task>[^<]+)<\/task-id>/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Facts = Partial<Pick<Use, 'commit' | 'background' | 'programs' | 'changes'>>;
 
 class Use extends Data.Class<{
     readonly call: string;
@@ -29,9 +27,6 @@ const ToolAnswer = Schema.Union([
     Schema.Struct({ tool: Schema.Literal('NotebookEdit'), result: Schema.Struct({ notebook_path: Schema.String, error: Schema.optional(Schema.String) }) }),
     Schema.Struct({ tool: Schema.Literal('Bash'), result: Schema.Struct({ gitOperation: Schema.optional(Schema.Struct({ commit: Schema.optional(Schema.Struct({ sha: Schema.String })) })), backgroundTaskId: Schema.optional(Schema.String), backgroundedByUser: Schema.optional(Schema.Boolean) }) }),
 ]);
-const decodeToolAnswer = Schema.decodeUnknownOption(ToolAnswer);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/ledger', {
     make: Effect.gen(function* () {
@@ -114,6 +109,10 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
         };
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeToolAnswer = Schema.decodeUnknownOption(ToolAnswer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

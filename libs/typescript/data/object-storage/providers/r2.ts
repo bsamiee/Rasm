@@ -6,7 +6,7 @@ import { Provider } from '#/providers/provider';
 import { SigV4 } from '#/providers/sigv4';
 import { ObjectStorage } from '#/storage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_KEYS = 1000;
 

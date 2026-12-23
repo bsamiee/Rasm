@@ -11,12 +11,10 @@ import { View } from '#/handlers/view';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sameTree = Schema.toEquivalence(Element.InterfaceTree.mapFields(Struct.omit(['sequence'])));
 const sameState = Schema.toEquivalence(Instance.State);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType<typeof InterfaceIndex.list> => Option.toArray(InterfaceIndex.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
 const scopeFor = (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>, from: number): Option.Option<typeof Element.ReadScope.Type> =>

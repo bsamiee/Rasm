@@ -3,15 +3,13 @@ import { Format } from '@rasm/format/format';
 import { Array, Effect, ErrorReporter, flow, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Query } from '#/query';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LIMITS = { nearest: 8, candidates: 100 } as const;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class SearchError extends Schema.TaggedError<SearchError, { readonly brand: unique symbol }>()('SearchError', { reason: Schema.TaggedUnion({ Missing: {}, Ambiguous: {} }), subject: Schema.String, query: Schema.OptionFromOptionalKey(Schema.String), candidates: Schema.Array(Schema.String), message: Schema.String }) {
-    // --- [CONSTRUCTORS]
-
     static readonly #format = new Format({ locales: 'en' });
     static readonly of = ({ reason = { _tag: 'Missing' }, subject, query = Option.none(), candidates = [] }: Pick<SearchError, 'subject'> & Partial<Pick<SearchError, 'reason' | 'query' | 'candidates'>>) => {
         const wanted = query.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
@@ -41,11 +39,7 @@ class SearchError extends Schema.TaggedError<SearchError, { readonly brand: uniq
         });
     };
 
-    // --- [SCHEMAS]
-
     static readonly Stated = Schema.Struct(Struct.omit(SearchError.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(SearchError), { decode: SchemaGetter.transform(SearchError.of), encode: SchemaGetter.passthroughSubtype() }));
-
-    // --- [LOOKUPS]
 
     static readonly single = <A>(candidates: Iterable<A>, { subject, query = Option.none(), names }: Pick<SearchError, 'subject'> & Partial<Pick<SearchError, 'query'>> & { readonly names: (candidate: A) => Array.NonEmptyReadonlyArray<string> }): Effect.Effect<A, SearchError> => {
         const all = Array.fromIterable(candidates);
@@ -56,8 +50,6 @@ class SearchError extends Schema.TaggedError<SearchError, { readonly brand: uniq
             onNonEmpty: (found) => (found.length === 1 ? Effect.succeed(Array.headNonEmpty(found)) : Effect.failSync(() => SearchError.of({ subject, query, reason: { _tag: 'Ambiguous' }, candidates: found.map(primary) }))),
         });
     };
-
-    // --- [REPORTING]
 
     override get [ErrorReporter.severity]() {
         return 'Info' as const;

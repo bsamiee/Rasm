@@ -1,11 +1,11 @@
 import { Context, Effect, FileSystem, Glob, Option, Path, PathFilter } from 'effect';
 import type { ProductRegistry } from '#/product-registry';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BETA = /\bBeta\b/v;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class PreferencesFolder extends Context.Service<PreferencesFolder, string>()('@rasm/adobe-installation/preferences-folder/PreferencesFolder') {
     static readonly findFiles = Effect.fnUntraced(function* (product: Pick<Effect.Success<ReturnType<typeof ProductRegistry.fromInstallations>>[number], 'url' | 'channel'>, pattern: string) {

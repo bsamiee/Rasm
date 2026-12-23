@@ -56,8 +56,6 @@ const track = Effect.fnUntraced(function* <A, R>({ schema, changes, uri, ...desc
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 function register<A, E extends Error, R>(options: StaticOptions<A, E, R>): Effect.Effect<void, never, McpServer.McpServer | Server | Scope.Scope | R>;
 function register<const Schemas extends readonly Schema.Codec<unknown, unknown>[]>(
     path: TemplateStringsArray,

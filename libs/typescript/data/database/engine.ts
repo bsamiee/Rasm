@@ -7,6 +7,10 @@ import type { Column } from '#/schema/column';
 import type { Reconciliation } from '#/schema/reconciliation';
 import type { Table } from '#/schema/table';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type WhereRules = Record.ReadonlyRecord<string, string | { readonly not: string } | { readonly gt?: string | number; readonly gte?: string | number; readonly lt?: string | number; readonly lte?: string | number; readonly between?: readonly [string | number, string | number] } | undefined>;
@@ -36,12 +40,6 @@ interface Writes {
     readonly ensure: (context: BatchContext, body: string) => Array.NonEmptyReadonlyArray<Statement.Statement<SqlConnection.Row>>;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Engine extends Context.Service<
     Engine,
     Parameters<typeof Reconciliation.ddl>[1] & {
@@ -61,8 +59,6 @@ class Engine extends Context.Service<
         };
     }
 >()('@rasm/database/engine') {
-    // --- [CAPABILITIES]
-
     static readonly #capability =
         <Shape>() =>
         <const Key extends string>(key: Key) =>
@@ -77,8 +73,6 @@ class Engine extends Context.Service<
         >()('@rasm/database/engine/Search');
     static readonly Tenant = Engine.#capability<<A, E, R>(setting: string, value: Column['schema']['Encoded'], effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>>()('@rasm/database/engine/Tenant');
 
-    // --- [CONSTRUCTORS]
-
     static readonly driver = <I, S extends SqlClient.SqlClient, C, E, R, A = never, E2 = never, R2 = never>(tag: Context.Key<I, S>, make: (config: C) => Effect.Effect<S, E, R>, dialect: (client: S) => Effect.Effect<Context.Context<Engine | A>, E2, R2>) => {
         const layer = <E3, R3>(config: Effect.Effect<C, E3, R3>) =>
             Layer.effectContext(
@@ -89,8 +83,6 @@ class Engine extends Context.Service<
             ).pipe(Layer.provideMerge(Reactivity.layer));
         return { layer: (config: C) => layer(Effect.succeed(config)), layerConfig: (config: Config.Config<C>) => layer(config) };
     };
-
-    // --- [OPERATIONS]
 
     static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S) {
         const [sql, { batched }] = yield* Effect.all([SqlClient.SqlClient, Engine.Writes]);

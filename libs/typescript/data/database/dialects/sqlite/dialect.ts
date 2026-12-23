@@ -8,7 +8,7 @@ import type { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
 import { Table } from '#/schema/table';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Record.ReadonlyRecord<Column['kind'], string>;
 const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
@@ -72,8 +72,6 @@ const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(Schema
 const searchName = (table: string) => `${table}_fts`;
 const valueSource: Engine['Service']['rows']['valueSource'] = (sql, body) => sql`json_each(${body}) e`;
 const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment>> = { boolean: (sql, subject) => sql`${subject} IN (0, 1)`, json: (sql, subject) => sql`json_valid(${subject})` };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const sqliteDialect = <const F extends boolean = true>(
     { config: { transformQueryNames = Function.identity, filename, readonly, readwrite } }: { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined; readonly filename?: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined } },

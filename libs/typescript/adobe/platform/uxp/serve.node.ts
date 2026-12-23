@@ -5,13 +5,12 @@ import { Socket } from 'effect/socket';
 import { UxpManifest } from '#/manifest';
 import { UxpPackage } from '#/package.node';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/cli', prefs: ['Adobe UXP Developer Tool', 'app_prefs.json'] } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 class App extends Schema.Opaque<App>()(Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String })) {}
 const ReplyError = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.decode({ decode: SchemaGetter.transform(Option.filter(String.isNonEmpty)), encode: SchemaGetter.passthrough() }));
 class Reply extends Schema.Opaque<Reply>()(Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)])) {}
@@ -25,6 +24,11 @@ const Frame = Schema.fromJsonString(
         Reply,
     ]).pipe(Schema.toTaggedUnion('command')),
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+
 const decodePreferences = Schema.decodeEffect(
     Schema.fromJsonString(
         Schema.Struct({
@@ -36,8 +40,6 @@ const decodePreferences = Schema.decodeEffect(
 );
 const decodeLoadReply = Schema.decodeUnknownEffect(Schema.Struct({ pluginSessionId: Schema.NonEmptyString }));
 const decodeDebugReply = Schema.decodeUnknownEffect(Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws=', Schema.String]) }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const decodePackage = Schema.decodeEffect(UxpManifest.Package);
 const decodeFrame = Schema.decodeEffect(Frame);

@@ -6,13 +6,13 @@ import { systemError } from '@rasm/process/posix/errno';
 import { Array, Boolean, Effect, Exit, FileSystem, Option, PathFilter, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
 import { NxWorkspace } from '#/workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4, copyfileFlags: 0xf | (1 << 15) | (1 << 24) }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1, copyfileFlags: undefined } } as const;
-const RENAME_EXCHANGE = 2;
+const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
 const LOCK_FLAGS = 6;
 const LOCK_RETRY = Schedule.spaced('20 millis');
-const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
+const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4, copyfileFlags: 0xf | (1 << 15) | (1 << 24) }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1, copyfileFlags: undefined } } as const;
+const RENAME_EXCHANGE = 2;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -140,8 +140,6 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     yield* Effect.forEach(Array.dedupe(targets.map(({ directory }) => directory)).toSorted(), (directory) => operations?.lock(directory) ?? Effect.void, { discard: true });
     yield* Effect.all(commits, { discard: true });
 }, Effect.scoped);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const install = Object.assign(replace, {
     files: (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted())),

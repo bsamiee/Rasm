@@ -1,6 +1,6 @@
 import { Array, Filter, Graph, Option } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Reach = Object.assign(
     <N>(nodes: readonly N[], edges: Iterable<readonly [source: N, target: N]>) => {

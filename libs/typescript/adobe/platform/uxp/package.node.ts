@@ -6,7 +6,7 @@ import { Xml } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpManifest } from '#/manifest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ADOBE: Partial<Record<NodeJS.Platform, (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
     darwin: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')),
@@ -14,7 +14,7 @@ const ADOBE: Partial<Record<NodeJS.Platform, (home: string) => Effect.Effect<str
 };
 const LOCAL: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PluginsInfo = Object.assign(
     Schema.fromJsonString(
@@ -24,18 +24,17 @@ const PluginsInfo = Object.assign(
     ),
     { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },
 );
+
+const Machine = Context.Reference<{ readonly platform: NodeJS.Platform; readonly home: string }>('@rasm/uxp/package.node/Machine', { defaultValue: () => ({ platform, home: homedir() }) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const installId = Schema.decodeEffect(
     UxpManifest.fields.id.check(
         Schema.isPattern(/^[\w\-.]+$/v),
         Schema.makeFilter((id) => id !== '.' && id !== '..'),
     ),
 );
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const Machine = Context.Reference<{ readonly platform: NodeJS.Platform; readonly home: string }>('@rasm/uxp/package.node/Machine', { defaultValue: () => ({ platform, home: homedir() }) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const adobeFolder = Effect.flatMap(Machine, (machine) => Effect.fromOption(Option.fromNullishOr(ADOBE[machine.platform]), () => new Cause.NoSuchElementError(`${machine.platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)).pipe(Effect.flatMap((folder) => folder(machine.home))));
 const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
@@ -45,8 +44,6 @@ const readRegistry = Effect.fnUntraced(function* (file: string) {
     const { plugins } = yield* Effect.mapError(decodePluginsInfo(text), ObjectModelError.refused(`plugins array of ${file}`));
     return { text, plugins };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UxpPackage = {
     archive: '.ccx',

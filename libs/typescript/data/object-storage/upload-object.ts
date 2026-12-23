@@ -4,7 +4,7 @@ import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest,
 import { ObjectStorageError } from '#/errors';
 import { Presigned } from '#/presigned';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PartNumber = Schema.FiniteFromString.pipe(Schema.decodeTo(Presigned.UploadRequest.cases.UploadPart.fields.partNumber));
 class Part extends Schema.Opaque<Part>()(Schema.Struct({ partNumber: PartNumber, etag: Schema.String, size: Schema.FiniteFromString }).pipe(Schema.encodeKeys({ partNumber: 'PartNumber', etag: 'ETag', size: 'Size' }))) {}
@@ -13,10 +13,10 @@ const Listing = Schema.Struct({ truncated: Schema.Literals(['true', 'false']).pi
 );
 const Initiated = Schema.Struct({ uploadId: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ uploadId: 'UploadId' }));
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeInitiated = Schema.decodeUnknownEffect(Initiated);
 const decodeListing = Schema.decodeUnknownEffect(Listing);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fields = ({ children }: Xml.Element) => Record.fromEntries(Array.filterMap(children, (child) => (Predicate.isString(child) ? Result.failVoid : Result.succeed([child.name, child.children.filter(Predicate.isString).join('').trim()] as const))));
 

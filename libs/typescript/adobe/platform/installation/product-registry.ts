@@ -3,7 +3,7 @@ import type { Installation } from '@rasm/macos-automation/application/installati
 import { Array, Context, Effect, FileSystem, Option, Order, Path, pipe, Record, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/adobe-installation/product-registry/ProductRegistry') {
     static readonly Channel = Schema.Literals(['beta', 'release']);

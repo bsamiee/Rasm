@@ -7,15 +7,11 @@ import type { ColorSampler } from 'photoshop/dom/ColorSampler';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 import type { Document } from 'photoshop/dom/Document';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Identified = Schema.Struct({ id: Schema.Int });
-const decodeRejected = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Union(Record.collect({ Cancelled: 2, Unavailable: 9 } as const, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' })));
-const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }));
 const Hosted = Schema.Struct({ hostName: Schema.NonEmptyString });
 const ActiveTool = Schema.Struct({ key: Schema.String, title: Schema.String, classId: Schema.String });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/application/Photoshop', {
     make: Effect.sync(() => {
@@ -97,6 +93,11 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
             ),
         );
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeRejected = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Union(Record.collect({ Cancelled: 2, Unavailable: 9 } as const, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' })));
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -5,6 +5,13 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Filter, Function, flow, Option, Path, PlatformError, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CORE = {
+    image: 'https://raw.githubusercontent.com/Adobe-CEP/CEP-Resources/b748e7cc41f9e682da4cb4eb8b37b2eca2281486/ExtendScript-Toolkit/AdobeExtendScriptToolkit_4_LS22.dmg',
+    members: { 'Assets2/xplat/CommonOMV/javascript.xml': 'fe1dbf4641b8caafe332915cdebf454e165c030d7529692629138a807596cab7', 'Assets2/xplat/CommonOMV/scriptui.xml': '468e4dbbf9a5ef84ea0695d607d8771ea3706a64f1d9d42b46f25102cd0f85ec' },
+} as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface NodeEncoded {
@@ -12,15 +19,6 @@ interface NodeEncoded {
     readonly attributes: typeof Attributes.Encoded;
     readonly children: readonly (string | NodeEncoded)[];
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CORE = {
-    image: 'https://raw.githubusercontent.com/Adobe-CEP/CEP-Resources/b748e7cc41f9e682da4cb4eb8b37b2eca2281486/ExtendScript-Toolkit/AdobeExtendScriptToolkit_4_LS22.dmg',
-    members: { 'Assets2/xplat/CommonOMV/javascript.xml': 'fe1dbf4641b8caafe332915cdebf454e165c030d7529692629138a807596cab7', 'Assets2/xplat/CommonOMV/scriptui.xml': '468e4dbbf9a5ef84ea0695d607d8771ea3706a64f1d9d42b46f25102cd0f85ec' },
-} as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Flag = Schema.Literals(['true', 'false'])
     .transform([true, false])
@@ -37,9 +35,10 @@ class Attributes extends Schema.Opaque<Attributes>()(
     }),
 ) {}
 class Node extends Schema.Opaque<Node>()(Schema.Struct({ name: Schema.String, attributes: Attributes, children: Schema.Array(Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Node, NodeEncoded> => Node)])) })) {}
-const decodeDictionary = Schema.decodeUnknownEffect(Schema.Array(Node));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDictionary = Schema.decodeUnknownEffect(Schema.Array(Node));
 
 const elementsAt = (node: Node, ...path: readonly string[]) => path.reduce<IteratorObject<Node>>((nodes, name) => nodes.flatMap((current) => current.children.values().filter((child): child is Node => !Predicate.isString(child) && child.name === name)), [node].values());
 const textOf = (node: Node): string => node.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');

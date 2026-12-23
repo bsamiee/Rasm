@@ -9,7 +9,16 @@ import { base, simple } from 'acorn-walk';
 import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Filter, Formatter, Function, Iterable, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
 import { ExtendScript } from '#/script';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const caughtExceptions = { filter: 'caught', label: 'Caught exceptions', default: false } satisfies DebugProtocol.ExceptionBreakpointsFilter;
+const LEAF_TYPES = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
+const RESUME_COMMANDS = { continue: ['continue', 'breakpoint'], next: ['stepover', 'step'], stepIn: ['stepinto', 'step'], stepOut: ['stepout', 'step'], pause: ['break', 'pause'] } as const;
+const THREAD = 1;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [STATE]
 
 interface SessionState {
     readonly host: Option.Option<{ readonly specifier: string; readonly engine: string; readonly mode: 'attach' | 'launch' }>;
@@ -27,28 +36,12 @@ interface Handler {
 type BreakpointSet = ReturnType<typeof buildBreakpointSet>;
 type LineMap = ReturnType<typeof buildLineMap>;
 type Listener = Record<'OnESTKBreak' | 'OnESTKPrint' | 'OnESTKExit' | 'OnESTKEngineName' | 'OnESTKLaunchConnectRequest' | 'OnESTKBreakConnectRequest', (body: unknown) => void>;
+type HostMessage = Data.TaggedEnum<{ Break: { readonly body: unknown }; Print: { readonly body: unknown }; Renamed: { readonly body: unknown }; Ended: { readonly program: string; readonly result: Option.Option<typeof Evaluated.Type> } }>;
+const HostMessage = Data.taggedEnum<HostMessage>();
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const THREAD = 1;
-const caughtExceptions = { filter: 'caught', label: 'Caught exceptions', default: false } satisfies DebugProtocol.ExceptionBreakpointsFilter;
-const LEAF_TYPES = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
-const RESUME_COMMANDS = { continue: ['continue', 'breakpoint'], next: ['stepover', 'step'], stepIn: ['stepinto', 'step'], stepOut: ['stepout', 'step'], pause: ['break', 'pause'] } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [CORE]
 
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
-const XmlText = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(String), encode: SchemaGetter.forbiddenEncoding }));
-const XmlTextDefault = XmlText.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')));
-const XmlName = XmlTextDefault.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate((text: string) => text.length > 0)), encode: SchemaGetter.forbiddenEncoding }));
-const xmlList = <K extends string, S extends Schema.Top>(key: K, element: S) =>
-    Schema.Union([Schema.Literal(''), Schema.Record(Schema.Literal(key), Schema.ArrayEnsure(element).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))))]).pipe(
-        Schema.decodeTo(element.pipe(Schema.toType, Schema.Array), { decode: SchemaGetter.transform((container) => (container === '' ? Array.empty() : container[key])), encode: SchemaGetter.forbiddenEncoding }),
-    );
-const xmlNode = <const F extends Schema.Struct.Fields>(fields: F, defaults: { readonly [K in keyof F]: F[K]['Type'] }) => {
-    const struct = Schema.Struct({ '#value': XmlTextDefault, ...fields });
-    return Schema.Union([struct, XmlText]).pipe(Schema.decodeTo(Schema.toType(struct), { decode: SchemaGetter.transform((value) => (Predicate.isString(value) ? { '#value': value, ...defaults } : value)), encode: SchemaGetter.forbiddenEncoding }));
-};
 const CoreModule = Schema.Struct({ RegisterConnectionHandler: fn<(handler: Handler) => void>(), UnregisterConnectionHandler: fn<(handler: Handler) => void>(), ResolveApplicationSpecifier: fn<(partial: string) => string>(), IsApplicationRunning: fn<(specifier: string) => boolean>() });
 const ProtocolModule = Schema.Struct({
     Connect: fn<(specifier: string, timeout: number) => Promise<unknown>>(),
@@ -60,11 +53,24 @@ const ProtocolModule = Schema.Struct({
     Eval: fn<(specifier: string, engine: string, options: { readonly source: string; readonly debug: number; readonly file?: string; readonly breakpoints?: BreakpointSet }) => Promise<unknown>>(),
     DeliverDirectMessage: fn<(listener: Listener, xml: string) => void>(),
 });
-const isDirectMessage = Schema.is(Schema.Struct({ sender: Schema.String, body: Schema.String }));
+
+// --- [XML]
+
+const XmlText = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(String), encode: SchemaGetter.forbiddenEncoding }));
+const XmlTextDefault = XmlText.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')));
+const XmlName = XmlTextDefault.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate((text: string) => text.length > 0)), encode: SchemaGetter.forbiddenEncoding }));
+const xmlList = <K extends string, S extends Schema.Top>(key: K, element: S) =>
+    Schema.Union([Schema.Literal(''), Schema.Record(Schema.Literal(key), Schema.ArrayEnsure(element).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))))]).pipe(
+        Schema.decodeTo(element.pipe(Schema.toType, Schema.Array), { decode: SchemaGetter.transform((container) => (container === '' ? Array.empty() : container[key])), encode: SchemaGetter.forbiddenEncoding }),
+    );
+const xmlNode = <const F extends Schema.Struct.Fields>(fields: F, defaults: { readonly [K in keyof F]: F[K]['Type'] }) => {
+    const struct = Schema.Struct({ '#value': XmlTextDefault, ...fields });
+    return Schema.Union([struct, XmlText]).pipe(Schema.decodeTo(Schema.toType(struct), { decode: SchemaGetter.transform((value) => (Predicate.isString(value) ? { '#value': value, ...defaults } : value)), encode: SchemaGetter.forbiddenEncoding }));
+};
+
 const Engines = Schema.Struct({ engines: xmlList('engine', Schema.Struct({ '@name': XmlText })) });
 const HostBreakpoints = Schema.Struct({ breakpoints: xmlList('breakpoint', Schema.Struct({ '@file': XmlText, '@line': Schema.Finite })) });
 class Stopped extends Schema.Opaque<Stopped>()(Schema.Struct({ '@engine': XmlName, stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))), error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })) })) {}
-const decodeOutput = Schema.decodeUnknownEffect(xmlNode({ '@engine': XmlName }, { '@engine': Option.none() }));
 const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlName });
 const HostFrame = Schema.Struct({ '@type': Schema.String, '@file': XmlTextDefault, '@line': Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), '@name': Schema.OptionFromOptionalKey(XmlText), source: XmlTextDefault });
 const Properties = xmlList(
@@ -83,6 +89,9 @@ const Evaluated = Schema.Union([
     Schema.Struct({ _tag: Schema.tagDefaultOmit('Error'), error: xmlNode({ '@line': Schema.OptionFromOptionalKey(Schema.Int) }, { '@line': Option.none() }) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const OptionalEvaluated = Schema.OptionFromUndefinedOr(Evaluated);
+
+// --- [REQUESTS]
+
 class Requested extends Schema.Opaque<Requested>()(Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) })) {}
 const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 const Arguments = {
@@ -99,13 +108,9 @@ const Arguments = {
     source: Schema.Struct({ sourceReference: Schema.Int }),
     disconnect: Schema.Struct({ terminateDebuggee: DefaultFalse }),
 };
-type HostMessage = Data.TaggedEnum<{ Break: { readonly body: unknown }; Print: { readonly body: unknown }; Renamed: { readonly body: unknown }; Ended: { readonly program: string; readonly result: Option.Option<typeof Evaluated.Type> } }>;
-const HostMessage = Data.taggedEnum<HostMessage>();
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [SESSION]
 
-const decodeStop = Schema.decodeUnknownEffect(Stopped);
-const decodeRename = Schema.decodeUnknownEffect(Renamed);
 class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter/Engine', {
     make: Effect.fnUntraced(function* (emit: (event: DebugProtocol.Event) => void) {
         const [fs, path, folder, scope] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('EXTENDSCRIPT_DEBUG'), Effect.scope]);
@@ -407,36 +412,6 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
     }),
 }) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const propertyExpression = (object: Option.Option<string>, name: string) => Option.match(object, { onNone: () => name, onSome: (prefix) => `${prefix}[${Formatter.formatJson(name)}]` });
-const invoke = <A>(subject: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: ObjectModelError.refused(subject) });
-const query = <S extends Schema.Top>(subject: string, run: () => Promise<unknown>, schema: S) => invoke(subject, run).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
-const hostLine = ({ maps, firstLine }: SessionState, file: string, line: number) => Option.match(Record.get(maps, file), { onNone: () => Option.some<number>, onSome: Struct.get('host') })(line - firstLine + 1);
-const clientLine = ({ maps, firstLine }: SessionState, file: string, host: number) => Option.match(Record.get(maps, file), { onNone: () => host, onSome: (map) => map.source(host) }) - 1 + firstLine;
-const buildBreakpointSet = (session: SessionState, engine: string) => ({
-    '@engine': engine,
-    '@flags': session.caught ? 0 : 1024,
-    breakpoint: Record.collect(session.breakpoints, (file, requested) =>
-        Array.filterMap(
-            requested,
-            Filter.fromPredicateOption(({ line, condition, hitCondition, logMessage }) =>
-                Option.map(hostLine(session, file, line), (target) => {
-                    const parts = logMessage?.split(/\{(?<expression>[^\{\}]*)\}/v).map((part, index) => (index % 2 === 0 ? Formatter.formatJson(part) : `(${part})`));
-                    const expressions = [...(condition !== undefined && condition.length > 0 ? [parts === undefined ? condition : `(${condition})`] : []), ...(parts === undefined ? [] : [`($.writeln(${parts.join(' + ')}), false)`])];
-                    return { '@file': file, '@line': target, '@enabled': true as const, ...(expressions.length > 0 && { '#value': expressions.join(' && ') }), ...(hitCondition !== undefined && { '@hits': hitCondition, '@count': 0 as const }) };
-                }),
-            ),
-        ),
-    ).flat(),
-});
-const buildLineMap = (code: string, origin: (line: number) => Option.Option<number>) => {
-    const pairs = Array.sort(Array.getSomes(Array.makeBy(code.split('\n').length, (index) => Option.map(origin(index + 1), (line) => ({ host: index + 1, line })))), Order.Struct({ line: Order.Number, host: Order.Number }));
-    return { host: (line: number) => Array.findFirst(pairs, (pair) => pair.line >= line).pipe(Option.map(Struct.get('host'))), source: (host: number) => Option.getOrElse(origin(host), () => host) };
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 class ExtendScriptDebugSession extends DebugSession {
     static readonly start = () => DebugSession.run(ExtendScriptDebugSession);
     readonly #runtime = Layer.effect(
@@ -472,6 +447,42 @@ class ExtendScriptDebugSession extends DebugSession {
         super.shutdown();
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isDirectMessage = Schema.is(Schema.Struct({ sender: Schema.String, body: Schema.String }));
+const decodeOutput = Schema.decodeUnknownEffect(xmlNode({ '@engine': XmlName }, { '@engine': Option.none() }));
+
+const decodeStop = Schema.decodeUnknownEffect(Stopped);
+const decodeRename = Schema.decodeUnknownEffect(Renamed);
+
+const propertyExpression = (object: Option.Option<string>, name: string) => Option.match(object, { onNone: () => name, onSome: (prefix) => `${prefix}[${Formatter.formatJson(name)}]` });
+const invoke = <A>(subject: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: ObjectModelError.refused(subject) });
+const query = <S extends Schema.Top>(subject: string, run: () => Promise<unknown>, schema: S) => invoke(subject, run).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
+const hostLine = ({ maps, firstLine }: SessionState, file: string, line: number) => Option.match(Record.get(maps, file), { onNone: () => Option.some<number>, onSome: Struct.get('host') })(line - firstLine + 1);
+const clientLine = ({ maps, firstLine }: SessionState, file: string, host: number) => Option.match(Record.get(maps, file), { onNone: () => host, onSome: (map) => map.source(host) }) - 1 + firstLine;
+const buildBreakpointSet = (session: SessionState, engine: string) => ({
+    '@engine': engine,
+    '@flags': session.caught ? 0 : 1024,
+    breakpoint: Record.collect(session.breakpoints, (file, requested) =>
+        Array.filterMap(
+            requested,
+            Filter.fromPredicateOption(({ line, condition, hitCondition, logMessage }) =>
+                Option.map(hostLine(session, file, line), (target) => {
+                    const parts = logMessage?.split(/\{(?<expression>[^\{\}]*)\}/v).map((part, index) => (index % 2 === 0 ? Formatter.formatJson(part) : `(${part})`));
+                    const expressions = [...(condition !== undefined && condition.length > 0 ? [parts === undefined ? condition : `(${condition})`] : []), ...(parts === undefined ? [] : [`($.writeln(${parts.join(' + ')}), false)`])];
+                    return { '@file': file, '@line': target, '@enabled': true as const, ...(expressions.length > 0 && { '#value': expressions.join(' && ') }), ...(hitCondition !== undefined && { '@hits': hitCondition, '@count': 0 as const }) };
+                }),
+            ),
+        ),
+    ).flat(),
+});
+const buildLineMap = (code: string, origin: (line: number) => Option.Option<number>) => {
+    const pairs = Array.sort(Array.getSomes(Array.makeBy(code.split('\n').length, (index) => Option.map(origin(index + 1), (line) => ({ host: index + 1, line })))), Order.Struct({ line: Order.Number, host: Order.Number }));
+    return { host: (line: number) => Array.findFirst(pairs, (pair) => pair.line >= line).pipe(Option.map(Struct.get('host'))), source: (host: number) => Option.getOrElse(origin(host), () => host) };
+};
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 if (import.meta.main) {
     ExtendScriptDebugSession.start();

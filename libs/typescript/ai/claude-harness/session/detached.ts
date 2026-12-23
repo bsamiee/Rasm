@@ -7,22 +7,18 @@ import { HarnessError } from '#/errors';
 import { Engine } from '#/session/engine';
 import { Store } from '#/session/store';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly end: DateTime.Utc }; Lost: object }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WAIT_FOR_EXIT = `exec 3<>"$1/exit" 4<"$1/exit" 3>&-
 cat <&4 >/dev/null`;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly end: DateTime.Utc }; Lost: object }>;
 
 const Ending = Data.taggedEnum<Ending>();
 const Decimal = Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString));
 const Pid = Decimal.check(Schema.isGreaterThan(0));
-const decodeLaunched = Schema.decodeUnknownEffect(Schema.Tuple([Pid, Pid]));
-const decodeCode = Schema.decodeUnknownOption(Decimal);
 
 class Child extends Schema.Class<Child, { readonly brand: unique symbol }>('Child')({
     key: Schema.String,
@@ -35,8 +31,6 @@ class Child extends Schema.Class<Child, { readonly brand: unique symbol }>('Chil
     start: Schema.DateTimeUtcFromMillis,
     folder: Schema.String,
 }) {
-    // --- [PATHS]
-
     static readonly entry = (...parts: readonly string[]) => ['detached', ...parts].join('/');
 
     get entry(): string {
@@ -55,8 +49,6 @@ class Child extends Schema.Class<Child, { readonly brand: unique symbol }>('Chil
         return `${this.folder}/status`;
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Detached extends Context.Service<Detached>()('@rasm/claude-harness/session/detached', {
     make: Effect.gen(function* () {
@@ -137,6 +129,11 @@ printf '%s %s\\n' "$child" "$!"`,
 }) {
     static readonly Ending = Ending;
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeLaunched = Schema.decodeUnknownEffect(Schema.Tuple([Pid, Pid]));
+const decodeCode = Schema.decodeUnknownOption(Decimal);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

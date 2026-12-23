@@ -1,11 +1,11 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SEVERITY = { Refused: 'Info', Unconfigured: 'Error', Conflict: 'Warn', InvalidReply: 'Warn', Failed: 'Error' } as const satisfies Record<HarnessError['reason']['_tag'], LogLevel.Severity>;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class HarnessError extends ReasonError.tagged<HarnessError>()('HarnessError', {
     Refused: { event: Schema.String, detail: Schema.String.pipe(Schema.optionalKey) },
@@ -14,8 +14,6 @@ class HarnessError extends ReasonError.tagged<HarnessError>()('HarnessError', {
     InvalidReply: { detail: Schema.String.pipe(Schema.optionalKey) },
     Failed: { event: Schema.String },
 }) {
-    // --- [REPORTING]
-
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return SEVERITY[this.reason._tag];
     }

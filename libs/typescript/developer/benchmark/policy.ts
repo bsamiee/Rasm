@@ -4,14 +4,14 @@ import { BenchmarkError } from '#/errors';
 import { Sample } from '#/sample';
 import { Suite } from '#/suite';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const POLARITY_SIGN = { lower: 1, higher: -1 } as const;
 const DEFAULTS = { alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 } as const;
-const TAIL_SAMPLES = 10;
 const MIN_PAIRED_ROUNDS = 6;
+const POLARITY_SIGN = { lower: 1, higher: -1 } as const;
+const TAIL_SAMPLES = 10;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Thresholds = {
@@ -33,8 +33,6 @@ const Comparison = Schema.Struct({
     status: Schema.Literals(['regressed', 'improved', 'unchanged', 'insufficient']),
     reason: Schema.UndefinedOr(Schema.Literals(['invalid-observations', 'insufficient-resolution', 'zero-tolerance', 'tail-regression', 'median-regression'])),
 });
-
-const statisticalCount = (series: Suite['benchmarks'][number]['metrics'][string]): boolean => series.sampling !== 'exact' && series.budget !== 'zero-tolerance';
 
 class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Policy')({
     ...Record.map(Struct.omit(Thresholds, ['alpha', 'instructionMinDeltaRatio']), ({ schema }) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0)))),
@@ -180,6 +178,10 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
         return { comparisons, regressed, insufficient, missing, added, incompatible, passed: regressed.length === 0 && missing.length === 0 && insufficient.length === 0 && incompatible.length === 0 && comparisons.length > 0 };
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const statisticalCount = (series: Suite['benchmarks'][number]['metrics'][string]): boolean => series.sampling !== 'exact' && series.budget !== 'zero-tolerance';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
