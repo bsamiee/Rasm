@@ -292,7 +292,6 @@ Inference rules:
 - Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `nx clean rasm -c cache` stops build servers and empties the NuGet package folder
 - `upgrade` restores updated versions and rewrites their lock files
 
 `upgrade` candidates per catalog row:

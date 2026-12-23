@@ -68,16 +68,11 @@
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/errors.ts",
                     "{projectRoot}/plugin/mod.ts",
                     "{projectRoot}/plugin/typegen.node.ts",
                     "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "codegen",
-                        "projects": [
-                            "@rasm/nx"
-                        ]
-                    },
                     {
                         "input": "production",
                         "projects": [

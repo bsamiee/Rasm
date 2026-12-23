@@ -2,6 +2,7 @@ import { platform } from 'node:process';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, Exit, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
@@ -140,7 +141,7 @@ const testHost = executor(
         yield* benchmark
             ? Effect.gen(function* () {
                   const gate = yield* BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds });
-                  const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
+                  const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) });
                   const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) =>
                       Effect.map(
                           NxWorkspace.list(path.join(tree, folder)),

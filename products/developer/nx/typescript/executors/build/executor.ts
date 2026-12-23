@@ -1,7 +1,8 @@
-import { dirname, join, resolve } from 'node:path';
+
+import { dirname, join, relative, resolve } from 'node:path';
+import { normalizePath } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, Fiber, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { npmRunPathEnv } from 'npm-run-path';
@@ -62,7 +63,7 @@ const build = executor(
                     const bound = Record.get(held, program.config);
                     yield* Option.exists(bound, Record.every(isIntact)) ? Effect.void : fs.remove(resolve(root, program.state), { force: true });
                     yield* compile(program);
-                    const written = Record.fromIterableWith((yield* Fiber.join(listed))[index] ?? [], (file) => [NxWorkspace.relativize(root, file), hashFile(file) ?? '']);
+                    const written = Record.fromIterableWith((yield* Fiber.join(listed))[index] ?? [], (file) => [normalizePath(relative(root, file)), hashFile(file) ?? '']);
                     const next = { ...record, [program.config]: { ...Option.getOrElse(bound, Record.empty), ...written } };
                     return yield* Effect.as(write(next), next);
                 }),

@@ -5,11 +5,11 @@
             "schema": "./executors/attach/schema.json",
             "description": "Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag"
         },
-        "clean": { "implementation": "./dist/executors/clean/executor#clean", "schema": "./executors/clean/schema.json", "description": "Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders" },
+        "clean": { "implementation": "./dist/executors/clean/executor#clean", "schema": "./executors/clean/schema.json", "description": "Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files" },
         "codegen": { "implementation": "./dist/executors/codegen/executor#codegen", "schema": "./executors/codegen/schema.json", "description": "Builds a flake package, runs generators into a private folder, and publishes every declared output of the target together" },
         "package": { "implementation": "./dist/executors/package/executor#packageArchive", "schema": "./executors/package/schema.json", "description": "Writes a deterministic ZIP archive preserving Unix modes from a source path or dependency outputs, replacing earlier archives" },
         "release-publish": { "implementation": "./dist/executors/release-publish/executor#releasePublish", "schema": "./executors/release-publish/schema.json", "description": "Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens", "hidden": true },
-        "run": { "implementation": "./dist/executors/run/executor#runCommands", "schema": "./executors/run/schema.json", "description": "Runs mergeable lists of commands and executor steps with per-command cwd and env" },
+        "run": { "implementation": "./dist/executors/run/executor#runCommands", "schema": "./executors/run/schema.json", "description": "Runs lists of commands and executor steps with per-command cwd and env" },
         "upgrade": { "implementation": "./dist/executors/upgrade/executor#upgrade", "schema": "./executors/upgrade/schema.json", "description": "Runs the upgrade commands and executor steps of every tool of a project, then removes what they left stale" }
     }
 }

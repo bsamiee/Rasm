@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-graph",
     "private": true,
-    "description": "Project graph suites over the real workspace: what each plugin spawns and writes while Nx builds the graph",
+    "description": "Project graph suites: what each plugin spawns and writes over the real workspace, and what a lock file change selects",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

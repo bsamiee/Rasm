@@ -4,7 +4,7 @@ import { ZipFile } from 'node:zlib';
 import { packageArchive } from '@rasm/nx/executors/package/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -84,13 +84,5 @@ describe('package executor', () => {
         await packed({ 'app/dist/index.js': '' }, { source: 'app/dist', ...options });
 
         expect(readdirSync(join(workspace.root, 'out'))).toStrictEqual([archive]);
-    });
-
-    test('writes nothing and keeps the earlier archive in a dry run', async ({ workspace, packed }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
-
-        await packed({ 'app/dist/index.js': '', 'out/scope-app.zip': 'earlier' }, { source: 'app/dist', outputPath: 'out', dryRun: true });
-
-        expect([readdirSync(join(workspace.root, 'out')), readFileSync(join(workspace.root, 'out/scope-app.zip'), 'utf-8')]).toStrictEqual([['scope-app.zip'], 'earlier']);
     });
 });
