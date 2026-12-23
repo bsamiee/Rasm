@@ -61,6 +61,7 @@ describe('native packages', () => {
             .write({
                 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6 }',
                 'libs/native/project.json': '{ "name": "native_lib" }',
+                'libs/native/CMakePresets.json': '{ "version": 10 }',
                 'Game/Game.uproject': enabling('../Engine', 'Lights', 'Tools'),
                 'Later/Later.uproject': enabling('5.7', 'Tools'),
                 'Game/Plugins/Lights/Lights.uplugin': descriptor(native),
@@ -98,11 +99,12 @@ describe('install', () => {
 
 describe('release', () => {
     it.for([
-        { versionName: '1.2.3', released: true },
-        { versionName: '', released: false },
-        { versionName: undefined, released: false },
-    ])('releases and attaches a plug-in whose VersionName is $versionName: $released', async ({ versionName, released }, { workspace }) => {
-        const { nodes } = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': descriptor({ Version: 1, VersionName: versionName }) }).graph(plugin);
+        { versionName: '1.2.3', engine: { MajorVersion: 5, MinorVersion: 6 }, released: true },
+        { versionName: '1.2.3', engine: {}, released: false },
+        { versionName: '', engine: { MajorVersion: 5, MinorVersion: 6 }, released: false },
+        { versionName: undefined, engine: { MajorVersion: 5, MinorVersion: 6 }, released: false },
+    ])('releases and attaches a plug-in of VersionName $versionName beside engine $engine: $released', async ({ versionName, engine, released }, { workspace }) => {
+        const { nodes } = await workspace.write({ 'Engine/Engine/Build/Build.version': Formatter.formatJson(engine), 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': descriptor({ Version: 1, VersionName: versionName }) }).graph(plugin);
 
         const { release, targets = {} } = nodes['Lights']?.data ?? {};
 

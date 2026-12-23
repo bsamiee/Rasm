@@ -18,7 +18,8 @@ const BASE_FILES = {
     'Engine2/Engine/Build/Build.version': Formatter.formatJson({ ...ENGINE, MinorVersion: 7 }),
     'Game/Game.uproject': Formatter.formatJson(GAME),
     'Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3", "nx": { "packages": { "Source/ThirdParty/Native": { "root": "libs/native" } } } }\n',
-    'libs/CMakePresets.json': '{ "version": 10 }',
+    'libs/CMakePresets.json': '{ "version": 10, "configurePresets": [{ "name": "unreal", "toolchainFile": "${sourceDir}/toolchains/unreal.cmake" }] }',
+    'libs/toolchains/unreal.cmake': 'set(CMAKE_CXX_STANDARD 20)\n',
     'libs/native/project.json': '{ "name": "native_lib", "targets": { "build": { "command": "true", "cache": true } } }',
 };
 

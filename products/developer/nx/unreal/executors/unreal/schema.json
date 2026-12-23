@@ -10,10 +10,10 @@
         "databases": { "type": "array", "description": "Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database", "default": [], "items": { "type": "string" } },
         "prefix": {
             "type": "object",
-            "properties": { "tree": { "type": "string" }, "member": { "type": "string" }, "configuration": { "type": "string" }, "folder": { "type": "string" } },
-            "required": ["tree", "member", "configuration", "folder"],
+            "properties": { "tree": { "type": "string" }, "configuration": { "type": "string" }, "folder": { "type": "string" } },
+            "required": ["tree", "configuration", "folder"],
             "additionalProperties": true,
-            "description": "CMake tree, member folder and preset installed for the engine of the hosts, and the folder receiving a prefix per engine release, absent installing none"
+            "description": "CMake tree and preset the project installs from for the engine of the hosts, and the folder receiving a prefix per engine release, absent installing none"
         },
         "packages": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Folders of plug-in sources, each receiving under its host platform the prefix installed for the engine in its value before a compile", "default": {} },
         "package": {

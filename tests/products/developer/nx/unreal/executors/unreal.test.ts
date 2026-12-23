@@ -37,7 +37,11 @@ const it = Workspace.it
                 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(MARKER),
                 'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
                 'libs/native/project.json': '{ "name": "native_lib" }',
-                'libs/native/CMakePresets.json': '{ "version": 10 }',
+                'libs/CMakePresets.json': Formatter.formatJson({
+                    version: 10,
+                    configurePresets: [{ name: 'unreal', generator: 'Ninja', binaryDir: '${sourceDir}/build/unreal$env{UNREAL_ENGINE_ROOT}', condition: { type: 'notEquals', lhs: '$env{UNREAL_ENGINE_ROOT}', rhs: '' } }],
+                    buildPresets: [{ name: 'unreal', configurePreset: 'unreal' }],
+                }),
             })
             .write(files)
             .graph(plugin, { outputPath: output('{projectName}') });
@@ -53,28 +57,20 @@ const it = Workspace.it
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
-    it('installs a native package into a prefix of its engine release from one kept tree, dropping files a later install lacks', async ({ workspace, running }) => {
-        const log = join(workspace.root, 'commands.log');
-        workspace.commands({ cmake: `case "$1" in --fresh) printf '%s\n' "$9" > prefix ;; --build) mkdir -p "$(cat prefix)" && cp "$ARCHIVE" "$(cat prefix)" ;; esac\nprintf '%s|' "$UNREAL_ENGINE_ROOT" "$@" >> '${log}'\nprintf '\\n' >> '${log}'` });
-        const files = { 'libs/native/CMakePresets.json': null, 'libs/CMakePresets.json': '{ "version": 10 }', 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'first.a': 'lib', 'second.a': 'lib' };
+    it('installs a native package into a prefix of its engine release, dropping files a later install lacks', async ({ workspace, running }) => {
+        const native = (archive: string) => ({
+            'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE),
+            'libs/CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(libs LANGUAGES NONE)\nadd_subdirectory(native)\n',
+            'libs/native/CMakeLists.txt': `project(native LANGUAGES NONE)\nadd_custom_target(${archive} ALL COMMAND \${CMAKE_COMMAND} -E copy "$ENV{UNREAL_ENGINE_ROOT}/Engine/Build/Build.version" ${archive}.a)\ninstall(FILES "\${CMAKE_CURRENT_BINARY_DIR}/${archive}.a" DESTINATION lib)\n`,
+        });
 
-        await ['first.a', 'second.a'].reduce(
-            (earlier, archive) =>
-                earlier
-                    .then(() => vi.stubEnv('ARCHIVE', join(workspace.root, archive)))
-                    .then(() => running('install--unreal-5.6', files, 'native_lib'))
-                    .then(() => undefined),
-            Promise.resolve<undefined>(undefined),
-        );
+        await running('install--unreal-5.6', native('first'), 'native_lib');
+        const { success } = await running('install--unreal-5.6', native('second'), 'native_lib');
 
-        const engine = join(workspace.root, 'Engine');
-        const [build = ''] = readdirSync(join(workspace.root, '.cache', 'cmake')).map((tree) => join(workspace.root, '.cache', 'cmake', tree));
-        const commands = [[engine, '--fresh', '--preset', 'unreal', '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY', '--install-prefix', join(build, 'prefix'), ''].join('|'), [engine, '--build', build, '--preset', 'unreal', '--target', 'native/install', ''].join('|')];
-
-        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([...commands, ...commands, '']);
-        expect(readdirSync(join(workspace.root, prefix)).toSorted()).toStrictEqual(['.gitignore', 'second.a']);
+        expect(success).toBe(true);
+        expect(readdirSync(join(workspace.root, prefix), { recursive: true }).toSorted()).toStrictEqual(['.gitignore', 'lib', 'lib/second.a']);
+        expect(readFileSync(join(workspace.root, prefix, 'lib/second.a'), 'utf-8')).toBe(Formatter.formatJson(ENGINE));
     });
-
     it('packages the plug-in per engine release after staging each prefix under the engine host folder, its logs in a folder of that release', async ({ workspace, running }) => {
         const log = join(workspace.root, 'commands.log');
         workspace.commands({ 'RunUAT.sh': `printf '%s\n' "$uebp_LogFolder" "$*" >> '${log}'` }, { folder: 'Engine/Engine/Build/BatchFiles' });

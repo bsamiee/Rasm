@@ -11,10 +11,9 @@
             "additionalProperties": true,
             "description": "Configure preset (and optional cmake --build arguments) installed from"
         },
-        "directory": { "type": "string", "minLength": 1, "description": "Configured build subdirectory with the install rules of the package" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["tree", "preset", "directory"],
+    "required": ["tree", "preset"],
     "additionalProperties": true,
-    "description": "Installs a configured CMake build subdirectory, replacing each installed file whole"
+    "description": "Installs the build folder of a project, replacing each installed file whole"
 }

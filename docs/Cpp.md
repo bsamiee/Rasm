@@ -43,17 +43,15 @@ Generated paths, which Git ignores:
 |  [02]   | `.artifacts/cmake/<preset>/prefix/`                      | Default destination of `cmake --install`         |
 |  [03]   | `.artifacts/cmake/projects/<project>/`                   | `bench/` results and `cpack/` archives           |
 |  [04]   | `.artifacts/crashes/`                                    | Crash inputs of fuzzers                          |
-|  [05]   | `.cache/.build/cmake/<preset>/`                          | Ninja files, objects, File API replies and lock  |
-|  [06]   | `.cache/.build/cmake/<preset>-<digest>/`                 | Build of Unreal prefixes for one engine          |
-|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`           | `clang-tidy` replacements for one member         |
-|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`          | Installed ports for one preset                   |
-|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
-|  [10]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
-|  [11]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
-|  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
-|  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
-|  [14]   | `.nx/workspace-data/cpp/`                                | Configure records of `@rasm/nx-cpp`              |
-|  [15]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
+|  [05]   | `.cache/.build/cmake/<preset>/`                          | Ninja files, objects, and state of the configure |
+|  [06]   | `.cache/.build/cmake/<preset>/<member>/fixes/`           | `clang-tidy` replacements for one member         |
+|  [07]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`          | Installed ports for one preset                   |
+|  [08]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
+|  [09]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
+|  [10]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
+|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
+|  [12]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
+|  [13]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
 Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths
@@ -365,8 +363,7 @@ CMake’s File API lists binaries for dependents under `artifacts`. The separate
 - Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to the `root` of a C++ project and a `configuration` preset
 - Omitted presets default to `unreal`
 - `@rasm/nx-unreal` adds cached target `install--<preset>-<engine release>` to that project, and plug-ins stating the project share its prefix
-- That target configures the preset with `--fresh` in one kept tree per engine, so a changed source recompiles alone
-- Installs cover the project folder alone, and `-U` keeps its outputs inside the tree
+- That target runs the install of `@rasm/nx-cpp` with `UNREAL_ENGINE_ROOT` set to its engine, in the preset's own tree
 - Compiles copy each prefix into the plug-in under the engine's host folder first
 
 ## [08]-[CHANGES]

@@ -23,6 +23,7 @@ describe('projects', () => {
                 'Game/Game.uproject': enabling(['Lights']),
                 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, nx: { packages: { 'Source/ThirdParty/Native': { root: 'libs/native' } } } }),
                 'libs/native/project.json': '{ "name": "native_lib" }',
+                'libs/native/CMakePresets.json': '{ "version": 10 }',
             })
             .graph(plugin);
 
