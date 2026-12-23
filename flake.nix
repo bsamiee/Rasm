@@ -78,6 +78,41 @@
               variables.HDF5_DIR = "@native@";
             }
             // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
+
+            # --- [PRODUCTS]
+
+            wasmTools = rec {
+              binaryen = pkgs.binaryen.overrideAttrs (
+                final: previous: {
+                  version = "132";
+                  src = previous.src.override {
+                    rev = "version_${final.version}";
+                    hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
+                  };
+                }
+              );
+              emscripten = pkgs.emscripten.override {
+                inherit binaryen;
+                jre = javaJdk;
+              };
+              rust = (inputs.platform.inputs.rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain {
+                inherit ((lib.importTOML ./rust-toolchain.toml).toolchain) channel;
+                profile = "minimal";
+                components = [ "rust-src" ];
+              };
+              rustPlatform = pkgs.makeRustPlatform {
+                cargo = rust;
+                rustc = rust;
+              };
+              vendorCargo =
+                crate:
+                pkgs.symlinkJoin {
+                  name = "${crate.pname}-${crate.version}-vendor";
+                  paths = [ (rustPlatform.fetchCargoVendor crate) ];
+                  postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
+                };
+            };
+            product = lib.callPackageWith (pkgs // wasmTools);
           in
           {
 
@@ -420,18 +455,7 @@
                   pkgs.coreutils
                   pkgs.sd
                   pkgs.local.icu4x-datagen
-                  (pkgs.emscripten.override {
-                    jre = javaJdk;
-                    binaryen = pkgs.binaryen.overrideAttrs (
-                      final: previous: {
-                        version = "132";
-                        src = previous.src.override {
-                          rev = "version_${final.version}";
-                          hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
-                        };
-                      }
-                    );
-                  })
+                  wasmTools.emscripten
                 ];
               };
 
@@ -583,6 +607,10 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+            }
+            // lib.optionalAttrs linuxX64 {
+              harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
+              page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 
             # --- [WINDOWS_TOOLCHAIN]

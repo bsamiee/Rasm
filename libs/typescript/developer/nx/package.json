@@ -21,6 +21,7 @@
     },
     "exports": {
         "./delivery/install": "./delivery/install.ts",
+        "./delivery/realize": "./delivery/realize.ts",
         "./delivery/zip-archive": "./delivery/zip-archive.ts",
         "./errors": "./errors.ts",
         "./evaluate": "./evaluate.ts",
@@ -72,6 +73,11 @@
     "executors": "./executors.json",
     "generators": "./generators.json",
     "nx": {
+        "namedInputs": {
+            "delivery": [
+                "{projectRoot}/delivery/{install,realize}.ts"
+            ]
+        },
         "targets": {
             "pack": {
                 "dependsOn": [

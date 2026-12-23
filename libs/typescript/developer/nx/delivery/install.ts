@@ -1,10 +1,8 @@
 import { constants, cp, link, lstat, open } from 'node:fs/promises';
 import { platform } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Boolean, Effect, Exit, FileSystem, Option, PathFilter, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
-import { NxWorkspace } from '#/workspace';
+import { Array, Boolean, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,7 +16,17 @@ const RENAME_EXCHANGE = 2;
 
 const io = <A>(method: string, pathOrDescriptor: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
 const entry = (at: string) => io('lstat', at, () => lstat(at, { bigint: true })).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
-const overlaps = (one: string, other: string): boolean => NxWorkspace.isContained(relative(one, other));
+
+const own = Effect.fnUntraced(function* (at: string): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+    const [fs, { join }, held] = yield* Effect.all([FileSystem.FileSystem, Path.Path, io('lstat', at, () => lstat(at))]);
+    yield* held.isSymbolicLink() ? Effect.void : fs.chmod(at, (held.mode & 0o7777) | constants.S_IWUSR);
+    yield* held.isDirectory()
+        ? Effect.flatMap(
+              fs.readDirectory(at),
+              Effect.forEach((name) => own(join(at, name)), { concurrency: 'unbounded', discard: true }),
+          )
+        : Effect.void;
+});
 
 const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darwin' | 'linux']) {
     const { DynamicLibrary, getInt32 } = yield* io('import', 'node:ffi', () => import('node:ffi'));
@@ -50,7 +58,8 @@ const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darw
 });
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
-    const fs = yield* FileSystem.FileSystem;
+    const [fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const overlaps = (one: string, other: string) => Option.isSome(resolveWithin(one, relative(one, other)));
     const invalid = (description: string) => PlatformError.badArgument({ module: 'FileSystem', method: 'install', description });
     yield* Effect.forEach(
         pairs.flatMap(([from, to]) => [...Array.fromNullishOr(from), to]).filter((at) => at.length === 0 || at.includes('\0') || basename(resolve(at)) === ''),
@@ -96,6 +105,8 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
                 Option.map((origin) =>
                     (operations?.copy?.(origin, artifact) ?? io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))).pipe(
                         Effect.uninterruptible,
+                        Effect.andThen(entry(artifact)),
+                        Effect.flatMap((copied) => (copied?.isDirectory() === true && (copied.mode & BigInt(constants.S_IWUSR)) === 0n ? own(artifact) : Effect.void)),
                         Effect.andThen(prepare(artifact, destination)),
                         Effect.andThen(entry(artifact)),
                         Effect.filterOrFail(Predicate.isNotUndefined, () => invalid(`Prepared install artifact is missing: ${artifact}`)),
@@ -143,10 +154,18 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
 
 const install = Object.assign(replace, {
     files: (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted())),
-    stage: Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
-        const fs = yield* FileSystem.FileSystem;
+    stage: Effect.fnUntraced(function* <E = never, R = never>(entries: Iterable<readonly [entry: string, source: string | ((at: string) => Effect.Effect<unknown, E, R>)]>) {
+        const [fs, { dirname, join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const folder = yield* fs.makeTempDirectoryScoped();
-        yield* Effect.forEach(entries, ([at, source]) => Effect.andThen(fs.makeDirectory(dirname(join(folder, at)), { recursive: true }), fs.copyFile(source, join(folder, at))), { concurrency: 'unbounded', discard: true });
+        yield* Effect.forEach(
+            entries,
+            Effect.fnUntraced(function* ([name, source]) {
+                const at = join(folder, name);
+                yield* fs.makeDirectory(dirname(at), { recursive: true });
+                yield* Predicate.isString(source) ? fs.copyFile(source, at) : source(at);
+            }),
+            { concurrency: 'unbounded', discard: true },
+        );
         return folder;
     }),
 });
