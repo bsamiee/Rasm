@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 
-use cargo_metadata::MetadataCommand;
+use cargo_metadata::Metadata;
 use clippy_utils::tokenize_with_text;
 use itertools::Itertools as _;
 use rustc_ast::visit;
@@ -41,7 +41,7 @@ pub(crate) struct Sources {
 }
 
 impl Sources {
-    pub(crate) fn read(cx: &LateContext<'_>, named: &FxHashMap<&str, Symbol>) -> Option<Self> {
+    pub(crate) fn read(cx: &LateContext<'_>, metadata: &cargo_metadata::Result<Metadata>, named: &FxHashMap<&str, Symbol>) -> Option<Self> {
         let tcx = cx.tcx;
         let mut walk = Walk { tcx, seen: FxHashSet::default(), modules: FxHashMap::default() };
         tcx.hir_walk_toplevel_module(&mut walk);
@@ -95,7 +95,7 @@ impl Sources {
             let mut known = ids.into_iter().collect::<FxHashSet<_>>();
 
             let rooted = local(&crate_file.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
-            let metadata = MetadataCommand::new().no_deps().exec().inspect_err(|error| failed(error)).ok()?;
+            let metadata = metadata.as_ref().inspect_err(|error| failed(error)).ok()?;
             let package = metadata.packages.iter().find(|package| package.targets.iter().any(|target| rooted.as_deref() == Some(target.src_path.as_std_path()))).or_else(|| {
                 failed(&format_args!("no package of the workspace at `{}` names this crate root as a target", metadata.workspace_root));
                 None

@@ -24,9 +24,11 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 extern crate rustc_type_ir;
 
+use core::cell::LazyCell;
 use std::env::{self, VarError};
 use std::rc::Rc;
 
+use cargo_metadata::MetadataCommand;
 use cargo_metadata::semver::Comparator;
 use clippy_utils::macros::FormatArgsStorage;
 use rustc_attr_ir::RustcVersion;
@@ -93,7 +95,14 @@ pub extern "Rust" fn register_lints(session: &Session, store: &mut LintStore) {
     store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: storage.clone() })));
     store.register_lints(&LINTS);
     store.register_late_lint_pass(Box::new(move |tcx| {
-        let shared = Shared { skippable: tcx.skippable_lints(()), msrv, format_args: format_args.clone(), renderings: Renderings::default(), bodies: Rc::default() };
+        let shared = Shared {
+            skippable: tcx.skippable_lints(()),
+            msrv,
+            format_args: format_args.clone(),
+            renderings: Renderings::default(),
+            bodies: Rc::default(),
+            metadata: Rc::new(LazyCell::new(|| MetadataCommand::new().no_deps().exec())),
+        };
         Box::new(Passes::new(tcx, &shared))
     }));
 }
