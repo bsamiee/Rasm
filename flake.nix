@@ -260,7 +260,10 @@
 
               rust-src.rust.components = [ "rust-src" ];
 
-              unreal.requires = [ "native-build" ];
+              unreal = {
+                requires = [ "native-build" ];
+                cpp = { };
+              };
 
               # --- [DOTNET]
 
