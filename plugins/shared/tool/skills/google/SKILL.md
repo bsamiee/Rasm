@@ -1,6 +1,6 @@
 ---
 name: google
-description: "Use when choosing a Google account, working in signed-in Chrome or Workspace, or calling Gemini, Drive, NotebookLM and Google Cloud"
+description: "Use when choosing a Google account, working in signed-in Chrome or Workspace, running Colab jobs, or calling Gemini, Drive, NotebookLM and Google Cloud"
 ---
 
 # [TOOL_GOOGLE]
@@ -9,13 +9,14 @@ Choose the account that owns the content or the one the owner names. Keep that i
 
 [REFERENCES]:
 - [01]-[CHROME](references/chrome.md): Connect to signed-in Chrome and work with pages, settings, flags and extensions
+- [02]-[COLAB](references/colab.md): Choose a model in Pi or T3, run code through Colab MCP, transfer files and release a GPU
 
 ## [01]-[ACCOUNTS]
 
 - `google` lists account names and services. `google <account> <command> …` selects an identity for one process
-- Account names select `gcloud --configuration`, `gog -a` and `notebooklm -p`. Native flags override environment variables
-- Use the `<account>_` prefix on `drive` and `notebook` MCP tools. Each prefix signs in with that account's ADC
-- `google serve` runs as the `google` launchd agent or systemd user service on `127.0.0.1:7493`: `/mcp/<server>` for agents, `GET /` for state
+- Account names select `gcloud --configuration`, `gog -a`, `notebooklm -p` and the Colab state folder. Native flags override environment variables
+- Use the `<account>_` prefix on `colab`, `drive` and `notebook` MCP tools. Each prefix signs in with that account's ADC
+- `google serve` runs as the `colab` launchd agent or systemd user service on `127.0.0.1:7493`: `/mcp/<server>` for agents, `GET /` for state
 - `google <account> open <site>` requests a browser identity. Read the avatar before editing, since the browser can keep another sign-in
 - Choose the Antigravity instance in T3. Notebook, Gemini app and Antigravity limits stay with each account
 - `google <account> gwscli drive …` uses the Drive grant. Other `gwscli` services and GAM use their own Workspace sign-ins
@@ -28,7 +29,7 @@ Choose the account that owns the content or the one the owner names. Keep that i
 - `gcloud config configurations describe <account>` gives the email and quota project used by `google <account> login`
 - For a new account create its named gcloud configuration, sign in with `gcloud auth login` and set its project there
 - `gog auth alias set <account> <email>` binds an existing sign-in. NotebookLM profiles need their own sign-in
-- `google <account> login` requests the account's Notebook scopes. The default Cloud ADC stays separate
+- `google <account> login` requests the account's Colab and Notebook scopes. The default Cloud ADC stays separate
 - For Drive, run `google <account> login <client.json>` with a desktop OAuth client marked Use this client for an AI-powered agent
 - Include Drive on later sign-ins to keep its scope. Enable `drive.googleapis.com` and `drivemcp.googleapis.com` in the client project
 - For a shared drive search, use `parentId` for one folder or `ancestors` for a tree. The Drive MCP query uses `title contains` for names
@@ -50,7 +51,8 @@ Choose the account that owns the content or the one the owner names. Keep that i
 |  [08]   | Read synchronized file bytes                   | CloudStorage mount. Native Docs files are stubs     |
 |  [09]   | Slide appearance                               | Slides connector thumbnail under the file's account |
 |  [10]   | YouTube media and transcripts                  | `yt-dlp` and Gemini Notebook                        |
-|  [11]   | Generation on API credit                       | `gemini-api`                                        |
+|  [11]   | CUDA jobs and interactive models               | Colab MCP for kernels, `pi-colab` or T3 for models  |
+|  [12]   | Generation on API credit                       | `gemini-api`                                        |
 
 ### [02.1]-[CLOUD_INVENTORY]
 

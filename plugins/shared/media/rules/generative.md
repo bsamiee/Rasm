@@ -18,6 +18,6 @@ description: "Apply for AI image, video, music, voice, or SVG generation, edits,
 - Match the camera and compare openings and silhouettes across frames
 - Keep measured geometry in the render and generated work on separate layers
 - Keep the source clip and sound separate. Remove the audio from an edit input with `ffmpeg -i <in> -c:v copy -an <out>`
-- Use an explicit worker for delivery renders
+- Use Colab for attended, exportable experiments and an explicit worker for delivery renders
 - Hand off files with their revision, settings, and usage terms
 - Finish titles and motion graphics over the accepted master in HyperFrames
