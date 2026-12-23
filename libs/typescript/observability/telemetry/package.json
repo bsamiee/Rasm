@@ -26,16 +26,10 @@
         "@effect/opentelemetry": "catalog:",
         "@effect/platform-node": "catalog:",
         "@opentelemetry/api": "catalog:",
-        "@opentelemetry/api-config": "catalog:",
         "@opentelemetry/browser-api": "catalog:",
         "@opentelemetry/browser-instrumentation": "catalog:",
         "@opentelemetry/browser-sdk": "catalog:",
-        "@opentelemetry/core": "catalog:",
-        "@opentelemetry/instrumentation": "catalog:",
-        "@opentelemetry/propagator-env-carrier": "catalog:",
-        "@opentelemetry/sdk-config": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
-        "@opentelemetry/sdk-node": "catalog:",
         "@opentelemetry/sdk-trace": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
@@ -44,16 +38,10 @@
         "@effect/opentelemetry": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@opentelemetry/api": "catalog:peers",
-        "@opentelemetry/api-config": "catalog:peers",
         "@opentelemetry/browser-api": "catalog:peers",
         "@opentelemetry/browser-instrumentation": "catalog:peers",
         "@opentelemetry/browser-sdk": "catalog:peers",
-        "@opentelemetry/core": "catalog:peers",
-        "@opentelemetry/instrumentation": "catalog:peers",
-        "@opentelemetry/propagator-env-carrier": "catalog:peers",
-        "@opentelemetry/sdk-config": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
-        "@opentelemetry/sdk-node": "catalog:peers",
         "@opentelemetry/sdk-trace": "catalog:peers",
         "effect": "catalog:peers"
     },
@@ -67,9 +55,6 @@
         "@opentelemetry/api": {
             "optional": true
         },
-        "@opentelemetry/api-config": {
-            "optional": true
-        },
         "@opentelemetry/browser-api": {
             "optional": true
         },
@@ -79,22 +64,7 @@
         "@opentelemetry/browser-sdk": {
             "optional": true
         },
-        "@opentelemetry/core": {
-            "optional": true
-        },
-        "@opentelemetry/instrumentation": {
-            "optional": true
-        },
-        "@opentelemetry/propagator-env-carrier": {
-            "optional": true
-        },
-        "@opentelemetry/sdk-config": {
-            "optional": true
-        },
         "@opentelemetry/sdk-logs": {
-            "optional": true
-        },
-        "@opentelemetry/sdk-node": {
             "optional": true
         },
         "@opentelemetry/sdk-trace": {

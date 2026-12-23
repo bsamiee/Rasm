@@ -274,16 +274,10 @@ catalog:
 
     '@effect/opentelemetry': 4.2.1
     '@opentelemetry/api': 1.10.0
-    '@opentelemetry/api-config': 0.303.0
     '@opentelemetry/browser-api': 0.4.0
     '@opentelemetry/browser-instrumentation': 0.15.0
     '@opentelemetry/browser-sdk': 0.11.0
-    '@opentelemetry/core': 3.2.0
-    '@opentelemetry/instrumentation': 0.303.0
-    '@opentelemetry/propagator-env-carrier': 0.303.0 # Getter and setter carrying trace context and baggage through process environment variables
-    '@opentelemetry/sdk-config': 0.303.0
     '@opentelemetry/sdk-logs': 3.2.0
-    '@opentelemetry/sdk-node': 0.303.0 # Providers, exporters, propagators, and resource detectors built from `OTEL_*` variables
     '@opentelemetry/sdk-trace': 3.2.0
     '@opentelemetry/semantic-conventions': 1.45.0
 
@@ -448,16 +442,10 @@ catalogs:
         '@nx/js': '~24.2.0-0'
         '@nx/oxlint': '~24.2.0-0'
         '@opentelemetry/api': ^1.10.0
-        '@opentelemetry/api-config': ^0.303.0
         '@opentelemetry/browser-api': ^0.4.0
         '@opentelemetry/browser-instrumentation': ^0.15.0
         '@opentelemetry/browser-sdk': ^0.11.0
-        '@opentelemetry/core': ^3.2.0
-        '@opentelemetry/instrumentation': ^0.303.0
-        '@opentelemetry/propagator-env-carrier': ^0.303.0
-        '@opentelemetry/sdk-config': ^0.303.0
         '@opentelemetry/sdk-logs': ^3.0.0
-        '@opentelemetry/sdk-node': ^0.303.0
         '@opentelemetry/sdk-trace': ^3.0.0
         '@opentui/core': ^0.9.19
         '@opentui/keymap': ^0.9.19

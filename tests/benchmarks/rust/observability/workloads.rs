@@ -250,6 +250,7 @@ struct Pipeline {
 impl Pipeline {
     fn new(count: usize) -> Self {
         let (sender, batches) = mpsc::channel();
+        #[expect(clippy::disallowed_methods, reason = "the workload states each batch setting, so no variable of the host changes what it measures")]
         let config = BatchConfigBuilder::default()
             .with_max_queue_size(count.max(OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT))
             .with_max_export_batch_size(OTEL_BSP_MAX_EXPORT_BATCH_SIZE_DEFAULT)

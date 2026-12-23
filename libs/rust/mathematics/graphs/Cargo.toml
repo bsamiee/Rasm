@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -8,9 +10,6 @@ license.workspace    = true
 repository.workspace = true
 publish              = false
 description          = "Dependency evaluation and scheduling, graph algorithms, network flows, layout and vector path routing"
-
-[package.metadata.cargo-shear]
-ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -25,7 +24,7 @@ bench   = false
 [features]
 default  = ["networks"]
 networks = ["dep:indexmap", "dep:leiden-rs", "dep:nalgebra", "dep:ordered-float", "dep:rayon", "dep:smallvec", "dep:typed_floats"]
-layout   = ["dep:dugong", "dep:dugong-graphlib", "dep:indexmap", "dep:kurbo", "dep:manatee", "dep:nutype", "dep:quick-xml", "dep:strict-num", "dep:typed_floats", "dep:typenum", "dep:uom"]
+layout   = ["dep:dugong", "dep:dugong-graphlib", "dep:indexmap", "dep:kurbo", "dep:manatee", "dep:nutype", "dep:quick-xml", "dep:strict-num", "dep:typed_floats", "dep:uom"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -54,7 +53,6 @@ smallvec             = { workspace = true, optional = true }
 strict-num           = { workspace = true, optional = true, public = true }
 thiserror            = { workspace = true }
 typed_floats         = { workspace = true, optional = true, public = true }
-typenum              = { workspace = true, optional = true, public = true }
 uom                  = { workspace = true, optional = true, public = true }
 validated            = { workspace = true }
 

@@ -79,7 +79,7 @@ describe('@rasm/telemetry', () => {
                         work: ({ folder, records }) =>
                             run(
                                 Effect.forEach(records, (annotations) => Effect.annotateLogs(Effect.logInfo('request served'), annotations), { discard: true }).pipe(
-                                    Effect.provide(NodeTelemetry.layer({ resource: artifactApi.resource, metrics: false, file: { path: join(folder, 'requests.log'), rotation: ROTATION }, sdk: { spanProcessors: [], logRecordProcessors: [] } })),
+                                    Effect.provide(NodeTelemetry.layer({ resource: artifactApi.resource, metrics: Layer.empty, exporters: Layer.empty, file: { path: join(folder, 'requests.log'), rotation: ROTATION } })),
                                 ),
                             ),
                         verify: (_, { folder, records }) => {

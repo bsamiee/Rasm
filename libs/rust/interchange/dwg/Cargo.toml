@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -8,9 +10,6 @@ license.workspace    = true
 repository.workspace = true
 publish              = false
 description          = "DWG and DXF reading and writing under a caller audit policy, with conversion to and from the rasm-drawing model"
-
-[package.metadata.cargo-shear]
-ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -35,7 +34,6 @@ derive_more          = { workspace = true }
 strum                = { workspace = true }
 itertools            = { workspace = true, optional = true }
 uom                  = { workspace = true, public = true }
-typenum              = { workspace = true, public = true }
 acadrust             = { workspace = true, public = true }
 color                = { workspace = true, optional = true }
 parlance             = { workspace = true, public = true, optional = true }
