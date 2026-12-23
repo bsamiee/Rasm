@@ -6,8 +6,8 @@ import { it } from '@effect/vitest';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { containerImages } from '@rasm/testing/container-images';
-import { Array, Cause, Context, Effect, FileSystem, Layer, Path, Queue, Record, Schema, String, Struct } from 'effect';
-import { NetAddress } from 'effect/net';
+import { Array, Cause, Context, Effect, FileSystem, Layer, Path, Predicate, Queue, Record, Schema, String, Struct } from 'effect';
+import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
 
@@ -73,8 +73,14 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         const endpoint = (inside: number) => ({ inside, dial: { host: listener.address, port: container.getMappedPort(inside) } });
         const destination = (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
             Schema.decodeEffect(Destination)({ name, user: 'root', ...endpoint(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields });
+        const [, ...station] = yield* Effect.fromOption(Array.head(container.getNetworkNames())).pipe(
+            Effect.flatMap((network) => Effect.fromResult(NetAddress.ipv4FromString(container.getIpAddress(network)))),
+            Effect.map(NetAddress.ipv4ToOctets),
+        );
+        const loopback = yield* Effect.fromResult(NetAddress.ipv4FromOctets([127, ...station]));
         const free = yield* Queue.bounded<number>(spare.length);
         yield* Queue.offerAll(free, spare);
+        const leased = Effect.acquireRelease(Queue.take(free), (port) => Queue.offer(free, port));
         return {
             files,
             trusted,
@@ -82,11 +88,12 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
             principal,
             name: container.getHostname(),
             served: endpoint(served),
-            unbound: Effect.acquireDisposable(Effect.sync(() => new BoundSocket({ host: NetAddress.formatIp(NetAddress.ipv4Loopback) }))).pipe(
-                Effect.map((socket) => socket.address().port),
-                Effect.scoped,
+            vacant: leased.pipe(
+                Effect.map((port) => Host.hostPortUnsafe(loopback, port)),
+                Effect.tap(({ host, port }) => Effect.try({ try: () => new BoundSocket({ host: Host.formatHost(host), port }).close(), catch: (cause) => new Cause.UnknownError(cause, `${Host.formatHost(host)} port ${port} cannot be bound`) })),
+                Effect.retry({ while: ({ cause }) => Predicate.hasProperty(cause, 'code') && cause.code === 'EADDRINUSE' }),
             ),
-            port: Effect.acquireRelease(Queue.take(free), (inside) => Queue.offer(free, inside)).pipe(Effect.map(endpoint)),
+            port: Effect.map(leased, endpoint),
             startSshd: (inside: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => Effect.ignore(exec('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `))),
             scratch: Effect.acquireRelease(exec('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => Effect.ignore(exec('rm', '-rf', made))),
             destination,
