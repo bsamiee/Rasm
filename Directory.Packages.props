@@ -817,7 +817,6 @@
         <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing"               Version="11.1.0" />                            <!-- Fake time provider for deterministic time-dependent tests -->
         <PackageVersion Include="Microsoft.Testing.Extensions.CrashDump"                  Version="2.5.3" />                             <!-- Saves a dump when a test process crashes -->
         <PackageVersion Include="Microsoft.Testing.Extensions.HangDump"                   Version="2.5.3" />                             <!-- Saves a dump when a test run hangs -->
-        <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport"                  Version="2.5.3" />                             <!-- Writes TRX results for CI -->
         <PackageVersion Include="Microsoft.Testing.Platform"                              Version="2.5.3" />                             <!-- Runs a test project as its own executable -->
         <PackageVersion Include="NodaTime.Testing"                                        Version="3.3.7" />                             <!-- Fake clocks and time zone providers for date-time tests -->
         <PackageVersion Include="NSubstitute"                                             Version="6.2.0" />                             <!-- Typed substitutes, call arguments, and received-call inspection -->

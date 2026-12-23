@@ -10,7 +10,6 @@ import { expect } from 'vitest';
 
 const { it } = Workspace;
 
-const STATE = /\.tsbuildinfo(?:\.json)?$/v;
 const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export const value = 1;' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -49,14 +48,14 @@ it.for([
         files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true,"outDir":"dist/core"}}', 'libs/lib/core.ts': 'export {};' },
         emitted: 'libs/lib/dist/core/core.js',
     },
-])('declares every file $target writes beside private build information when $program', async ({ files, target, emitted }, { workspace }) => {
+])('declares every file $target writes when $program', async ({ files, target, emitted }, { workspace }) => {
     workspace.install(Workspace.typescript).write({ ...LIB, ...files });
     const graph = await workspace.graph(plugin);
     const before = workspace.files('node_modules', 'tmp');
 
     const { success } = await workspace.execute(build, { graph, project: 'lib', target });
 
-    const written = [...workspace.files('node_modules', 'tmp').difference(before)].filter((file) => !STATE.test(file));
+    const written = [...workspace.files('node_modules', 'tmp').difference(before)];
     const cached = workspace.cached({ graph, project: 'lib', target });
 
     expect(success).toBe(true);

@@ -1,7 +1,6 @@
 import docker from '@rasm/nx-docker';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Option, Record, Result, Schema } from 'effect';
-import { Yaml } from 'effect/encoding';
+import { Formatter, Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,16 +21,10 @@ const test = Workspace.it.extend('rooted', { auto: true }, ({ workspace }) => {
 describe('a package depending on an engine client', () => {
     test.for([
         { client: 'a client itself', dependencies: { devDependencies: { testcontainers: '12.2.2' } }, opens: true },
-        { client: 'a client reached through an optional dependency of an installed package', dependencies: { devDependencies: { adapter: '1.0.0' } }, opens: true },
+        { client: 'a module of a client', dependencies: { optionalDependencies: { '@testcontainers/postgresql': '12.2.2' } }, opens: true },
         { client: 'no client', dependencies: { devDependencies: { vitest: '5.0.0' } }, opens: false },
     ])('opens the containers channel to every suite of the package for $client', async ({ dependencies, opens }, { workspace }) => {
-        const graph = await workspace
-            .write({
-                'node_modules/adapter/package.json': '{ "name": "adapter", "optionalDependencies": { "@testcontainers/postgresql": "12.2.2" } }',
-                'node_modules/@testcontainers/postgresql/package.json': '{ "name": "@testcontainers/postgresql", "dependencies": { "testcontainers": "12.2.2" } }',
-                ...member('suite', dependencies),
-            })
-            .graph(docker);
+        const graph = await workspace.write(member('suite', dependencies)).graph(docker);
 
         expect(containers(graph, 'suite')).toBe(opens);
         expect(['test', 'install'].map((target) => workspace.context({ graph, project: 'suite', target }).taskGraph?.dependencies[`suite:${target}`]?.map(({ id }) => id))).toStrictEqual([[], []]);
@@ -51,24 +44,5 @@ describe('a package depending on an engine client', () => {
         const edited = await workspace.write(member('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
         expect([unlisted, listed, edited].map((graph) => containers(graph, 'suite'))).toStrictEqual([false, true, true]);
-    });
-
-    test('is read from the last document of pnpm-lock.yaml with no package installed, through production links alone', async ({ workspace }) => {
-        const lockfileVersion = '9.0';
-        const version = '12.2.2';
-        const adapter = '@testcontainers/postgresql';
-        const snapshot = `${version}(supports-color@10.2.2)`;
-        const client = { testcontainers: { specifier: version, version } };
-        const link = (name: string) => ({ [name]: { specifier: 'workspace:*', version: `link:../${name}` } });
-        const packages = { direct: { devDependencies: { [adapter]: { specifier: version, version: snapshot } } }, library: { dependencies: client }, linked: { devDependencies: link('library') }, tested: { devDependencies: client }, dependent: { dependencies: link('tested') } };
-        const lockfile = Result.getOrThrow(
-            Yaml.stringifyAll([
-                { lockfileVersion, importers: { '.': { configDependencies: {} } } },
-                { lockfileVersion, importers: { '.': {}, ...Record.mapKeys(packages, (name) => `packages/${name}`) }, snapshots: { [`${adapter}@${snapshot}`]: { dependencies: { testcontainers: version } }, [`testcontainers@${version}`]: {} } },
-            ]),
-        );
-        const graph = await workspace.write({ 'package.json': '{ "name": "repository", "workspaces": ["packages/*"] }', 'pnpm-lock.yaml': lockfile, ...Record.fromIterableWith(Record.keys(packages), (name) => [`packages/${name}/package.json`, Formatter.formatJson({ name, private: true })]) }).graph(docker);
-
-        expect(Record.map(packages, (_, name) => containers(graph, name))).toStrictEqual({ direct: true, library: true, linked: true, tested: true, dependent: false });
     });
 });

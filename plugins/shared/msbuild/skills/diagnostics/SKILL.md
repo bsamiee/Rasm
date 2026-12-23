@@ -1,12 +1,12 @@
 ---
 name: diagnostics
-description: "Use when diagnosing a .NET build, covering binary log capture and analysis"
+description: "Use when diagnosing a .NET build that fails, runs slow, or repeats work, covering binary logs, evaluated values, and BuildCheck"
 argument-hint: "[binlog or request]"
 ---
 
 # [MSBUILD_DIAGNOSTICS]
 
-Diagnosing a build from its binary log, from capture through the `binlog` MCP server (`Microsoft.AITools.BinlogMcp`) to build performance. `.binlog` files are binary, the MCP tools read them.
+Builds are diagnosed through the SDK's own reads: a binary log replayed as text, evaluated values as JSON, and BuildCheck reports.
 
 [REFERENCES]:
 - [01]-[EXECUTION_PERFORMANCE](references/execution-performance.md): Scheduling and task cost measured as a delta between comparable captures
@@ -14,158 +14,93 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 
 ## [01]-[CAPTURE]
 
-`dotnet build <project> -bl:<dir>/<purpose>-{}.binlog` captures one run:
-- Caching task runners restore a stored result with no MSBuild run and no binlog, their cache bypass runs MSBuild
+`dotnet build <project> -bl:<dir>/<purpose>.binlog` records every message of one run in one file:
+- Caching task runners restore a stored result with no MSBuild run and no log, their cache bypass runs MSBuild
 - `--artifacts-path <dir>/artifacts` builds into an empty folder, `-t:Rebuild` rebuilds the project and every reference
-- `dotnet msbuild` runs evaluation reads and replays, `-bl` captures one
 - MSBuild replaces `{}` in a `-bl` path with a UTC date, time, process id, and random string
-
-| [INDEX] | [SWITCH]                                             | [EFFECT]                                                             |
-| :-----: | :--------------------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | `-bl:<dir>/<purpose>-{}.binlog`                      | One file per invocation, imports embedded                            |
-|  [02]   | `-bl`                                                | Writes and overwrites `msbuild.binlog` in the current directory      |
-|  [03]   | `-bl:LogFile=<path>.binlog;ProjectImports=ZipFile`   | Imports go to `<name>.ProjectImports.zip` beside the log             |
-|  [04]   | `-bl:<path>.binlog;ProjectImports=None`              | No imports                                                           |
-|  [05]   | `-check`                                             | BuildCheck reports as build diagnostics                              |
-|  [06]   | `--no-restore -graph -isolate`                       | Static graph build with project isolation                            |
-|  [07]   | `-p:Name=Value`                                      | Global property for restore and build passes                         |
-|  [08]   | `-restoreProperty:Name=Value`                        | Restore-pass global property in place of every `-p:` value           |
-|  [09]   | `-pp:<file>.xml`                                     | Every import expanded in place with file boundaries, no build        |
-|  [10]   | `-getProperty:A,B -getItem:C -getResultOutputFile:f` | Evaluated values as JSON in `f`, no build, one project file per call |
-|  [11]   | `-t:X -getTargetResult:X`                            | Runs `X` and prints its returned items as JSON                       |
-|  [12]   | `-profileEvaluation:<file>.md`                       | Evaluation time per element, `.md` gives a markdown table            |
-|  [13]   | `MSBuildDebugEngine=1` with `MSBUILDDEBUGPATH=<dir>` | Every MSBuild process writes a binlog under `<dir>/.MSBuild_Logs/`   |
-|  [14]   | `-mt`                                                | Projects build on threads of one process, `-maxCpuCount` threads     |
-
-- `-bl` values without a `.binlog` extension fail `MSB1029` before the build
-- `ProjectImports=None` leaves `binlog_files` and `binlog_search_files` empty
-- `-f` and `-p:TargetFramework=` run restore as a separate invocation with its own log, a fixed name keeps the last one
+- `-f` and `-p:TargetFramework=` run restore as a separate invocation, which overwrites a fixed log name
+- `-bl` alone writes `msbuild.binlog` in the current directory, and a value without the `.binlog` extension fails `MSB1029` before the build
+- `-bl:LogFile=<path>.binlog;ProjectImports=ZipFile` puts each imported file, as the build read it, in `<path>.ProjectImports.zip`
+- Failed builds keep the log. Delete `<dir>` once the cause is fixed
 - `--no-restore` needs an assets file, `NETSDK1004` without one
-- Failed builds keep the log
-- `MSBuildDebugEngine` covers a build a tool starts without `-bl`. Start it with `--disable-build-servers` to give the new process the debug path
-- `MSBuildDebugEngine` and `MSBUILDDEBUGPATH` are case-sensitive on macOS
-- Without `MSBUILDDEBUGPATH`, logs go under `.MSBuild_Logs/` in the current directory
-- Central node's log file name starts with `CentralNode_`
-- `-check` and `-profileEvaluation` write no binlog of their own, `-bl` beside them captures the run
-- `-getProperty`, `-getItem`, `-getTargetResult`, and `-pp` take one project or `.props` file, a solution path fails `MSB1063` or refuses the switch
-- `Directory.Build.props` evaluates the root values without a project
+
+`MSBuildDebugEngine=1` with `MSBUILDDEBUGPATH=<dir>` records a build a tool starts without `-bl`:
+- Every MSBuild process writes a log under `<dir>/.MSBuild_Logs/`, the central node's named `CentralNode_*`
+- `--disable-build-servers` gives the new process both variables, whose names are case-sensitive on macOS and Linux
+
+## [02]-[REPLAY]
+
+`dotnet msbuild <log>.binlog` sends each recorded message through the loggers its switches name, with no build. One replay writes the text every later question searches:
 
 ```bash
-dotnet build <project> --artifacts-path <dir>/artifacts -check
-dotnet build <solution> -check
-dotnet msbuild <log>.binlog
-dotnet msbuild Item/Item.csproj -getProperty:OutputPath -getItem:Compile -getResultOutputFile:<dir>/item.json
+dotnet msbuild <log>.binlog -v:q -tl:off -clp:Summary
+dotnet msbuild <log>.binlog -noConLog '-flp:LogFile=<log>.txt;Verbosity=diagnostic'
 ```
 
-## [02]-[BINLOG_TOOLS]
+| [INDEX] | [SWITCH]                                   | [PRINTS]                                                       |
+| :-----: | :----------------------------------------- | :------------------------------------------------------------- |
+|  [01]   | `-v:q -tl:off -clp:Summary`                | Errors and warnings with file and line, then their counts      |
+|  [02]   | `-v:q -tl:off -clp:PerformanceSummary`     | Time and calls per evaluation, project, target, and task       |
+|  [03]   | `-tl:on -v:m`                              | Terminal logger: one line per project with its own diagnostics |
+|  [04]   | `-flp1:LogFile=<file>;ErrorsOnly`          | Errors alone, `WarningsOnly` for warnings, up to `-flp9`       |
+|  [05]   | `-flp:LogFile=<file>;Verbosity=diagnostic` | Every property, item, target reason, and task parameter        |
 
-Run in order, `binlog_diagnose` on a failed build, then the drill-down tool the finding names:
+Replayed runs exit 0 whatever the recorded result, and the summary line states it. Search the diagnostic text by the form each fact takes:
 
-```text
-binlog_overview {"binlog_file": "<log>.binlog"}
-binlog_diagnose {"binlog_file": "<log>.binlog"}
-binlog_errors {"binlog_file": "<log>.binlog"}
-binlog_warnings {"binlog_file": "<log>.binlog"}
-```
+| [INDEX] | [QUESTION]                              | [PATTERN]                                                       |
+| :-----: | :-------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | Why a target ran or skipped             | `(Skipping\|Building) target "<name>"` and the lines under it   |
+|  [02]   | Who set a property, over what value     | `Property reassignment: \$\(<name>\)`                           |
+|  [03]   | Which file imports another, or why not  | `Importing project "[^"]*<file>`, `<file>" was not imported by` |
+|  [04]   | What a task received                    | `Task "<name>"`, then `Task Parameter:` under the same `TaskId` |
+|  [05]   | Which instances of a project exist      | `is building "[^"]*<project>" \(`, one `(id)` per instance      |
+|  [06]   | Which global properties split instances | `Global Properties:` under the `MSBuild` task that builds them  |
+|  [07]   | Why a hook never ran                    | `does not exist in the project, and will be ignored`            |
+|  [08]   | Which program ran with which arguments  | `Task "Exec"`, `Task "Csc"`, then the command line below        |
 
-- `<log>.binlog` is the requested log, else the newest log in `<dir>`
-- Tool schemas state each tool's purpose and arguments
-- Binlog reader drops records a newer MSBuild wrote, `binlog_warnings` reports the loss as `Skipped some data unknown to this version of Viewer`
-- `binlog_extract` refuses a log with dropped records unless `allow_unsupported_records=true`, the extract omits them
-- `binlog_analyzer_summary` accepts no size limit and returns the whole result
-- `binlog_task_details` clips oversized parameter values, `offset` pages output messages and `parameter_offset` parameters
-- `binlog_search` marks a project, target, or task `[id]` and a message `[in id]` with its owner
-- `binlog_explore_node` takes a `binlog_search` `[id]` or a `binlog_search_targets` `id` as `node_id`
-- `binlog_tasks_in_target` prints task `id` values unique within one project execution, no `node_id`
-- `binlog_target_reasons` sums duration, executions, and skips across every target of one name
-- `binlog_double_writes` reads performed copies, a `Copy` that skipped an unchanged file is no write
-- `binlog_double_writes` misses a second instance of one project and a copy-local file projects share, `BC0102` reports both
-- Failed counts can include a synthetic `Build failed.` error. `binlog_diagnose` reports distinct root causes separately
-- `binlog_files` reads the embedded copy of a file, the file as the build saw it
-- `binlog_properties` prints one block per `project_id` and `evaluation_id`, `Context=` names the pass when recorded
-- `binlog_evaluation_properties` on the build-pass evaluation id reads a value that differs between passes
-- Stale server instances hold binlogs in memory until `stop_instance` on each `isOrphaned` entry of `list_mcp_instances`
-- `binlog_incremental_analysis` returns `{kind, schemaVersion, data}`, `data.summary` counts the whole build
-- `offset` pages one `data.targets[]` row per target, `deletion_offset` pages `data.incrementalCleanDeletions`
-- `binlog_task_details` returns `{id, name, projectFile, targetName, durationMs, parameters, outputMessages}`
-- `binlog_task_details` by names prints nothing when `target_name` is not the target holding the task
-- `project` of `binlog_task_details` takes a framework suffix (`App.csproj net10.0`) to pick one inner build
-- `binlog_search` with `$target` names the holding target and the `[id]` the `task_id` form takes
-- `binlog_explain_property` prints `Evaluation snapshot`, `Execution global input`, and assignment observations per context
-- `binlog_search_files` names the file declaring a value, a `-p:` value has none
-- `binlog_compare_property` marks a global property `global`
-- `binlog_diagnose` counts an error with no file and line once across every project reporting it
+- Events open with their time and project instance (`2:6>`), and their messages follow indented
 
-### [02.1]-[SEARCH_SYNTAX]
+## [03]-[EVALUATED_VALUES]
 
-`binlog_search` matches nodes, a target or task match includes child messages up to `context` levels. Child messages hold task output, copy details, and up-to-date reasons.
+Queries evaluate one project or `.props` file and build nothing unless `-t` names a target:
 
-| [INDEX] | [QUERY]                       | [MATCHES]                                                |
-| :-----: | :---------------------------- | :------------------------------------------------------- |
-|  [01]   | `$error`, `$warning`          | Every error or warning node                              |
-|  [02]   | `$task Csc`                   | Every invocation of that task                            |
-|  [03]   | `$target Build`               | Every target with that name                              |
-|  [04]   | `$project Item`               | Every project with the text in its name                  |
-|  [05]   | `under($project Item) CS1234` | Nodes under that project containing the text             |
-|  [06]   | `$task $time`                 | Tasks with timing, slowest first                         |
-|  [07]   | `"exact phrase"`              | Message text, a phrase with an inner `"` matches nothing |
-|  [08]   | `name=value`                  | Field match, a property assignment                       |
+| [INDEX] | [SWITCH]                       | [EFFECT]                                                     |
+| :-----: | :----------------------------- | :----------------------------------------------------------- |
+|  [01]   | `-getProperty:A,B -getItem:C`  | Values and items with metadata as JSON, one property as text |
+|  [02]   | `-t:X -getTargetResult:X`      | Runs `X` and prints its result and returned items            |
+|  [03]   | `-getResultOutputFile:<file>`  | Writes the JSON to `<file>`                                  |
+|  [04]   | `-pp:<file>.xml`               | Every import expanded in place between file boundaries       |
+|  [05]   | `-p:Name=Value`                | Global property for restore and build passes                 |
+|  [06]   | `-restoreProperty:Name=Value`  | Restore-pass global property in place of every `-p:` value   |
+|  [07]   | `-profileEvaluation:<file>.md` | Evaluation time per element as a table, a build beside it    |
 
-- Text matches print the matched line alone, `$target` queries reach the reason line under it
+- `DefiningProjectFullPath` in `-getItem` metadata names the file that added the item
+- Values of an artifacts layout need `-p:ArtifactsPath=<dir>`, as `dotnet msbuild` takes no `--artifacts-path`
+- Solution paths fail `MSB1063`, and `Directory.Build.props` evaluates the root values without a project
 
-### [02.2]-[LARGE_LOGS]
+## [04]-[FAILED_BUILD_TRIAGE]
 
-Start with `binlog_overview`, `binlog_errors`, `binlog_warnings`, and `binlog_projects` on the original log. Their streaming index answers whole-build queries without loading the structured tree. Read each response's scope notice, a query can use a substituted subtree when the index cannot answer it. An extract supplied as input limits the scope with no notice.
+Failed restores stop every project, and failed references block their dependents. Read the replay's summary, fix the first error, then capture again. Each class starts at its own evidence:
+- `MSB3073` -> the reason is a plain message under the task, which no error list holds, so read the lines above it in the diagnostic text
+- `MSB4019` import not found -> import path in `-pp`, and the property that builds it in `-getProperty`
+- `MSB4057` target does not exist -> `Target "` lines of that project
+- `MSB4092` or `MSB4113` condition -> condition form at the file and line named
+- `MSB4252` under `-isolate` -> requested targets and global properties against the graph
+- `MSB4254` under `-isolate` -> missing `ProjectReference` the message names
+- `MSB3026` copy retry or file lock -> `-check`, then shared output paths
+- `NU1*` restore -> `dotnet nuget why <project> <package>`, then the version graph
+- `NETSDK1005` no target for framework -> global properties of each instance, then duplicate evaluations
+- Other `NETSDK*` -> reassignments of the property it names
+- `MSB3277` assembly version conflict -> messages of `ResolveAssemblyReference` above it, then `dotnet nuget why` on both chains
+- Projects writing one file, or one target run twice -> `-check`, then shared output paths
+- Failed summary with no error -> `-- FAILED` lines of the diagnostic text name the target
+- Native asset missing at run time -> `-t:ResolvePackageAssets -getItem:NativeCopyLocalItems`
+- One analyzer dominates the build -> `-p:ReportAnalyzer=true`, then `Total analyzer execution time` in a `detailed` replay
+- Slow build -> `-clp:PerformanceSummary`, then `references/execution-performance.md`
 
-Above 200 MB the server answers tree queries from an automatically extracted subtree, error-seeded projects for diagnostic tools and the heaviest projects for performance tools, and caches the extract beside the index for 7 days. `BINLOG_MCP_AUTO_EXTRACT_MB` sets the threshold, `0` forces a full load. `binlog_double_writes`, `binlog_diagnose`, `binlog_compare`, and `binlog_compare_property` answer about the whole build, they load the full log when process memory allows and refuse with the reason otherwise.
+Native assets a package holds under `build/` alone reach direct consumers through the package `.targets`, transitive consumers receive none.
 
-For a targeted investigation:
-1. Select projects from the original log's diagnostics
-2. Run `binlog_extract_preview` with the error, warning, project, or project-context selection
-3. Run `binlog_extract` with the same selection, an `output_file`, and the returned `plan_token`
-4. Add `include_descendants=true` for referenced projects and `include_ancestors=true` for callers
-5. Read `skippedUnsupportedRecords` and state the selected scope with the result
-
-Preview tokens stay valid for 10 minutes in the same server process. Defects in an extract are evidence for its selected projects, an empty result excludes no defect elsewhere. When investigating a cross-project relationship, keep every participating project in the selection.
-
-Original logs serve `binlog_files`, `binlog_search_files`, `binlog_preprocess`, and `binlog_assets`. Extracts omit the embedded source archive. When the original query cannot run, report its refusal and the available evidence.
-
-## [03]-[FAILED_BUILD_TRIAGE]
-
-Failed restores stop every project, failed references block their dependents. Start at `binlog_diagnose`, fix the first error before the next capture, and route each error class by its entry:
-- `CS*` or `FS*` compiler error → `binlog_errors`, then `binlog_compiler`
-- `CA*`, `IDE*`, or `RS*` analyzer error → `binlog_errors`, then `binlog_analyzer_summary`
-- `MSB3073`, reason in task output → `binlog_errors` with `include_task_output=true`, then the tool input the output names
-- `MSB4019` import not found → `binlog_imports`, then the import path
-- `MSB4057` target does not exist → `binlog_project_targets` on that project, then the target name
-- `MSB4092` or `MSB4113` condition → file and line from `binlog_errors`, then the condition form
-- `MSB4252` under `-isolate` → compare requested targets and global properties with the graph
-- `MSB4254` under `-isolate` → declare the missing `ProjectReference` the message names
-- `MSB3026` copy retry or file lock → `binlog_double_writes`, then shared output paths
-- `NU1*` restore → `binlog_nuget`, `binlog_assets`, then the version graph
-- `NETSDK1004` assets file missing → command line, then remove `--no-restore` or restore first
-- `NETSDK1005` no target for framework → `binlog_evaluations` and global properties, then duplicate evaluations
-- Other `NETSDK*` → `binlog_explain_property` on the named property, then its assignment
-- `MSB3277` assembly version conflict → `binlog_assembly_conflicts`, then `binlog_assets` with `package` on both chains
-- One target ran twice → `binlog_search_targets` on the target, then shared output paths and duplicate evaluations
-- Projects writing one file → `BC0102` from `-check`, then shared output paths
-- One property has the wrong value → `binlog_explain_property`, then assignment order
-- One target never ran in a successful build → `binlog_search` for the `BeforeTargets` text, then the target name
-- Failed status with no error record → failing project in `binlog_overview`, then `binlog_project_targets`
-- Native asset missing at run time → `binlog_assets` with `package`, then `binlog_items` on `NativeCopyLocalItems`
-- Slow build → `binlog_expensive_projects`, then `references/execution-performance.md`
-- One analyzer dominates the build → capture with `-p:ReportAnalyzer=true`, then `binlog_analyzer_summary`
-
-[EVIDENCE]:
-- `MSB3073` reports the exit code alone, the tool's reason is a plain message under the task that no error list holds
-- Tool lines in canonical `error:` form are error records
-- Missing `BeforeTargets` names log `does not exist in the project, and will be ignored` with the file and line, neither a warning nor an error
-- `binlog_overview` status decides failure, a target can fail without an error record and leave `binlog_errors` empty
-- `binlog_diagnose` counts distinct root causes by code, file, and line, one error repeating per target framework is one cause
-- `binlog_compare_property` compares a wrong value across every project and names the projects the solution passed no `Configuration` to
-- Native assets a package holds under `build/` alone reach direct consumers through the package `.targets`, transitive consumers receive none
-
-## [04]-[BUILDCHECK]
+## [05]-[BUILDCHECK]
 
 `-check` runs every inbox check and reports each finding as a build diagnostic with a `BC` code. Checks belong to MSBuild. A build target, `dotnet msbuild`, and a replay run one set. `-check` has no property form, so the build argv of the invoking tool (task runner executor, pipeline step) carries it beside `-mt:false`: checks keep unlocked state per process, and project threads of one process corrupt it, with exit code 0 in some runs.
 
@@ -188,11 +123,9 @@ Failed restores stop every project, failed references block their dependents. St
 
 - `BC0201` and `BC0202` skip self-references and emptiness checks, report `Condition` reads at every `AllowUninitializedPropertiesInConditions` value
 - `BC0201`, `BC0202`, and `BC0203` report project-file reads alone under every `scope` value
-- Capture with `-check` to record findings. `dotnet msbuild <log>.binlog` replays recorded diagnostics
-- Detailed replays can print the original `BinaryLogger wrote to:` line. Use the diagnostic summary for counts
-- `binlog_warnings` with `category=BuildCheck` lists the reports of a `-check` capture with the console counts
-- Under `MSBuildTreatWarningsAsErrors` the reports print as `error BC`, fail the build, and appear in `binlog_errors`
+- Under `MSBuildTreatWarningsAsErrors` the reports print as `error BC` and fail the build
 - `-check` reports on an incremental build, the checks read declared paths and task inputs
+- Logs captured with `-check` hold its reports, which a replay prints
 
 `.editorconfig` configures each code under a section header, MSBuild ignores a key outside a section:
 
@@ -203,25 +136,19 @@ build_check.BC0101.severity = error
 
 - `severity` takes `default`, `none`, `suggestion`, `warning`, or `error`, `scope` takes `project_file`, `work_tree_imports`, or `all`
 
-### [04.1]-[WORKFLOW]
+`BC0201` and `BC0202` name `file(line,col)`, `BC0101` and `BC0102` name the path and both projects.
 
-1. Run `dotnet build <project> -check`
-2. Read each `BC` line on the console, or run `binlog_errors` then `binlog_warnings` with `category=BuildCheck`
-3. Fix the file the report names, `BC0201` and `BC0202` name `file(line,col)`, `BC0101` and `BC0102` name the path and both projects
-
-## [05]-[SHARED_OUTPUT_PATHS]
+## [06]-[SHARED_OUTPUT_PATHS]
 
 MSBuild creates one project instance per project path and global-property set. Instances sharing one `OutputPath` or `IntermediateOutputPath`, or projects sharing one directory, fail by build order: one project consumes another's `project.assets.json`, `MSB3026` copy retries and file locks appear in parallel builds, outputs come from the wrong instance. A successful build's console reports none of them without `-check`, the steps detect them:
-1. Run the BuildCheck workflow, read `BC0101` per shared directory and `BC0102` per double-written file
-2. Run `binlog_compare_property` on `IntermediateOutputPath` and `OutputPath`, an absolute value grouping projects is a shared directory
-3. Run `binlog_double_writes` for directories more than one project copied into, `NOT SET` projects included
-4. Run `binlog_search_targets` with `target=CoreCompile`. Compare rows with exact `name`, `skipped: false`, and different `projectId` values
-5. Run `binlog_evaluations` with the `project` filter, then `binlog_evaluation_global_properties` per evaluation
-6. Compare the build-pass evaluations by the table, the global property differing between them names the extra instance
-7. Run `dotnet restore` into the build's `--artifacts-path`, then rerun with `--no-restore -graph -isolate`
+1. Run `dotnet build <project> -check -mt:false`, read `BC0101` per shared directory and `BC0102` per double-written file
+2. Compare `-getProperty:IntermediateOutputPath,OutputPath` of the projects, as an absolute value they share is one directory
+3. Count `is building "[^"]*<project>" \(` instances in the diagnostic replay, and compare the `Global Properties:` that made each
+4. Read the differing global property in the table, which names the extra instance
+5. Run `dotnet restore` into the build's `--artifacts-path`, then rerun with `--no-restore -graph -isolate`
 
 - `BC0101` naming `Library.csproj and Library.csproj` reports a second instance of one project
-- Relative SDK defaults group every project in `binlog_compare_property` and mean nothing, one project's second instance shows no group
+- Relative SDK defaults read alike in every project and name different directories
 
 | [INDEX] | [GLOBAL_PROPERTY]                      | [IN_THE_PATH] | [MEANING]                                                                |
 | :-----: | :------------------------------------- | :------------ | :----------------------------------------------------------------------- |
@@ -245,7 +172,6 @@ MSBuild creates one project instance per project path and global-property set. I
 |  [05]   | `TargetFramework` differs, single-targeting | `SetTargetFramework` on the reference     | Remove `SetTargetFramework`                  |
 |  [06]   | Properties outside the path differ          | Extra `Properties` on an `<MSBuild>` call | `GlobalPropertiesToRemove` on the edge       |
 
-- `binlog_search` with `$task MSBuild` lists each call under the project making it
 - `GlobalPropertiesToRemove` on a `ProjectReference` strips a property from the referenced build, none a project passes to itself
 
 BAD:
@@ -265,7 +191,7 @@ GOOD:
 - `AppendTargetFrameworkToOutputPath=false` drops the framework from `IntermediateOutputPath` and `OutputPath` both
 - `OutputPath` values containing `$(TargetFramework)` still share `obj/`, and reading `$(TargetFramework)` in the project body adds `BC0202`
 
-### [05.1]-[SHARED_DIRECTORY_ACROSS_PROJECTS]
+### [06.1]-[SHARED_DIRECTORY_ACROSS_PROJECTS]
 
 Restore writes `project.assets.json` under `MSBuildProjectExtensionsPath`, by default `BaseIntermediateOutputPath` with no framework segment. Projects with one `obj` share one assets file the last restore overwrites. One shared `bin` lets the second project's copy of a common dependency skip as unchanged, the build succeeds with `BC0102` as the one report.
 
@@ -284,12 +210,3 @@ GOOD in `Directory.Build.props`:
 ```
 
 Each project takes its own output directory, or `ArtifactsPath` lays out the whole tree. Use `msbuild:packaging` for the artifacts layout.
-
-## [06]-[BUILD_PERFORMANCE]
-
-Compare captures under the capture conditions of `references/execution-performance.md`:
-1. Run `binlog_overview` on each capture, record status, duration, and project count
-2. Run `binlog_expensive_projects`, `binlog_expensive_targets`, and `binlog_expensive_tasks` on the slower one
-3. For a slow project chain, target, or task, follow `references/execution-performance.md`
-4. For slow evaluation or a target running in a no-change build, follow `references/evaluation-and-incrementality.md`
-5. When both contribute, follow both references

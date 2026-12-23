@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 rule:
     all: [{ kind: call_expression, has: { nthChild: 1, regex: '^(Swift(\.|::))?Mirror(\.init)?$' } }, { matches: { swift-labelled-call: { label: { regex: '^reflecting$' }, value: { regex: '' } } } }]

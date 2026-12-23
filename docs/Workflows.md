@@ -19,7 +19,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
 - Infrastructure applies first. When a registered webhook path changes, Deploy publishes the new receiver path, switches the endpoint and redeploys the Worker with the replacement secret
 - Google workload identity uses environment `deploy`
-- Cloud previews and applies refresh provider state, except the second infrastructure pass of a webhook change
+- Cloud previews and applies refresh provider state once per stack in a job, so the second infrastructure pass of a webhook change skips it
 - The summary has a row per pass with the checkout SHA and locked Forge revision
 
 ## [02]-[RELEASE]
