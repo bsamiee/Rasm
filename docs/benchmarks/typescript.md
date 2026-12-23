@@ -158,7 +158,7 @@ Measurement rules:
 |  [02]   | `nx bench <project> --base=<ref>` | Merge base of `HEAD` and `<ref>` in place of `nx.json` `defaultBase`   | `head`, `base`, and rows |
 |  [03]   | `nx bench <project> -- <filter>`  | Vitest filter both sides run alike, so the comparison covers its cases | As its run               |
 
-Harness targets run `node cli.ts` through `nx:run-commands`, and `runBenchmarks` reads these flags:
+Harness targets run `node cli.ts` through `@rasm/nx:run`, and `runBenchmarks` reads these flags:
 - `--suite` selects one suite, every suite running by default
 - `--mode` takes `compare` by default or an exported profile mode, and modes other than `compare` run once with no verdict
 - `--base` names the ref whose merge base with `HEAD` the comparison measures, `nx.json` `defaultBase` by default

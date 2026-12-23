@@ -3,7 +3,7 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "dryRun": { "type": "boolean", "description": "Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN" },
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "commands": {
             "type": "array",
             "minItems": 1,

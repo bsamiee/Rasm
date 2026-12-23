@@ -1,13 +1,13 @@
 import { createRequire, findPackageJSON } from 'node:module';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import process from 'node:process';
-import { detectPackageManager, type ExecutorContext, escapeGlob, getPackageManagerCommand, normalizePath } from '@nx/devkit';
-import { createTaskId, FileLock, getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
+import { escapeGlob, normalizePath } from '@nx/devkit';
+import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
-import { sharedDataDirectory, workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { NxError } from '#/errors';
 
@@ -95,17 +95,6 @@ const NxWorkspace = {
     decode,
     dataDirectory: (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments),
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
-    restore: ({ root, taskGraph, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'taskGraph' | 'projectName' | 'targetName' | 'configurationName'>) => {
-        const prerequisites = taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? [];
-        return (tree: string) =>
-            Effect.gen(function* () {
-                const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
-                const { exec, ciInstall } = getPackageManagerCommand(detectPackageManager(tree), tree);
-                const env = { NX_CACHE_DIRECTORY: sharedDataDirectory(root, 'cache'), NX_WORKSPACE_DATA_DIRECTORY: sharedDataDirectory(root, 'workspace-data'), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: join(tree, '.cache'), ARTIFACTS_DIR: join(tree, '.artifacts') };
-                yield* run(String.split(ciInstall, ' '), { cwd: tree, env });
-                yield* Effect.forEach(prerequisites, ({ id }) => run([...String.split(exec, ' '), 'nx', 'run', id], { cwd: tree, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-            });
-    },
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
@@ -118,18 +107,6 @@ const NxWorkspace = {
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
-    // Nx's lock of a file, held until the scope closes
-    hold: Effect.fnUntraced(function* (path: string) {
-        yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
-        const lock = new FileLock(path);
-        yield* Effect.uninterruptibleMask((restore) =>
-            Effect.sync(() => lock.tryLock()).pipe(
-                Effect.tap((held) => (held ? Effect.void : restore(Effect.promise(() => lock.wait())))),
-                Effect.repeat({ until: (held) => held }),
-                Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
-            ),
-        );
-    }),
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => NxWorkspace.read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),

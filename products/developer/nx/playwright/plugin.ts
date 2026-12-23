@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const Reply = Schema.Struct({
     ...Struct.Record(['environment', 'routes', 'reported', 'quiet', 'commands'], Schema.Array(Schema.String)),
     workers: Schema.Int,
     hasWebServer: Schema.Boolean,
-    suites: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), default: Schema.Boolean, ...Struct.Record(['closure', 'files', 'patterns'], Schema.Array(Schema.String)) })),
+    suites: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), default: Schema.Boolean, workers: Schema.Int, ...Struct.Record(['closure', 'files', 'patterns'], Schema.Array(Schema.String)) })),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -99,19 +99,22 @@ const plugin = Plugin({
                       ]
                           .values()
                           .filter(({ chosen }) => chosen.length > 0)
-                          .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }))
+                          .map((row) => {
+                              const reachable = reach(row.chosen);
+                              return { ...row, files: new Set(reachable.flatMap(Struct.get('files'))), weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: resolved.workers }) };
+                          })
                           .toArray();
-                      const targets = rows.map(({ verb, merge, chosen, flags, variables, outputs, description, files }) => ({
+                      const targets = rows.map(({ verb, merge, chosen, flags, variables, outputs, description, files, weight }) => ({
                           verb,
                           channels: [],
                           merge,
                           target: {
                               executor: nxExecutor('run'),
-                              weight: resolved.workers,
+                              weight,
                               options: { commands: [['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,
-                              ...(tasks.length === 0 && { parallelism: false }),
+                              ...(resolved.hasWebServer && tasks.length === 0 && { parallelism: false }),
                               inputs: [
                                   'default',
                                   'browser' in (context.nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput,
@@ -129,7 +132,7 @@ const plugin = Plugin({
                               metadata: { description, help: Plugin.help(`${exec()} playwright test --help`, '--project', '<name>') },
                           },
                       }));
-                      const scanned = packable.length > 0 ? suites.flatMap(({ testDir, patterns }) => (NxWorkspace.isContained(testDir) ? patterns.map((pattern) => posix.join(escapeGlob(testDir), pattern)) : [])) : [];
+                      const scanned = suites.flatMap(({ testDir, patterns }) => (NxWorkspace.isContained(testDir) ? patterns.map((pattern) => posix.join(escapeGlob(testDir), pattern)) : []));
                       return {
                           projects: {
                               [home]: {

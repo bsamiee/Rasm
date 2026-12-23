@@ -115,12 +115,12 @@ describe('solution folders', () => {
     it.for([
         { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
         { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
-    ])('gives a solution folder with $beside restore, upgrade, and clean, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
+    ])('gives a solution folder with $beside restore and upgrade, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
         const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
 
         expect(
             Record.map(
-                Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'restore' in (node.data.targets ?? {}) && 'clean' in (node.data.targets ?? {})),
+                Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'restore' in (node.data.targets ?? {})),
                 ({ data }) => data.root,
             ),
         ).toStrictEqual({ [named]: root });

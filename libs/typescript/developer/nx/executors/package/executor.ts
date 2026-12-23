@@ -1,6 +1,6 @@
 import { basename, dirname, extname, join, matchesGlob, posix, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
-import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema } from 'effect';
+import { Array, Effect, FileSystem, Option, PathFilter, Schema } from 'effect';
 import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
 import { NxWorkspace } from '#/workspace';
@@ -13,15 +13,13 @@ const packageArchive = executor(
         outputPath: Schema.String.annotate({ description: 'Output archive file path or output directory relative to the workspace root' }),
         name: Schema.String.annotate({ description: 'Archive file or base name when outputPath is a directory; defaults to the project name with .zip' }).pipe(Schema.optionalKey),
         exclude: executor.defaulted(Schema.Array(Schema.String), ['.map'], 'File extensions or glob patterns omitted from the archive'),
-        dryRun: executor.dryRun.annotate({ description: 'Previews packaging without writing files, default from NX_DRY_RUN' }),
     }).annotate({ description: 'Writes a deterministic ZIP archive preserving Unix modes from a source path or dependency outputs, replacing earlier archives' }),
-    function* ({ source, outputPath, name, exclude, dryRun }, { project, root, sources }) {
+    function* ({ source, outputPath, name, exclude }, { project, root, sources }) {
         const fs = yield* FileSystem.FileSystem;
         const base = name ?? NxWorkspace.slug(project.name);
         const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
         const directory = dirname(destination);
         const archiveExt = extname(destination);
-        yield* dryRun ? Cause.done(`would write archive: ${destination}`) : Effect.void;
         const listed = yield* source === undefined
             ? Effect.map(sources, (chosen) => {
                   const ancestry = chosen.map(NxWorkspace.ancestors);

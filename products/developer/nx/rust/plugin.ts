@@ -306,12 +306,8 @@ const plugin = Plugin({
             const targetScopes = Array.dedupe([...Option.toArray(CargoConfig.hostTriple()), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
-            const drivers = linted ? [{ variable: 'DYLINT_HOME', directory: 'drivers' }] : [];
-            const cleanMeta = {
-                description: `Removes the build and target folders of the workspace${drivers.map(({ variable }) => ` and the Dylint drivers under ${variable}`).join('')}, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`,
-                help: Plugin.help('cargo clean --help', '--dry-run'),
-            };
-            const clean = { cwd, commands: [['cargo', 'clean'] as const], cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }], folders: drivers, parallelism: false, metadata: cleanMeta };
+            const cleanMeta = { description: `Removes the build and target folders of the workspace, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`, help: Plugin.help('cargo clean --help', '--dry-run') };
+            const clean = { cwd, commands: [['cargo', 'clean'] as const], cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }], parallelism: false, metadata: cleanMeta };
             const baseUpgrade = [
                 { apply: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'] as const, preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false', '--dry-run'] as const },
                 { apply: ['cargo', 'update'] as const, preview: ['cargo', 'update', '--dry-run'] as const },
@@ -320,8 +316,8 @@ const plugin = Plugin({
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
                     ? [
-                          { verb: 'check', merge: true, target: { cache: true, ...shear([]) } },
-                          { verb: 'fix', merge: true, target: shear(['--fix']) },
+                          { verb: 'check', merge: true, technology: 'cargo-shear', target: { cache: true, ...shear([]) } },
+                          { verb: 'fix', merge: true, technology: 'cargo-shear', target: shear(['--fix']) },
                       ]
                     : []),
                 context.upgrade({
@@ -426,7 +422,7 @@ const plugin = Plugin({
                 const testInputs = [...SOURCES, ...snapshots, ...mutation.pipe(Option.map(Struct.get('input')), Option.toArray), ...(nextested ? [...nextest.map((at) => NxWorkspace.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])];
                 const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
-                const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
+                const checkConfigs = Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]);
                 const packInputs = [...SOURCES, ...Array.dedupe([crate, ...linked].flatMap(Struct.get('readmes'))).map((at) => NxWorkspace.fileset(at))];
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,

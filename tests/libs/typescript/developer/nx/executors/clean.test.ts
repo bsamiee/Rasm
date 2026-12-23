@@ -83,23 +83,10 @@ describe('clean executor', () => {
     });
 
     test.for([
-        { cache: false, kept: ['store/drivers/entry.out', 'store/other.out'] },
-        { cache: true, kept: ['pruned.out', 'store/other.out'] },
-    ])('runs cache commands and empties cache folders only where cache is $cache', async ({ cache, kept }, { workspace, cleaned }) => {
-        vi.stubEnv('TOOL_STORE', join(workspace.root, 'store'));
-
-        const cleanedFiles = await cleaned({ files: { 'store/drivers/entry.out': '', 'store/other.out': '' }, options: (recorded) => ({ cache, cacheCommands: [recorded('pruned.out')], cacheFolders: [{ variable: 'TOOL_STORE', directory: 'drivers' }] }) });
-
-        expect(cleanedFiles).toStrictEqual({ failure: undefined, kept });
-    });
-
-    test('empties a folder while keeping the Nx data and the roots of other projects inside it', async ({ workspace, cleaned }) => {
-        vi.stubEnv('TOOL_STORE', join(workspace.root, 'store'));
-        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', join(workspace.root, 'store/nx'));
-
-        const cleanedFiles = await cleaned({ files: { 'store/tool/dump.out': '', 'store/nx/project-graph.out': '', 'store/other/project.json': '{ "name": "other" }', 'store/other/built.out': '' }, options: () => ({ folders: [{ variable: 'TOOL_STORE' }] }) });
-
-        expect(cleanedFiles).toStrictEqual({ failure: undefined, kept: ['store/nx/project-graph.out', 'store/other/built.out', 'store/other/project.json'] });
+        { cache: false, kept: [] },
+        { cache: true, kept: ['pruned.out'] },
+    ])('runs cache commands only where cache is $cache', async ({ cache, kept }, { cleaned }) => {
+        await expect(cleaned({ options: (recorded) => ({ cache, cacheCommands: [recorded('pruned.out')] }) })).resolves.toStrictEqual({ failure: undefined, kept });
     });
 
     test('removes every output it can and fails naming each it could not remove', async ({ workspace, cleaned }) => {

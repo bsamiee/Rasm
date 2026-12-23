@@ -29,7 +29,7 @@ const formatProject = async (workspace: Workspace, files: Parameters<Workspace['
     return {
         graph,
         compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
-        format: (target: 'check' | 'fix', configuration?: string) => workspace.execute(runCommands, { ...task, target, configuration }),
+        format: (target: 'check' | 'fix', configuration?: string) => workspace.execute(runCommands, { ...task, target: target === 'check' ? 'check--dotnet' : target, configuration }),
     };
 };
 
@@ -61,7 +61,7 @@ describe('format project', () => {
 
         await format('fix');
 
-        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check', 'a:restore']);
+        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check', 'a:check--dotnet', 'a:restore']);
         expect(tasks('fix')).not.toContain('a:build');
         expect(before.success).toBe(false);
         expect(before.terminalOutput).toContain('IDE0005');
@@ -151,7 +151,7 @@ describe('test host, benchmark, and affected discovery', () => {
             return new Set([...affectedTaskIds].filter((id) => id.startsWith('Installed:')));
         };
 
-        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:fix', 'Installed:build', 'Installed:restore', 'Core:build', 'Core:restore']));
+        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:check--dotnet', 'Installed:fix', 'Installed:build', 'Installed:restore', 'Core:build', 'Core:restore']));
         await expect(affected('apps/Plugin/Plugin.cs')).resolves.toStrictEqual(new Set(['Installed:test-host']));
         await expect(affected('libs/Core/Core.cs')).resolves.toStrictEqual(new Set(['Installed:build', 'Installed:check', 'Installed:fix', 'Installed:test-host']));
         expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({

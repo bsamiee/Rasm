@@ -65,11 +65,10 @@ test('infers separate targets and runs only tests under the test target of a ben
     expect(result).toMatchObject({ success: true });
 });
 
-test('runs Vitest as one step of the test target beside a playwright config, alone under its own configuration', async ({ workspace }) => {
+test('gives Vitest its own row of the test target beside a playwright config', async ({ workspace }) => {
     const graph = await workspace.write({ ...ROOT, ...A, 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/playwright.config.ts': 'export default {};\n' }).graph(plugin);
-    const steps = { commands: [{ executor: '@rasm/nx-vitest:test', options: { config: 'libs/a/vitest.config.ts', projects: [''] } }] };
 
-    expect(graph.nodes['a']?.data.targets?.['test']).toMatchObject({ options: steps, configurations: { vitest: steps } });
+    expect(graph.nodes['a']?.data.targets).toMatchObject({ test: { executor: 'nx:noop', dependsOn: [{ target: 'test--*', params: 'forward' }] }, 'test--vitest': { executor: '@rasm/nx-vitest:test', options: { config: 'libs/a/vitest.config.ts', projects: [''] } } });
 });
 
 test.for([

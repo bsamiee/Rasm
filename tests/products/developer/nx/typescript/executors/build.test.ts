@@ -84,7 +84,7 @@ it('checks a program its tsconfig sets noEmit for, writing its build information
 
     const before = workspace.files('node_modules', 'tmp');
 
-    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check' });
+    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--typescript' });
 
     expect(success).toBe(true);
     expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['.cache/tsc/libs/lib/tsconfig.tsbuildinfo']);
@@ -104,7 +104,7 @@ it('checks the program a workspace root solution references beside it, and no pr
     const graph = await workspace.graph(plugin);
     const before = workspace.files('node_modules', 'tmp');
 
-    const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check' });
+    const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check--typescript' });
 
     expect(success).toBe(true);
     expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['.cache/tsc/tsconfig.node.tsbuildinfo']);
@@ -114,7 +114,7 @@ it('runs a referenced tsconfig whose name holds shell syntax as that file', asyn
     workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig $(touch pwned).json"}]}', 'libs/lib/tsconfig $(touch pwned).json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' });
     const graph = await workspace.graph(plugin);
 
-    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check' });
+    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--typescript' });
 
     expect(success).toBe(true);
     expect(existsSync(join(workspace.root, 'libs/lib/pwned'))).toBe(false);
