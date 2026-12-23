@@ -4,11 +4,11 @@ Rust suites under `tests/benchmarks/rust/` hand one list of cases to every profi
 
 ## [01]-[PACKAGES]
 
-| [INDEX] | [PROFILE]      | [PACKAGE]       | [METRICS]                                                                      |
-| :-----: | :------------- | :-------------- | :----------------------------------------------------------------------------- |
-|  [01]   | `timing`       | `criterion`     | `wall_ns`                                                                      |
-|  [02]   | `counters`     | Kernel counters | `instructions`, `cycles`, `energy_nj` (macOS), `cache_misses`, `branch_misses` |
-|  [03]   | `instructions` | `gungraun`      | `instructions` under Callgrind, outside macOS                                  |
+| [INDEX] | [PROFILE]      | [PACKAGE]       | [METRICS]                                                                                          |
+| :-----: | :------------- | :-------------- | :------------------------------------------------------------------------------------------------- |
+|  [01]   | `timing`       | `criterion`     | `wall_ns`                                                                                          |
+|  [02]   | `counters`     | Kernel counters | `instructions`, `cycles`, `p_cycles`, `energy_nj` (macOS), `cache_misses`, `branch_misses` (Linux) |
+|  [03]   | `instructions` | `gungraun`      | `instructions` under Callgrind, outside macOS                                                      |
 
 Rejected packages:
 

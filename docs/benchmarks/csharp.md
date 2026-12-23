@@ -24,7 +24,7 @@ tests/
 │   ├── rhino/Directory.Build.props       # RhinoHost.props for every Rhino project
 │   └── <category>/<Assembly>/
 │       ├── <Assembly>.Benchmarks.csproj  # One per library assembly, BenchHost on hosted ones
-│       ├── Program.cs                    # BenchmarkEntry.RunAsync with its BenchHost
+│       ├── Program.cs                    # BenchmarkEntry.RunConsoleAsync for console hosts
 │       └── <Folder>/<Type>Benchmarks.cs  # One class per library type, folders as in libs/dotnet
 └── support/dotnet/
     ├── Rasm.Benchmarking/                # Profiles, diagnosers, seeded generator, digest validator
@@ -56,7 +56,7 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 
 ## [04]-[RUNS]
 
-`@rasm/nx-dotnet` infers `bench` for each `Exe` referencing BenchmarkDotNet, with the host as ecosystem and the project's `build` as its dependency. BenchmarkDotNet compiles its generated project in each tree, and Metal and Rhino projects run every profile in process on one thread:
+`@rasm/nx-dotnet` infers `bench` for optimized `Exe` configurations that reference BenchmarkDotNet and target a framework the host can run. The host sets the ecosystem and `bench` depends on the project's `build`. BenchmarkDotNet compiles its generated project in each tree, and Metal and Rhino projects run every profile in process on one thread:
 
 | [INDEX] | [CONFIGURATION]         | [RUNS]                                             | [HOSTS]         |
 | :-----: | :---------------------- | :------------------------------------------------- | :-------------- |

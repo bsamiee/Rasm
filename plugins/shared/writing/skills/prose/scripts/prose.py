@@ -182,7 +182,6 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
     nested: bool = False
     lua_long: bool = False
     strict: bool = False
-    sequential: bool = False
     tail: str = ""
     foreign: str = ""
 
@@ -199,6 +198,7 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
             return raw[node.start_byte : node.end_byte]
 
         c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)} if self.language else {n for n, t in enumerate(ts) if t.lstrip().startswith(self.marker)}
+        sections = {n.start_point.row for n in cap.get("section", ())}
         loose = (
             *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if self.strict and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))),
             *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
@@ -212,20 +212,20 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
         starts = _line_starts(raw) if offsets else ()
         stacks = tuple(accumulate((chr(raw[n]) for n in offsets), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
         boundaries = frozenset(*(n.start_point.row, n.end_point.row) for n in cap.get("definition", ()))
-        col_rows = {
+        tight_rows = {
             row
-            for n in cap.get("colon", ())
+            for n in cap.get("tight", ())
             if (row := n.end_point.row) < len(ts) and n.parent and n.parent.type != "function_definition" and not ts[row].encode()[n.end_point.column :].split(b"#", 1)[0].strip()
         }
         chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and re.match(rb"[>|]\d?\+", span(n)))
 
-        def parse_c(t: str) -> _Comment:
+        def parse_c(t: str, n: int) -> _Comment:
             ind, tail = t[: _indent(t)], self.tail if self.tail and t.rstrip().endswith(self.tail.strip()) else ""
             match _LINE_COMMENT.fullmatch(t.strip().removesuffix(tail.strip()).rstrip()):
                 case None:
                     return _Comment("other", t)
                 case re.Match() as found if found["label"]:
-                    lbl, full = _label(found["label"]), found["fill"] is not None and (self.nested or not ind)
+                    lbl, full = _label(found["label"]), found["fill"] is not None and (self.nested or not ind or n in sections)
                     divider = f"{ind}{found['marker']} {'--- ' if self.rule == '-' else ''}{lbl}"
                     return _Comment("divider", f"{divider} {self.rule}".ljust(90 - len(tail), self.rule) if full else divider, lbl, full, tail)
                 case found:
@@ -237,7 +237,8 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
                     )
 
         lines = tuple(
-            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in boundaries, n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ())) for n, t in enumerate(ts)
+            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in boundaries, n in tight_rows, parse_c(t, n) if n in c_rows else None, refused.get(n, ()))
+            for n, t in enumerate(ts)
         )
 
         def scope(sec: int, ln: _Code) -> int:
@@ -714,7 +715,7 @@ def _source(grammar: _Grammar, order: frozendict[str, int], texts: tuple[str, ..
         if label in order
     )
     return doc, (
-        *(_Finding(n, _Rule.REPEATED, label) for scope, n, label in sections if firsts[scope, label] != n and not grammar.sequential),
+        *(_Finding(n, _Rule.REPEATED, label) for scope, n, label in sections if firsts[scope, label] != n),
         *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers)),
         *(
             _Finding(n, _Rule.ORDER, label)
@@ -764,19 +765,14 @@ def _grammars() -> frozendict[str, _Grammar]:
 
     ecma = partial(code, query="[(comment) (hash_bang_line)] @comment", gaps=(beside(r"[{[(]$|^\s*(?:case\b.*|default\s*):$|\btype\b.*=$"), beside(r"^\s*\|", below=False)))
     py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
-    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", strict=True, sequential=True)
+    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", strict=True)
     cs = re.compile(
-        r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
-    )
-    cs_mask = partial(
-        re.sub,
-        r"\bclosed(?=\s+(?:partial\s+)?(?:class|record)\b)|\bunion(?P<name>\s+\w+(?:<[^>]*>)?)(?P<cases>\((?:[^()]|\([^()]*\))*\))(?=\s*[:;{])|,\s*allows ref struct\b",
-        lambda b: "sealed" if b[0] == "closed" else f"{f'class{b["name"]}' if b['name'] else ''}{re.sub(r'\S', ' ', b['cases'] or b[0])}",
+        r"(?![\[#/]|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
     )
     return frozendict({
         ".py": _Grammar(
             "python",
-            '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket ":" @colon (module [(class_definition) (function_definition) (decorated_definition)] @definition)',
+            '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket ":" @tight [(class_definition) (function_definition) (decorated_definition)] @definition',
             mask=py_mask,
             gaps=(partial(_bracketed, "([{", ""),),
             foreign=f"\u200b{_BIDI_CONTROLS}",
@@ -794,7 +790,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         ".nix": _Grammar("nix", nested=True),
         ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\][ \t]*(?:#.*)?$|\[[ \t]*(?:#.*)?$"),)),
         **dict.fromkeys((".yml", ".yaml", ".ocio", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"), _Grammar("yaml", "(comment) @comment (block_scalar) @scalar", prose=True)),
-        ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
+        ".cs": code("c_sharp", statement=cs, strict=True),
         **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal", ".def"), c_family("cpp")),
         ".m": c_family("objc"),
         ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
@@ -803,13 +799,15 @@ def _grammars() -> frozendict[str, _Grammar]:
         **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), ecma("javascript")),
         **dict.fromkeys((".json", ".jsonc", ".xcproj"), code("json", prose=True, gaps=(beside(r"[{[]$"),), nested=True)),
         ".java": code("java", "(line_comment) @comment"),
-        ".swift": code("swift", "[(comment) (shebang_line)] @comment"),
+        ".swift": code("swift", "[(comment) (shebang_line)] @comment", mask=partial(re.sub, r"(?<=\bswitch )try(?= \()", "   ")),
         ".sql": _Grammar("sql", marker="--"),
         ".lua": _Grammar("lua", "[(comment) (hash_bang_line)] @comment", marker="--", gaps=(beside(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"),), lua_long=True),
         ".rs": code(
             "rust",
-            '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket',
-            gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{")),
+            '[(line_comment) (shebang)] @comment (mod_item body: (declaration_list (line_comment) @section)) ["(" ")" "[" "]"] @bracket (block "{" @tight) (macro_definition "{" @tight) '
+            '(impl_item (declaration_list "{" @tight)) (trait_item (declaration_list "{" @tight)) '
+            '(field_declaration_list "{" @tight @bracket "}" @bracket) (enum_variant_list "{" @tight @bracket "}" @bracket)',
+            gaps=(partial(_bracketed, "([", "{"),),
             foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}",
         ),
     })
@@ -840,11 +838,17 @@ def _subsections(doc: _Source) -> Iterator[_Edit]:
     sections = {n for n, c in doc.dividers if c.full}
     first = min(sections, default=len(doc.lines))
     subs = {n: (_indent(c.text), c.value) for n, c in doc.dividers if not c.full and n > first}
-    levels = tuple((n, -1 if n in sections or (t == "---" and doc.grammar.language == "yaml") else _indent(t)) for n, t in enumerate(doc.texts) if t.strip())
+    occupied = tuple(n for n, t in enumerate(doc.texts) if t.strip())
+    levels = tuple(
+        (n, -1 if n in sections or (t == "---" and doc.grammar.language == "yaml") else _indent(t))
+        for n in occupied
+        for t in (doc.texts[n],)
+        if not (doc.grammar.marker == "//" and (t.startswith("#") or t.strip() in {"public:", "protected:", "private:"}))
+    )
     starts = {depth: tuple(n for n, level in levels if level < depth) for depth in {d for d, _ in subs.values()}}
     peers = sorted(((depth, bisect_left(starts[depth], n)), n) for n, (depth, _) in subs.items())
     return (
-        (n, n + 1 + (doc.texts[n + 1 : n + 2] == ("",)), ())
+        (n, occupied[bisect_right(occupied, n)], ())
         for _, members in groupby(peers, key=lambda row: row[0])
         for groups in (tuple(tuple(n for _, n in run) for _, run in groupby(members, key=lambda row: subs[row[1]][1])),)
         for group in groups

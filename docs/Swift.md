@@ -70,29 +70,29 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                     |
-| :-----: | :---------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                           |
-|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                             |
-|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`           |
-|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors   |
-|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target           |
-|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
-|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` leaves out                                                      |
-|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources          |
-|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                      |
-|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
-|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
-|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                             |
-|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
-|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`   |
-|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product    |
+| [INDEX] | [CONSTANT]                    | [HOLDS]                                                                                   |
+| :-----: | :---------------------------- | :---------------------------------------------------------------------------------------- |
+|  [01]   | `cDialect`                    | C standard of C targets and of the Clang importer                                         |
+|  [02]   | `languageSwiftSettings`       | Swift features and diagnostic settings every Swift target takes                           |
+|  [03]   | `suiteSwiftSettings`          | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`         |
+|  [04]   | `resourceSwiftSettings`       | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors |
+|  [05]   | `swiftSettings`               | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target         |
+|  [06]   | `linkerSettings`              | Linker settings of every linking target (suite, executable, macro, dynamic library)       |
+|  [07]   | `disabledClangWarnings`       | Clang groups `-Weverything` leaves out                                                    |
+|  [08]   | `cSettings`                   | `-Weverything` as errors without `disabledClangWarnings`, for C and Objective-C sources   |
+|  [09]   | `cxxSettings`                 | `cSettings` warnings for C++ and Objective-C++ sources                                    |
+|  [10]   | `suiteDependencies`           | Fixtures, traits, and assertion packages every suite links                                |
+|  [11]   | `catalog`                     | Local and remote dependencies with their products, grouped by capability                  |
+|  [12]   | `exported`                    | `(target, suite)` rows grouped by field                                                   |
+|  [13]   | `suite(for:at:dependencies:)` | Test targets of exported modules and the Darwin exports suite                             |
+|  [14]   | `plugins`                     | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin` |
+|  [15]   | `internalTargets`             | Build tools, native targets and test support without a published product                  |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
 - Targets extending settings pass `swift: <settings constant> + [<setting>]`
 - Suite field `nil` declares no suite, `[]` a suite with `suiteDependencies` alone, and a list the suite's extra dependencies
-- `suite(of:_:)` names a suite `<Target>Tests` at `tests/` joined with the subject's path, so a suite never takes a row of its own
+- `suite(for:at:dependencies:)` derives `<Target>Tests` and its path under `tests/`. It also builds the standalone `DarwinExportsTests` suite
 - Products derive from rows: `exported` targets become `.library`, plugins `.plugin`, and `DarwinExports`/`VisionRecognition` stand alone
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
 - Targets loading a CMake shared library through a system module take `InterfaceDigestPlugin`, which writes its digest (`denoisingInterfaceDigest`)
@@ -120,7 +120,7 @@ Each setting has one owning file:
 |  [01]   | Swift features and warnings of packages                       | Manifest `swiftSettings`, or `defaultSwiftSettings` at tools 6.5 |
 |  [02]   | Swift features and warnings of app targets                    | `app.xcconfig` `[WARNINGS]` and `[SWIFT]`                        |
 |  [03]   | Linker warnings                                               | `linkerSettings` in manifests, `OTHER_LDFLAGS` for apps          |
-|  [04]   | C and C++ standards, C-family warnings                        | `Package.swift` `cLanguageStandard`, `cSettings`, `cxxSettings`  |
+|  [04]   | C and C++ standards, C-family warnings                        | `Package.swift` `cDialect`, `cSettings`, `cxxSettings`           |
 |  [05]   | Compilation cache, prefix mapping, architecture, Release size | `xcode.xcconfig`                                                 |
 |  [06]   | Deployment target                                             | `xcode.xcconfig`, which manifest `.macOS(.v<N>)` follows         |
 |  [07]   | Metal math and debug info, per target                         | `xcode.xcconfig` `MTL_*` rows, `[target=<Target>]` scoped        |
@@ -160,7 +160,7 @@ Package, build, and test settings in force:
 | [INDEX] | [SETTING]                                         | [FILE]                    | [ENABLES]                                              |
 | :-----: | :------------------------------------------------ | :------------------------ | :----------------------------------------------------- |
 |  [01]   | `.defaultIsolation(MainActor.self)`               | `Package.swift`           | Main-actor default isolation of app library `Relay`    |
-|  [02]   | `.c2x`, `-Xcc -std=c2x`, `-std=c++26`             | `Package.swift`           | Newest C in C and the importer, C++26 in ObjC++        |
+|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`         | `Package.swift`           | C2y for C and Swift imports, C++2d for Objective-C++   |
 |  [03]   | Prerelease lower bounds, `Experimental` traits    | `Package.swift`           | Beta packages (`Sparkle`), experimental APIs           |
 |  [04]   | `COMPILATION_CACHE_*`, `*_ENABLE_*PREFIX_MAPPING` | `xcode.xcconfig`          | Capped, relocatable compilation cache                  |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                  | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C |
@@ -180,7 +180,7 @@ Package, build, and test settings in force:
 
 Layering rules:
 - Swift and linker settings repeat in each manifest and `app.xcconfig`, and a change edits every copy in one commit
-- Manifests whose targets reach C modules (root, `DarwinExports`, benchmark packages) and `app.xcconfig` add `-Xcc -std=c2x` for the Clang importer
+- Manifests whose targets reach C modules (root, `DarwinExports`, benchmark packages) and `app.xcconfig` add `-Xcc -std=c2y` for the Clang importer
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
@@ -224,7 +224,7 @@ Inference rules:
 - Manifest executable products get `install` into `~/.local/bin` and `pack` when they have an `Info.plist`
 - Suites and benchmarks depending on a target holding `.metal` sources, and benchmarks linking `Metal` or `MetalFX`, take `metadata.host` `metal`
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
-- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain, one older than SwiftPM build caching (6.5), or a missing `xcodebuild` into a graph error in place of a warning
+- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` requires SwiftPM 6.5 or newer for build caching and `xcodebuild` for graph creation
 
 Commands:
 - `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests
@@ -285,7 +285,7 @@ Add a library:
 Add shaders to a target:
 1. Place `.metal` sources in the target's `Metal/` folder
 2. Add `exclude: ["Metal"]` and `plugins: ["MetalShaderPlugin"]` to its `library(...)` call
-3. Scope math or debug rows to it in `xcode.xcconfig` as `MTL_<SETTING>[target=<Target>]` where it departs from `UseLanguageDefault`
+3. Scope math or debug rows to it in `xcode.xcconfig` as `MTL_<SETTING>[target=*_<Module>]` where it departs from `UseLanguageDefault`
 4. Run `nx sync`, and each suite depending directly on the shader target becomes a `test-host` project
 
 Add a C module:
@@ -339,13 +339,13 @@ Cases that cost sessions time:
 - `.cache` or a folder in it linked -> keep them real, as Nx caches no output under a link and Cargo test folders leave the checkout with its shell
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing across DerivedData paths -> keep `{SWIFT,CLANG}_ENABLE_*PREFIX_MAPPING = YES` in `xcode.xcconfig` so CAS stays relocatable
-- C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in each manifest reaching C modules and in `app.xcconfig`
+- C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2y` in each manifest reaching C modules and in `app.xcconfig`
 - `unsupported operator in a literal expression` on a raw value -> write the folded literal, as `InferSendableFromCaptures` blocks operators there
-- C++ standard set through `cxxLanguageStandard` -> keep `-std=c++26` in `MacOSSPI` `unsafeFlags`
-- Clang warning in a C-family target -> fix the source, as `silencedWarnings` holds groups that flag correct code alone
+- C++ standard set through `cxxLanguageStandard` -> keep `-std=c++2d` in `MacOSSPI` `unsafeFlags`
+- Clang warning in a C-family target -> fix the source, as `disabledClangWarnings` holds groups that flag correct code alone
 - `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
-- `[target=<Name>]` row with no effect -> name the SwiftPM target (`Effects`), never a product or path
+- Metal settings on `Effects` ignored -> match its SwiftPM resource target with `[target=*_Effects]`
 - Shaders built by `swift build` -> compile under `metal.cfg` alone, so check `MTL_*` effects through Xcode targets
 - `MTL_ENABLE_DEBUG_INFO` outside `[config=Debug]` -> keep line tables Debug-scoped, as Release metallibs stay small and validate
 - `ALWAYS_SEARCH_USER_PATHS`, `MTL_MATH_MODE`, or `MTL_MATH_FP32_FUNCTIONS` row deleted as a default -> keep each, as xcspec defaults differ

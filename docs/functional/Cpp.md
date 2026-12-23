@@ -1,6 +1,6 @@
 # [CPP]
 
-Functional, expression-oriented C++26 that LLVM 23 compiles, so without contracts, reflection, or senders.
+Use expression-oriented C++ in Clang’s C++2d mode. Choose features available in the compiler and its standard library.
 
 ## [01]-[SHAPES]
 

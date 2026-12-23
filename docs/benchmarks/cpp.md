@@ -4,7 +4,7 @@ C, C++, and Objective-C++ suites under `tests/benchmarks/cpp/` run Google Benchm
 
 ## [01]-[PACKAGES]
 
-Manifest feature `benchmark` installs every package, and overlay port `.config/cmake/ports/benchmark` pins Google Benchmark to a commit:
+Manifest feature `benchmark` installs the runner and its dependencies. The overlay pins Google Benchmark past [the fix for skipped complexity families](https://github.com/google/benchmark/pull/2365). A failed Metal or Rhino fixture can skip every size in a family. The runner must report those errors to Nx.
 
 | [INDEX] | [PACKAGE]        | [ROLE]                                         |
 | :-----: | :--------------- | :--------------------------------------------- |
@@ -14,15 +14,15 @@ Manifest feature `benchmark` installs every package, and overlay port `.config/c
 |  [04]   | `xxhash`         | Digests of results, keys of call sites         |
 |  [05]   | `magic_enum`     | Names of enumerators                           |
 
-Rejected packages:
+Measurement requirements constrain the alternatives.
 
 | [INDEX] | [PACKAGE]                          | [REASON]                                  |
 | :-----: | :--------------------------------- | :---------------------------------------- |
-|  [01]   | `nanobench`                        | Counters on Linux alone                   |
-|  [02]   | Catch2 `BENCHMARK`                 | No counter or manual time                 |
-|  [03]   | `--benchmark_perf_counters`        | No `libpfm` port in vcpkg, none on macOS  |
+|  [01]   | `nanobench`                        | Epoch timing cannot take GPU sample durations                   |
+|  [02]   | Catch2 `BENCHMARK`                 | No GPU clock input or native JSON samples                 |
+|  [03]   | `--benchmark_perf_counters`        | Linux performance events require `libpfm`  |
 |  [04]   | `MemoryManager`, `ProfilerManager` | Extra passes inside the timed process     |
-|  [05]   | `tools/compare.py`                 | Never fails, runs each build in one block |
+|  [05]   | `tools/compare.py`                 | Runs each build in one block |
 |  [06]   | `heaptrack`, Valgrind              | No arm64 macOS build                      |
 
 ## [02]-[LAYOUT]

@@ -134,7 +134,7 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 | [INDEX] | [SMELL]                                                                     | [REBUILD]                                                 |
 | :-----: | :-------------------------------------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | `detail` namespace, `_` prefixed name, or `internal/` folder                | Narrowest mechanism in the table above                    |
-|  [02]   | `static` function or variable at namespace scope                            | Unnamed namespace                                         |
+|  [02]   | `static` function or variable at C++ namespace scope                        | Unnamed namespace                                         |
 |  [03]   | Namespace naming the repository (`<prefix>::`, `<prefix>::<category>`)      | `<category>::<package>`                                   |
 |  [04]   | Nested namespace collecting unrelated free functions (`helpers::`, `ops::`) | Each function in its concept's header                     |
 |  [05]   | Package including `private_headers` from outside its shared library         | Provider lists it in `HEADERS`, consumer links its target |
