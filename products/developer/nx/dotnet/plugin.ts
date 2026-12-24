@@ -85,7 +85,7 @@ const plugin = Plugin({
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
                 const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
-                const rolled = options.workloads !== undefined && workloadOwner === root ? options.workloads : undefined;
+                const rolled = workloadOwner === root ? options.workloads : undefined;
                 return {
                     projects: {
                         [root]: {

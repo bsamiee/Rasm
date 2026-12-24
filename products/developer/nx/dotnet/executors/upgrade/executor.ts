@@ -1,4 +1,3 @@
-import { posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
 import { Schema } from 'effect';
@@ -12,8 +11,7 @@ const upgrade = executor(
     }),
     function* ({ dryRun, solution, workloads }, { root }) {
         const { dotnet, binary } = yield* MsbuildAnalyzer.locate(root);
-        const folder = posix.dirname(solution);
-        yield* run([dotnet, binary, 'upgrade', posix.basename(solution), ...(workloads === undefined ? [] : ['--workloads', posix.relative(folder, workloads)]), ...(dryRun ? ['--dry-run'] : [])], { cwd: resolve(root, folder), env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
+        yield* run([dotnet, binary, 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', workloads]), ...(dryRun ? ['--dry-run'] : [])], { cwd: root, env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
     },
 );
 
