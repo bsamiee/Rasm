@@ -91,8 +91,8 @@ internal static partial class RhinoPlatform {
                 ? throw new InvalidOperationException($"AppKit did not close the Rhino {hostKind} document {serial}.")
                 : unit;
         }).IfFail(closing => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-                .Filter(static remaining => !remaining.IsClosing)
-                .Iter(remaining => remaining.Modified = modified))
+                .Filter(remaining => modified && !remaining.IsClosing)
+                .Iter(_ => window.UpdateChangeCount(NSDocumentChangeType.Done)))
             .MapFail(restoring => closing + restoring)
             .Bind(_ => IO.fail<Unit>(closing))).Run();
     }
