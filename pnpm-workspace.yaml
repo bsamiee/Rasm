@@ -546,9 +546,13 @@ permissions:
         build: false
     '@pulumi/docker-build':
         build: false
+    core-js:
+        build: false
     cpu-features:
         build: false
     onnxruntime-node:
+        build: false
+    protobufjs:
         build: false
     ssh2:
         build: false
