@@ -129,7 +129,7 @@ describe('Containment.resolve', () => {
     ])(
         'refuses $specifier as missing when the host answers $fault',
         Effect.fnUntraced(function* ({ specifier, kinds }) {
-            assert.deepStrictEqual((yield* refuse(new Containment({}, kinds), specifier)).reason, { _tag: 'Missing' });
+            assert.deepStrictEqual((yield* refuse(new Containment<string>({}, kinds), specifier)).reason, { _tag: 'Missing' });
         }),
     );
 });
@@ -185,6 +185,6 @@ describe('Containment.reference', () => {
         { cause: 'its kind test throws', kinds: { swatch: Containment.kind({ items: () => [new Swatch()], is: (_value): _value is Swatch => unavailable() }) } },
         { cause: 'its owner throws', kinds: { swatch: Containment.kind({ items: () => [new Swatch()], owner: unavailable }) } },
     ])('names no object when $cause', ({ kinds }) => {
-        assert.deepStrictEqual(new Containment({}, kinds).reference(new Swatch()), Option.none());
+        assert.deepStrictEqual(new Containment<string>({}, kinds).reference(new Swatch()), Option.none());
     });
 });

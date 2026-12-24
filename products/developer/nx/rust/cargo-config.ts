@@ -19,7 +19,7 @@ const WRAPPERS = ['rustc-wrapper', 'rustc-workspace-wrapper'] as const;
 const Text = Schema.optionalKey(Schema.String);
 const Flag = Schema.optionalKey(Schema.Boolean);
 const ConfigLayer = Schema.Struct({
-    build: Schema.optionalKey(Schema.Struct({ ...Struct.Record(WRAPPERS, Text), warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])) })),
+    build: Schema.optionalKey(Schema.Struct({ ...Struct.Record(WRAPPERS, Text), target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])) })),
     resolver: Schema.optionalKey(Schema.Struct(Struct.Record(['feature-unification', 'lockfile-path'], Text))),
     unstable: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ value: Schema.String, force: Flag, relative: Flag })]))),
@@ -73,6 +73,10 @@ const CargoConfig = {
             candidates: contained,
             installed,
             environment: Array.dedupe([...BASE_ENVIRONMENT, ...custom]),
+            triples: Option.match(
+                stated('CARGO_BUILD_TARGET', ({ build }) => build?.target),
+                { onNone: () => [''], onSome: Array.ensure },
+            ).map((triple) => (triple === 'host-tuple' ? '*' : parse(triple).name)),
             overrides: (reader: keyof typeof READERS | 'compile') => (overrides[reader] ?? []).map((env) => ({ env })),
             lockfile: lockfile.pipe(
                 Option.getOrElse(() => join(directory, 'Cargo.lock')),

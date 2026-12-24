@@ -91,7 +91,6 @@ const plugin = Plugin({
             const lock = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, posix.join(at, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }) });
             const { platforms: supported } = declared.locked(lock);
             const platforms = Array.dedupe(Array.getSomes(supported.map(NxWorkspace.platform)));
-            const linuxSupported = platforms.length === 0 || platforms.includes('linux');
             const host = Option.getOrUndefined(Manifest.platform(`${platform}-${arch}`));
             const hostPlatforms = host !== undefined && supported.includes(host) ? [host] : supported;
             const splitPack = supported.length > 1 && hostPlatforms.length < supported.length;
