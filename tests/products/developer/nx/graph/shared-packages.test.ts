@@ -34,7 +34,7 @@ it('patches a compiler several checkouts share at once, whole at every moment an
     Effect.gen(function* () {
         const seen = new Set<number | undefined>();
         const installs = Array.makeBy(4, () => run([execPath, PATCHER, 'patch', '--typescript'], { cwd: workspace.root }));
-        const read = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve))).pipe(Effect.andThen(Effect.sync(() => seen.add(statSync(shared, { throwIfNoEntry: false })?.size))), Effect.forever);
+        const read = Effect.sync(() => seen.add(statSync(shared, { throwIfNoEntry: false })?.size)).pipe(Effect.andThen(Effect.yieldNow), Effect.forever);
         yield* Effect.raceFirst(Effect.all(installs, { concurrency: 'unbounded' }), read);
 
         expect({ seen, installed: hashFile(shared), kept: hashFile(`${shared}.original`), files: readdirSync(dirname(shared)) }).toStrictEqual({
