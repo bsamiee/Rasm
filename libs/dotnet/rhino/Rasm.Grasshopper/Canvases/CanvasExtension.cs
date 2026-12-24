@@ -162,7 +162,7 @@ public closed record CanvasExtension {
     // --- [ATTACHMENT]
 
     public static IO<Unit> Attach(Canvas canvas, params Seq<CanvasExtension> extensions)
-        => extensions.MapM(extension => extension switch {
+        => Scopes.Attached(extensions.MapM(extension => extension switch {
             Layer layer => IO.lift(Fault.Unless(!layer.Replaces || layer.Pass.Replaceable, RhinoReason.Unsupported, layer.Pass))
                 >> layer.Pass.Within(canvas, args => {
                     layer.Paint(canvas, layer.ControlSpace ? args.Graphics.ControlContext : args.Graphics.ContentContext, args.Skin);
@@ -192,7 +192,7 @@ public closed record CanvasExtension {
                     >> IO.lift(() => canvas.RegisterIResponsive(responsive)),
                 _ => (IO.lift(() => canvas.PopFocus(responsive)).Map(unit) >> IO.lift(() => canvas.UnregisterIResponsive(responsive))).OnMainThread)),
             Attached attached => CanvasEvents.InDocument(canvas, document => attached.Body(canvas, document)),
-        }).Map(unit).BracketFail().OnMainThread;
+        }).Map(unit)).OnMainThread;
 
     private static IO<Unit> RedrawOn(Canvas canvas, HostEvent<Unit> changed)
         => changed.PerTurn().Within(_ => IO.lift(canvas.ScheduleRedraw));
@@ -220,7 +220,7 @@ public closed record CanvasExtension {
                select Added(canvas, item, buttons)),
                held => IO.lift(() => Optional(buttons.FindByName(item.Id)).Filter(current => ReferenceEquals(current, held)).Iter(current => {
                    current.Enabled = false;
-                   current.Close();
+                   buttons.Close(item.Id);
                })).OnMainThread)
            let normal = created.Colour
            let redraw = IO.lift(canvas.ScheduleRedraw)
