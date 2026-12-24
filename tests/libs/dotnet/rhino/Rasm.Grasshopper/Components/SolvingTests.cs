@@ -36,7 +36,7 @@ internal sealed class Dispatch : IDefined<ObjectDefinition> {
 internal sealed class Precision : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xf341ccc5, 0x740b, 0x43cf, 0xab, 0xdc, 0x1c, 0x8b, 0xee, 0x97, 0xf7, 0x41),
-        static (Tolerances tolerances) => (tolerances.Absolute, tolerances.Relative));
+        static (double scale, Tolerances tolerances) => (scale * tolerances.Absolute, scale * tolerances.Relative));
 }
 
 internal sealed class Truncated : IDefined<ObjectDefinition> {
@@ -67,7 +67,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
         RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
             from configured in IO.lift(() => (model.ModelAbsoluteTolerance, model.ModelRelativeTolerance) = (0.0078125, 0.03125)).OnMainThread
-            from graph in Definition.With<Precision>()
+            from graph in Definition.With<Precision>(Garden.TreeFromList([1d]))
             let pin = new RelativeTolerancePin()
             let tolerances = fun(() => (Assert.Single(Definition.Output<double>(graph.Component).AllItems), Assert.Single(Definition.Output<double>(graph.Component, 1).AllItems)))
             from pinned in DocumentEdit.Apply(graph.Document, ("Set", "Tolerance"),

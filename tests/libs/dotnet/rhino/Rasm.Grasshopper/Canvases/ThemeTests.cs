@@ -42,7 +42,7 @@ public sealed class ThemeTests {
             Assert.All([Side, Message, InputIcon, Tentative], id => Assert.DoesNotContain(edits, edit => edit.Property == id));
             Color changed = Assert.Single(edits.OfType<SkinEdit.Set>(), edit => edit.Property == Face).Binding.Value.ToEto();
             Assert.Equal(baseColour.Ab, changed.Ab);
-            Assert.True(changed.B >= changed.R);
+            Assert.True(changed.Bb >= changed.Rb);
             Assert.NotEqual(baseColour.Rb, changed.Rb);
         }).OnMainThread);
 
