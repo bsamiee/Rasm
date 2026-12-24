@@ -290,7 +290,7 @@ Executables are classified by the words their targets and the targets they link 
 
 | [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                       |
 | :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | `configure` | `rasm`                        | Every configure preset at once, for editors, `-c <preset>` one               |
+|  [01]   | `configure` | `rasm`                        | First preset its system shows, `-c <preset>` another, a lint one for clangd  |
 |  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                     |
 |  [03]   | `check`     | Member                        | Own units alone in `lint` or `xcode-lint`, linking nothing                   |
 |  [04]   | `fix`       | Member                        | Own units in `fix` or `xcode-fix`, then `clang-apply-replacements --format`  |
