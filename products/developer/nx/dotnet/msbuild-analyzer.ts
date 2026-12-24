@@ -63,6 +63,7 @@ const MsbuildAnalyzer = {
     variables: Struct.keys(Limits.fields),
     maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
     encode: (element: Xml.Element) => Stream.fromIterable(Xml.toEvents(element)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
+    escape: (text: string) => text.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`),
     settings,
     locate,
 } as const;

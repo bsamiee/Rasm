@@ -7,7 +7,16 @@
         "sources": { "type": "array", "description": "Folders and files the project compiles, relative to the workspace root, as the load holds every project it references", "items": { "type": "string", "minLength": 1 } },
         "nested": { "type": "array", "description": "Folders of referenced projects inside its own, relative to the workspace root", "items": { "type": "string", "minLength": 1 } },
         "command": { "type": "array", "minItems": 1, "description": "Arguments of dotnet before the subject it formats", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
+        "configuration": {
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "minLength": 1, "description": "MSBuild configuration" },
+                "projects": { "type": "array", "minItems": 1, "description": "Project files of the load declaring it, relative to the workspace root", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } }
+            },
+            "required": ["name", "projects"],
+            "additionalProperties": true,
+            "description": "Configuration a named run evaluates the projects declaring it in, as every other project of the load keeps its own default"
+        },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["project", "sources", "nested", "command"],

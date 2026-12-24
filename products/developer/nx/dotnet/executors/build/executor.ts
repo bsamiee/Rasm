@@ -22,7 +22,7 @@ const decodeOutcome = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.St
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const element = (name: string, attributes: Record.ReadonlyRecord<string, string> = {}, children: readonly Xml.Element[] = []): Xml.Element => ({ name, attributes, children });
-const include = (name: string, file: string) => element(name, { Include: file.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`) });
+const include = (name: string, file: string) => element(name, { Include: MsbuildAnalyzer.escape(file) });
 const requirement = (index: number) => element('Required', { Include: '$(MSBuildProjectFullPath)', AdditionalProperties: `BatchMember=${index}` });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

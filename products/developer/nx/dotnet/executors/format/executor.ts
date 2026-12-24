@@ -1,7 +1,7 @@
-import { posix, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { restore } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
@@ -13,27 +13,39 @@ const format = executor.batch(
         sources: Schema.Array(Schema.NonEmptyString).annotate({ description: 'Folders and files the project compiles, relative to the workspace root, as the load holds every project it references' }),
         nested: Schema.Array(Schema.NonEmptyString).annotate({ description: 'Folders of referenced projects inside its own, relative to the workspace root' }),
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet before the subject it formats' }),
-        env: executor.env,
+        configuration: Schema.Struct({ name: Schema.NonEmptyString.annotate({ description: 'MSBuild configuration' }), projects: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Project files of the load declaring it, relative to the workspace root' }) })
+            .annotate({ description: 'Configuration a named run evaluates the projects declaring it in, as every other project of the load keeps its own default' })
+            .pipe(Schema.optionalKey),
     }).annotate({ description: 'Runs dotnet format over the batched projects of one command and every target framework of theirs in one workspace load, failing the projects its findings name' }),
     (tasks, context) =>
-        Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options: { command, env, __unparsed__ }, project }) => Formatter.formatJson([command, env, __unparsed__, Struct.pick(project.data.metadata ?? {}, ['compilerDependencies'])])))).pipe(
+        Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options: { command, configuration, __unparsed__ }, project }) => Formatter.formatJson([command, configuration?.name, __unparsed__, Struct.pick(project.data.metadata ?? {}, ['compilerDependencies'])])))).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const { root } = context;
                     const fs = yield* FileSystem.FileSystem;
-                    const { command, env, __unparsed__ } = Array.headNonEmpty(group).options;
+                    const { command, configuration, __unparsed__ } = Array.headNonEmpty(group).options;
                     const directory = yield* fs.makeTempDirectoryScoped();
                     const solution = yield* restore.writeSolution(
                         directory,
                         group.map(({ options }) => resolve(root, options.project)),
                     );
+                    const stated = yield* UndefinedOr.match(configuration, {
+                        onUndefined: () => Effect.succeed({}),
+                        onDefined: Effect.fnUntraced(function* ({ name }) {
+                            const props = join(directory, 'configuration.props');
+                            const declaring = Array.dedupe(group.flatMap(({ options }) => options.configuration?.projects ?? []));
+                            const groups = declaring.map((file) => ({ name: 'PropertyGroup', attributes: { Condition: `'$(MSBuildProjectFullPath)' == '${MsbuildAnalyzer.escape(resolve(root, file))}'` }, children: [{ name: 'Configuration', attributes: {}, children: [name] }] }));
+                            yield* fs.writeFileString(props, yield* MsbuildAnalyzer.encode({ name: 'Project', attributes: {}, children: groups }));
+                            return { CustomBeforeDirectoryBuildProps: props };
+                        }),
+                    });
                     const nested = Array.difference(
                         group.flatMap(({ options }) => options.nested),
                         group.map(({ options }) => `${posix.dirname(options.project)}/`),
                     );
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
-                    const { success, stdout, stderr, message } = yield* run(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...env, TMPDIR: directory } }).pipe(
+                    const { success, stdout, stderr, message } = yield* run(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...stated, TMPDIR: directory } }).pipe(
                         Effect.map((ran) => ({ ...ran, stdout: '', success: true, message: '' })),
                         Effect.catchTag('ExitError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
                     );

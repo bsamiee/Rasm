@@ -49,6 +49,7 @@ const plugin = Plugin({
         });
         const runnable = nodes.some(({ benchmarks }) => benchmarks.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => bench.runnable)) : undefined;
         const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
+        const selected = (node: (typeof nodes)[number], configuration: string) => node.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase());
         const named = new Map([...context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
         const linkings = nodes.flatMap((node) => node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, node, target }))));
         const linkingsOf = Map.groupBy(linkings, Struct.get('node'));
@@ -169,7 +170,12 @@ const plugin = Plugin({
                     const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                     const nested = closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`);
                     const sources = [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase())).map((at) => at.replaceAll('\\', ''))];
-                    const format = (...command: readonly [string, ...string[]]) => ({ executor: context.executor('format'), weight: buildWeight, ...configure(({ configuration }) => ({ project: node.file, sources, nested, command, env: { Configuration: configuration } })) });
+                    const format = (...command: readonly [string, ...string[]]) => ({
+                        executor: context.executor('format'),
+                        weight: buildWeight,
+                        options: { project: node.file, sources, nested, command },
+                        configurations: Record.fromIterableWith(node.declared, ({ configuration }) => [configuration.toLowerCase(), { configuration: { name: configuration, projects: closure.filter((each) => selected(each, configuration) !== undefined).map(Struct.get('file')) } }] as const),
+                    });
                     const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                     const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                     const releaseNotes = Array.fromNullishOr(node.releases).flatMap((notes) => Record.values(notes).map(escapeGlob));
@@ -198,7 +204,7 @@ const plugin = Plugin({
                                         verb: 'build',
                                         target: {
                                             ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, documents }) => {
-                                                const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
+                                                const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (selected(each, configuration) ?? each.evaluated).configuration }));
                                                 return {
                                                     command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
                                                     outputs: [...outputs.map(escapeGlob), ...documents],
