@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { isAbsolute, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { getCallSites } from 'node:util';
@@ -61,16 +61,18 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, 
     } = yield* decodeLoader(Object.assign({}, ...modules));
     addToCompilationCache({ sourceMaps: [], fileDependencies: [], memoryCache: serializeCompilationCache().memoryCache.map(([file]) => [file, {}]) });
     const root = realpathSync(workspaceRoot);
+    const loader = dirname(createRequire(pwEntry).resolve('playwright/package.json'));
+    const isConfigured = (at: string) => isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at));
     const environment = new Set<string>();
     const track = (key: string | symbol) => {
         Array.fromNullishOr(
             Predicate.isString(key) &&
                 !environment.has(key) &&
                 !Record.has(variables, key) &&
-                getCallSites(200).some(({ scriptName }) => {
-                    const at = scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName;
-                    return isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at));
-                })
+                Array.findFirst(
+                    getCallSites(200).map(({ scriptName }) => (scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName)),
+                    (at) => isConfigured(at) || NxWorkspace.isContained(relative(loader, at)),
+                ).pipe(Option.exists(isConfigured))
                 ? key
                 : undefined,
         ).forEach((name) => {

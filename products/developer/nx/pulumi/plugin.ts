@@ -139,7 +139,7 @@ const plugin = Plugin({
                                 ),
                                 ...(unowned.length > 0 ? NxWorkspace.MANIFESTS : []),
                             ].map(escapeGlob),
-                            listings,
+                            listings: [...listings, ...[program, ...hosted].flatMap(Struct.get('builders')).map((at) => posix.join(escapeGlob(at), '**/*'))],
                             installed: [...compilers, program, ...hosted].flatMap(({ installed }) => installed),
                         };
                     }),

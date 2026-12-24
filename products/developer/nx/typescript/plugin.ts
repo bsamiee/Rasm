@@ -105,7 +105,7 @@ const plugin = Plugin({
                 const linked = (section: Record.ReadonlyRecord<string, string> = {}) =>
                     Record.toEntries(section).flatMap(([key, value]) => {
                         const name = WORKSPACE_ALIAS.exec(catalogs?.resolveCatalogReference(workspaceRoot, key, value) ?? value)?.groups?.['name'] ?? key;
-                        return Array.fromNullishOr(byName.get(name)).map((target) => ({ target, renamed: key !== name }));
+                        return Array.fromNullishOr(byName.get(name)).map((target) => ({ key, target, renamed: key !== name }));
                     });
                 const links = [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].flatMap(linked);
                 return [
@@ -114,6 +114,7 @@ const plugin = Plugin({
                         manifest,
                         names,
                         links,
+                        unlinked: [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].some((section = {}) => Record.toEntries(section).some(([key, value]) => value.startsWith('workspace:') && !links.some((link) => link.key === key))),
                         platforms: NxWorkspace.platforms(manifest.os ?? []),
                         publishable: manifest.version !== undefined && manifest.private !== true,
                         edges: Array.dedupe(links.filter(Struct.get('renamed')).map(Struct.get('target'))).map((target) => ({ source: root, target, type: DependencyType.implicit }) as const),
@@ -264,7 +265,7 @@ const plugin = Plugin({
             return {
                 rows,
                 listings: [...Array.dedupe(configs.map((at) => posix.join(escapeGlob(posix.dirname(at)), '*.json'))), ...decided.listings, ...lint.flatMap(Struct.get('listings'))],
-                sources: [...configs.map(escapeGlob), ...decided.sources, ...lint.flatMap(Struct.get('sources'))],
+                sources: [...decided.sources, ...lint.flatMap(Struct.get('sources'))],
                 installed: [...installedConfigs, ...lint.flatMap(Struct.get('installed'))],
             };
         };
@@ -374,7 +375,15 @@ const plugin = Plugin({
                     },
                     externalNodes: Record.fromIterableWith(replacements, ({ node }) => [node.name, node]),
                     edges: replacements.flatMap(Struct.get('edges')),
-                    sources: Array.dedupe([...catalogFiles, ...Array.fromNullishOr(context.options.jscpdConfig), `*/**/${NxWorkspace.MANIFESTS[0]}`, ...Array.fromNullishOr(context.options.knipConfig), ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))), ...own.sources]),
+                    sources: Array.dedupe([
+                        ...catalogFiles,
+                        ...Array.fromNullishOr(context.options.jscpdConfig),
+                        `*/**/${NxWorkspace.MANIFESTS[0]}`,
+                        ...Array.fromNullishOr(context.options.knipConfig),
+                        ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))),
+                        ...configs.map(escapeGlob),
+                        ...own.sources,
+                    ]),
                     listings: [SCRIPTS, MANIFESTS, ...own.listings],
                     installed: Array.dedupe([...Array.fromNullishOr(knipManifest), ...own.installed, ...replacements.flatMap(Struct.get('installed'))]),
                 };
@@ -531,9 +540,18 @@ const plugin = Plugin({
                     }),
                     externalNodes: Record.fromIterableBy(catalog, Struct.get('name')),
                     edges: member?.edges ?? [],
-                    sources: Array.dedupe([...(member === undefined ? [] : catalogFiles), ...Option.toArray(typedProject).flatMap(Struct.get('sources')), ...styled.flatMap(Struct.get('sources')), ...generated.flatMap(Struct.get('sources')), ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob))]),
+                    sources: Array.dedupe([
+                        ...(member === undefined ? [] : catalogFiles),
+                        ...(member?.unlinked === true ? [`**/${NxWorkspace.MANIFESTS[0]}`] : []),
+                        ...(sourcesOf.has(root) ? configs.map(escapeGlob) : []),
+                        ...Option.toArray(typedProject).flatMap(Struct.get('sources')),
+                        ...styled.flatMap(Struct.get('sources')),
+                        ...generated.flatMap(Struct.get('sources')),
+                        ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),
+                    ]),
                     listings: [
                         posix.join(escapeGlob(root), OWNERSHIP),
+                        SOLUTION,
                         ...Array.fromNullishOr(context.options.stylelintConfig).map(escapeGlob),
                         ...Option.toArray(typedProject).flatMap(Struct.get('listings')),
                         ...styled.flatMap(Struct.get('listings')),

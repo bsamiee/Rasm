@@ -199,8 +199,9 @@ const plugin = Plugin({
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
-                sources: Array.dedupe([...lockedFiles.map((held) => escapeGlob(held.file)), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
+                sources: Array.dedupe([...lockedFiles.map((held) => escapeGlob(held.file)), ...[root, ...extraSuites, ...owners.keys()].map((dir) => located(dir, Pyproject.file))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
+                environment: ['UV_*'],
                 executables: ['uv', 'blender_ext.py'],
             };
         });
