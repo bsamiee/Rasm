@@ -34,7 +34,8 @@ const ConfigLayer = Schema.Struct({
 const isTransparentLauncher = (value: string) => value === '' || parse(value).name.toLowerCase() === 'sccache';
 
 const CargoConfig = {
-    load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, readEnv: (name: string) => Option.Option<string> = (name) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty), startDir: string = cwd) {
+    load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, startDir: string = cwd) {
+        const readEnv = (name: string) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty);
         const directory = resolve(workspaceRoot, cwd);
         const relativize = (at: string) => NxWorkspace.relativize(workspaceRoot, at);
         const fromDirectory = (at: string) => resolve(directory, at);

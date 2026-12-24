@@ -12,8 +12,6 @@ const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeTarget = Schema.decodeUnknownResult(Schema.Struct(Struct.Record(['project', 'target'], Schema.String)));
-const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.optionalKey) })) });
-const Manifest = Schema.Struct({ ...NxWorkspace.dependencyFields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
 const Reply = Schema.Struct({
     ...Struct.Record(['environment', 'routes', 'reported', 'quiet', 'commands'], Schema.Array(Schema.String)),
     workers: Schema.Int,
@@ -33,18 +31,13 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
+        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, settings, resolveOutput, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
                 ? Effect.gen(function* () {
-                      const manifest = readJson(posix.join(home, 'package.json'), Manifest);
-                      const declaredPackages = Option.match(manifest, { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held, ['dependencies', 'devDependencies', 'optionalDependencies']) });
-                      const declaredPlatforms = Option.orElse(readJson(posix.join(home, 'project.json'), ProjectSettings), () => Option.flatMapNullishOr(manifest, Struct.get('nx'))).pipe(
-                          Option.flatMapNullishOr(({ metadata }) => metadata?.platforms),
-                          Option.getOrElse(() => NxWorkspace.Platform.literals),
-                      );
-                      const platforms = Array.intersection(NxWorkspace.platforms(Option.getOrUndefined(manifest)?.os ?? []), declaredPlatforms);
+                      const { platforms, ...sections } = settings(home);
+                      const declaredPackages = NxWorkspace.dependencyNames(sections, ['dependencies', 'devDependencies', 'optionalDependencies']);
                       const resolvedOutput = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, home));
                       const config = yield* Plugin.config({
                           context,
@@ -54,7 +47,6 @@ const plugin = Plugin({
                           task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput, variables: { PLAYWRIGHT_OUTPUT_DIR: join(workspaceRoot, resolvedOutput) } }) },
                           specifiers: ['@playwright/test', ...declaredPackages],
                           codegen: targetName('codegen'),
-                          extraSources: [posix.join(home, 'package.json')],
                       });
                       const resolved = config.evaluated;
                       const hasWebServer = resolved.webServerCount > 0;
@@ -125,12 +117,7 @@ const plugin = Plugin({
                                   ...outsideTestDirs,
                                   ...config.inputs,
                                   ...envInputs,
-                                  ...rows
-                                      .flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)]))
-                                      .map((at) => {
-                                          const rel = posix.relative(home, at);
-                                          return `!${NxWorkspace.isContained(rel) ? posix.join('{projectRoot}', escapeGlob(rel)) : NxWorkspace.fileset(at)}`;
-                                      }),
+                                  ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => NxWorkspace.excluded(home, escapeGlob(at))),
                               ],
                               outputs: Array.dedupe(outputs.flatMap((at) => (NxWorkspace.isContained(at) ? [NxWorkspace.fileset(at)] : []))),
                               metadata: { description, help: Plugin.help(`${exec()} playwright test --help`, '--project', '<name>') },
@@ -154,7 +141,7 @@ const plugin = Plugin({
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),
                       };
                   })
-                : unregistered(home);
+                : {};
         };
     },
 });

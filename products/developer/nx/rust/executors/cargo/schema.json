@@ -7,7 +7,7 @@
         "commands": {
             "type": "array",
             "minItems": 1,
-            "description": "Runs Cargo commands in order, placing --package flags between args and passthroughArgs. Read-only checks with --keep-going collect diagnostics across commands",
+            "description": "Runs Cargo commands in order up to the first a task fails, placing --package flags between args and passthroughArgs",
             "items": [
                 {
                     "type": "object",
@@ -15,7 +15,7 @@
                         "args": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                         "passthroughArgs": { "type": "array", "items": { "type": "string" } },
                         "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                        "expectTestSuites": { "type": "boolean" }
+                        "moduleFilesEnvPrefixes": { "type": "array", "description": "Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files", "items": { "type": "string" } }
                     },
                     "required": ["args"],
                     "additionalProperties": true
@@ -27,15 +27,14 @@
                     "args": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                     "passthroughArgs": { "type": "array", "items": { "type": "string" } },
                     "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                    "expectTestSuites": { "type": "boolean" }
+                    "moduleFilesEnvPrefixes": { "type": "array", "description": "Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files", "items": { "type": "string" } }
                 },
                 "required": ["args"],
                 "additionalProperties": true
             }
         },
         "packages": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Folder of each selected package by name, relative to the Nx workspace root" },
-        "batchGroup": { "type": "string", "description": "Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification" },
-        "moduleFilesEnvPrefixes": { "type": "array", "description": "Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files", "items": { "type": "string" } },
+        "batchGroup": { "type": "string", "description": "Batched tasks with different group keys run in separate Cargo processes, as unified features or output naming no crate require" },
         "warnings": { "type": "string", "enum": ["warn", "allow", "deny"], "description": "Cargo build.warnings policy in effect, where deny fails each crate a lint warning names" },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }

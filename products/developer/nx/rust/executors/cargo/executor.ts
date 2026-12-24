@@ -6,7 +6,7 @@ import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
-import { Array, Cause, Clock, Console, Effect, Equal, Match, Number, Option, Order, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Console, Effect, Equal, Match, Number, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,14 +35,18 @@ const classifyEvent = Match.type<unknown>().pipe(
 const runCargo = executor.batch(
     Schema.Struct({
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
-        commands: Schema.NonEmptyArray(Schema.Struct({ args: Schema.NonEmptyArray(Schema.String), passthroughArgs: Schema.String.pipe(Schema.Array, Schema.optionalKey), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), expectTestSuites: Schema.optionalKey(Schema.Boolean) })).annotate({
-            description: 'Runs Cargo commands in order, placing --package flags between args and passthroughArgs. Read-only checks with --keep-going collect diagnostics across commands',
-        }),
+        commands: Schema.NonEmptyArray(
+            Schema.Struct({
+                args: Schema.NonEmptyArray(Schema.String),
+                passthroughArgs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+                env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+                moduleFilesEnvPrefixes: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files' }),
+            }),
+        ).annotate({ description: 'Runs Cargo commands in order, up to the first a task fails, placing --package flags between args and passthroughArgs' }),
         packages: Schema.Record(Schema.String, Schema.String)
             .annotate({ description: 'Folder of each selected package by name, relative to the Nx workspace root' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification' }),
-        moduleFilesEnvPrefixes: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files' }),
+        batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, as unified features or output naming no crate require' }),
         warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])).annotate({ description: 'Cargo build.warnings policy in effect, where deny fails each crate a lint warning names' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate' }),
@@ -57,20 +61,15 @@ const runCargo = executor.batch(
             Effect.cached,
             Effect.map((rustFiles) =>
                 Stream.paginate(
-                    tasks.map(({ id, project, options, launch }) => ({ ...options, id, launch, project: project.name, at: resolve(root, project.data.root), rejected: false, said: Array.empty<string>(), startTime: globalThis.Number.POSITIVE_INFINITY })),
+                    tasks.map(({ id, project, options, launch }) => ({ ...options, id, launch, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: globalThis.Number.POSITIVE_INFINITY })),
                     Effect.fnUntraced(function* (planned) {
                         const clock = yield* Clock.Clock;
-                        const first = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
-                        const { cwd, batchGroup, moduleFilesEnvPrefixes, commands, __unparsed__, launch } = first;
+                        const { cwd, batchGroup, commands, __unparsed__, launch } = yield* Effect.fromOption(Array.head(planned));
                         const command = Array.headNonEmpty(commands);
-                        const [group, others] = Array.partition(planned, (task) =>
-                            (command.args[0] === 'test' ? task === first : Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefixes, task.commands[0], task.__unparsed__, task.launch.channels, task.launch.seed], [cwd, batchGroup, moduleFilesEnvPrefixes, command, __unparsed__, launch.channels, launch.seed]))
-                                ? Result.succeed(task)
-                                : Result.fail(task),
-                        );
+                        const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.batchGroup, task.commands[0], task.__unparsed__, task.launch.channels, task.launch.seed], [cwd, batchGroup, command, __unparsed__, launch.channels, launch.seed]) ? Result.succeed(task) : Result.fail(task)));
                         const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
                         const startTime = clock.currentTimeMillisUnsafe();
-                        const moduleEnv = command.args[0] === 'dylint' && moduleFilesEnvPrefixes !== undefined ? Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const)) : {};
+                        const moduleEnv = command.moduleFilesEnvPrefixes === undefined ? {} : Record.fromEntries(Array.cartesianWith(command.moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const));
                         const pkgArgs = Record.collect(folders, (name, folder) => `--package=${pathToFileURL(folder).href}#${name}`);
                         const passArgs = Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') });
                         const handle = yield* ChildProcess.make('cargo', [...command.args, ...pkgArgs, ...passArgs, ...__unparsed__], { cwd: resolve(root, cwd), env: { ...moduleEnv, ...command.env }, extendEnv: true, detached: false, stdin: 'ignore', stderr: 'pipe' }).pipe(
@@ -115,25 +114,22 @@ const runCargo = executor.batch(
                             }),
                         );
                         const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
+                        const suited = events.some(Struct.get('tested'));
                         const results = group.map((task) => {
                             const own = owned[task.at] ?? [];
-                            const proven = command.expectTestSuites === true ? own.some(Struct.get('tested')) : code === 0 || (group.length > 1 && events.some(Struct.get('halted')) && own.some(Struct.get('built')));
+                            const proven = suited ? own.some(Struct.get('tested')) : code === 0 || (launch.channels === undefined && group.length > 1 && events.some(Struct.get('halted')) && own.some(Struct.get('built')));
                             const empty = code === 0 && !proven;
                             const failed = empty || own.some((event) => event.failed || (event.linted && task.warnings === 'deny'));
-                            const passed = proven && (broken.size === 0 || broken.isDisjointFrom(new Set(Reach.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
+                            const passed = !failed && proven && (broken.size === 0 || broken.isDisjointFrom(new Set(Reach.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
                             const said = Array.dedupe([...task.said, ...own.flatMap(Struct.get('said')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]);
                             return { ...task, failed, passed, said, startTime: Number.min(task.startTime, startTime), endTime: own.at(-1)?.at ?? ended };
                         });
                         const attributed = results.some(Struct.get('failed'));
-                        const keepGoing = launch.channels !== undefined || command.expectTestSuites === true || command.args[0] === 'test' || (!command.args.includes('--fix') && (command.passthroughArgs ?? command.args).includes('--keep-going'));
                         const fallbackOutput = `${stderr}${stderr === '' || stderr.endsWith('\n') ? '' : '\n'}${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`;
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
-                            const rejected = task.rejected || failed;
-                            const success = passed && !rejected;
                             const next = Array.tailNonEmpty(task.commands);
-                            const out = (failed || passed ? task.said : [...task.said, fallbackOutput]).join('');
-                            const result = attributed && !rejected && !passed ? { success, status: 'skipped' as const, terminalOutput: task.said.join('') } : { success, terminalOutput: out, startTime: task.startTime, endTime };
-                            return (failed ? keepGoing : passed) && Array.isReadonlyArrayNonEmpty(next) ? Result.succeed({ ...task, rejected, commands: next }) : Result.fail<BatchExecutorTaskResult>({ task: task.id, result });
+                            const result = attributed && !failed && !passed ? { success: false, status: 'skipped' as const, terminalOutput: task.said.join('') } : { success: passed, terminalOutput: (failed || passed ? task.said : [...task.said, fallbackOutput]).join(''), startTime: task.startTime, endTime };
+                            return passed && Array.isReadonlyArrayNonEmpty(next) ? Result.succeed({ ...task, commands: next }) : Result.fail<BatchExecutorTaskResult>({ task: task.id, result });
                         });
                         return [settled, Option.liftPredicate([...others, ...left], Array.isReadonlyArrayNonEmpty)] as const;
                     }, Effect.scoped),

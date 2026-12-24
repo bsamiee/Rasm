@@ -274,7 +274,8 @@ Clang tooling:
 Tasks configure what they need, with no step before them:
 - Tasks configure their one preset, then read its File API reply for the targets, fixes and benchmarks of their project
 - Members a preset leaves out by any other condition end as `skipped`, naming the preset, and enter no cache
-- Each configure ends with `ninja -t cleandead` to remove outputs missing from the new build rules. It also drops trees of deleted presets
+- Each configure of a `Ninja` tree ends with `ninja -t cleandead` to remove outputs missing from the new build rules. `Ninja Multi-Config` trees skip it, as it deletes the objects of other configurations
+- Configures drop the trees of deleted presets
 - Nx groups compatible tasks by tree, preset and arguments. Each group locks its binary directory through configure, build and follow-up steps
 - Builds without follow-up steps report each project once its last Ninja step ends, and Nx caches it then
 - Failed steps belong to the project holding their output. Projects such a step stops end as `skipped` beside it, and fail with its output alone

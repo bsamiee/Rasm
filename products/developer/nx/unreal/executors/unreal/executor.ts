@@ -1,5 +1,5 @@
 import { dirname, extname, join, parse, posix, resolve } from 'node:path';
-import { escapeGlob, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
+import { escapeGlob, type ProjectGraphProjectNode } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
@@ -24,7 +24,7 @@ const Strings = Schema.Array(Schema.String);
 const Prefix = Schema.Struct(Struct.Record(['tree', 'configuration', 'folder'], Schema.String));
 const Options = Schema.Struct({
     descriptor: Schema.optionalKey(Schema.String).annotate({ description: '.uproject or .uplugin, relative to the workspace root as each other path, absent when installing a CMake prefix alone' }),
-    hosts: executor.defaulted(Strings, [], '.uproject files loading the descriptor, their engine associations naming its engines'),
+    hosts: Strings.check(Schema.isMinLength(1)).annotate({ description: '.uproject files loading the descriptor, their engine associations naming its engines' }),
     dependencies: executor.defaulted(Strings, [], 'Plug-ins passed to BuildPlugin as -Dependencies'),
     arguments: executor.defaulted(Strings, [], 'Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor'),
     databases: executor.defaulted(Strings, [], 'Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database'),
@@ -35,19 +35,19 @@ const Options = Schema.Struct({
     checkFab: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Validates Fab store packaging rules without writing archives' }),
     archive: Schema.optionalKey(Schema.String).annotate({ description: 'Folder emptied, then receiving a Fab-validated source archive per engine, absent archiving nothing' }),
     builds: executor.defaulted(Schema.String, '.', 'Folder of BuildPlugin packages that checks, archives, and installs read'),
-    users: executor.defaulted(Strings, [], '.uproject files enabling a plug-in from elsewhere, each receiving the package of its engine'),
+    users: executor.defaulted(Strings, [], 'Hosts enabling a plug-in from elsewhere, each receiving the package of its engine'),
     engineIdentity: Schema.optionalKey(Schema.String).annotate({ description: 'Graph-stamped digest of engine Build.version and compiler identity for cache keying' }),
 }).annotate({ description: 'Installs CMake prefixes of native packages and runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveEditors = Effect.fnUntraced(function* (root: string, hosts: readonly string[], subject: string) {
-    const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(Engine.find(resolve(root, at)), (error) => ({ at, project: resolve(root, at), error })));
-    yield* editors.length === 0 ? Effect.fail(skips[0]?.error ?? NxError.of({ _tag: 'Missing', expected: 'at least one host .uproject' }, subject)) : Effect.forEach(skips, ({ at, error }) => Console.log(`skipped ${at}: ${error.message}`), { discard: true });
+const resolveEditors = Effect.fnUntraced(function* (root: string, hosts: readonly string[]) {
+    const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(Engine.find(resolve(root, at)), (error) => ({ at, error })));
+    yield* editors.length === 0 && Array.isReadonlyArrayNonEmpty(skips) ? Effect.fail(skips[0].error) : Effect.forEach(skips, ({ at, error }) => Console.log(`skipped ${at}: ${error.message}`), { discard: true });
     const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
     const ambiguous = Record.toEntries(Array.groupBy(engines, Struct.get('version'))).find(([, group]) => group.length > 1);
     yield* ambiguous === undefined ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(ambiguous[1], Struct.get('root')) }, ambiguous[0]));
-    return { editors, engines, skips };
+    return { editors, engines };
 });
 
 const installPrefix = Effect.fnUntraced(function* (root: string, project: ProjectGraphProjectNode, { tree, configuration, folder }: typeof Prefix.Type, engine: Engine) {
@@ -57,7 +57,7 @@ const installPrefix = Effect.fnUntraced(function* (root: string, project: Projec
     yield* install([[staged, prefix]]);
 }, Effect.scoped);
 
-const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: Engine) => (Record.isEmptyReadonlyRecord(packages) ? Effect.void : install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host)] as const)));
+const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: Engine) => install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host.name)] as const));
 
 const runAutomation = Effect.fnUntraced(function* (root: string, name: string, folder: string, editors: readonly Engine[], extra: readonly string[], shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' }) {
     const fs = yield* FileSystem.FileSystem;
@@ -67,13 +67,14 @@ const runAutomation = Effect.fnUntraced(function* (root: string, name: string, f
             const host = parse(editor.project).name;
             const reports = resolve(root, folder, host);
             const log = join(reports, `${host}.log`);
+            const saved = yield* editor.saved;
             const crashes = Effect.map(
-                Effect.forEach([editor.saved, join(dirname(editor.project), 'Saved')], (at) => Effect.map(NxWorkspace.list(join(at, 'Crashes')), (entries) => entries.map((entry) => join(at, 'Crashes', entry))), { concurrency: 'unbounded' }),
+                Effect.forEach([saved, join(dirname(editor.project), 'Saved')], (at) => Effect.map(NxWorkspace.list(join(at, 'Crashes')), (entries) => entries.map((entry) => join(at, 'Crashes', entry))), { concurrency: 'unbounded' }),
                 Array.flatten,
             );
             yield* fs.remove(reports, { recursive: true, force: true });
             const before = yield* crashes;
-            const execution = yield* Effect.result(run([join(editor.root, 'Engine', 'Binaries', editor.host, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...extra], shell));
+            const execution = yield* Effect.result(run([join(editor.root, 'Engine', 'Binaries', editor.host.name, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...extra], shell));
             const index = yield* NxWorkspace.decodeFile(Report, join(reports, 'index.json')).pipe(Effect.result);
             const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
             const after = yield* crashes;
@@ -100,7 +101,7 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
     const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? Manifest.parseIni(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
     const folders = Record.keys(manifest.nx.packages);
     const ignored = new Set(folders.flatMap((within) => Record.values(Engine.hosts).map((host) => posix.join(name, within, host.name, '.gitignore'))));
-    const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
+    const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, within, file), join(from, within, file)] as const);
     const keepEntry = ([file]: readonly [string, string]) => !ignored.has(file) && extname(file) !== '.map';
     const checkPaths = (archived: readonly string[]) => {
         const segments = archived.map((file) => file.split('/'));
@@ -114,7 +115,7 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
             ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
         ];
     };
-    const baseEntries = [...place(dir)(sources), [posix.join(name, base), plugin] as const].filter(keepEntry);
+    const baseEntries = place(dir)(sources).filter(keepEntry);
     const baseKeys = new Set(baseEntries.map(([file]) => file));
     const stated = [
         ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
@@ -168,7 +169,7 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
 const unreal = executor(Options, function* (options, { root, project }) {
     const fs = yield* FileSystem.FileSystem;
     const { descriptor, dependencies, databases, packages, report, archive, __unparsed__ } = options;
-    const { editors, engines, skips } = yield* resolveEditors(root, options.hosts, descriptor ?? project.name);
+    const { editors, engines } = yield* resolveEditors(root, options.hosts);
     const shell = { cwd: root, stdout: 'inherit', stderr: 'inherit' } as const;
     yield* Effect.forEach(Array.cartesian(Array.fromNullishOr(options.prefix), engines), ([prefix, engine]) => installPrefix(root, project, prefix, engine), { discard: true });
     const plugin = resolve(root, descriptor ?? '');
@@ -178,7 +179,7 @@ const unreal = executor(Options, function* (options, { root, project }) {
         (editor) =>
             Effect.andThen(
                 stagePackages(root, packages, editor),
-                run([join(editor.scripts, 'RunUBT.sh'), '-TargetType=Editor', editor.host, `-Project=${editor.project}`, '-WaitMutex', '-NoHotReload', ...options.arguments, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...(report === undefined ? __unparsed__ : [])], shell),
+                run([join(editor.scripts, 'RunUBT.sh'), '-TargetType=Editor', editor.host.name, `-Project=${editor.project}`, '-WaitMutex', '-NoHotReload', ...options.arguments, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...(report === undefined ? __unparsed__ : [])], shell),
             ),
         { discard: true },
     );
@@ -193,7 +194,6 @@ const unreal = executor(Options, function* (options, { root, project }) {
             const destination = resolve(root, folder, engine.version, name);
             yield* fs.makeDirectory(dirname(destination), { recursive: true });
             const staged = join(yield* fs.makeTempDirectoryScoped({ directory: dirname(destination) }), name);
-            yield* fs.makeDirectory(staged);
             yield* stagePackages(root, packages, engine);
             yield* run([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${staged}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...__unparsed__], { ...shell, env: { uebp_LogFolder: resolve(root, log, engine.version) } });
             yield* install([[staged, destination]]);
@@ -202,14 +202,11 @@ const unreal = executor(Options, function* (options, { root, project }) {
     );
     yield* report === undefined ? Effect.void : runAutomation(root, name, report, editors, __unparsed__, shell);
     yield* descriptor !== undefined && (options.checkFab === true || archive !== undefined) ? packageFab(root, descriptor, plugin, options, engines) : Effect.void;
-    const pairs = yield* Effect.forEach(
-        Array.difference(
-            options.users.map((at) => resolve(root, at)),
-            skips.map(Struct.get('project')),
-        ),
-        (at) => Effect.map(Engine.find(at), ({ version }) => [resolve(root, options.builds, version, name), join(dirname(at), 'Plugins', name)] as const),
+    const users = new Set(options.users.map((at) => resolve(root, at)));
+    yield* install(
+        editors.filter((editor) => users.has(editor.project)).map((editor) => [resolve(root, options.builds, editor.version, name), join(dirname(editor.project), 'Plugins', name)] as const),
+        (staged) => fs.writeFileString(join(staged, '.gitignore'), '*\n'),
     );
-    yield* Array.isReadonlyArrayNonEmpty(pairs) ? install(pairs, (staged) => fs.writeFileString(join(staged, '.gitignore'), '*\n')) : Effect.void;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

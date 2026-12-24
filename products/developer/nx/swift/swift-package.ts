@@ -2,10 +2,10 @@ import { extname, isAbsolute, join, posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
-import { hashFile, hashObject, isCI } from '@nx/devkit/internal';
+import { getDaemonClientEnvGeneration, hashFile, hashObject, isCI, PluginCache } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, Duration, Effect, FileSystem, Glob, Option, Record, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Config, Duration, Effect, FileSystem, Glob, Option, Record, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
@@ -31,6 +31,7 @@ const STANDARD_FLAG = /^--?std=/v;
 const BENCHMARK_PLUGIN = 'BenchmarkPlugin';
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
+const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +39,7 @@ const Strings = NxWorkspace.listOf(Schema.String);
 const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
 const Named = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]).pipe(Schema.optionalKey);
 const Owned = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey);
-const Settings = Schema.Array(
+const Settings = NxWorkspace.listOf(
     Schema.Struct({
         tool: Schema.String,
         condition: Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings }).pipe(Schema.optionalKey),
@@ -48,7 +49,7 @@ const Settings = Schema.Array(
 const decodeDumped = Schema.decodeEffect(
     Schema.Struct({
         name: Schema.String,
-        defaultSettings: Settings.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        defaultSettings: Settings,
         platforms: NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String })),
         ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
         products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }) })),
@@ -75,12 +76,16 @@ const decodeDumped = Schema.decodeEffect(
         ),
     }).pipe(Schema.fromJsonString),
 );
-const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString }).pipe(Schema.fromJsonString));
+const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString, paths: Schema.Struct({ runtimeResourcePath: Schema.NonEmptyString }) }).pipe(Schema.fromJsonString));
 const PublishedFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
+const limited =
+    (subject: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.flatMap(TIME_LIMIT, (duration) => Effect.timeoutOrElse(effect, { duration, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(duration)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, subject) }));
 const inspectToolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
@@ -88,19 +93,35 @@ const inspectToolchain = Effect.gen(function* () {
     const developer = Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), read(['xcode-select', '--print-path'])]).pipe(Effect.tap(fs.access));
     const swift = Effect.promise(() => which('swift', { nothrow: true })).pipe(Effect.flatMap(Effect.fromNullishOr));
     const located = yield* Effect.all([Effect.map(developer, (at) => join(at, '..', 'version.plist')), swift], UNBOUNDED).pipe(Effect.orElseSucceed(Array.empty<string>));
-    const selected = yield* Effect.option(
-        located.length === 0
-            ? Effect.fail(undefined)
-            : Effect.all({ swift: read(['xcrun', '--sdk', 'macosx', '--find', 'swift']).pipe(Effect.tap(fs.access)), version: Effect.flatMap(read(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']), decodeTargetInfo).pipe(Effect.map(Struct.get('compilerVersion'))) }, UNBOUNDED),
-    );
-    const installed = Array.dedupe([...located, ...Option.toArray(selected).map(Struct.get('swift'))]);
-    const version = Option.map(selected, Struct.get('version'));
+    const selected = yield* Effect.option(located.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']), decodeTargetInfo));
+    const installed = Array.dedupe([...located, ...Option.toArray(selected).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
+    const version = Option.map(selected, Struct.get('compilerVersion'));
     return { installed, compiler: Option.flatMap(version, released(COMPILER_RELEASE)), stamp: hashObject([installed.map((at) => [at, hashFile(at)]), Option.getOrNull(version), Record.map(selection, Option.getOrNull)]) };
-});
+}).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
 const productsAt = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
 const manifestSources = (file: string) => [escapeGlob(file), posix.join(escapeGlob(posix.dirname(file)), 'Package@swift-*.swift')];
 const scratchAt = (cacheRoot: string, folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
+const dumps = Cache.makeWith(
+    Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, file, stamp, generation }: { readonly workspaceRoot: string; readonly cacheRoot: string; readonly file: string; readonly stamp: string; readonly generation: number }) {
+        const folder = posix.dirname(file);
+        const store = () => new PluginCache<{ readonly stamp: string; readonly dump: string }>(NxWorkspace.dataDirectory(workspaceRoot, 'rasm-nx-swift-manifests.hash'));
+        const held = store().get(file);
+        const dumped = runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratchAt(cacheRoot, folder), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(
+            limited(file),
+            Effect.map(Struct.get('stdout')),
+            Effect.tap((dump) =>
+                Effect.sync(() => {
+                    const next = store();
+                    next.set(file, { stamp, dump });
+                    next.writeToDisk();
+                }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === generation))),
+            ),
+        );
+        return yield* decodeDumped(held?.stamp === stamp ? held.dump : yield* dumped);
+    }),
+    { capacity: Number.POSITIVE_INFINITY, timeToLive: () => Duration.zero, requireServicesAt: 'lookup' },
+).pipe(Effect.runSync);
 
 const SwiftPackage = {
     environment: TOOLCHAIN_ENVIRONMENT,
@@ -111,14 +132,11 @@ const SwiftPackage = {
     manifestSources,
     scratch: scratchAt,
     products: productsAt,
-    traited: (scratch: string, traits: readonly string[]) => (traits.length === 0 ? { scratch, flags: [] } : { scratch: `${scratch}-${traits.join('-')}`, flags: ['--traits', traits.join(',')] }),
     open: Effect.fnUntraced(function* ({ workspaceRoot, manifests, cacheRoot }: { readonly workspaceRoot: string; readonly manifests: readonly string[]; readonly cacheRoot: string }) {
         const fs = yield* FileSystem.FileSystem;
-        const duration = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
-        const limited = (file: string) => Effect.timeoutOrElse({ duration, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(duration)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, file) });
+        const generation = getDaemonClientEnvGeneration();
         const { installed, compiler, stamp } = yield* platform === 'darwin' ? inspectToolchain.pipe(limited(workspaceRoot)) : Effect.succeed({ installed: Array.empty<string>(), compiler: Option.none(), stamp: '' });
         const hashes = new Map(Array.zip(manifests, installed.length === 0 || manifests.length === 0 ? [] : yield* Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, manifests.map(manifestSources)), catch: NxError.from({ _tag: 'Unavailable' }, 'Swift package manifests') })));
-        const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
         const realPath = (at: string) =>
             fs.realPath(join(workspaceRoot, at)).pipe(
                 Effect.map((real) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, real), NxWorkspace.isWorkspacePath), () => at)),
@@ -128,14 +146,11 @@ const SwiftPackage = {
             installed,
             read: Effect.fnUntraced(function* (file: string) {
                 const folder = posix.dirname(file);
-                const scratch = scratchAt(cacheRoot, folder);
                 const tools = released(TOOLS_RELEASE)(yield* fs.readFileString(resolve(workspaceRoot, file)));
                 const required = [...Option.toArray(tools).map((held) => ({ ...held, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
                 const newer = Option.toArray(compiler).flatMap((running) => required.filter(({ rank }) => rank > running.rank).map(({ subject, text }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${text} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file)));
                 yield* Effect.forEach(newer, Effect.fail, { discard: true });
-                const dumped = yield* dumps
-                    .read({ file }, hashObject([hashes.get(file) ?? '', stamp]), runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(limited(file), Effect.map(Struct.get('stdout'))))
-                    .pipe(Effect.flatMap(decodeDumped));
+                const dumped = yield* Cache.get(dumps, { workspaceRoot, cacheRoot, file, generation, stamp: hashObject([hashes.get(file) ?? '', stamp]) });
                 const names = new Set(dumped.targets.map(Struct.get('name')));
                 const plugins = new Set(dumped.targets.filter(({ type }) => type === 'plugin').map(Struct.get('name')));
                 const manifest = Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))
@@ -268,7 +283,7 @@ const SwiftPackage = {
                     name: dumped.name,
                     benchmarks,
                     remote: remotes.length > 0,
-                    products: products.map((product) => ({ ...product, shipped: published.some((glob) => Glob.match(glob, join(productsAt(scratch, 'Release'), product.name))) })),
+                    products: products.map((product) => ({ ...product, shipped: published.some((glob) => Glob.match(glob, join(productsAt(scratchAt(cacheRoot, folder), 'Release'), product.name))) })),
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
                     localDependencies: dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),
