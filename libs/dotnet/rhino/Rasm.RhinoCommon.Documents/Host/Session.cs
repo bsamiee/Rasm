@@ -464,7 +464,7 @@ public static class Session {
                 .Bind(scope => IO.liftVAsync(_ => work.RunAsync(scope))).Bracket());
     }
 
-    private static IO<JoinableTaskContext> Threading
+    internal static IO<JoinableTaskContext> Threading
         => IO.liftVAsync(static environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
             ? ValueTask.FromResult(s_threading.Value)
             : Application.Instance switch {
