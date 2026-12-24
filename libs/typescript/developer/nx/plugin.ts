@@ -91,6 +91,7 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly target: TargetConfiguration;
     readonly release?: boolean;
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
+    readonly configurations?: Record.ReadonlyRecord<string, readonly (typeof NxWorkspace.Platform.Type)[]>;
     readonly local?: boolean;
     readonly technology?: string | null;
     readonly variant?: string;
@@ -700,7 +701,15 @@ const Plugin = Object.assign(
                         const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: LAUNCH, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
-                        const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, local: row.local === true, platforms, elsewhere: platforms.length > 0 && !platforms.some((system) => system === process.platform) };
+                        const entry = {
+                            ...place(verb),
+                            target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) },
+                            release: row.release === true,
+                            local: row.local === true,
+                            platforms,
+                            limits: row.configurations ?? {},
+                            elsewhere: platforms.length > 0 && !platforms.some((system) => system === process.platform),
+                        };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
                     });
                     const variants = Array.groupBy(rows, Struct.get('name'));
@@ -722,7 +731,7 @@ const Plugin = Object.assign(
                     const selections = Record.map(variants, (named) =>
                         Record.map(
                             Array.groupBy(
-                                named.flatMap(({ target, platforms }) => Record.keys(target.configurations ?? {}).map((configuration) => ({ configuration, platforms }))),
+                                named.flatMap(({ target, platforms, limits: selected }) => Record.keys(target.configurations ?? {}).map((configuration) => ({ configuration, platforms: selected[configuration] ?? platforms }))),
                                 Struct.get('configuration'),
                             ),
                             (stating) => systemsOf(stating.map(Struct.get('platforms'))),
