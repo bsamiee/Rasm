@@ -4,8 +4,13 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Order, Path, Schema, String } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SESSIONS = '.in_use';
+const PLACED = `stage=$1; shift; installed=$(claude plugin install "$@" --json | tail -n 1) && target=$(claude plugin list --json | jq -er --argjson installed "$installed" --arg root "$PWD" '[.[] | select(.id == $installed.pluginId and .scope == $installed.scope and (.projectPath // $root) == $root)][0] | if .readFromFolder then error("Claude Code loads \\($installed.pluginId) in place from \\(.readFromFolder)") else .installPath // error("\\($installed.pluginId) states no installPath") end') && rsync -a --delete --exclude=/${SESSIONS} "$stage"/ "$target"/`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,27 +26,61 @@ const claude = (cwd: string, ...args: readonly string[]) => Effect.map(run(['cla
 
 const install = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),
-    function* ({ marketplace, __unparsed__ }, { project, root, sources }) {
+    function* ({ marketplace, __unparsed__ }, { host, project, root, sources }) {
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
         const manifest = yield* Effect.fromOption(
             Array.findFirst(Array.sortWith(files, String.length, Order.Number), (file) => posix.join(Manifest.root(file), Manifest.file) === file),
             () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, project.name),
         );
         const folder = Manifest.root(manifest);
-        const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, manifest, { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
-        const selection = yield* marketplace === undefined
-            ? Effect.succeed([name])
-            : Effect.map(Effect.all([NxWorkspace.decodeFile(Manifest.Marketplace, marketplace, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Added)], { concurrency: 'unbounded' }), ([catalog, added]) =>
-                  added.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, marketplace)],
-              );
-        const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
-        const held = (yield* Effect.flatMap(claude(root, 'list'), Plugins)).find((row) => row.id === pluginId && row.scope === scope && (row.projectPath === undefined || path.resolve(row.projectPath) === path.resolve(root)));
-        const target = yield* held?.readFromFolder === undefined
-            ? Effect.fromNullishOr(held?.installPath).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'installPath' }, pluginId)))
-            : NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${held.readFromFolder}` }, pluginId);
-        const sessions = path.join(target, '.in_use');
-        yield* deliver([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, path.relative(target, sessions))), fs.exists(sessions)));
-        yield* Console.log(`installed: ${folder} as ${pluginId} in ${target}`);
+        const [{ name }, staged, catalog] = yield* Effect.all([
+            NxWorkspace.decodeFile(Manifest.Json, manifest, { root }),
+            deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry))),
+            Option.fromUndefinedOr(marketplace).pipe(
+                Option.map((file) => Effect.map(NxWorkspace.decodeFile(Manifest.Marketplace, file, { root }), (stated) => ({ name: stated.name, file: path.resolve(root, file) }))),
+                Effect.transposeOption,
+            ),
+        ]);
+        yield* host(
+            Effect.gen(function* () {
+                const selection = yield* Option.match(catalog, {
+                    onNone: () => Effect.succeed([name]),
+                    onSome: (held) =>
+                        claude(root, 'marketplace', 'list').pipe(
+                            Effect.flatMap(Added),
+                            Effect.map((added) => (added.some((row) => row.name === held.name) ? [`${name}@${held.name}`] : [name, '--marketplace', held.file])),
+                        ),
+                });
+                const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
+                const held = (yield* Effect.flatMap(claude(root, 'list'), Plugins)).find((row) => row.id === pluginId && row.scope === scope && (row.projectPath === undefined || path.resolve(row.projectPath) === path.resolve(root)));
+                const target = yield* held?.readFromFolder === undefined
+                    ? Effect.fromNullishOr(held?.installPath).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'installPath' }, pluginId)))
+                    : NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${held.readFromFolder}` }, pluginId);
+                const sessions = path.join(target, SESSIONS);
+                yield* deliver([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, path.relative(target, sessions))), fs.exists(sessions)));
+                yield* Console.log(`installed: ${folder} as ${pluginId} in ${target}`);
+            }),
+            Effect.gen(function* () {
+                const held = path.join(root, NxWorkspace.cacheRoot(root), 'claude-code', name);
+                yield* deliver([[staged, held]]);
+                return Option.match(catalog, {
+                    onNone: () => ({ command: ['sh', '-c', PLACED, 'sh', held, name, ...__unparsed__] }),
+                    onSome: (stated) => ({
+                        command: [
+                            'sh',
+                            '-c',
+                            `stage=$1 name=$2 catalog=$3 marketplace=$4; shift 4; claude plugin marketplace list --json | jq -e --arg catalog "$catalog" 'any(.[]; .name == $catalog)' >/dev/null && set -- "$stage" "$name@$catalog" "$@" || set -- "$stage" "$name" --marketplace "$marketplace" "$@"; ${PLACED}`,
+                            'sh',
+                            held,
+                            name,
+                            stated.name,
+                            stated.file,
+                            ...__unparsed__,
+                        ],
+                    }),
+                });
+            }),
+        );
     },
 );
 

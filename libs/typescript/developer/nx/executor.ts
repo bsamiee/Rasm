@@ -59,6 +59,13 @@ const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: Tas
     return on === 'own' ? Option.none() : Option.some(result);
 };
 
+const host = (root: string, metadata: unknown) => {
+    const receiver = Option.filter(NxWorkspace.receiver(root), () => NxWorkspace.runs(metadata).local);
+    return Effect.fnUntraced(function* <A, E, R, E2, R2>(here: Effect.Effect<A, E, R>, act: Effect.Effect<Parameters<Option.Option.Value<typeof receiver>['run']>[0], E2, R2>) {
+        yield* Option.match(receiver, { onNone: () => Effect.asVoid(here), onSome: (caller) => Effect.flatMap(act, caller.run) });
+    });
+};
+
 const executor = Object.assign(
     <S extends ExecutorOptions>(
         options: S,
@@ -68,6 +75,7 @@ const executor = Object.assign(
                 readonly launch: Launched;
                 readonly parallel: number;
                 readonly project: ProjectGraphProjectNode;
+                readonly host: ReturnType<typeof host>;
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly sources: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly outputs: (target: string) => Effect.Effect<readonly string[], Cause.NoSuchElementError>;
@@ -102,7 +110,7 @@ const executor = Object.assign(
                     return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                 }),
             );
-            yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
+            yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, host: host(root, project.data.targets?.[target]?.metadata), parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
             return { success: true };
         });
         return Object.assign(

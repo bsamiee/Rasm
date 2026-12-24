@@ -28,11 +28,10 @@ class DevToolsControl extends Schema.Opaque<DevToolsControl>()(
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly pattern = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
     static readonly modal = '[aria-modal=true]';
-    static readonly invoke = (...words: readonly [string, ...string[]]) => {
-        const command = ['chrome-devtools', ...words] as const;
-        return Effect.flatMap(run([...command, '--output-format', 'json']), ({ stdout }) => decodeAnswer(stdout).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Undecodable' }, command.join(' ')))));
-    };
-    static readonly connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => (stdout.includes('--auto-connect') ? Effect.void : run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'])));
+    static readonly session = { status: ['chrome-devtools', 'status'], connected: '--auto-connect', start: ['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'] } as const;
+    static readonly words = (...words: readonly [string, ...string[]]) => ['chrome-devtools', ...words, '--output-format', 'json'] as const;
+    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(DevTools.words(...words)), ({ stdout }) => decodeAnswer(stdout).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Undecodable' }, ['chrome-devtools', ...words].join(' ')))));
+    static readonly connect = Effect.flatMap(run(DevTools.session.status), ({ stdout }) => (stdout.includes(DevTools.session.connected) ? Effect.void : run(DevTools.session.start)));
     static readonly flatten = (control: DevToolsControl): Array.NonEmptyReadonlyArray<DevToolsControl> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
     static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
     static readonly status = (controls: readonly DevToolsControl[]) => Array.findFirst(controls, ({ name }) => Option.map(DevTools.#header(name), ([, state]) => state));

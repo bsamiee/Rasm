@@ -11,11 +11,17 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
     Schema.Struct({ command: Schema.NonEmptyArray(Schema.String), cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }),
 ) {
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), ExecutorCommand]).pipe(Schema.decodeTo(ExecutorCommand, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
-    static readonly run = (stated: ExecutorCommand, options: { readonly root: string; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun?: boolean; readonly __unparsed__: readonly string[] }) => {
-        const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
-        const cwd = resolve(options.root, stated.cwd ?? options.cwd ?? '.');
-        const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...options.env, ...stated.env } }) };
-        const line = CommandLine.display(argv);
+    static readonly act = (stated: ExecutorCommand, options: { readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly __unparsed__: readonly string[] }) => ({
+        command: (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command,
+        cwd: stated.cwd ?? options.cwd ?? '.',
+        env: { ...options.env, ...stated.env },
+        when: stated.when,
+    });
+    static readonly run = (stated: ExecutorCommand, options: Parameters<typeof ExecutorCommand.act>[1] & { readonly root: string; readonly dryRun?: boolean }) => {
+        const { command, cwd: folder, env } = ExecutorCommand.act(stated, options);
+        const cwd = resolve(options.root, folder);
+        const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...env } }) };
+        const line = CommandLine.display(command);
         const { planned, allowed } = UndefinedOr.match(stated.when, {
             onUndefined: () => ({ planned: line, allowed: Effect.succeed(true) }),
             onDefined: (probe) => {
@@ -30,7 +36,7 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
                 };
             },
         });
-        return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(allowed), Effect.asVoid);
+        return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(command, { ...spawned, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(allowed), Effect.asVoid);
     };
 }
 

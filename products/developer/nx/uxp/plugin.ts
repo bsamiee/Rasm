@@ -4,6 +4,10 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Effect, FileSystem, Option, Schema } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const HOSTS = ['darwin', 'win32'] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Marker = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown, addon: Schema.optionalKey(Schema.Unknown) })));
@@ -37,13 +41,14 @@ const plugin = Plugin({
                                         projects: {
                                             [root]: {
                                                 name,
-                                                metadata: { host: 'adobe', platforms: ['darwin', 'win32'] },
+                                                metadata: { host: 'adobe', platforms: [...HOSTS] },
                                                 release: { version: {} },
                                                 targets: [
                                                     pack(root, { name: `${id}.ccx`, outputPath: options.outputPath, projectName: name, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
-                                                    install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
+                                                    { ...install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }), platforms: HOSTS },
                                                     {
                                                         verb: 'serve',
+                                                        platforms: HOSTS,
                                                         target: {
                                                             executor: executor('serve'),
                                                             continuous: true,

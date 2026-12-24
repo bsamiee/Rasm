@@ -60,6 +60,7 @@ const UNPLACED = Schema.decodeSync(Placement)({});
 const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
+const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
 
 const findManifest = (specifier: string, base?: string | URL) =>
     Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, base)).pipe(
@@ -120,29 +121,60 @@ const NxWorkspace = {
     platform: spelled(PLATFORMS),
     architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
-    caller: () =>
-        Option.map(Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) }), ({ system, commands }) => {
+    caller: (root: string) =>
+        Option.map(calling(), ({ system, commands }) => {
             const handBack = (line: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(commands, `${line} || exit; `, { flag: 'a' }));
+            const words = (stated: readonly string[]) =>
+                Result.map(
+                    Result.all(
+                        stated.map((each) =>
+                            Option.match(
+                                Array.findFirst(
+                                    isAbsolute(each)
+                                        ? ([
+                                              ['"$top"', relative(root, each)],
+                                              ['"$HOME"', relative(homedir(), each)],
+                                          ] as const)
+                                        : [],
+                                    ([, within]) => isContained(within),
+                                ),
+                                { onNone: () => CommandLine.quote(each), onSome: ([base, within]) => Result.map(CommandLine.quote(within), (rest) => `${base}/${rest}`) },
+                            ),
+                        ),
+                    ),
+                    Array.join(' '),
+                );
+            const fetched = (file: string, destination: string) => Result.map(Result.all([words(['mkdir', '-p', dirname(destination)]), words(['boatparty', 'fetch', relative(root, file), destination])]), Array.join(' && '));
+            const hand = (steps: readonly ReturnType<typeof words>[]) =>
+                Result.all(steps).pipe(
+                    Effect.fromResult,
+                    Effect.flatMap((held) => handBack(`(cd "$(git rev-parse --show-toplevel)" && top=$PWD && ${held.join(' && ')})`)),
+                );
             return {
                 platform: system,
                 handBack,
-                fetch: (file: string, destination: string) => {
-                    const within = relative(homedir(), destination);
-                    const home = isContained(within);
-                    return Result.all([CommandLine.quote(file), CommandLine.quote(home ? within : destination)]).pipe(
-                        Effect.fromResult,
-                        Effect.flatMap(([from, to]) => handBack(`boatparty fetch ${from} ${home ? `"$HOME"/${to}` : to}`)),
-                    );
-                },
+                fetch: (file: string, destination: string) => hand([fetched(file, destination)]),
+                run: Effect.fnUntraced(function* ({ command, cwd = '.', env = {}, when }: { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string>; readonly when?: Array.NonEmptyReadonlyArray<string> | undefined }) {
+                    const fs = yield* FileSystem.FileSystem;
+                    const built = yield* Effect.filter(Array.dedupe(command.filter((stated) => isAbsolute(stated) && isContained(relative(root, stated)))), (at) => fs.exists(at));
+                    const environment = ['env', ...Record.collect(env, (name, value) => `${name}=${value}`)];
+                    yield* hand([
+                        ...built.map((at) => Result.map(Result.all([words(['git', 'check-ignore', '-q', '--', at]), words(['rm', '-rf', '--', at]), fetched(at, at)]), ([ignored, emptied, placed]) => `{ ! ${ignored} || { ${emptied} && ${placed}; }; }`)),
+                        words(['cd', resolve(root, cwd)]),
+                        ...Array.fromNullishOr(when).map((probe) => Result.map(words([...environment, ...probe]), (test) => `{ ${test} >/dev/null 2>&1 || exit 0; }`)),
+                        words([...environment, ...command]),
+                    ]);
+                }),
             };
         }),
+    receiver: (root: string) => Option.filter(NxWorkspace.caller(root), (caller) => caller.platform === platform),
     runs: (metadata: unknown) => {
         const { platforms, local } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
-        const caller = Option.toArray(NxWorkspace.caller()).map(Struct.get('platform'));
+        const caller = Option.toArray(calling()).map(Struct.get('system'));
         const stated = Array.match(platforms, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
         const systems = local && caller.length > 0 ? Array.intersection(stated, caller) : stated;
         const taking = Record.findFirst({ own: [platform], caller }, (held) => held.some((system) => systems.some((taken) => taken === system)));
-        return { systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
+        return { local, systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
     },
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
