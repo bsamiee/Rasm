@@ -1,14 +1,14 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Option, Struct } from 'effect';
 import { vi } from 'vitest';
-import { FakeMediaEncoder, mediaEncoderTestLayer } from '#/fake-media-encoder';
+import { FakeMediaEncoder } from '#/fake-media-encoder';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(mediaEncoderTestLayer, { buildPerTest: true })('MediaEncoder', (it) => {
+FakeMediaEncoder.suite('MediaEncoder', (it) => {
     it.effect('answers a script returning a job with its group and batch item ids', () =>
         Effect.map(MediaEncoder.execute('(function () { return resolve(\'/renderJob[@batchItemID="j1"]\'); })'), (answer) => assertSome(answer, { type: 'RenderJob', specifier: '/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]', valid: true })),
     );

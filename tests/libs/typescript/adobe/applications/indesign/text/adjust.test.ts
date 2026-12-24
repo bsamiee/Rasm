@@ -1,9 +1,9 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { adjust } from '@rasm/indesign/text/adjust';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const typeset = (characters: readonly (readonly [string, number])[], gaps: reado
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(inDesignTestLayer, { buildPerTest: true })('adjust', (it) => {
+FakeInDesign.suite('adjust', (it) => {
     it.effect(
         'adds tracking and mark offsets in thousandths of an em to each run, and baseline shift in points of its size',
         Effect.fnUntraced(function* () {

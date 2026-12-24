@@ -1,10 +1,10 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { render } from '@rasm/photoshop/render';
 import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
-import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
+import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhot
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(photoshopTestLayer, { buildPerTest: true })('render', (it) => {
+FakePhotoshop.suite('render', (it) => {
     it.effect.each([
         { target: '/document[@id=41]', visible: [true, true, true, true, true, true], crop: [] },
         { target: '/document[@id=41]/layer[@id=63]', visible: [true, true, true, false, false, false], crop: [[{ left: 13, top: 21, right: 89, bottom: 134 }]] },

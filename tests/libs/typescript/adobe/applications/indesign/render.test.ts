@@ -1,15 +1,15 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { layer as nodeLayer } from '@effect/platform-node/NodeServices';
-import { assert, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert } from '@effect/vitest';
 import { render } from '@rasm/indesign/render';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { hostValue } from '@rasm/testing/adobe/host-value';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpHost } from '@rasm/uxp/host';
-import { Effect, Layer, Path } from 'effect';
+import { Effect, Path } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const FILES = UxpHost.of({ uxp: hostValue<UxpHost['Service']['uxp']>({}), fs: ho
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(inDesignTestLayer, nodeLayer), { buildPerTest: true })('render', (it) => {
+FakeInDesign.suite('render', (it) => {
     it.effect(
         'refuses a master spread page before exporting anything',
         Effect.fnUntraced(function* () {
@@ -65,6 +65,6 @@ layer(Layer.merge(inDesignTestLayer, nodeLayer), { buildPerTest: true })('render
             assert.strictEqual(exported, outcome);
             assert.deepStrictEqual(exportFile.mock.calls, [[ExportFormat.PNG_FORMAT, destination]]);
             assert.deepStrictEqual(pngExportPreferences, prior);
-        }),
+        }, Effect.provide(layer)),
     );
 });

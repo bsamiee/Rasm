@@ -14,11 +14,11 @@ const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 
 const PeerTools = {
     Rpcs,
-    toLayer: <Served extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Served>) =>
+    toLayer: <Served extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Served>, options?: Parameters<typeof ToolCall.register<Served>>[1]) =>
         Rpcs.toLayer(
             Effect.gen(function* () {
                 const [server, registered] = yield* Effect.all([McpServer.McpServer.make, Ref.make<Record.ReadonlyRecord<string, Parameters<McpServer.McpServer['Service']['addTool']>[0]>>({})]);
-                yield* ToolCall.register(toolkit).pipe(Effect.provideService(McpServer.McpServer, McpServer.McpServer.of({ ...server, addTool: (entry) => Ref.update(registered, Record.set(entry.tool.name, entry)) })));
+                yield* ToolCall.register(toolkit, options).pipe(Effect.provideService(McpServer.McpServer, McpServer.McpServer.of({ ...server, addTool: (entry) => Ref.update(registered, Record.set(entry.tool.name, entry)) })));
                 const rows = yield* Ref.get(registered);
                 return {
                     'tools/list': () => Effect.succeed(McpSchema.ListToolsResult.make({ tools: Record.collect(rows, (_, { tool }) => tool) })),

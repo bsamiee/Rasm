@@ -1,5 +1,4 @@
 import { events } from '@rasm/indesign/events';
-import type { AdjustRequest } from '@rasm/indesign/requests/payloads';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { Properties } from '@rasm/indesign/scripting/properties';
 import { adjust } from '@rasm/indesign/text/adjust';
@@ -28,7 +27,7 @@ const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope 
                 Marks: { horizontal: ({ kerning }) => ({ marks: { x: kerning, y: 0 } }), vertical: ({ kerning }) => ({ marks: { x: 0, y: kerning } }) },
                 Kerning: { horizontal: ({ kerning }) => ({ kerning }), vertical: ({ baselineShift }) => ({ baselineShift }) },
                 Tracking: { horizontal: ({ kerning }) => ({ tracking: kerning }), vertical: ({ baselineShift }) => ({ baselineShift }) },
-            } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, (steps: typeof Steps.Type) => AdjustRequest['deltas']>>),
+            } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, (steps: typeof Steps.Type) => Parameters<typeof adjust>[1]>>),
         );
         const elongation = Spectrum.picker(
             'Elongation',

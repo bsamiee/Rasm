@@ -1,3 +1,4 @@
+import { layer } from '@effect/vitest';
 import { AfterEffects } from '@rasm/aftereffects/scripting/application';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
@@ -12,9 +13,9 @@ class CompItem {
     readonly frames: { readonly time: number; readonly path: string; readonly resolution: readonly number[] }[] = [];
     resolutionFactor: readonly [number, number];
 
-    constructor(id: number, layer: number, preview: { readonly time: number; readonly resolution: readonly [number, number] }) {
+    constructor(id: number, layerId: number, preview: { readonly time: number; readonly resolution: readonly [number, number] }) {
         this.id = id;
-        this.layers = { 1: { id: layer, containingComp: this }, length: 1 };
+        this.layers = { 1: { id: layerId, containingComp: this }, length: 1 };
         this.time = preview.time;
         this.resolutionFactor = preview.resolution;
     }
@@ -37,7 +38,7 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
         const folder = new FolderItem();
         const footage = new FootageItem();
         const app = {
-            project: { items: { 1: comp, 2: other, 3: folder, 4: footage, length: 4 }, itemByID: (id: number) => [comp, other, folder, footage].find((item) => item.id === id), layerByID: (id: number) => [comp.layers[1], other.layers[1]].find((layer) => layer.id === id), toolType: 7 },
+            project: { items: { 1: comp, 2: other, 3: folder, 4: footage, length: 4 }, itemByID: (id: number) => [comp, other, folder, footage].find((item) => item.id === id), layerByID: (id: number) => [comp.layers[1], other.layers[1]].find((entry) => entry.id === id), toolType: 7 },
             beginSuppressDialogs: vi.fn<() => void>(),
             endSuppressDialogs: vi.fn<(alert: boolean) => void>(),
             beginUndoGroup: vi.fn<(label: string) => void>(),
@@ -46,12 +47,10 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
         vi.stubGlobal('require', hostRequire({ aftereffects: { app, CompItem, FolderItem, FootageItem, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } } }));
         return { app, comp, other, folder, footage };
     }),
-}) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const afterEffectsTestLayer = Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(FakeAfterEffects, FakeAfterEffects.make)));
+}) {
+    static readonly suite = layer(Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakeAfterEffects, afterEffectsTestLayer };
+export { FakeAfterEffects };

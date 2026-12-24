@@ -12,7 +12,7 @@ type Kind = {
     select?(owner: object, value: object): Option.Option<{ readonly selector?: typeof Specifier.Selector.Type }>;
 };
 
-class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Record.ReadonlyRecord<string, Kind>> {
+class Containment<const Name extends string = string> {
     static readonly kind = <O extends object, T extends object, const F extends { readonly [K in keyof F]: K extends keyof T ? (F[K] extends Schema.Top ? (T[K] extends F[K]['Type'] | undefined ? F[K] : never) : never) : never } = Record<never, never>>(
         definition: { readonly is?: (value: object) => value is T; owner?(value: NoInfer<T>): unknown } & (
             | { items(owner: O): ArrayLike<T> | { readonly length: number } | null | undefined; readonly key?: { readonly fields: F }; readonly by?: { readonly [K in keyof NoInfer<F>]?: (owner: O, value: number | string) => unknown }; readonly base?: number; readonly nested?: boolean }
@@ -60,9 +60,9 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
         );
 
     readonly #root: object;
-    readonly kinds: Kinds;
+    readonly kinds: Readonly<Record<Name, Kind>>;
 
-    constructor(root: object, kinds: Kinds) {
+    constructor(root: object, kinds: Containment<Name>['kinds']) {
         this.#root = root;
         this.kinds = kinds;
     }
@@ -76,7 +76,7 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                     specifier.steps,
                     () => this.#root,
                     (container, { kind, selector }) => {
-                        const defined = Option.getOrUndefined(Record.get(this.kinds, kind));
+                        const defined = Option.getOrUndefined(Record.get<string, Kind>(this.kinds, kind));
                         const absent = () => ({ candidates: defined === undefined ? Record.keys(this.kinds) : [] });
                         const { found, missed } = UndefinedOr.match(selector, {
                             onUndefined: () => ({ found: defined?.property === undefined ? readProperty(container, kind.replace(/^@/v, '')) : UndefinedOr.liftThrowable(defined.property)(container), missed: absent }),
@@ -122,5 +122,4 @@ const readTypeName = (value: object): string =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { Kind };
 export { Containment };

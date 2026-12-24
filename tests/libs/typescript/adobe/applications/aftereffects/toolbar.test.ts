@@ -1,12 +1,12 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { toolbar } from '@rasm/aftereffects/toolbar';
 import { SearchError } from '@rasm/search/errors';
 import { Effect, Struct } from 'effect';
-import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
+import { FakeAfterEffects } from '#/fake-after-effects';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(afterEffectsTestLayer, { buildPerTest: true })('toolbar', (it) => {
+FakeAfterEffects.suite('toolbar', (it) => {
     it.effect('lists each tool the application declares', () => Effect.map(toolbar.listed, (tools) => assert.sameMembers(tools.map(Struct.get('id')), ['Tool_Pen', 'Tool_Arrow'])));
 
     it.effect(

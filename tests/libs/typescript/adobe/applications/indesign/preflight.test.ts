@@ -1,12 +1,12 @@
-import { assert, layer } from '@effect/vitest';
-import { preflight } from '@rasm/indesign/preflight';
+import { assert } from '@effect/vitest';
+import { PreflightProcess } from '@rasm/indesign/preflight';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(inDesignTestLayer, { buildPerTest: true })('preflight', (it) => {
+FakeInDesign.suite('preflight', (it) => {
     it.effect(
         'nests each error under the nearest row above it one level shallower, and removes the process it added',
         Effect.fnUntraced(function* () {
@@ -31,7 +31,7 @@ layer(inDesignTestLayer, { buildPerTest: true })('preflight', (it) => {
                 remove,
             }));
             Object.assign(app, { documents: FakeInDesign.collection([document]), preflightProfiles: FakeInDesign.collection([profile]), preflightProcesses: { add } });
-            assert.deepStrictEqual(yield* preflight({ document: Option.none(), profile: Option.some('Press') }), [
+            assert.deepStrictEqual(yield* PreflightProcess.run({ document: Option.none(), profile: Option.some('Press') }), [
                 {
                     targetObject: { type: 'Document', specifier: '/document[@id=7]', valid: true, name: Option.none() },
                     appliedProfile: { type: 'PreflightProfile', specifier: '/preflightProfile[0]', valid: true, name: Option.some('Press') },

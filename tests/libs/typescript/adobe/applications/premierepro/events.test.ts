@@ -1,13 +1,13 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { events } from '@rasm/premierepro/events';
 import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
-import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
+import { FakePremierePro } from '#/fake-premiere-pro';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(premiereProTestLayer, { buildPerTest: true })('events', (it) => {
+FakePremierePro.suite('events', (it) => {
     it.effect(
         'reports every project and sequence event by its name, a numeric one as text, then stops listening',
         Effect.fnUntraced(function* () {

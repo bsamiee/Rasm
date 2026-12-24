@@ -1,13 +1,13 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { toolbar } from '@rasm/illustrator/workspace/toolbar';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Effect, Schema } from 'effect';
 import { vi } from 'vitest';
-import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
+import { FakeIllustrator } from '#/fake-illustrator';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(illustratorTestLayer, { buildPerTest: true })('toolbar', (it) => {
+FakeIllustrator.suite('toolbar', (it) => {
     it.effect(
         'reads the tool it selected',
         Effect.fnUntraced(function* () {

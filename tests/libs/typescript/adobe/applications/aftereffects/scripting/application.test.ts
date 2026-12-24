@@ -1,14 +1,14 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { AfterEffects } from '@rasm/aftereffects/scripting/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Option, Struct } from 'effect';
-import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
+import { FakeAfterEffects } from '#/fake-after-effects';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(afterEffectsTestLayer, { buildPerTest: true })('AfterEffects', (it) => {
+FakeAfterEffects.suite('AfterEffects', (it) => {
     it.effect(
         'resolves zero-based specifier indexes over the one-based items and layers of a project',
         Effect.fnUntraced(function* () {

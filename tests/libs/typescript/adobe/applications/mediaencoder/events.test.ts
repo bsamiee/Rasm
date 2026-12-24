@@ -1,14 +1,14 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { events } from '@rasm/mediaencoder/events';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
-import { FakeMediaEncoder, mediaEncoderTestLayer } from '#/fake-media-encoder';
+import { FakeMediaEncoder } from '#/fake-media-encoder';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(mediaEncoderTestLayer, { buildPerTest: true })('events', (it) => {
+FakeMediaEncoder.suite('events', (it) => {
     it.effect.each([
         { channel: 'queue', name: 'RenderQueueEncodeCompleteEvent', payload: { jobId: 'j1', isOkToMoveFile: false }, target: Option.some('/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]'), detail: Option.some({ isOkToMoveFile: false }) },
         { channel: 'queue', name: 'RenderMediaInfoCreatedEvent', payload: { jobId: 'removed', status: 0 }, target: Option.none(), detail: Option.some({ status: 0 }) },

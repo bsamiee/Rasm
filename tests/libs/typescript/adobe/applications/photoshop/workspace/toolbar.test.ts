@@ -1,11 +1,11 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { toolbar } from '@rasm/photoshop/workspace/toolbar';
 import { SearchError } from '@rasm/search/errors';
 import { constants } from 'adobe:photoshop';
 import { Duration, Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
+import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const holdPaths = ({ document }: FakePhotoshop['Service']) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
+FakePhotoshop.suite('toolbar', (it) => {
     it.effect(
         'describes each writable option of the current tool under its full locator, nested options included, and leaves out what it cannot write',
         Effect.fnUntraced(function* () {

@@ -1,3 +1,4 @@
+import { layer } from '@effect/vitest';
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { HostEmitter } from '@rasm/testing/adobe/host-emitter';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
@@ -43,12 +44,10 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         vi.stubGlobal('require', hostRequire({ mediaencoder: module }));
         return { ...module, queue, folder, job, progressItems, presets };
     }),
-}) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const mediaEncoderTestLayer = Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(FakeMediaEncoder, FakeMediaEncoder.make)));
+}) {
+    static readonly suite = layer(Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakeMediaEncoder, mediaEncoderTestLayer };
+export { FakeMediaEncoder };

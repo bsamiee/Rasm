@@ -1,3 +1,4 @@
+import { layer } from '@effect/vitest';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
@@ -44,12 +45,10 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
         vi.stubGlobal('ImageCaptureOptions', Object);
         return { app, documents };
     }),
-}) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const illustratorTestLayer = Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(FakeIllustrator, FakeIllustrator.make)));
+}) {
+    static readonly suite = layer(Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakeIllustrator, illustratorTestLayer };
+export { FakeIllustrator };

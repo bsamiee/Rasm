@@ -1,13 +1,13 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Array, Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(inDesignTestLayer, { buildPerTest: true })('InDesign', (it) => {
+FakeInDesign.suite('InDesign', (it) => {
     it.effect(
         'refuses an id path InDesign resolves to an object of another kind',
         Effect.fnUntraced(function* () {

@@ -1,3 +1,4 @@
+import { layer } from '@effect/vitest';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
 import { HostEmitter } from '@rasm/testing/adobe/host-emitter';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
@@ -49,12 +50,10 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
         vi.stubGlobal('require', hostRequire({ premierepro: module }));
         return { ...module, sequences, emitter };
     }),
-}) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const premiereProTestLayer = Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(FakePremierePro, FakePremierePro.make)));
+}) {
+    static readonly suite = layer(Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakePremierePro, premiereProTestLayer };
+export { FakePremierePro };

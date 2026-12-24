@@ -1,8 +1,8 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { TextSettings } from '@rasm/indesign/text/settings';
 import { Effect, Option, Record, Schema } from 'effect';
-import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -59,7 +59,7 @@ const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') =>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(inDesignTestLayer, { buildPerTest: true })('TextSettings', (it) => {
+FakeInDesign.suite('TextSettings', (it) => {
     it.effect.each([
         { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'LEFT_HAND', inside: 'end', outside: 'start' },
         { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'RIGHT_HAND', inside: 'start', outside: 'end' },

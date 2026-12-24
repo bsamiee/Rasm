@@ -1,4 +1,4 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { render } from '@rasm/aftereffects/render';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
@@ -6,7 +6,7 @@ import { SearchError } from '@rasm/search/errors';
 import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
-import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
+import { FakeAfterEffects } from '#/fake-after-effects';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ const WRITTEN = hostValue<Parameters<typeof render>[1]>({ nativePath: '/plugin/f
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(afterEffectsTestLayer, { buildPerTest: true })('render', (it) => {
+FakeAfterEffects.suite('render', (it) => {
     it.effect(
         'saves only the requested composition in full resolution and restores its preview',
         Effect.fnUntraced(function* () {

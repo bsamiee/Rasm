@@ -1,3 +1,4 @@
+import { layer } from '@effect/vitest';
 import { Photoshop } from '@rasm/photoshop/scripting/application';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Deferred, Effect, Function, Layer } from 'effect';
@@ -67,12 +68,10 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         vi.stubGlobal('require', hostRequire({ photoshop: { app, action, core } }));
         return { app, action, core, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
-}) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const photoshopTestLayer = Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(FakePhotoshop, FakePhotoshop.make)));
+}) {
+    static readonly suite = layer(Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakePhotoshop, photoshopTestLayer };
+export { FakePhotoshop };

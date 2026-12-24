@@ -1,11 +1,11 @@
-import { assert, layer } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { Notifications } from '@rasm/photoshop/notifications';
 import { Effect, Fiber, Option, Queue, Result, Stream } from 'effect';
-import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
+import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(photoshopTestLayer, { buildPerTest: true })('Notifications', (it) => {
+FakePhotoshop.suite('Notifications', (it) => {
     it.effect(
         'forwards open, save and close with their document, drops select and unknown events, and stops listening when its scope closes',
         Effect.fnUntraced(function* () {

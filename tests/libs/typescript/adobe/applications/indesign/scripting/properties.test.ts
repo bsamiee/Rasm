@@ -1,9 +1,9 @@
-import { assert, it, layer } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { Properties } from '@rasm/indesign/scripting/properties';
 import { Cause, Effect, Exit, Function, Option, Schema } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ it.effect('picks the declared fields of each collection item, leaving out a refu
     );
 });
 
-layer(inDesignTestLayer, { buildPerTest: true })('Properties', (suite) => {
+FakeInDesign.suite('Properties', (suite) => {
     suite.effect(
         'reads the fields of a shadow setting one by one, never touching a field InDesign crashes on',
         Effect.fnUntraced(function* () {
