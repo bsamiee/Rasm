@@ -1,3 +1,70 @@
+diff --git a/dist/src/command-line/release/publish.js b/dist/src/command-line/release/publish.js
+index c31959d9ffc4843820e62cc95a5cc8a88db2542c..e62a03b5c99102bd90cc9684a35ffc50c440cdee 100644
+--- a/dist/src/command-line/release/publish.js
++++ b/dist/src/command-line/release/publish.js
+@@ -83,13 +83,6 @@ function createAPI(overrideReleaseConfig, ignoreNxJsonConfig) {
+             process.env.NX_RELEASE_INTERNAL_SUPPRESS_FILTER_LOG !== 'true') {
+             output_1.output.note(releaseGraph.filterLog);
+         }
+-        /**
+-         * If the user is filtering to a subset of projects or groups, we should not run the publish task
+-         * for dependencies, because that could cause projects outset of the filtered set to be published.
+-         */
+-        const shouldExcludeTaskDependencies = (_args.projects?.length ?? 0) > 0 ||
+-            (_args.groups?.length ?? 0) > 0 ||
+-            (args.excludeTaskDependencies ?? false);
+         let overallPublishProjectsResult = {};
+         /**
+          * Run publishing for all remaining release groups in topological order
+@@ -105,7 +98,7 @@ function createAPI(overrideReleaseConfig, ignoreNxJsonConfig) {
+                 continue;
+             }
+             const publishProjectsResult = await runPublishOnProjects(_args, projectGraph, nxJson, projectNames, {
+-                excludeTaskDependencies: shouldExcludeTaskDependencies,
++                excludeTaskDependencies: args.excludeTaskDependencies ?? false,
+                 loadDotEnvFiles: process.env.NX_LOAD_DOT_ENV_FILES !== 'false',
+             });
+             overallPublishProjectsResult = {
+@@ -164,6 +157,16 @@ async function runPublishOnProjects(args, projectGraph, nxJson, projectNames, ex
+         overrides.nxReleaseVersionData = args.versionData;
+     }
+     const requiredTargetName = 'nx-release-publish';
++    const publishers = new Set(projectNames);
++    const selection = {
++        ...projectGraph,
++        nodes: Object.fromEntries(Object.entries(projectGraph.nodes).map(([name, node]) => {
++            if (publishers.has(name) || !(0, project_graph_utils_1.projectHasTarget)(node, requiredTargetName))
++                return [name, node];
++            const targets = Object.fromEntries(Object.entries(node.data.targets).filter(([target]) => target !== requiredTargetName));
++            return [name, { ...node, data: { ...node.data, targets } }];
++        })),
++    };
+     if (args.graph) {
+         const file = (0, command_line_utils_1.readGraphFileFromGraphArg)(args);
+         const projectNamesWithTarget = projectsToRun
+@@ -177,7 +180,7 @@ async function runPublishOnProjects(args, projectGraph, nxJson, projectNames, ex
+             targets: [requiredTargetName],
+             projects: projectNamesWithTarget,
+             file,
+-            taskSelection: () => (0, run_command_1.selectTasksForProjects)(projectGraph, projectNamesWithTarget, { targets: [requiredTargetName] }, overrides, {}, extraOptions.excludeTaskDependencies),
++            taskSelection: () => (0, run_command_1.selectTasksForProjects)(selection, projectNamesWithTarget, { targets: [requiredTargetName], configuration: args.configuration }, overrides, {}, extraOptions.excludeTaskDependencies),
+         }, projectNamesWithTarget);
+         return {};
+     }
+@@ -217,10 +220,12 @@ async function runPublishOnProjects(args, projectGraph, nxJson, projectNames, ex
+         // It is possible for workspaces to have circular dependencies between packages and still release them to a registry
+         nxIgnoreCycles: true,
+     };
+-    const { taskResults } = await (0, run_command_1.runTasksForCommand)((0, run_command_1.selectTasksForProjects)(projectGraph, projectsWithTarget.map((p) => p.name), publishArgs, overrides, {}, extraOptions.excludeTaskDependencies), projectGraph, { nxJson }, publishArgs, overrides, null, {}, extraOptions);
++    const { taskResults } = await (0, run_command_1.runTasksForCommand)((0, run_command_1.selectTasksForProjects)(selection, projectsWithTarget.map((p) => p.name), publishArgs, overrides, {}, extraOptions.excludeTaskDependencies), projectGraph, { nxJson }, publishArgs, overrides, null, {}, extraOptions);
+     const endTime = Date.now();
+     const publishProjectsResult = {};
+     for (const taskData of Object.values(taskResults)) {
++        if (taskData.task.target.target !== requiredTargetName && taskData.code === 0)
++            continue;
+         publishProjectsResult[taskData.task.target.project] = {
+             code: taskData.code,
+         };
 diff --git a/dist/src/command-line/release/utils/shared.js b/dist/src/command-line/release/utils/shared.js
 index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab331baa1e21 100644
 --- a/dist/src/command-line/release/utils/shared.js
