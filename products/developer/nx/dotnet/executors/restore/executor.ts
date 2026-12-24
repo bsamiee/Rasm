@@ -25,9 +25,10 @@ const Options = Schema.Struct({ project: Schema.NonEmptyString.annotate({ descri
 const decodeSubject = Schema.decodeUnknownOption(Options);
 const decodeRestored = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 
-const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly string[]) {
+const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly string[], configuration?: string) {
     const file = join(directory, 'batch.slnx');
-    const text = yield* MsbuildAnalyzer.encode({ name: 'Solution', attributes: {}, children: projects.map((path) => ({ name: 'Project', attributes: { Path: path }, children: [] })) });
+    const declared = Array.fromNullishOr(configuration).map((name) => ({ name: 'Configurations', attributes: {}, children: [{ name: 'BuildType', attributes: { Name: name }, children: [] }] }));
+    const text = yield* MsbuildAnalyzer.encode({ name: 'Solution', attributes: {}, children: [...declared, ...projects.map((path) => ({ name: 'Project', attributes: { Path: path }, children: [] }))] });
     yield* FileSystem.FileSystem.use((fs) => fs.writeFileString(file, text));
     return file;
 });
@@ -68,7 +69,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         Effect.fnUntraced(function* (group) {
             const [{ project, configuration }] = group;
             const files = Array.map(group, (subject) => resolve(root, subject.project));
-            const subject = files.length === 1 ? files[0] : yield* Effect.flatMap(fs.makeTempDirectoryScoped({ directory }), (folder) => writeSolution(folder, files));
+            const subject = files.length === 1 ? files[0] : yield* Effect.flatMap(fs.makeTempDirectoryScoped({ directory }), (folder) => writeSolution(folder, files, configuration));
             yield* run(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], { cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'), env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
         }, Effect.scoped),
         { discard: true },
