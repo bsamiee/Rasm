@@ -415,7 +415,15 @@ local configured: Mapping<String, Step> = new {
   // --- [WEB]
 
   ["oxlint"] = (Builtins.ox_lint) {
-    local lint = List("oxlint", "--config", "oxlint.config.ts", "--format", "stylish")
+    local lint =
+      List(
+        "oxlint",
+        "--config",
+        "oxlint.config.ts",
+        "--format",
+        "stylish",
+        "--no-error-on-unmatched-pattern",
+      )
     diagnostic_format = "stylish"
     check { command { argv = lint + List("{{files}}") } }
     fix { command { argv = lint + List("--fix", "{{files}}") } }

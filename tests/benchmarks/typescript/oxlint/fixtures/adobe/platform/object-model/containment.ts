@@ -12,9 +12,7 @@ type Kind = {
     select?(owner: object, value: object): Option.Option<{ readonly selector?: typeof Specifier.Selector.Type }>;
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Record.ReadonlyRecord<string, Kind>> {
+class Containment<const Name extends string = string> {
     static readonly kind = <O extends object, T extends object, const F extends { readonly [K in keyof F]: K extends keyof T ? (F[K] extends Schema.Top ? (T[K] extends F[K]['Type'] | undefined ? F[K] : never) : never) : never } = Record<never, never>>(
         definition: { readonly is?: (value: object) => value is T; owner?(value: NoInfer<T>): unknown } & (
             | { items(owner: O): ArrayLike<T> | { readonly length: number } | null | undefined; readonly key?: { readonly fields: F }; readonly by?: { readonly [K in keyof NoInfer<F>]?: (owner: O, value: number | string) => unknown }; readonly base?: number; readonly nested?: boolean }
@@ -24,11 +22,10 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
         Match.value(definition).pipe(
             Match.when(Predicate.hasProperty('items'), ({ items, key = { fields: {} }, by = {}, base = 0, nested = false, ...shared }) => {
                 const lookups: Record.ReadonlyRecord<string, (owner: O, value: number | string) => unknown> = Record.filter(by, Predicate.isNotUndefined);
+                const fields = Struct.keys(key.fields);
                 const read = flow(UndefinedOr.liftThrowable(items), (collection) => {
-                    const length = Option.getOrElse(
-                        Option.liftPredicate(readProperty(collection, 'length'), (count): count is number => Number.isSafeInteger(count)),
-                        () => 0,
-                    );
+                    const count = readProperty(collection, 'length');
+                    const length = typeof count === 'number' && Number.isSafeInteger(count) ? count : 0;
                     const item = (index: number) => (index >= 0 && index < length ? readProperty(collection, index + base) : undefined);
                     return { length, item, all: Iterable.take(Iterable.makeBy(item), length) };
                 });
@@ -50,16 +47,11 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                             },
                         }),
                     select: (owner: O, value: object) =>
-                        Array.findFirst(Struct.keys(key.fields), (field) => {
+                        Array.findFirst(fields, (field) => {
                             const held = readProperty(value, field);
-                            return Option.filter(Schema.decodeUnknownOption(Specifier.Selector.cases.Key)({ _tag: 'Key', key: field, value: Predicate.isObjectKeyword(held) ? Option.getOrUndefined(formatKey(held)) : held }), (selector) => selector.value !== '');
+                            return Option.filter(decodeKeySelector({ _tag: 'Key', key: field, value: Predicate.isObjectKeyword(held) ? Option.getOrUndefined(formatKey(held)) : held }), (selector) => selector.value !== '');
                         }).pipe(
-                            Option.orElse(() =>
-                                Option.map(
-                                    Array.findFirstIndex(read(owner).all, (each) => each === value),
-                                    (index) => Specifier.Selector.cases.Index.make({ index }),
-                                ),
-                            ),
+                            Option.orElse(() => Array.findFirstIndex(read(owner).all, (each) => each === value).pipe(Option.map((index) => Specifier.Selector.cases.Index.make({ index })))),
                             Option.bindTo('selector'),
                         ),
                 };
@@ -68,14 +60,14 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
         );
 
     readonly #root: object;
-    readonly kinds: Kinds;
+    readonly kinds: Readonly<Record<Name, Kind>>;
 
-    constructor(root: object, kinds: Kinds) {
+    constructor(root: object, kinds: Containment<Name>['kinds']) {
         this.#root = root;
         this.kinds = kinds;
     }
 
-    resolve(specifier: Specifier): Effect.Effect<object, SearchError> {
+    readonly resolve = (specifier: Specifier): Effect.Effect<object, SearchError> => {
         const query = Option.some(specifier.path);
         return UndefinedOr.match(specifier.end, {
             onDefined: () => SearchError.of({ subject: 'range', query }),
@@ -84,14 +76,17 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                     specifier.steps,
                     () => this.#root,
                     (container, { kind, selector }) => {
-                        const absent = () => ({ candidates: Record.has(this.kinds, kind) ? [] : Record.keys(this.kinds) });
-                        const { property = (owner: object): unknown => Reflect.get(owner, kind.replace(/^@/u, '')), find = () => ({ found: undefined, missed: absent }) }: Kind = Option.getOrElse(Record.get(this.kinds, kind), () => ({}));
-                        const { found, missed } = UndefinedOr.match(selector, { onUndefined: () => ({ found: UndefinedOr.liftThrowable(property)(container), missed: absent }), onDefined: (held) => find(container, held) });
+                        const defined = Option.getOrUndefined(Record.get<string, Kind>(this.kinds, kind));
+                        const absent = () => ({ candidates: defined === undefined ? Record.keys(this.kinds) : [] });
+                        const { found, missed } = UndefinedOr.match(selector, {
+                            onUndefined: () => ({ found: defined?.property === undefined ? readProperty(container, kind.replace(/^@/v, '')) : UndefinedOr.liftThrowable(defined.property)(container), missed: absent }),
+                            onDefined: (held) => defined?.find?.(container, held) ?? { found: undefined, missed: absent },
+                        });
                         return Effect.fromOption(Option.liftPredicate(found, Predicate.isObjectKeyword), () => SearchError.of({ subject: kind, query, ...missed(kind) }));
                     },
                 ),
         });
-    }
+    };
 
     reference(value: object): Option.Option<typeof Specifier.Reference.Type> {
         return Option.map(this.#steps([value]), (steps) => Specifier.Reference.make({ type: readTypeName(value), specifier: Specifier.make({ steps }).path, name: Option.liftPredicate(readProperty(value, 'name'), Predicate.isString), valid: true }));
@@ -102,9 +97,10 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
         const typeName = String.uncapitalize(readTypeName(value));
         return value === this.#root
             ? Option.some([])
-            : Array.findFirst(Record.toEntries(this.kinds), ([kind, { is = () => kind === typeName, owner = () => this.#root, select = () => Option.some({}) }]) =>
+            : Array.findFirst(Record.toEntries(this.kinds), ([kind, { is, owner = () => this.#root, property, select = () => Option.some({}) }]) =>
                   Option.gen(this, function* () {
-                      const holder = yield* Option.filter(Option.liftThrowable((held: object) => is(held) && owner(held))(value), (held): held is object => Predicate.isObjectKeyword(held) && !path.includes(held));
+                      const holder = yield* Option.filter(Option.liftThrowable(() => (is?.(value) ?? (property !== undefined || kind === typeName)) && owner(value))(), (held): held is object => Predicate.isObjectKeyword(held) && !path.includes(held));
+                      yield* Option.filter(Option.liftThrowable(() => is !== undefined || property === undefined || property(holder) === value)(), Predicate.isTruthy);
                       const steps = yield* this.#steps([holder, ...path]);
                       return [...steps, { separator: '/' as const, kind, ...(yield* select(holder, value)) }];
                   }),
@@ -113,6 +109,8 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeKeySelector = Schema.decodeUnknownOption(Specifier.Selector.cases.Key);
 
 const readProperty = UndefinedOr.liftThrowable((value: unknown, key: PropertyKey): unknown => (Predicate.isObjectKeyword(value) ? Reflect.get(value, key) : undefined));
 const formatKey = (value: unknown): Option.Option<string> => Option.fromNullishOr(value).pipe(Option.flatMap(Option.liftThrowable((held): unknown => Reflect.apply(held.toString, held, []))), Option.filter(Predicate.isString));
@@ -124,5 +122,4 @@ const readTypeName = (value: object): string =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { Kind };
 export { Containment };
