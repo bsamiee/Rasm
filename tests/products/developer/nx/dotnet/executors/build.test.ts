@@ -197,7 +197,7 @@ describe('batch order', () => {
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 const [, log, , subject] = process.argv;
-const listed = basename(subject) === "batch.proj" ? [...readFileSync(subject, "utf-8").matchAll(/<Subject Include="([^"]+)"/gv)].map(([, file]) => file) : [];
+const listed = basename(subject) === "batch.slnx" ? readFileSync(subject, "utf-8").split("<Project ").slice(1).filter((row) => !row.includes("<Build ")).map((row) => row.split("\\"")[1]) : [];
 appendFileSync(log, (listed.length > 0 ? listed : [subject]).map((file) => basename(file)).join(" ") + "\\n");
 listed.forEach((project) => console.error(JSON.stringify({ project, success: true, terminalOutput: "", startTime: 0, endTime: 0 })));' "${log}" "$@"`);
         return () => [...String.linesIterator(readFileSync(log, 'utf-8'))];
@@ -215,8 +215,9 @@ listed.forEach((project) => console.error(JSON.stringify({ project, success: tru
         expect(runs()).toStrictEqual(['c.csproj d.csproj', 'b.csproj', 'a.csproj']);
     });
 
-    it('batches projects reaching different projects of one configuration, apart from those building every project in it', async ({ workspace, runs }) => {
-        const solutions = { first: { 'first/first.csproj': 'Interface|AnyCPU', 'shared/shared.csproj': 'Release|AnyCPU' }, second: { 'second/second.csproj': 'Interface|AnyCPU' }, uniform: {} };
+    it('builds in one run the projects of one command, whichever configuration each states for the projects it reaches', async ({ workspace, runs }) => {
+        const mode = (configuration: string) => ({ configuration, platform: 'AnyCPU' });
+        const solutions = { first: { 'first/first.csproj': mode('Interface'), 'shared/shared.csproj': mode('Release') }, second: { 'second/second.csproj': mode('Interface') }, plain: {} };
         const graph = await workspace
             .write({
                 ...BUILD_CHECK,
@@ -224,9 +225,9 @@ listed.forEach((project) => console.error(JSON.stringify({ project, success: tru
             })
             .graph({});
 
-        const built = await workspace.batch(build, { graph, projects: ['first', 'second', 'uniform'], target: 'build' });
+        const built = await workspace.batch(build, { graph, projects: ['first', 'second', 'plain'], target: 'build' });
 
-        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'uniform:build': true });
-        expect(runs()).toStrictEqual(['first.csproj second.csproj', 'uniform.csproj']);
+        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'plain:build': true });
+        expect(runs()).toStrictEqual(['first.csproj second.csproj plain.csproj']);
     });
 });

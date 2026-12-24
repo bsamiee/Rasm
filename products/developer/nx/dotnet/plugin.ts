@@ -162,7 +162,7 @@ const plugin = Plugin({
                     const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                         executor: context.executor('build'),
                         weight: buildWeight,
-                        ...configure((mode) => ({ project: node.file, buildProjectReferences: false, ...command(mode) })),
+                        ...configure((mode) => ({ project: node.file, buildProjectReferences: false, solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (selected(each, mode.configuration) ?? each.evaluated).configuration, platform: each.platform }] as const), ...command(mode) })),
                         cache: true,
                         inputs: hashed,
                     });
@@ -202,14 +202,10 @@ const plugin = Plugin({
                                     {
                                         verb: 'build',
                                         target: {
-                                            ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, documents }) => {
-                                                const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (selected(each, configuration) ?? each.evaluated).configuration }));
-                                                return {
-                                                    command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
-                                                    outputs: [...outputs.map(escapeGlob), ...documents],
-                                                    solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
-                                                };
-                                            }),
+                                            ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, documents }) => ({
+                                                command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
+                                                outputs: [...outputs.map(escapeGlob), ...documents],
+                                            })),
                                             dependsOn: prerequisites,
                                             metadata: { description: `${node.publishable ? 'Publishes' : 'Builds'} ${node.name} with MSBuild` },
                                         },

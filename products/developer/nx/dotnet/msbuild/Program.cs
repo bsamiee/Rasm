@@ -13,7 +13,7 @@ internal sealed record Outcome(string? Project, bool Success, string TerminalOut
 
 public sealed class Outcomes : ILogger {
     private readonly ConcurrentDictionary<Option<string>, ConcurrentQueue<(bool Error, string Text)>> _said = new();
-    private readonly ConcurrentDictionary<int, (string? Batch, bool Requested, DateTime Began)> _started = new();
+    private readonly ConcurrentDictionary<int, (bool Solution, bool Requested, DateTime Began)> _started = new();
 
     LoggerVerbosity ILogger.Verbosity { get => LoggerVerbosity.Minimal; set { } }
 
@@ -23,9 +23,12 @@ public sealed class Outcomes : ILogger {
         eventSource.ErrorRaised += (_, error) => _said.GetOrAdd(Optional(error.ProjectFile), static _ => new()).Enqueue((Error: true, string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")));
         eventSource.WarningRaised += (_, warning) => _said.GetOrAdd(Optional(warning.ProjectFile), static _ => new()).Enqueue((Error: false, string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}")));
         eventSource.ProjectStarted += (_, started) => Optional(started.BuildEventContext).Iter(at => _started.TryAdd(at.ProjectContextId, started switch {
-            { TargetNames: not "Restore", ParentProjectBuildEventContext: null or { ProjectContextId: BuildEventContext.InvalidProjectContextId } } => (started.ProjectFile, false, started.Timestamp),
-            { ParentProjectBuildEventContext: { } parent } when _started.GetValueOrDefault(parent.ProjectContextId).Batch is { } batch => batch.Equals(started.ProjectFile, StringComparison.Ordinal) ? (batch, false, started.Timestamp) : (null, true, started.Timestamp),
-            _ => (null, false, started.Timestamp),
+            { TargetNames: not "Restore", ParentProjectBuildEventContext: null or { ProjectContextId: BuildEventContext.InvalidProjectContextId } } => (true, false, started.Timestamp),
+            { ParentProjectBuildEventContext: { } parent } when _started.GetValueOrDefault(parent.ProjectContextId).Solution => Path.GetExtension(started.ProjectFile) switch {
+                ".metaproj" => (true, false, started.Timestamp),
+                _ => (false, true, started.Timestamp),
+            },
+            _ => (false, false, started.Timestamp),
         }));
         eventSource.ProjectFinished += (_, finished) => Optional(finished.BuildEventContext)
             .Map(at => _started.GetValueOrDefault(at.ProjectContextId))
