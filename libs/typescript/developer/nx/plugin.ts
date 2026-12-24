@@ -105,6 +105,7 @@ type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metada
     readonly clean?: CleanContribution | readonly CleanContribution[];
 };
 type CacheEntry = StampTrackers & { readonly file: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] };
+type WorkspacePatterns = { readonly definitions: string; readonly patterns: ReturnType<typeof buildPackageJsonPatterns> };
 type StampTrackers = { readonly folders: readonly string[]; readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables: readonly string[] };
 type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.ReadonlyRecord<string, ProjectDefinition>; readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>; readonly edges?: readonly RawProjectGraphDependency[]; readonly warnings?: readonly string[] };
 type PluginContext<Options> = ReturnType<typeof makePluginContext<Options>>;
@@ -143,7 +144,7 @@ const createGraphMemory = () => ({
     commands: new Map<string, ReturnType<typeof getPackageManagerCommand>>(),
     tsconfigs: new Map<string, unknown>(),
     bins: new Map<string, string | null>(),
-    workspaceMatcher: new Map<string, (file: string) => boolean>(),
+    workspaces: new Map<string, WorkspacePatterns>(),
     closures: new Map<string, ReturnType<typeof implementation>>(),
     imports: { scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(), targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(), manifests: new Map<string, Map<string, string | undefined>>(), walks: new Map<string, ImportResult>() },
 });
@@ -608,7 +609,8 @@ const Plugin = Object.assign(
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
             const host = { cores: memory().cores, cacheRoot: NxWorkspace.cacheRoot(workspaceRoot) };
-            const readCache = () => new PluginCache<{ readonly workspaceRoot?: string; readonly code: string; readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[] }>(cachePath);
+            const readCache = () =>
+                new PluginCache<{ readonly workspaceRoot?: string; readonly code: string; readonly workspaces: WorkspacePatterns; readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[] }>(cachePath);
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
             const home = NxWorkspace.findManifest(spec.module);
             const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
@@ -637,25 +639,16 @@ const Plugin = Object.assign(
             const { namedInputs = {}, cli } = context.nxJsonConfiguration;
             const code = hashObject({ digest, namedInputs, manager: [cli?.packageManager ?? null, ...LOCKFILES.filter((file) => existsSync(join(workspaceRoot, file)))] });
             const slot = hashObject([dependencyKey(workspaceRoot, raw), host]);
-            const prior = readCache().get(slot);
+            const prior = Array.fromNullishOr(readCache().get(slot)).find((entry) => current && entry.code === code);
             const wanted = new Set(files);
-            const stored = current && prior?.code === code ? prior.groups.flatMap(({ environment, nodes }) => nodes.map((entry) => ({ ...entry, environment }))) : [];
+            const stored = prior?.groups.flatMap(({ environment, nodes }) => nodes.map((entry) => ({ ...entry, environment }))) ?? [];
             const candidates = stored.filter(({ file }) => wanted.has(file));
+            const definitions = hashArray(WORKSPACE_DEFINITIONS.map((definition) => hashFileMemo(join(workspaceRoot, definition)) ?? ''));
+            const workspaces = memory().workspaces.getOrInsertComputed(workspaceRoot, () => (prior?.workspaces.definitions === definitions ? prior.workspaces : { definitions, patterns: buildPackageJsonPatterns(workspaceRoot, (definition: string) => readJsonFile<PackageJson>(join(workspaceRoot, definition))) }));
+            const matches = buildPackageJsonWorkspacesMatcher(workspaces.patterns);
             const isProject = (root: string) => {
                 const folder = NxWorkspace.normalizeRoot(root);
                 const manifest = posix.join(folder, 'package.json');
-                const matches = memory().workspaceMatcher.getOrInsertComputed(workspaceRoot, () => {
-                    const key = hashArray(WORKSPACE_DEFINITIONS.map((definition) => hashFileMemo(join(workspaceRoot, definition)) ?? ''));
-                    const at = NxWorkspace.dataDirectory(workspaceRoot, 'package-patterns.hash');
-                    return UndefinedOr.match(new PluginCache<ReturnType<typeof buildPackageJsonPatterns>>(at).get(key), {
-                        onDefined: buildPackageJsonWorkspacesMatcher,
-                        onUndefined: () => {
-                            const stated = buildPackageJsonPatterns(workspaceRoot, (definition: string) => readJsonFile<PackageJson>(join(workspaceRoot, definition)));
-                            new PluginCache(at, { [key]: stated }, [key]).writeToDisk();
-                            return buildPackageJsonWorkspacesMatcher(stated);
-                        },
-                    });
-                });
                 return existsSync(join(workspaceRoot, folder, 'project.json')) || (matches(manifest) && existsSync(join(workspaceRoot, manifest)));
             };
             const stamps = Array.isArrayNonEmpty(candidates) ? yield* computeStamps(workspaceRoot, candidates, files, isProject) : [];
@@ -804,7 +797,7 @@ const Plugin = Object.assign(
                 const publish = Effect.sync(() => {
                     const { entries } = readCache().toSerializable();
                     const active = Record.filter(entries, (entry, key) => key !== slot && (entry.workspaceRoot === workspaceRoot ? entry.code === code : entry.workspaceRoot !== undefined && existsSync(entry.workspaceRoot)));
-                    const next = { ...active, [slot]: { workspaceRoot, code, groups: Record.values(Array.groupBy([...hits.values(), ...fresh], ({ environment }) => hashObject(environment))).map((group) => ({ environment: group[0].environment, nodes: group.map(Struct.omit(['environment'])) })) } };
+                    const next = { ...active, [slot]: { workspaceRoot, code, workspaces, groups: Record.values(Array.groupBy([...hits.values(), ...fresh], ({ environment }) => hashObject(environment))).map((group) => ({ environment: group[0].environment, nodes: group.map(Struct.omit(['environment'])) })) } };
                     new PluginCache(cachePath, next, Struct.keys(next)).writeToDisk();
                 }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === envGen)));
                 yield* Runtime.provide(Runtime.hold(`${cachePath}.lock`).pipe(Effect.andThen(publish)));
