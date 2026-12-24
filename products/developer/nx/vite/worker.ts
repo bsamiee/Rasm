@@ -21,7 +21,7 @@ const enter = (defaultNodeEnv: 'production' | 'development', environment: NodeJS
             .forEach((key) => {
                 Reflect.deleteProperty(process.env, key);
             });
-        Object.assign(process.env, Record.filter(environment, Predicate.isNotUndefined), { NODE_ENV: String.isNonEmpty(environment['NODE_ENV'] ?? '') ? environment['NODE_ENV'] : defaultNodeEnv });
+        Object.assign(process.env, environment, { NODE_ENV: String.isNonEmpty(environment['NODE_ENV'] ?? '') ? environment['NODE_ENV'] : defaultNodeEnv });
     });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -95,7 +95,7 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
         served: buildServed || MutableRef.get(serves),
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
         inputs: declared.flatMap(({ inputs = [] }) => inputs),
-        written: Array.dedupe([...built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)), ...declared.flatMap(({ outputs = [] }) => outputs.map((at) => resolve(config.root, at)))]),
+        written: [...built.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...declared.flatMap(({ outputs = [] }) => outputs)].map((at) => resolve(config.root, at)),
         building: envOf(config),
         serving: Array.fromNullishOr(serveHeld).map(envOf),
     };
