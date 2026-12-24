@@ -34,8 +34,8 @@ interface Change {
     readonly undo: () => void;
 }
 
-const Entry = Schema.Struct({ ...Struct.Record(['sources', 'listings', 'installed'], Schema.Array(Schema.String)), environment: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ ignoreCase: Schema.String })])) });
-const decodeCache = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ nodes: Schema.Array(Entry) })) })));
+const Group = Schema.Struct({ environment: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ ignoreCase: Schema.String })])), nodes: Schema.Array(Schema.Struct(Struct.Record(['sources', 'listings', 'installed'], Schema.Array(Schema.String)))) });
+const decodeCache = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ groups: Schema.Array(Group) })) })));
 const decodeEvents = Schema.decodeSync(Schema.Array(TraceEvent));
 const isExternal = Schema.is(Schema.Struct({ externalDependencies: Schema.Array(Schema.String) }));
 
@@ -192,8 +192,11 @@ const isolated = async (changes: readonly Change[]): Promise<readonly Change[]> 
     return !still && changes.length === 1 ? changes : split;
 };
 
-const entries = caches(held).flatMap((name) => Option.toArray(decodeCache(readFileSync(join(held, name), 'utf-8'))).flatMap((cache) => Record.values(cache.entries).flatMap(Struct.get('nodes'))));
-const isTracked = (matches: (entry: typeof Entry.Type) => boolean) => entries.length > 0 && entries.every(matches);
+const entries = caches(held)
+    .filter((name) => !name.endsWith('-digest.hash'))
+    .flatMap((name) => Record.values(decodeCache(readFileSync(join(held, name), 'utf-8')).entries))
+    .flatMap(({ groups }) => groups.flatMap(({ environment, nodes }) => nodes.map((node) => ({ ...node, environment }))));
+const isTracked = (matches: (entry: (typeof entries)[number]) => boolean) => entries.length > 0 && entries.every(matches);
 const isTrackedFile = ({ kind, subject: at }: Change) => isTracked(({ sources, listings, installed }) => [...sources, ...(kind === 'emptied' ? [] : listings)].some((pattern) => posix.matchesGlob(at, pattern)) || installed.includes(resolve(workspaceRoot, at)));
 
 const recorded = Array.groupBy(events, Struct.get('kind'));
