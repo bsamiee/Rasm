@@ -19,7 +19,7 @@ cache-mode: none
 
 defaults:
     run:
-        shell: nix develop --no-update-lock-file .#deploy --command bash --noprofile --norc -eo pipefail {0}
+        shell: bash -c "nix develop --no-update-lock-file .#deploy --command bash --noprofile --norc -eo pipefail $0" {0}
 
 # --- [JOBS] -----------------------------------------------------------------------------
 
