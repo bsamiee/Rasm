@@ -38,7 +38,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
     const record = join(directory, 'restored.json');
     yield* Runtime.hold(`${record}.lock`);
-    const { stdout } = yield* run(['dotnet', '--version'], { cwd: root, env: MsbuildAnalyzer.environment });
+    const sdk = yield* MsbuildAnalyzer.sdkVersion(root);
     const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.read(record), decodeRestored), Record.empty<string, string>);
     const planned = Record.values(taskGraph?.tasks ?? {}).map(Struct.get('target'));
     const own = projectName === undefined ? planned : [{ project: projectName, configuration: configurationName }];
@@ -55,7 +55,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         return Record.map(rows, ({ inputs }) => {
             const files = inputs.filter(Predicate.isString).map((input) => [input, hashes.getOrInsertComputed(input, () => hashFile(resolve(root, input.replace('{workspaceRoot}/', '').replaceAll('\\', ''))))]);
             const environment = inputs.flatMap((input) => (!Predicate.isString(input) && 'env' in input ? [[input.env, process.env[input.env]]] : []));
-            return hashObject([stdout, files, environment]);
+            return hashObject([sdk, files, environment]);
         });
     };
     const pending = (rows: ReturnType<typeof find>) => {
