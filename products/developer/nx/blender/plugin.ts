@@ -12,9 +12,9 @@ import { Pyproject } from '#/pyproject';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
-const HEADLESS_WEIGHT = 11;
+const THREADS = { suite: 11, session: 2 } as const;
 const SUITES = {
-    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', channels: ['gpu', 'display'] } } },
+    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', sessions: 1, channels: ['gpu', 'display'] } } },
     bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true, channels: ['gpu'] } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['gpu', 'display'] } } },
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
@@ -99,13 +99,15 @@ const plugin = Plugin({
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             const target = { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
+                            const files = (suiteFiles.get(dir) ?? []).filter((each) => posix.basename(each).startsWith(`${group}_`)).length;
+                            const sessions = Number.clamp(Math.trunc(Number.min(context.cores, THREADS.suite) / THREADS.session), { minimum: 1, maximum: files });
                             return group === 'bench'
                                 ? Plugin.bench(context, { ...target, weight: context.cores, description })
                                 : {
                                       verb: SUITES[group].verb,
                                       platforms,
                                       sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
-                                      target: { ...target, weight: Number.min(context.cores, HEADLESS_WEIGHT), ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
+                                      target: { ...target, options: { ...sharedOptions, sessions }, weight: sessions * THREADS.session, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
                                   };
                         });
                 });

@@ -350,6 +350,9 @@ def pytest_addoption(parser: pytest.Parser, pluginmanager: pytest.PytestPluginMa
     group.addoption("--blender-artifacts", type=Path, help="Directory for test artifacts and failure evidence dumps.")
     group.addoption("--blender-mode", action="store", type=RunMode, default=RunMode.HEADLESS, choices=tuple(RunMode), help="Host execution mode active inside Blender.")
     group.addoption("--blender-gpu-backend", action="store", type=GpuBackend, default=None, choices=tuple(GpuBackend), help="GPU backend passed to Blender.")
+    group.addoption(
+        "--blender-share", nargs=2, type=int, default=(0, 1), metavar=("INDEX", "COUNT"), help="Share of the collected test files this session runs, by its index among a count of sessions."
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -393,10 +396,12 @@ def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Selects the cases of the mode's window kind, which `-m` narrows and never widens, and excludes GPU-only cases without a hardware backend."""
+    """Selects the cases of the session's share of test files and of the mode's window kind, which `-m` narrows and never widens, and excludes GPU-only cases without a hardware backend."""
     windowed = not bpy.app.background
     gpu = config.getoption("--blender-gpu-backend") is not None
-    kept = {item: (item.get_closest_marker("blender_ui") is not None) == windowed and (gpu or item.get_closest_marker("blender_gpu") is None) for item in items}
+    share, count = config.getoption("--blender-share")
+    files = {path: at % count for at, path in enumerate(sorted({item.path for item in items}))}
+    kept = {item: files[item.path] == share and (item.get_closest_marker("blender_ui") is not None) == windowed and (gpu or item.get_closest_marker("blender_gpu") is None) for item in items}
     config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
     items[:] = [item for item, keep in kept.items() if keep]
 
@@ -436,10 +441,12 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
     return report
 
 
-def pytest_sessionfinish(session: pytest.Session) -> None:
-    """Writes each node's render rows to `metrics.json` under `--blender-artifacts`."""
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Writes each node's render rows to `metrics.json` under `--blender-artifacts`, and passes a share of several that holds no case."""
     if isinstance(folder := session.config.getoption("--blender-artifacts"), Path):
         (folder / "metrics.json").write_bytes(msgspec.json.format(msgspec.json.encode({"render": session.config.stash.get(_RENDERS, {})}), indent=2) + b"\n")
+    if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and session.config.getoption("--blender-share")[1] > 1:
+        session.exitstatus = pytest.ExitCode.OK
 
 
 @pytest.hookimpl(tryfirst=True)
