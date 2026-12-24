@@ -27,7 +27,7 @@ const PACKAGES = { kit: { files: { 'src/lib.rs': ONE } }, app: { manifest: '\n[d
 const LINTS = { lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdylib"]\n', files: { 'src/lib.rs': '' } } };
 const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`;
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
-const RECORDING = { cargo: 'echo "$*" >> "${0%/*}/../cargo.txt"' };
+const RECORDING = { cargo: 'case "$*" in *" config get "*) PATH="${PATH#"${0%/*}":}"; exec cargo "$@" ;; esac\necho "$*" >> "${0%/*}/../cargo.txt"' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
