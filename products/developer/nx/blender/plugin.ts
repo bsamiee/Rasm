@@ -45,7 +45,7 @@ const plugin = Plugin({
     technology: 'blender',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, glob, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
+        const { workspaceRoot, glob, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const { testsRoot, testSupport, suites } = options;
         const suiteDirs = (file: string) => {
             const dir = posix.dirname(file);
@@ -53,38 +53,26 @@ const plugin = Plugin({
             return testSupport === undefined ? [] : Array.dedupe([...mirrored, ...Record.keys(Record.filter(suites, ({ manifest }) => manifest === file))]).filter((entry) => entry !== dir);
         };
         const dirs = Array.dedupe([...missed.map((file) => posix.dirname(file)), ...missed.flatMap(suiteDirs)]);
-        const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, PATTERNS], located)] as const;
+        const globs = ['**/uv.lock', ...dirs.map((dir) => located(dir, PATTERNS))] as const;
         const [lockFiles = [], ...matches] = yield* glob(globs);
-        const found = new Map(Iterator.zip([globs.slice(1), matches]));
-        const matched = (dir: string, name: string) => found.get(located(dir, name)) ?? [];
-        const lockedFiles = Array.sortWith(
-            lockFiles.map((file) => ({ root: posix.dirname(file), file })),
-            ({ root }) => NxWorkspace.ancestors(root).length,
-            Order.flip(Order.Number),
+        const suiteFiles = new Map(Array.zip(dirs, matches));
+        const lockRoots = Array.sortWith(
+            lockFiles.map((file) => posix.dirname(file)),
+            (root) => NxWorkspace.ancestors(root).length,
+            Order.Number,
         );
-        const decodedPyprojects = new Map(
-            yield* Effect.forEach(
-                Array.dedupe(dirs.flatMap((dir) => matched(dir, Pyproject.file))),
-                (file) =>
-                    NxWorkspace.decodeFile(Pyproject, file, { root: workspaceRoot, parse: Toml.parse }).pipe(
-                        Effect.map((table) => [posix.dirname(file), table] as const),
-                        Effect.orElseSucceed(() => [posix.dirname(file), undefined] as const),
-                    ),
-                { concurrency: 'unbounded' },
-            ),
-        );
-        const workspaces = new Map(yield* Effect.forEach(lockedFiles, ({ root }) => Effect.map(UvWorkspace.read(context, root), (workspace) => [root, workspace] as const), { concurrency: 'unbounded' }));
+        const workspaces = new Map(yield* Effect.forEach(lockRoots, (root) => Effect.map(UvWorkspace.read(context, root), (workspace) => [root, workspace] as const), { concurrency: 'unbounded' }));
         const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((file) => NxWorkspace.fileset(workspace, file));
-        const owners = new Map([...workspaces].toReversed().flatMap(([root, { members }]) => [root, ...members.map(Struct.get('root'))].map((dir) => [dir, root] as const)));
-        const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0];
-        const nameOf = (dir: string) => decodedPyprojects.get(dir)?.project?.name;
+        const owners = new Map([...workspaces].flatMap(([workspace, { members }]) => [{ root: workspace, name: undefined }, ...members].map(({ root, name }) => [root, { workspace, name }] as const)));
+        const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0]?.workspace;
+        const nameOf = (dir: string, fallback: string) => context.readProjectName(dir, owners.get(dir)?.name ?? fallback);
         const builderIdentity = Option.getOrUndefined(Manifest.builderDigest());
         const packTarget = targetName('pack');
         return Effect.fnUntraced(function* (file: string) {
             const root = posix.dirname(file);
             const declared = yield* NxWorkspace.decodeFile(Manifest, file, { root: workspaceRoot, ...Manifest.decoding });
-            const isProbe = NxWorkspace.isContained(posix.relative(testsRoot, root)) || Array.isReadonlyArrayNonEmpty(matched(root, PATTERNS));
-            const projectName = nameOf(root) ?? declared.id;
+            const isProbe = NxWorkspace.isContained(posix.relative(testsRoot, root)) || Array.isReadonlyArrayNonEmpty(suiteFiles.get(root) ?? []);
+            const projectName = nameOf(root, declared.id);
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
@@ -93,8 +81,7 @@ const plugin = Plugin({
             const platforms = Array.dedupe(Array.getSomes(supported.map(NxWorkspace.platform)));
             const host = Option.getOrUndefined(Manifest.platform(`${platform}-${arch}`));
             const hostPlatforms = host !== undefined && supported.includes(host) ? [host] : supported;
-            const splitPack = supported.length > 1 && hostPlatforms.length < supported.length;
-            const source = input(root);
+            const splitPack = hostPlatforms.length < supported.length;
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => located(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (at) => resolveOutput(at, root, projectName));
@@ -103,11 +90,11 @@ const plugin = Plugin({
                 Array.fromNullishOr(testSupport).flatMap((support) => {
                     const suiteDeps = Array.dedupe([...(workspaces.get(workspace)?.localDependencies(dir) ?? []), ...(workspaces.get(workspace)?.localDependencies(support) ?? [])]).filter((at) => at !== dir && at !== support && at !== root);
                     return Struct.keys(SUITES)
-                        .filter((group) => matched(dir, PATTERNS).some((each) => posix.basename(each).startsWith(`${group}_`)))
+                        .filter((group) => (suiteFiles.get(dir) ?? []).some((each) => posix.basename(each).startsWith(`${group}_`)))
                         .map((group) => {
                             const { mode, runs, configurations, ui } = SUITES[group];
-                            const suitePackage = ownerOf(dir) === workspace ? nameOf(dir) : undefined;
-                            const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, NxWorkspace.fileset(support, '**/*'), `!${NxWorkspace.fileset(support, '**', '*.md')}`, ...suiteDeps.flatMap(NxWorkspace.filesIn), ...locked(workspace)];
+                            const suitePackage = owners.get(dir)?.name;
+                            const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...locked(workspace)];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
@@ -118,7 +105,7 @@ const plugin = Plugin({
                                       verb: SUITES[group].verb,
                                       platforms,
                                       sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
-                                      target: { ...target, weight: Number.min(context.cores, HEADLESS_WEIGHT), cache: false, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
+                                      target: { ...target, weight: Number.min(context.cores, HEADLESS_WEIGHT), ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
                                   };
                         });
                 });
@@ -152,8 +139,8 @@ const plugin = Plugin({
                                 target: {
                                     executor: nxExecutor('run'),
                                     cache: true,
-                                    options: { commands: [{ command: ['uv', ...Manifest.builder, 'validate', root], cwd: '.' }], parallel: true, ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    inputs: [source],
+                                    options: { commands: [{ command: ['uv', ...Manifest.builder, 'validate', root], cwd: '.' }], ...(builderIdentity !== undefined && { builderIdentity }) },
+                                    inputs: [input(root)],
                                     metadata: { description: `Validates ${file} through blender_ext.py validate`, help: Plugin.help('blender_ext.py validate --help') },
                                 } satisfies TargetConfiguration,
                             },
@@ -184,7 +171,7 @@ const plugin = Plugin({
                                               credentials: [options.credential],
                                           },
                                           description: `Publishes packed ${declared.id} archives to ${options.storeUrl.href}`,
-                                          help: `${exec()} nx run --help`,
+                                          help: 'curl --help all',
                                       }),
                                   ]),
                         ],
@@ -192,14 +179,14 @@ const plugin = Plugin({
                     ...Record.fromIterableWith(
                         extraSuites
                             .flatMap((dir) => {
-                                const suiteName = nameOf(dir) ?? `${declared.id}-tests`;
+                                const suiteName = nameOf(dir, `${declared.id}-tests`);
                                 return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets({ dir, name: suiteName, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }] }) }));
                             })
                             .filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
-                sources: Array.dedupe([...lockedFiles.map((held) => escapeGlob(held.file)), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
+                sources: Array.dedupe([...lockFiles.map((held) => escapeGlob(held)), ...[...owners.keys(), root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
                 executables: ['uv', 'blender_ext.py'],
             };
