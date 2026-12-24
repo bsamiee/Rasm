@@ -273,7 +273,6 @@ const plugin = Plugin({
                           },
                       ];
             });
-            const hosts = Array.dedupe(suites.map(Struct.get('host')));
             const members = targets
                 .filter((target) => target.name === title || (!benchmarks && target.type !== 'test' && ownsCheck(target)))
                 .map((target): ProjectPart => {
@@ -333,7 +332,7 @@ const plugin = Plugin({
                     return { file, technology, ...project, targets: [...tidying, ...delivery], ...(target.product !== undefined && plist !== undefined && { release: { manifest: relative(project.root, plist) } }) };
                 });
             return [
-                { file, name, root, technology, clean, host: Predicate.isTupleOf(hosts, 1) ? hosts[0] : undefined, targets: packageTargets },
+                { file, name, root, technology, clean, targets: packageTargets },
                 ...members,
                 ...hosted.map((target): ProjectPart => ({
                     file,

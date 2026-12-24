@@ -39,7 +39,7 @@ const Strings = NxWorkspace.listOf(Schema.String);
 const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
 const Named = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]).pipe(Schema.optionalKey);
 const Owned = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey);
-const Settings = Schema.Array(
+const Settings = NxWorkspace.listOf(
     Schema.Struct({
         tool: Schema.String,
         condition: Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings }).pipe(Schema.optionalKey),
@@ -49,7 +49,7 @@ const Settings = Schema.Array(
 const decodeDumped = Schema.decodeEffect(
     Schema.Struct({
         name: Schema.String,
-        defaultSettings: Settings.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        defaultSettings: Settings,
         platforms: NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String })),
         ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
         products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }) })),
