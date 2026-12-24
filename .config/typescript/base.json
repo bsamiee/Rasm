@@ -2,7 +2,7 @@
     "$schema": "../../node_modules/@effect/tsgo/schema.json",
     "compilerOptions": {
         "composite": true,
-        "declarationDir": "../../.cache/.build/tsc",
+        "outDir": "../../.cache/.build/tsc",
         "emitDeclarationOnly": true,
         "noErrorTruncation": true,
         "lib": ["esnext"],
@@ -38,5 +38,5 @@
         ],
         "rootDir": "../.."
     },
-    "exclude": ["../../**/*.config.ts", "../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"]
+    "exclude": ["../../**/*.config.ts", "../../**/*.node.ts", "../../**/*.node.test.ts", "../../**/codegen.ts", "../../**/dist"]
 }

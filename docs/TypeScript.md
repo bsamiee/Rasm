@@ -77,20 +77,21 @@ Published libraries expose their source modules directly in the workspace.
 
 Root configs hold one TypeScript program per runtime, and packages hold none. Vite and Vitest strip types, so Nx runs type checking separately.
 
-| [INDEX] | [CONFIG]                       | [LISTS]                                                                  |
-| :-----: | :----------------------------- | :----------------------------------------------------------------------- |
-|  [01]   | `tsconfig.json`                | References to every runtime config with `files: []`                      |
-|  [02]   | `.config/typescript/base.json`   | Options every runtime extends, with those of the Effect service          |
-|  [03]   | `.config/typescript/universal.json`      | Library code for every host, without DOM or Node types                   |
-|  [04]   | `.config/typescript/browser.json`        | Library code for web pages                                               |
-|  [05]   | `.config/typescript/vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
-|  [06]   | `.config/typescript/extension.json`      | Chrome extensions                                                        |
-|  [07]   | `.config/typescript/workerd.json`        | Cloudflare Workers and their tests                                       |
-|  [08]   | `.config/typescript/node.json`           | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
-|  [09]   | `.config/typescript/page.json`           | Node code reading page or extension types (Playwright, DOM replacements) |
-|  [10]   | `.config/typescript/extendscript.json`   | `*.es5.ts` for ExtendScript                                              |
-|  [11]   | `.config/typescript/uxp.json`            | UXP plugins and each shared library they load                            |
-|  [12]   | `@rasm/uxp/tsconfig.base.json` | Published UXP options, extending nothing outside the tarball             |
+| [INDEX] | [CONFIG]                               | [LISTS]                                                                  |
+| :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
+|  [01]   | `tsconfig.json`                        | References to every runtime config with `files: []`                      |
+|  [02]   | `.config/typescript/base.json`         | Options every runtime extends, with those of the Effect service          |
+|  [03]   | `.config/typescript/universal.json`    | Shared library code with Web Worker globals                              |
+|  [04]   | `.config/typescript/browser.json`      | Library code for web pages                                               |
+|  [05]   | `.config/typescript/vite.json`         | Web apps, browser tests and benchmarks Vite compiles                     |
+|  [06]   | `.config/typescript/extension.json`    | Chrome extensions                                                        |
+|  [07]   | `.config/typescript/workerd.json`      | Cloudflare Workers and their tests                                       |
+|  [08]   | `.config/typescript/node.json`         | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
+|  [09]   | `.config/typescript/page.json`         | Node code reading page or extension types (Playwright, DOM replacements) |
+|  [10]   | `.config/typescript/extendscript.json` | `*.es5.ts` for ExtendScript                                              |
+|  [11]   | `.config/typescript/uxp.json`          | UXP plugins and each shared library they load                            |
+|  [12]   | `.config/typescript/mod.json`          | Claude Code Mods, their generated host declarations and tests            |
+|  [13]   | `@rasm/uxp/tsconfig.base.json`         | Published UXP options, extending nothing outside the tarball             |
 
 Each check compiles the files one project owns under each runtime listing them:
 - Files take their runtime from their folder or suffix. A file more than one runtime lists is checked under each
@@ -106,7 +107,7 @@ Each check compiles the files one project owns under each runtime listing them:
 |  [01]   | `target` / `lib`                     | `esnext` / `["esnext"]`   | Matches Node ESM runtime and unlowered syntax                   |
 |  [02]   | `module`                             | `nodenext` or `preserve`  | `nodenext` for Node and libraries, `preserve` for bundled apps  |
 |  [03]   | `composite`                          | `true`                    | Lets the solution reference each runtime                        |
-|  [04]   | `declarationDir`                     | `.cache/.build/tsc`       | Keeps output of a direct `tsc` run out of the sources           |
+|  [04]   | `outDir`                             | `.cache/.build/tsc`       | Keeps declarations and build information out of the sources     |
 |  [05]   | `verbatimModuleSyntax`               | `true`                    | Enforces type-only imports and implies `isolatedModules`        |
 |  [06]   | `erasableSyntaxOnly`                 | `true`                    | Refuses syntax Node type stripping rejects (`enum`, namespaces) |
 |  [07]   | `exactOptionalPropertyTypes`         | `true`                    | Distinguishes absent keys from `undefined`                      |
@@ -119,7 +120,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - UXP plugins inherit `@adobe-uxp-types/uxp/with-protocol` from the published options
 - ExtendScript compiles with `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx codegen <project>` to write `.cloudflare/types/index.d.ts`
-- `@rasm/claude-harness:codegen` writes the Claude Code declarations its dependents read to `claude-code/` in the package
+- `@rasm/claude-harness:codegen` writes `claude-code/`. Only the Mod program loads its globals. Vite and the generator run in Node
 - Dependencies leaking a runtime's types through a reference directive are patched in `.config/patches/pnpm/`
 - Type packages an imported declaration needs and no runtime loads go in an ambient `*.d.ts` of the package importing it (`emscripten.d.ts`)
 
@@ -153,11 +154,11 @@ Each check compiles the files one project owns under each runtime listing them:
 - One compiler process serves every project of a run and parses each file once
 - `build` of a hosted web app writes its Cloudflare Worker and Node server from one client bundle
 - Package `files` allowlists include JavaScript, declarations and any required assets, schemas or executables
-- The Nx pack executor rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
+- Nx rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
 - Declaration and asset paths stay intact
 - `pack` writes one `<name>.tgz`, keyed by the package folder, its dependencies' products, sibling versions, catalogs and root package metadata
 - `publint` and releases alone depend on `pack`
-- The pack executor copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
+- `pack` copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package

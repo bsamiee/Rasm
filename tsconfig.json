@@ -5,6 +5,7 @@
         { "path": "./.config/typescript/browser.json" },
         { "path": "./.config/typescript/extendscript.json" },
         { "path": "./.config/typescript/extension.json" },
+        { "path": "./.config/typescript/mod.json" },
         { "path": "./.config/typescript/node.json" },
         { "path": "./.config/typescript/page.json" },
         { "path": "./.config/typescript/universal.json" },

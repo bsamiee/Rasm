@@ -8,11 +8,11 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Type stripping runs by default (`--no-strip-types` disables it) and rejects non-erasable syntax (`enum`, runtime `namespace`, parameter properties)
 - Workspace packages export `.ts` source, so Node, `tsc`, and Vite resolve sibling packages without a build
 - Workspace packages link by pnpm symlink, so Node strips their real paths outside `node_modules` without `--experimental-strip-private-modules`
-- `codegen` writes the `engine` modules `@rasm/harfbuzz` exports and the `dist` modules `@rasm/icu` exports, and `^codegen` runs it before each target reading them
+- `^codegen` prepares `@rasm/harfbuzz` engine modules and `@rasm/icu` distribution files before downstream tasks read them
 - Vite `build` runs after each upstream `build`, as a package can export built files
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
-- [Pack hook](../TypeScript.md#05-publishing) rewrites workspace source paths to the emitted modules consumers load
+- [Nx pack executor](../TypeScript.md#05-publishing) points package exports and imports at compiled modules
 - `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
 - Folders `.config/typescript/node.json` lists whole omit runtime suffixes
 

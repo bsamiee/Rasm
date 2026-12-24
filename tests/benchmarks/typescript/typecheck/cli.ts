@@ -33,7 +33,7 @@ const modes = [] as const;
                                     listed.filter(({ library }) => !library.startsWith('..')),
                                     Struct.get('library'),
                                 ),
-                            ).map(([library, rows]) => ({ name: `${library} ${basename(path, '.json')}`, files: rows.map(Struct.get('file')), options: { ...Struct.omit(options, ['declarationDir', 'plugins']), Effect: undefined, checkers: 1, rootDir: workspace } }));
+                            ).map(([library, rows]) => ({ name: `${library} ${basename(path, '.json')}`, files: rows.map(Struct.get('file')), options: { ...Struct.omit(options, ['declarationDir', 'outDir', 'plugins']), Effect: undefined, checkers: 1, rootDir: workspace } }));
                         },
                     ),
                 );

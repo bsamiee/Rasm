@@ -176,6 +176,7 @@ catalog:
 
     # --- [HTTP]
 
+    form-data-encoder: 4.1.0
     http-message-sig: 0.4.0 # RFC 9421 HTTP Message Signatures parser, signer, and verifier
     ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
     statuses: 3.0.0 # HTTP status codes and their reason phrases

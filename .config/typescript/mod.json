@@ -1,0 +1,1 @@
+{ "extends": "./base.json", "include": ["../../libs/typescript/ai/claude-harness", "../../plugins/claude", "../../tests/libs/typescript/ai/claude-harness"], "references": [{ "path": "./universal.json" }] }

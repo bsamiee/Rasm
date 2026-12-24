@@ -1,6 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
+    "files": ["../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts"],
     "include": [
         "../../*.ts",
         "../../.config/*.ts",
@@ -8,7 +9,6 @@
         "../../libs/typescript/adobe/platform/extendscript/**/*.ts",
         "../../libs/typescript/adobe/platform/installation/**/*.ts",
         "../../libs/typescript/ai/automation-tools/**/*.ts",
-        "../../libs/typescript/ai/claude-harness/claude-code/*.d.ts",
         "../../libs/typescript/data/database/dialects/sqlite/bun.ts",
         "../../libs/typescript/data/database/dialects/sqlite/node.ts",
         "../../libs/typescript/developer/**/*.ts",
@@ -41,11 +41,14 @@
         "../../tests/libs/typescript/adobe/applications/photoshop",
         "../../tests/libs/typescript/adobe/applications/premierepro",
         "../../tests/libs/typescript/adobe/platform/uxp",
+        "../../tests/libs/typescript/ai/claude-harness",
         "../../tests/libs/typescript/data/database/durable-object.worker.ts",
         "../../tests/libs/typescript/observability/telemetry/sdk/browser.test.ts",
         "../../tests/libs/typescript/system/shell/module-loads.ts",
         "../../tests/libs/typescript/web/extension",
         "../../tests/libs/typescript/web/media/ingest/wasm-encoders.test.ts",
+        "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",
+        "../../tests/libs/typescript/web/ui/form/field.test.ts",
         "../../tests/products/apps/chrome",
         "../../tests/support/typescript/testing/playwright",
         "../../tests/support/typescript/testing/web/accessibility.ts",
@@ -58,5 +61,5 @@
         "../../**/*.workers.test.ts",
         "../../**/dist"
     ],
-    "references": [{ "path": "./browser.json" }, { "path": "./extendscript.json" }, { "path": "./extension.json" }, { "path": "./universal.json" }, { "path": "./vite.json" }]
+    "references": [{ "path": "./browser.json" }, { "path": "./extendscript.json" }, { "path": "./extension.json" }, { "path": "./mod.json" }, { "path": "./universal.json" }, { "path": "./vite.json" }]
 }

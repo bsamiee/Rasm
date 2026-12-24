@@ -1,8 +1,7 @@
-import { Buffer } from 'node:buffer';
 import { describe, expect, it } from '@effect/vitest';
 import { makePlatform } from '@rasm/claude-harness/host/platform';
 import type { ChildOpenArgs, FsReadBytesOptions, FsReadOptions, HookStream, HttpResponse, HttpStreamChunk } from 'claude-code';
-import { Chunk, Clock, Config, Duration, Effect, Fiber, FileSystem, MutableRef, Number, Option, Scheduler, Stream } from 'effect';
+import { Bytes, Chunk, Clock, Config, Duration, Effect, Fiber, FileSystem, MutableRef, Number, Option, Scheduler, Stream } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -221,7 +220,7 @@ describe('Platform process adapter', () => {
 
             expect(Chunk.toReadonlyArray(opened.current)).toStrictEqual([expected]);
             expect(Chunk.toReadonlyArray(transmitted.current).map((piece) => piece.byteLength)).toStrictEqual([LIMIT, 17]);
-            expect(Buffer.concat(Chunk.toReadonlyArray(transmitted.current))).toStrictEqual(Buffer.from(input));
+            expect(Bytes.concat(Chunk.toReadonlyArray(transmitted.current))).toStrictEqual(input);
             expect(Chunk.toReadonlyArray(events.current)).toStrictEqual(['end', 'close']);
         }),
     );

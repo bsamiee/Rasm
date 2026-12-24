@@ -151,6 +151,10 @@
     "metal-analyzer.serverPath": ".cache/editor-tools/bin/metal-analyzer",
     "metal-analyzer.threadPool.workerThreads": 2,
 
+    // --- [OXC] -------------------------------------------------------------------------
+
+    "oxc.configPath": "oxlint.config.ts",
+
     // --- [RUFF] ------------------------------------------------------------------------
 
     "ruff.path": ["${workspaceFolder}/.cache/editor-tools/bin/ruff"],

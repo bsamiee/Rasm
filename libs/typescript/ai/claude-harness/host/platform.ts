@@ -1,10 +1,11 @@
 import { Signal } from '@rasm/process/posix/signal';
 import type { ChildSignal, EngineInterface, FsBytes, FsReadBytesOptions, FsStat, FsStatOptions, HttpInit, HttpStreamChunk, PluginOptions, ProcessSpawnResult } from 'claude-code';
-import { Array, Boolean, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Number, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Number, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
+import { Cookies, Headers, HttpClient, HttpClientError, HttpServerResponse } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
+import { FormDataEncoder, isFormData } from 'form-data-encoder';
 import { HostCall } from '#/host/call';
 import { Mod } from '#/plugin/mod';
 
@@ -125,10 +126,17 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 Raw: () => Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.EncodeError({ request, description: 'unsupported option: raw body' }) })),
                 Uint8Array: (part) => Effect.succeed<EncodedBody>(UndefinedOr.match(part.text, { onUndefined: () => encodeBytes(part.body), onDefined: (body) => ({ body }) })),
                 Stream: ({ stream }) => Stream.mapError(stream, encodeError).pipe(Stream.mkUint8Array, Effect.map(encodeBytes)),
-                FormData: ({ formData }) => {
-                    const serialized = new Response(formData);
-                    return Effect.tryPromise({ try: () => serialized.bytes(), catch: encodeError }).pipe(Effect.map((bytes): EncodedBody => ({ ...encodeBytes(bytes), headers: { ...Headers.setAll(stripped, serialized.headers) } })));
-                },
+                FormData: ({ formData }) =>
+                    isFormData(formData)
+                        ? Effect.try({ try: () => new FormDataEncoder(formData), catch: encodeError }).pipe(
+                              Effect.flatMap((encoder) =>
+                                  Stream.fromAsyncIterable(encoder.encode(), encodeError).pipe(
+                                      Stream.mkUint8Array,
+                                      Effect.map((bytes): EncodedBody => ({ ...encodeBytes(bytes), headers: { ...Headers.set(stripped, 'content-type', encoder.contentType) } })),
+                                  ),
+                              ),
+                          )
+                        : Effect.fail(encodeError(formData)),
             });
             const feed = yield* Effect.acquireDisposable(
                 Effect.try({
@@ -142,7 +150,8 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             );
             const pieces = yield* Effect.tryPromise({ try: () => globalThis.Array.fromAsync(feed, decodeBytesPiece), catch: transportError });
             const { status, headers } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
-            return HttpClientResponse.fromWeb(request, yield* Effect.try({ try: () => new Response(NULL_BODY_STATUSES.has(status) ? Function.constNull() : Bytes.concat(pieces), { status, headers }), catch: transportError }));
+            const options = { status, headers, cookies: Cookies.fromSetCookie(headers['set-cookie'] ?? []) };
+            return HttpServerResponse.toClientResponse(NULL_BODY_STATUSES.has(status) ? HttpServerResponse.empty(options) : HttpServerResponse.stream(Stream.fromIterable(pieces), options), { request });
         }, Effect.scoped),
     );
     const spawner = ChildProcessSpawner.make(

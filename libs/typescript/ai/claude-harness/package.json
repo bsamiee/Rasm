@@ -32,6 +32,7 @@
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "@rasm/vite": "workspace:*",
+        "form-data-encoder": "catalog:",
         "sh-syntax": "catalog:"
     },
     "devDependencies": {

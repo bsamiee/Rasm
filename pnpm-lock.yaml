@@ -693,6 +693,9 @@ catalogs:
     flo-vector2d:
       specifier: 4.0.6
       version: 4.0.6
+    form-data-encoder:
+      specifier: 4.1.0
+      version: 4.1.0
     google-auth-library:
       specifier: 11.4.1
       version: 11.4.1
@@ -1732,6 +1735,9 @@ importers:
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../developer/vite
+      form-data-encoder:
+        specifier: 'catalog:'
+        version: 4.1.0
       sh-syntax:
         specifier: 'catalog:'
         version: 0.8.7
@@ -13457,6 +13463,10 @@ packages:
       debug:
         optional: true
 
+  form-data-encoder@4.1.0:
+    resolution: {integrity: sha512-G6NsmEW15s0Uw9XnCg+33H3ViYRyiM0hMrMhhqQOR8NFc5GhYrI+6I3u7OTw7b91J2g8rtvMBZJDbcGb2YUniw==}
+    engines: {node: '>= 18'}
+
   form-data@4.0.6:
     resolution: {integrity: sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==}
     engines: {node: '>= 6'}
@@ -22308,6 +22318,8 @@ snapshots:
   follow-redirects@1.16.3(debug@4.4.3(supports-color@10.2.2)):
     optionalDependencies:
       debug: 4.4.3(supports-color@10.2.2)
+
+  form-data-encoder@4.1.0: {}
 
   form-data@4.0.6:
     dependencies:
