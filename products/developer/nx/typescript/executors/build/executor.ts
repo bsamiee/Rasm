@@ -7,7 +7,6 @@ import { executor } from '@rasm/nx/executor';
 import { Generator } from '@rasm/nx/generator';
 import { Reach } from '@rasm/nx/reach';
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
-import { DbCache } from 'nx/src/tasks-runner/cache';
 
 import { openSolution } from '#/programs';
 
@@ -77,7 +76,7 @@ const build = executor.batch(
                     );
                     const dependencies = Reach.from([project.name], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target'))).flatMap((name) => (name === project.name ? [] : (packages[name] ?? [])));
                     const compiled = own.map(({ path, sources, ambient, references, compilerOptions }) => {
-                        const referenced = own.filter((other) => references.includes(other.path) && !other.sources.some((file) => sources.includes(file)));
+                        const referenced = own.filter((other) => references.some((reference) => reference === other.path) && !other.sources.some((file) => sources.includes(file)));
                         return {
                             path,
                             sources,
@@ -126,23 +125,23 @@ const build = executor.batch(
                 return { success: terminalOutput === '', terminalOutput };
             }, Effect.scoped);
 
-            const upstream = (id: string) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(plannedAt.get(dependency.id)));
-            const pending = tasks.flatMap(({ id }) => Array.fromNullishOr(taskGraph?.tasks[id])).filter(({ id, hash, cache }) => cache && hash !== undefined && upstream(id).length > 0);
-            const candidates = pending.length === 0 || process.env['NX_SKIP_NX_CACHE'] === 'true' ? undefined : yield* Effect.promise(() => new DbCache({ nxCloudRemoteCache: null, skipRemoteCache: true }).getBatch(pending));
             const slots = yield* Semaphore.make(availableParallelism());
             return Stream.fromIterable(planned).pipe(
                 Stream.mapEffect(
                     Effect.fnUntraced(function* (plan) {
                         const { id, published } = plan;
-                        const hash = taskGraph?.tasks[id]?.hash;
-                        const verified = yield* Effect.forEach(upstream(id), (held) => Deferred.await(held.published), { concurrency: 'unbounded' });
+                        const verified = yield* Effect.forEach(
+                            (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(plannedAt.get(dependency.id))),
+                            (held) => Deferred.await(held.published),
+                            { concurrency: 'unbounded' },
+                        );
                         const run = Effect.gen(function* () {
                             const startTime = yield* Clock.currentTimeMillis;
                             const outcome = yield* compileProject(plan);
                             const endTime = yield* Clock.currentTimeMillis;
                             return [{ task: id, result: { ...outcome, startTime, endTime } } satisfies BatchExecutorTaskResult];
                         });
-                        const results = verified.every(Function.identity) && (hash === undefined || candidates?.has(hash) !== true) ? yield* slots.withPermit(run) : [];
+                        const results = verified.every(Function.identity) ? yield* slots.withPermit(run) : [];
                         yield* Deferred.succeed(
                             published,
                             results.some(({ result }) => result.success),

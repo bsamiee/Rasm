@@ -34,7 +34,8 @@ const freshSeed = (id: string) => SecureRandom.SecureRandom.use((random) => rand
 const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
     const graph = yield* Effect.fromNullishOr(context.taskGraph);
     const task = yield* Effect.fromOption(Record.get(graph.tasks, id), () => new Cause.NoSuchElementError(`Missing Nx task ${id}`));
-    return yield* UndefinedOr.match(task.hash, { onDefined: (hash) => Effect.map(decodeHash(hashArray([hash])), (value) => Number(BigInt.asUintN(SEED_BITS, value))), onUndefined: () => freshSeed(id) });
+    const hash = task.hash ?? (context.projectName === task.target.project && context.targetName === task.target.target ? process.env['NX_TASK_HASH'] : undefined);
+    return yield* UndefinedOr.match(hash, { onDefined: (digest) => Effect.map(decodeHash(hashArray([digest])), (value) => Number(BigInt.asUintN(SEED_BITS, value))), onUndefined: () => freshSeed(id) });
 });
 
 const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
@@ -57,7 +58,19 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const excluded = Record.collect(CHANNELS, (channel, pattern) => (channels.includes(channel) ? [] : [pattern])).flat();
     const allowed = (name: string) => !PRIVATE.test(name) && !excluded.some((pattern) => pattern.test(name));
     const owner = platform === 'darwin' && channels.includes('profile') ? userInfo().homedir : undefined;
-    const environment = { HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home, APPDATA: home, LOCALAPPDATA: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, BROWSER: 'true', DOTNET_CLI_USE_MSBUILD_SERVER: '0', ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }) };
+    const environment = {
+        HOME: home,
+        USERPROFILE: home,
+        CFFIXED_USER_HOME: home,
+        APPDATA: home,
+        LOCALAPPDATA: home,
+        TMPDIR: tmp,
+        TMP: tmp,
+        TEMP: tmp,
+        BROWSER: 'true',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
+    };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));
     const own = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)

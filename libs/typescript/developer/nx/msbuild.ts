@@ -64,9 +64,9 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, bi
     return { ...decoded, nodes: decoded.nodes.map(Struct.evolve({ inputs: track, testInputs: track, supplied: track })), solutions: Record.map(decoded.solutions, Struct.evolve({ inputs: track, upgrade: track })), probed: probed.filter((at) => !tracked.has(at)), identity, binary };
 });
 
-const makeStamp =
-    (identity: { readonly sources: readonly string[]; readonly installed: readonly string[] }, unseen: readonly string[] = [], variables: readonly string[] = []) =>
-    (root: string, { files, installed = [] }: { readonly files: readonly string[]; readonly installed?: readonly string[] }) => {
+const makeStamp = (identity: { readonly sources: readonly string[]; readonly installed: readonly string[] }, unseen: readonly string[] = [], variables: readonly string[] = []) => {
+    const environment = ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))];
+    return (root: string, { files, installed = [] }: { readonly files: readonly string[]; readonly installed?: readonly string[] }) => {
         const ancestors = NxWorkspace.ancestorsOrSelf(root);
         const ancestorSet = new Set(ancestors);
         return {
@@ -77,9 +77,10 @@ const makeStamp =
             ]),
             installed: Array.dedupe([...identity.installed, ...installed]),
             executables: ['dotnet'],
-            environment: ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
+            environment,
         };
     };
+};
 
 const decodeVersion = ({ text, file }: { readonly text: string; readonly file: string }) =>
     Stream.make(text).pipe(

@@ -278,7 +278,6 @@ const plugin = Plugin({
                         const workspace = Array.dedupe([...held.flatMap(Struct.get('workspace')), ...activeOverrides.flatMap(Struct.get('workspace'))]);
                         return {
                             options: {
-                                threads: 4,
                                 ...(context.options.oxlintConfig !== undefined && { config: context.options.oxlintConfig }),
                                 ...(closest?.denyWarnings === true && { denyWarnings: true }),
                                 ...(closest?.maxWarnings !== undefined && { maxWarnings: closest.maxWarnings }),
@@ -383,7 +382,6 @@ const plugin = Plugin({
                                     technology: 'jscpd',
                                     target: {
                                         executor: context.nxExecutor('run'),
-                                        weight: context.cores,
                                         options: { commands: [['jscpd', '--config', config, '.']] },
                                         cache: true,
                                         inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((ignored) => posix.join('!{workspaceRoot}', ignored)), NxWorkspace.fileset(config), { runtime: 'jscpd --version' }],

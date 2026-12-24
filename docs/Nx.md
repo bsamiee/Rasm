@@ -7,14 +7,17 @@ Workspace configuration and operations for Nx plugins.
 - Register a workspace plugin in `nx.json`. Its `createNodes` glob matches project markers, and its inferred targets read the tool’s own configuration
 - `@rasm/nx/plugin` assembles inferred targets. `@rasm/nx/workspace` provides paths and file operations for executors
 - Rows stating `merge: true` keep their own executor, inputs, weight and prerequisites under a target of their own, which the operation's target runs
-- Operation targets are uncached `nx:noop` joins stating every file one of their rows reads. `nx check <project>` is the one call, and reruns changed rows alone
+- Operation targets are uncached `nx:noop` joins. `nx check <project>` runs each changed row once
 - `variant` separates rows of one tool on different systems or programs
 - `@rasm/nx:run` rows holding one plain command become `nx:run-commands`, which Nx runs in its own process with no module of ours in the key
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them, as a join writes nothing
-- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
-- `hk check` runs file checks. Nx runs TypeScript programs and project checkers
-- One batch compiles every TypeScript project of a run. Its executor hashes a member after its dependencies are written and restores it from the cache where their declarations stayed the same
+- Suites, benchmarks and rows with `channels` use `@rasm/nx/launch` for a private home, channels and seed. The host's `OTEL_*` stays outside
+- Run `hk fix` on edited files and `hk check` for read-only review. Nx runs compilers and project checkers
+- TypeScript batches compile projects in dependency order. A consumer reads the declarations its dependencies emit
+- Where a consumer looks cached before a dependency runs, Nx waits for the new outputs and hashes the consumer again before restoring it
+- Targets with `metadata.requiresTaskHash` join batches once their dependencies finish so they receive the final hash
+- Tests take their seed from the task hash or an explicit `--seed`. The `explore` target draws and prints a fresh seed
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
@@ -39,19 +42,20 @@ Workspace configuration and operations for Nx plugins.
 
 ## [02]-[HASHING]
 
+- Plugins retain one inference per workspace and compare the host settings they read. Projects with identical environment inputs share a list
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
-- A patched TypeScript tool keys its own installed files and the patch provider. Changing the linter binary alone leaves the compiler key intact
+- Patched TypeScript tools hash their installed files and patch provider. A new linter alone leaves the compiler key intact
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
 - Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
-- Rows reading generated files run after `codegen` and `^codegen`, as `Plugin.configInputs` states. Generators state `^codegen` too, so Nx reaches every one upstream
+- Consumers of generated files run after `codegen` and `^codegen`. Each generator also depends on `^codegen`
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
@@ -78,10 +82,10 @@ Workspace configuration and operations for Nx plugins.
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
 - Tasks of `weight` w hold `min(p, max(1, ceil(w × p / threads)))` of p slots, 1 without a weight
-- Work starts while a slot is free, whatever its weight, and holds back later work until its slots are free again
-- `weight` states the threads a tool keeps busy, its CPU time over its wall time. Tools busy on one or two state none
-- Batches hold the summed weight of their tasks and run beside other work, one slot where none states a weight. Continuous tasks hold none
-- Results of a batch enter the cache on arrival and stay finished when the batch stops
+- Workers start when their work fits. Independent tasks can use the free slots
+- `weight` estimates busy threads from CPU time divided by elapsed time. Single-threaded tools use the default
+- Each batch holds slots for the tasks it runs together. Each contributes its weight in threads, one by default. Continuous tasks hold none
+- Batches cache completed tasks on arrival when their hashes are final. Nx hashes dependent outputs after the producer runs
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
@@ -106,19 +110,19 @@ export default {
 };
 ```
 
-| [INDEX] | [PRODUCER]             | [WRITES]                                                                         |
-| :-----: | :--------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `{ source }`           | Output path inside a tree laid out like the project root                         |
-|  [02]   | `{ source, commands }` | Same path after commands ran in a private copy of that tree                      |
-|  [03]   | `{ sources, make }`    | Text, bytes or a record of files `make` returns, or files it staged              |
+| [INDEX] | [PRODUCER]             | [WRITES]                                                            |
+| :-----: | :--------------------- | :------------------------------------------------------------------ |
+|  [01]   | `{ source }`           | Output path inside a tree laid out like the project root            |
+|  [02]   | `{ source, commands }` | Same path after commands ran in a private copy of that tree         |
+|  [03]   | `{ sources, make }`    | Text, bytes or a record of files `make` returns, or files it staged |
 
-| [INDEX] | [SOURCE]                      | [NAMES]                                                            |
-| :-----: | :---------------------------- | :----------------------------------------------------------------- |
-|  [01]   | `{ package }`                 | Flake package of the running system                                |
-|  [02]   | `{ package, system }`         | Flake package one system builds for every host                     |
-|  [03]   | `{ file }`                    | File or folder of the project                                      |
+| [INDEX] | [SOURCE]                      | [NAMES]                                                             |
+| :-----: | :---------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `{ package }`                 | Flake package of the running system                                 |
+|  [02]   | `{ package, system }`         | Flake package one system builds for every host                      |
+|  [03]   | `{ file }`                    | File or folder of the project                                       |
 |  [04]   | `{ project, target, output }` | Output of another task, `output` its file name where it writes more |
-|  [05]   | `{ project }`                 | Files of another project                                           |
+|  [05]   | `{ project }`                 | Files of another project                                            |
 
 - `make(sources, stage)` returns an Effect. Private folder `stage` stands for the project root, with the packages the project resolves beside it
 - Generators name at least one output, or the graph fails
@@ -126,7 +130,7 @@ export default {
 - Tasks publish all outputs together, or none once one fails
 - Batches build their flake packages in one evaluation, and each alone once one of them fails
 - Keys hold the imports and sources of a generator, and with `commands` the npm packages the project declares
-- Keys of flake packages hold every file recipes name by a path literal from `flake.nix`, read without Nix. Recipes name no file through `self`, which no key follows
+- Every flake package currently hashes every local recipe path that Nx finds in the flake
 - Nix decides reuse of the flake package itself
 - Packages with an `os` field have a `codegen` target on those systems alone
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
@@ -136,7 +140,8 @@ export default {
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
-- Vitest, Playwright, Cargo and pytest targets hash platform, and mypy and refurb where their settings state none. Browser runs also hash the font configuration, Playwright’s patched package and, off Linux, the OS release
+- Vitest, Playwright, Cargo and pytest hash the platform. Mypy and refurb hash it when their settings omit it
+- Browser keys include font configuration, patched Playwright and the OS release outside Linux
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 
@@ -147,8 +152,8 @@ export default {
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
 - `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks
-- Each run is one trace, named after the targets asked for, with its command, its checkout, on Linux its CPU seconds, and a span per task. The spans show what ran while a task waited, which Nx's own report gives as a total
-- Cacheable tasks that ran state one digest per kind of input (`nx.task.input.project`, `dependencies`, `packages`, `workspace`, `environment`), so two spans of a task show which kind changed its key
+- Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
+- Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
-- All three export where `OTEL_EXPORTER_OTLP_ENDPOINT` states a collector, within 500 ms at the end of a run. Metrics are deltas, which `sum_over_time` totals
+- Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within 500 ms of run end. `sum_over_time` totals the metric deltas
 - `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none
