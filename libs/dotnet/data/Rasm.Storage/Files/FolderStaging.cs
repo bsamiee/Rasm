@@ -198,7 +198,7 @@ internal sealed partial class FolderInterpreter {
             from stream in use(path.OpenFlushable)
             from before in FilePublication.Identity(stream.SafeFileHandle, path)
             from identity in IO.lift(before.ToFin(Fault.Of(StorageReason.Invalid, path)))
-            from sidecar in IO.lift(Beside(path, FolderAddress.Meta)).Bind(static meta => FilePublication.Read(meta, Sidecar.Codec))
+            from sidecar in IO.lift(Beside(path, FolderAddress.Meta)).Bind(owner.Recorded)
             from metadata in sidecar.Traverse(held => held.Match(
                 stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks, before)).As()
             from hashed in HashedStream(stream, digest)
@@ -209,7 +209,7 @@ internal sealed partial class FolderInterpreter {
                 StorageReason.Corrupt,
                 path))
             from stamp in owner.Now
-            select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, Revision.Next(stamp)) {
+            select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, owner.Revised(hashed.Digest, stamp)) {
                 Headers = metadata.Bind(static matched => matched.Map(static held => held.Headers)),
             }).Bracket();
 
@@ -235,10 +235,8 @@ internal sealed partial class FolderInterpreter {
                 => from staged in IO.lift(stage.PathOf(entry))
                    from destination in IO.lift(owner._address.ResolvedFile(entry.DestinationKey))
                    from prior in Owns(receipt, destination)
-                   from sidecar in prior
-                       ? IO.lift(Beside(destination, FolderAddress.Meta)).Bind(meta => FilePublication.Read(meta, Sidecar.Codec))
-                       : IO.pure(Option<Sidecar>.None)
-                   from published in sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && receipt.FileId == meta.Current.FileId)
+                   from landed in prior ? owner.Landed(receipt, destination) : IO.pure(value: false)
+                   from published in landed
                        ? FilePublication.AfterClaim(FilePublication.Flushed(Seq(staged.Folder, destination.Folder), owner._address.Durability).Bind(_ => remember), receipt)
                        : Claim(staged, destination)
                    select receipt;

@@ -67,7 +67,7 @@ internal static class KeptFrames {
                            from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
                                .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
                            from scope in IO.lift(NamePart.From(entry.ToString("N")))
-                           from published in FilePublication.Serialized(folder, scope,
+                           from published in FilePublication.Serialized(new FolderAddress(folder), scope,
                                Matched(folder, entry, moment, stamp, attempt).Bind(existing =>
                                    existing.Match(Some: IO.pure, None: () => Publish(folder, staging, entry, moment))).Uninterrupted)
                            select published;
@@ -116,7 +116,7 @@ internal static class KeptFrames {
            select reference;
 
     public static IO<Unit> Drop(Seq<Guid> entries) => entries.IsEmpty ? unitIO : Folder.Bind(folder => entries.Distinct().IterM(entry =>
-        IO.lift(NamePart.From(entry.ToString("N"))).Bind(scope => FilePublication.Serialized(folder, scope,
+        IO.lift(NamePart.From(entry.ToString("N"))).Bind(scope => FilePublication.Serialized(new FolderAddress(folder), scope,
             IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_latest.SwapIO(frames => frames.Remove(entry)).Map(unit)))));
 
     private static Unit DeleteFolder(string path) => Conversions.Present(Directory.Exists(path), path).Iter(static dir => Directory.Delete(dir, recursive: true));
