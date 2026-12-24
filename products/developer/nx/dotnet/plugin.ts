@@ -149,8 +149,8 @@ const plugin = Plugin({
                         const runtimeHost = node.testHost ?? node.benchHost;
                         const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (held) => held.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
                         const installed = Array.dedupe(closure.flatMap(Struct.get('externalPaths')));
-                        const external = Array.match(installed, {
-                            onEmpty: Array.empty<ProjectGraphExternalNode>,
+                        const external: readonly ProjectGraphExternalNode[] = Array.match(installed, {
+                            onEmpty: Array.empty,
                             onNonEmpty: (paths) => {
                                 const digest = hashObject(paths.map((path) => [basename(path), Plugin.installedFileHash(path)]));
                                 return [{ name: `msbuild:${node.name}`, type: 'msbuild', data: { packageName: node.name, version: digest, hash: digest } }];

@@ -39,7 +39,7 @@ const run = executor.batch(
                     const selected = Struct.pick(head.task.options, ['project', 'selection', 'environment', 'compiled']);
                     const sync = Effect.fnUntraced(function* (locked: boolean) {
                         const startTime = yield* Clock.currentTimeMillis;
-                        const failure = yield* Environment.sync({ ...selected, locked }, { root, stdio, env: head.task.options.env }).pipe(
+                        const failure = yield* Environment.sync({ ...selected, locked }, { root, stdio, ...Struct.pick(head.task.options, ['env']) }).pipe(
                             Effect.as(Option.none<string>()),
                             Effect.catchTag('ExitError', ({ stdout, stderr, message }) => {
                                 const said = stripVTControlCharacters(`${stdout}${stderr}`);

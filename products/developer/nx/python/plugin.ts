@@ -151,15 +151,13 @@ const plugin = Plugin({
             const rootParsed = Option.getOrUndefined(decodePyproject(rootEntries[0]?.[1]));
             const { members: memberGlobs = [], exclude = [] } = rootParsed?.tool?.uv?.workspace ?? {};
             const { environments = [], conflicts, index = [] } = rootParsed?.tool?.uv ?? {};
-            const targets = Array.dedupeWith(
-                Array.filterMap(environments, (entry) =>
-                    NxWorkspace.platform(entry).pipe(
-                        Option.map((platform) => ({ platform, arch: Option.getOrUndefined(NxWorkspace.architecture(entry)) })),
-                        Result.fromOption(Function.constVoid),
-                    ),
+            const declaredTargets = Array.filterMap(environments, (entry) =>
+                NxWorkspace.platform(entry).pipe(
+                    Option.map((platform) => ({ platform, arch: Option.getOrUndefined(NxWorkspace.architecture(entry)) })),
+                    Result.fromOption(Function.constVoid),
                 ),
-                (a, b) => a.platform === b.platform && a.arch === b.arch,
             );
+            const targets = Array.dedupeWith(declaredTargets, (a, b) => a.platform === b.platform && a.arch === b.arch);
             const platforms = Array.dedupe(targets.map(Struct.get('platform')));
             const memberPatterns = memberGlobs.map((p) => posix.normalize(posix.join(root, p, MANIFEST)));
             const memberExcludes = exclude.flatMap((p) => {
