@@ -1,7 +1,9 @@
 import { homedir } from 'node:os';
-import { dirname, join, parse, resolve } from 'node:path';
+import { basename, dirname, join, parse, resolve } from 'node:path';
 import process from 'node:process';
+import type { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { run } from '@rasm/process/child/run';
 import { Array, Effect, Option, Predicate, Record, Result, Schema, String, Struct, flow } from 'effect';
 import { Toml } from 'effect/encoding';
 
@@ -19,6 +21,7 @@ const WRAPPERS = ['rustc-wrapper', 'rustc-workspace-wrapper'] as const;
 const Text = Schema.optionalKey(Schema.String);
 const Flag = Schema.optionalKey(Schema.Boolean);
 const ConfigLayer = Schema.Struct({
+    include: Schema.Union([Schema.String, Schema.Struct({ path: Schema.String })]).pipe(Schema.Array, Schema.optionalKey),
     build: Schema.optionalKey(Schema.Struct({ ...Struct.Record(WRAPPERS, Text), target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])) })),
     resolver: Schema.optionalKey(Schema.Struct(Struct.Record(['feature-unification', 'lockfile-path'], Text))),
     unstable: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -37,11 +40,15 @@ const CargoConfig = {
         const fromDirectory = (at: string) => resolve(directory, at);
         const cargoHome = Option.match(readEnv('CARGO_HOME'), { onNone: () => join(homedir(), '.cargo'), onSome: fromDirectory });
         const folders = Array.dedupe([...NxWorkspace.ancestorsOrSelf(resolve(workspaceRoot, startDir)).map((at) => join(at, '.cargo')), cargoHome]);
-        const probes = Array.cartesianWith(folders, ['config', 'config.toml'], (folder, name) => ({ folder, file: Option.getOrElse(Option.liftPredicate(relativize(join(folder, name)), NxWorkspace.isContained), () => join(folder, name)) }));
-        const found = yield* Effect.forEach(probes, ({ folder, file }) => read(file).pipe(Effect.flatMap(flow(Option.map(NxWorkspace.decode(ConfigLayer, file, { parse: Toml.parse })), Effect.transposeOption)), Effect.map(Option.map((data) => ({ folder, file, origin: dirname(folder), data })))), {
-            concurrency: 'unbounded',
-        });
-        const layers = Array.dedupeWith(Array.getSomes(found), (left, right) => left.folder === right.folder);
+        const open = (at: string): Effect.Effect<Array.NonEmptyReadonlyArray<{ readonly file: string; readonly origin: string; readonly data: Option.Option<typeof ConfigLayer.Type> }>, E | NxError, R> =>
+            Effect.gen(function* () {
+                const file = Option.getOrElse(Option.liftPredicate(relativize(at), NxWorkspace.isContained), () => at);
+                const data = yield* read(file).pipe(Effect.flatMap(flow(Option.map(NxWorkspace.decode(ConfigLayer, file, { parse: Toml.parse })), Effect.transposeOption)));
+                const included = Option.toArray(data).flatMap(({ include = [] }) => include.map((entry) => resolve(dirname(at), Predicate.isString(entry) ? entry : entry.path)));
+                return [{ file, origin: dirname(dirname(at)), data }, ...(yield* Effect.forEach(included.toReversed(), open, { concurrency: 'unbounded' })).flat()];
+            });
+        const opened = yield* Effect.forEach(folders, (folder) => Effect.forEach(['config', 'config.toml'], (name) => open(join(folder, name)), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
+        const layers = opened.flatMap((variants) => (variants.find(([{ data }]) => Option.isSome(data)) ?? []).flatMap(({ data, ...at }) => Option.toArray(data).map((held) => ({ ...at, data: held }))));
         const nearest = <A>(get: (layer: (typeof layers)[number]) => A | undefined) => Array.findFirst(layers, (layer) => Option.fromUndefinedOr(get(layer)));
         const stated = <A>(variable: string, get: (data: typeof ConfigLayer.Type) => A | undefined) => Option.orElse(readEnv(variable), () => nearest(({ data }) => get(data)));
         const lockfile = readEnv('CARGO_RESOLVER_LOCKFILE_PATH').pipe(
@@ -64,19 +71,23 @@ const CargoConfig = {
             Record.findFirst(READERS, (pattern) => pattern.test(name)).pipe(Option.match({ onNone: () => 'compile', onSome: ([reader]) => reader })),
         );
         const gate = stated('CARGO_UNSTABLE_FEATURE_UNIFICATION', ({ unstable }) => unstable?.['feature-unification']);
-        const [contained, installed] = Array.partition(
-            probes.map(({ file }) => file),
-            (file) => (NxWorkspace.isContained(file) ? Result.succeed(file) : Result.fail(file)),
-        );
+        const target = nearest(({ data }) => data.build?.target);
+        const requested = readEnv('CARGO_BUILD_TARGET');
+        const targets = Option.exists(target, Array.isArray)
+            ? Option.some([...Option.toArray(requested).flatMap((names) => names.split(/\s+/v)), ...layers.flatMap(({ data }) => Array.ensure(data.build?.target ?? []))])
+            : requested.pipe(
+                  Option.orElse(() => target),
+                  Option.map(Array.ensure),
+              );
+        const host = yield* Option.exists(targets, Array.contains('host-tuple')) ? Effect.map(run(['rustc', '--print', 'host-tuple'], { cwd: directory }), ({ stdout }) => stdout.trim()) : Effect.succeed('host-tuple');
+        const [contained, installed] = Array.partition(opened.flat().flatMap(Array.map(Struct.get('file'))), (file) => (NxWorkspace.isContained(file) ? Result.succeed(file) : Result.fail(file)));
         return {
             files: layers.map(({ file }) => file).filter(NxWorkspace.isContained),
             candidates: contained,
             installed,
             environment: Array.dedupe([...BASE_ENVIRONMENT, ...custom]),
-            triples: Option.match(
-                stated('CARGO_BUILD_TARGET', ({ build }) => build?.target),
-                { onNone: () => [''], onSome: Array.ensure },
-            ).map((triple) => (triple === 'host-tuple' ? '*' : parse(triple).name)),
+            triples: ({ 'default-target': preferred, 'forced-target': forced }: { readonly 'default-target'?: string; readonly 'forced-target'?: string } = {}) =>
+                Array.dedupe((forced === undefined ? Option.getOrElse(targets, () => [preferred ?? '']) : [forced]).map((name) => (name === 'host-tuple' ? host : basename(name, '.json')))),
             overrides: (reader: keyof typeof READERS | 'compile') => (overrides[reader] ?? []).map((env) => ({ env })),
             lockfile: lockfile.pipe(
                 Option.getOrElse(() => join(directory, 'Cargo.lock')),

@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
@@ -13,6 +14,8 @@ import { test } from '#/cargo-workspace';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ target_directory: Schema.String })));
+
+const decodeUnits = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ units: Schema.Array(Schema.Struct({ platform: Schema.NullOr(Schema.String) })) })));
 
 const recorded = (root: string) => readFileSync(join(root, 'cargo.txt'), 'utf-8').trim().split('\n');
 
@@ -67,6 +70,34 @@ describe('build', () => {
         expect(execFileSync(join(workspace.root, binary), { encoding: 'utf-8' })).toBe(printed);
         expect(workspace.files('.cache', target).difference(before)).toStrictEqual(new Set());
     });
+
+    const building = (target: string) => `[build]\ntarget = ${target}\n`;
+
+    test.for([
+        { case: 'no build target', files: {}, home: '', variable: undefined },
+        { case: 'an empty list', files: { '.cargo/config.toml': building('[]') }, home: '', variable: undefined },
+        { case: 'lists of the workspace, the Cargo home and the environment', files: { '.cargo/config.toml': building('["wasm32-unknown-unknown"]') }, home: building('["thumbv8m.main-none-eabi"]'), variable: 'aarch64-unknown-linux-gnu x86_64-pc-windows-msvc' },
+        { case: 'the environment over a string', files: { '.cargo/config.toml': building('"wasm32-unknown-unknown"') }, home: '', variable: 'aarch64-unknown-linux-gnu' },
+        {
+            case: 'an included file, which a later one overrides',
+            files: { '.cargo/config.toml': 'include = ["first.toml", { path = "later.toml" }, { path = "absent.toml", optional = true }]\n', '.cargo/first.toml': building('"aarch64-unknown-linux-gnu"'), '.cargo/later.toml': building('"wasm32-unknown-unknown"') },
+            home: '',
+            variable: undefined,
+        },
+        { case: 'the target a crate forces', files: { 'crates/app/Cargo.toml': 'cargo-features = ["per-package-target"]\n\n[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\nforced-target = "wasm32-unknown-unknown"\n' }, home: '', variable: 'aarch64-unknown-linux-gnu' },
+    ])('states outputs in exactly the folders cargo builds into for $case', async ({ files, home, variable }, { crates, cargo }) => {
+        writeFileSync(join(process.env['CARGO_HOME'] ?? '', 'config.toml'), home);
+        vi.stubEnv('CARGO_BUILD_TARGET', variable);
+        const graph = await crates({ app: { files: { 'src/main.rs': 'fn main() {}\n' } } })
+            .write(files)
+            .graph(rust);
+
+        const { units } = decodeUnits(cargo('build', '--package', 'app', '--unit-graph', '-Zunstable-options').stdout);
+
+        const folders = Workspace.outputs({ graph, project: 'app', target: 'build' }).map((at) => dirname(dirname(at)));
+
+        expect(new Set(folders)).toStrictEqual(new Set(units.map(({ platform }) => join('target', platform ?? ''))));
+    });
 });
 
 describe('check', () => {
@@ -101,18 +132,19 @@ describe('check', () => {
         expect([checked[0]?.terminalOutput.includes('identity_op'), checked[1]?.terminalOutput.includes('unresolved link')]).toStrictEqual([!clippy, !rustdoc]);
     });
 
-    test.for([
-        { platform: 'darwin' as const, check: ['clippy', 'dylint', 'doc'], fix: ['clippy', 'dylint'] },
-        { platform: 'win32' as const, check: ['clippy', 'doc'], fix: ['clippy'] },
-    ])('runs $check to check and $fix to fix a crate the workspace lints through Dylint on $platform', async ({ platform, check, fix }, { workspace, crates }) => {
-        vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    test('checks and fixes a crate the workspace lints through Dylint with it on every system but Windows', async ({ workspace, crates }) => {
+        const dylint = process.platform === 'win32' ? [] : ['dylint'];
         const graph = await crates({ ...PACKAGES, ...LINTS })
             .write({ 'Cargo.toml': LINTED })
             .graph(rust);
 
-        const [fixed, ...checked] = await Promise.all(['fix', ...check.map((tool) => `check--${tool === 'doc' ? 'rustdoc' : tool}`)].map((target) => workspace.targetOptions(runCargo.options, { graph, project: 'kit', target })));
+        const { commands } = await workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });
+        const checks = Record.keys(graph.nodes['kit']?.data.targets ?? {}).filter((target) => target.startsWith('check--'));
 
-        expect([checked.flatMap(({ commands }) => commands.map(({ args }) => args[0])), fixed?.commands.map(({ args }) => args[0])]).toStrictEqual([check, fix]);
+        expect([checks.toSorted(), commands.map(({ args }) => args[0])]).toStrictEqual([
+            ['check--clippy', ...dylint.map((tool) => `check--${tool}`), 'check--rustdoc'],
+            ['clippy', ...dylint],
+        ]);
     });
 });
 

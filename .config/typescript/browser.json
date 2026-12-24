@@ -1,6 +1,6 @@
 {
     "extends": "./base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client"] },
+    "compilerOptions": { "lib": ["esnext", "dom"], "types": ["vite/client"] },
     "include": [
         "../../libs/typescript/documents/pdf/viewer",
         "../../libs/typescript/observability/telemetry/sdk/browser.ts",

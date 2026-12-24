@@ -105,7 +105,7 @@ Each check compiles the files one project owns under each runtime listing them:
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
 | :-----: | :----------------------------------- | :------------------------ | :-------------------------------------------------------------- |
 |  [01]   | `target` / `lib`                     | `esnext` / `["esnext"]`   | Matches Node ESM runtime and unlowered syntax                   |
-|  [02]   | `module`                             | `nodenext` or `preserve`  | `nodenext` for Node and libraries, `preserve` for bundled apps  |
+|  [02]   | `module`                             | `nodenext`                | Models Node resolution, which published libraries have to meet  |
 |  [03]   | `composite`                          | `true`                    | Lets the solution reference each runtime                        |
 |  [04]   | `declarationDir`                     | `.cache/.build/tsc`       | Keeps declarations out of the sources     |
 |  [05]   | `verbatimModuleSyntax`               | `true`                    | Enforces type-only imports and implies `isolatedModules`        |

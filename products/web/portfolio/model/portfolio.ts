@@ -33,7 +33,9 @@ const uniqueIds = Schema.makeFilter(({ entries = [] }: { readonly entries?: read
     ),
 );
 const compact = <A, E>(schema: Schema.Codec<A, E>): Schema.Codec<A, E> => schema;
-class Portfolio extends Schema.Opaque<Portfolio>()(Schema.Struct({ name: Prose, introduction: Prose, email: Prose.of(Schema.String.check(Schema.makeFilter((value) => isEmail(value), { expected: 'email address' }))), hero: Schema.optionalKey(Placement), entries: defaulted(Schema.Array(Entry), []) }).check(uniqueIds)) {
+class Portfolio extends Schema.Opaque<Portfolio>()(
+    Schema.Struct({ name: Prose, introduction: Prose, email: Prose.of(Schema.String.check(Schema.makeFilter((value) => isEmail.default(value), { expected: 'email address' }))), hero: Schema.optionalKey(Placement), entries: defaulted(Schema.Array(Entry), []) }).check(uniqueIds),
+) {
     static readonly Entry = Entry;
     static readonly Stored = Schema.toEncoded(Portfolio).check(uniqueIds).pipe(compact);
     static readonly Data = Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(

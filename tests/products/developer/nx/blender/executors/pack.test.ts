@@ -6,7 +6,6 @@ import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, expect, makeMethods } from '@effect/vitest';
 import blender from '@rasm/nx-blender';
-import { install } from '@rasm/nx-blender/executors/install/executor';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -27,8 +26,6 @@ const entries = (archive: string) =>
     ).pipe(Effect.provide(layer));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 const it = makeMethods(Workspace.it);
 
@@ -80,7 +77,6 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
     const task = { graph, project: 'marker-tools', target: 'pack' };
     const fs = Context.get(services, FileSystem.FileSystem);
     return {
-        task,
         stored: fs.readDirectory(join(workspace.root, 'cache/wheels')).pipe(Effect.map((names) => names.toSorted())),
         locked: links
             .filter(({ file }) => file !== BUNDLED)
@@ -130,9 +126,9 @@ describe('archive', () => {
 });
 
 describe('registry wheels', () => {
-    it.live('go into installable archives for their locked platform, without packages Blender already provides', ({ workspace }) =>
+    it.live('go into archives stating the one platform they are locked for, without packages Blender already provides', ({ workspace }) =>
         Effect.gen(function* () {
-            const { locked, run, stored, task } = yield* indexed(workspace);
+            const { locked, run, stored } = yield* indexed(workspace);
 
             yield* Effect.promise(() => run({ hostDistributions: 'constraints' }));
 
@@ -149,10 +145,9 @@ describe('registry wheels', () => {
             );
             assert.deepStrictEqual(yield* stored, locked);
 
-            workspace.commands({ blender: `printf '%s\\n' "$@" > installed\nprintf '%s\\n' 'STATUS Installed "marker_tools"'` });
-            yield* Effect.promise(() => workspace.execute(install, { ...task, target: 'install' }, { blenderBin: 'blender' }));
-
-            assert.strictEqual(readFileSync(join(workspace.root, 'installed'), 'utf-8').trimEnd().split('\n').at(-1), archives.macos);
+            const stated = Record.map(packed, (files) => files.flatMap(([path, bytes]) => (path === 'blender_manifest.toml' ? [new TextDecoder().decode(bytes)] : [])).join(''));
+            assert.include(stated.linux, 'platforms = ["linux-x64"]');
+            assert.include(stated.macos, 'platforms = ["macos-arm64"]');
         }),
     );
 

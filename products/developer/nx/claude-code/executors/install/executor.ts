@@ -5,7 +5,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Order, Path, Schema, String } from 'effect';
-import { Manifest, Marketplace } from '#/manifest';
+import { Manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,8 +31,8 @@ const install = executor(
         const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, manifest, { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
         const selection = yield* marketplace === undefined
             ? Effect.succeed([name])
-            : Effect.map(Effect.all([NxWorkspace.decodeFile(Marketplace.Json, marketplace, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Added)], { concurrency: 'unbounded' }), ([catalog, added]) =>
-                  added.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.origin(marketplace))],
+            : Effect.map(Effect.all([NxWorkspace.decodeFile(Manifest.Marketplace, marketplace, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Added)], { concurrency: 'unbounded' }), ([catalog, added]) =>
+                  added.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, posix.basename(posix.dirname(marketplace)) === posix.dirname(Manifest.file) ? Manifest.root(marketplace) : marketplace)],
               );
         const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
         const held = (yield* Effect.flatMap(claude(root, 'list'), Plugins)).find((row) => row.id === pluginId && row.scope === scope && (scope === 'user' || (row.projectPath !== undefined && path.resolve(row.projectPath) === path.resolve(root))));

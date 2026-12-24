@@ -10,7 +10,6 @@ import { Array, Effect, Formatter, Function, Option, Predicate, Record, Schema, 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LOCK = 'uv.lock';
-const METADATA = ['uv', '--color', 'never', 'workspace', 'metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet'] as const;
 const FROZEN_ENV = { UV_LOCKED: 'false', UV_FROZEN: 'true' } as const;
 const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
@@ -185,12 +184,19 @@ class UvWorkspace {
 const resolved = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
-    return run(METADATA, { cwd: folder, env: { ...FROZEN_ENV, UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } }).pipe(
+    const uv = (...args: readonly string[]) => run(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { ...FROZEN_ENV, UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
+    const listed = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
+    return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
+        Effect.tap(({ members }) =>
+            Effect.filter(members, ({ path }) => Effect.map(NxWorkspace.read(join(path, 'pyproject.toml')), Option.isNone), { concurrency: 'unbounded' }).pipe(
+                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (gone) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${gone.map(Struct.get('name')).join(', ')} without a pyproject.toml` }, lock)),
+            ),
+        ),
         Effect.map((metadata) => new UvWorkspace(root, metadata)),
         Effect.catchIf(
-            (error) => Predicate.isTagged(error, 'ExitError') && error.reason._tag === 'Exited' && error.reason.code === 1,
-            ({ message }) => Effect.succeed(new UvWorkspace(root, { members: [], workspace: { path: folder, id: root }, resolution: {} }, message)),
+            (error) => (Predicate.isTagged(error, 'NxError') ? error.reason._tag === 'Mismatch' : Predicate.isTagged(error, 'ExitError') && error.reason._tag === 'Exited' && error.reason.code === 1),
+            ({ message }) => Effect.map(Effect.all([listed(), listed('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
         ),
         Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [lock] }, lock)),
         Effect.cached,
