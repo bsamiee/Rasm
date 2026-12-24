@@ -23,6 +23,7 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
+        "typescript": "catalog:",
         "vitest": "catalog:"
     },
     "peerDependencies": {

@@ -2138,6 +2138,9 @@ importers:
       ppu-paddle-ocr:
         specifier: 'catalog:'
         version: 6.12.0(patch_hash=27e07ee1282954ca459980e2e013fc8276c80dc3ac8eaf34cda58bd1c156b26d)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -4686,6 +4689,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -6977,6 +6983,9 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.1(patch_hash=dfbf51427f4eb8e7ff849945120364815e7174fd9b9c6ef859231b77a01a0981)(@typescript/typescript6@6.0.2)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.5)

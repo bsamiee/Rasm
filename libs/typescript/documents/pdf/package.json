@@ -101,6 +101,7 @@
         "pdfjs-dist": "catalog:",
         "playwright-core": "catalog:",
         "ppu-paddle-ocr": "catalog:",
+        "typescript": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
