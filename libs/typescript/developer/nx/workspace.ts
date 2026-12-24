@@ -100,6 +100,10 @@ const NxWorkspace = {
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
+    excluded: (root: string, glob: string): string => {
+        const within = posix.relative(escapeGlob(root), glob);
+        return `!${isContained(within) ? posix.join('{projectRoot}', within) : posix.join('{workspaceRoot}', glob)}`;
+    },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
     userCache: Config.option(Config.NonEmptyString('XDG_CACHE_HOME')).pipe(Config.map(Option.getOrElse(() => join(homedir(), '.cache')))),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,

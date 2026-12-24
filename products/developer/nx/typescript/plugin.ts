@@ -270,8 +270,6 @@ const plugin = Plugin({
         };
 
         const handleNode = {
-            unregistered: (file: string, root: string) => Effect.succeed(context.unregistered(root, [escapeGlob(file)])),
-            manifestedProject: (file: string, root: string) => Effect.succeed({ sources: [escapeGlob(file)], listings: [escapeGlob(posix.join(root, NxWorkspace.MANIFESTS[0]))] }),
             rootManifest: Effect.fnUntraced(function* () {
                 const jscpd = yield* UndefinedOr.match(context.options.jscpdConfig, {
                     onUndefined: () => Effect.succeedNone,
@@ -376,12 +374,12 @@ const plugin = Plugin({
                     },
                     externalNodes: Record.fromIterableWith(replacements, ({ node }) => [node.name, node]),
                     edges: replacements.flatMap(Struct.get('edges')),
-                    sources: Array.dedupe([NxWorkspace.MANIFESTS[0], ...catalogFiles, ...Array.fromNullishOr(context.options.jscpdConfig), `*/**/${NxWorkspace.MANIFESTS[0]}`, ...Array.fromNullishOr(context.options.knipConfig), ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))), ...own.sources]),
+                    sources: Array.dedupe([...catalogFiles, ...Array.fromNullishOr(context.options.jscpdConfig), `*/**/${NxWorkspace.MANIFESTS[0]}`, ...Array.fromNullishOr(context.options.knipConfig), ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))), ...own.sources]),
                     listings: [SCRIPTS, MANIFESTS, ...own.listings],
                     installed: Array.dedupe([...Array.fromNullishOr(knipManifest), ...own.installed, ...replacements.flatMap(Struct.get('installed'))]),
                 };
             }),
-            project: Effect.fnUntraced(function* (file: string, root: string) {
+            project: Effect.fnUntraced(function* (root: string) {
                 const member = members.get(root);
                 const manifest = member?.manifest;
                 const publishable = member?.publishable === true;
@@ -389,7 +387,7 @@ const plugin = Plugin({
                     .pipe(Option.getOrElse(Array.empty<string>))
                     .map((at) => posix.join(root, at));
                 const typedProject = sourcesOf.has(root) ? Option.some(typedRows(root)) : Option.none();
-                const publint = publishable ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
+                const publint = publishable ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, NxWorkspace.MANIFESTS[0])) : undefined;
                 const harnessEntry = Option.fromUndefinedOr(context.options.benchHarness).pipe(
                     Option.filter((harness) => member?.names.has(harness.package) === true),
                     Option.map(Struct.get('entry')),
@@ -533,14 +531,7 @@ const plugin = Plugin({
                     }),
                     externalNodes: Record.fromIterableBy(catalog, Struct.get('name')),
                     edges: member?.edges ?? [],
-                    sources: Array.dedupe([
-                        escapeGlob(file),
-                        ...(member === undefined ? [] : catalogFiles),
-                        ...Option.toArray(typedProject).flatMap(Struct.get('sources')),
-                        ...styled.flatMap(Struct.get('sources')),
-                        ...generated.flatMap(Struct.get('sources')),
-                        ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),
-                    ]),
+                    sources: Array.dedupe([...(member === undefined ? [] : catalogFiles), ...Option.toArray(typedProject).flatMap(Struct.get('sources')), ...styled.flatMap(Struct.get('sources')), ...generated.flatMap(Struct.get('sources')), ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob))]),
                     listings: [
                         posix.join(escapeGlob(root), OWNERSHIP),
                         ...Array.fromNullishOr(context.options.stylelintConfig).map(escapeGlob),
@@ -554,12 +545,12 @@ const plugin = Plugin({
         };
         return (file: string) => {
             const root = posix.dirname(file);
-            return Match.value({ registered: owners.has(root), name: posix.basename(file), root, manifested: members.get(root) !== undefined }).pipe(
-                Match.when({ registered: false }, () => handleNode.unregistered),
-                Match.when({ name: 'project.json', manifested: true }, () => handleNode.manifestedProject),
-                Match.when({ root: '.', name: NxWorkspace.MANIFESTS[0] }, () => handleNode.rootManifest),
-                Match.orElse(() => handleNode.project),
-            )(file, root);
+            const manifest = posix.basename(file) === NxWorkspace.MANIFESTS[0];
+            return Match.value({ inferred: owners.has(root) && (manifest || !members.has(root)), workspace: manifest && root === '.' }).pipe(
+                Match.when({ inferred: false }, () => ({})),
+                Match.when({ workspace: true }, () => handleNode.rootManifest()),
+                Match.orElse(() => handleNode.project(root)),
+            );
         };
     }),
 });

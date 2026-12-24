@@ -93,11 +93,11 @@ const plugin = Plugin({
                                           ],
                                       },
                                   },
-                                  sources: [file, packageFile, ...suites.map(Struct.get('file')), ...matched.map(({ root: at }) => posix.join(at, 'project.json'))].map(escapeGlob),
+                                  sources: [...suites.map(Struct.get('file')), ...matched.map(({ root: at }) => posix.join(at, 'project.json'))].map(escapeGlob),
                                   listings: Option.isSome(packageName) ? [options.mediaGlob] : [],
                               };
                           })
-                        : Effect.succeed({ sources: [escapeGlob(file)] }),
+                        : Effect.succeed({}),
                 ),
             );
     }),

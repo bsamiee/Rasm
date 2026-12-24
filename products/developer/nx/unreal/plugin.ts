@@ -224,7 +224,7 @@ const plugin = Plugin({
         });
         return Effect.fnUntraced(function* (file: string) {
             const descriptor = byFile.get(file);
-            return yield* descriptor === undefined ? Effect.succeed({ projects: {}, sources: [escapeGlob(file)] }) : describe(descriptor);
+            return yield* descriptor === undefined ? Effect.succeed({ projects: {} }) : describe(descriptor);
         });
     }),
 });

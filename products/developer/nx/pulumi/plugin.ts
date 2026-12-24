@@ -26,7 +26,7 @@ const plugin = Plugin({
     technology: 'pulumi',
     options: Schema.Struct({}),
     nodes: (_missed, context) => {
-        const { workspaceRoot, isProject, input, targetName, readProjectName, glob, unregistered } = context;
+        const { workspaceRoot, isProject, input, targetName, readProjectName, glob } = context;
         const build = targetName('build');
         const codegen = targetName('codegen');
         const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']> }) =>
@@ -40,7 +40,7 @@ const plugin = Plugin({
             return yield* Option.match(
                 Option.flatMapNullishOr(manifest, ({ main, nx }) => UndefinedOr.map(main, (stated) => ({ main: stated, ...nx.metadata.pulumi }))),
                 {
-                    onNone: () => Effect.succeed({ sources: [file, manifestFile].map(escapeGlob) }),
+                    onNone: () => Effect.succeed<Plugin['NodeResult']>({}),
                     onSome: Effect.fnUntraced(function* ({ main, appConfig, assets }) {
                         const projectName = readProjectName(root);
                         const programInput = input(root);
@@ -129,7 +129,16 @@ const plugin = Plugin({
                         ]);
                         return {
                             projects: { [root]: programProject, ...hostedProjects },
-                            sources: [...[file, program.entry, ...[program, ...hosted].flatMap(Struct.get('loaded'))].map(escapeGlob), ...unowned.flatMap((at) => unregistered(posix.dirname(at)).sources ?? [])],
+                            sources: [
+                                program.entry,
+                                ...[program, ...hosted].flatMap(Struct.get('loaded')),
+                                ...Array.cartesianWith(
+                                    unowned.map((at) => posix.dirname(at)),
+                                    ['package.json', 'project.json'],
+                                    posix.join,
+                                ),
+                                ...(unowned.length > 0 ? NxWorkspace.MANIFESTS : []),
+                            ].map(escapeGlob),
                             listings,
                             installed: [...compilers, program, ...hosted].flatMap(({ installed }) => installed),
                         };
@@ -139,7 +148,7 @@ const plugin = Plugin({
         });
         return (file: string) => {
             const root = posix.dirname(file);
-            return isProject(root) ? buildNode(file, root) : unregistered(root, [escapeGlob(file)]);
+            return isProject(root) ? buildNode(file, root) : {};
         };
     },
 });

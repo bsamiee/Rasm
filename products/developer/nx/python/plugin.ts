@@ -567,7 +567,7 @@ const plugin = Plugin({
             const ownerDependencies = defined.flatMap(Struct.get('ownerChecks')).map((target) => ({ projects: [NxWorkspace.projectAt(root)], target }));
             const sharedPatterns = root === shallowest ? [] : Array.dedupe(defined.flatMap(Struct.get('sharedEnvs'))).map((at) => Glob.escape(at));
             return {
-                sources: [lock, posix.join(root, 'uv.toml'), ...tables.keys()].map(escapeGlob),
+                sources: [posix.join(root, 'uv.toml'), ...tables.keys()].map(escapeGlob),
                 listings: [`**/${posix.basename(lock)}`, settingFiles, ...sourceGlobs],
                 installed: Record.values(manifests).flatMap(({ editables }) => editables.flatMap((dir) => editablesOf(dir).tracked)),
                 environment: ['UV_PYTHON', MYPY_WORKERS],
