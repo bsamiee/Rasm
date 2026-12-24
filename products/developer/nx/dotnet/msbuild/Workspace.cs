@@ -236,9 +236,11 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
                 where item.GetMetadataValue("CopyToOutputDirectory") is not ("" or "Never")
                 select item.GetMetadataValue("FullPath");
             Seq<string> host = Flag(instance, "UseAppHost") ? Seq(Path.Combine(intermediate, $"apphost{instance.GetPropertyValue("_NativeExecutableExtension")}")) : Seq<string>();
-            string bundle = instance.GetPropertyValue("_AppBundleName") is { Length: > 0 } name && (IsTest(instance) || instance.GetPropertyValue("BenchHost").Length > 0) ? Path.Combine(output, name + instance.GetPropertyValue("AppBundleExtension")) : output;
-            return Seq(bundle).Filter(folder => !Under(ProjectPath(instance, "ProjectAssetsFile"), folder) && !Under(Extensions(instance), folder))
-                + (Seq(Assembly(instance)) + host + copied.Filter(file => Under(file, intermediate)) + toSeq(instance.GetItems("NxOutput")).Map(static item => item.GetMetadataValue("FullPath")))
+            string name = instance.GetPropertyValue("_AppBundleName");
+            Seq<string> signed = name.Length > 0 ? Seq(Path.Combine(intermediate, "codesign")) : Seq<string>();
+            string built = !signed.IsEmpty && (IsTest(instance) || instance.GetPropertyValue("BenchHost").Length > 0) ? Path.Combine(output, name + instance.GetPropertyValue("AppBundleExtension")) : output;
+            return Seq(built).Filter(folder => !Under(ProjectPath(instance, "ProjectAssetsFile"), folder) && !Under(Extensions(instance), folder))
+                + (Seq(Assembly(instance)) + host + signed + copied.Filter(file => Under(file, intermediate)) + toSeq(instance.GetItems("NxOutput")).Map(static item => item.GetMetadataValue("FullPath")))
                     .Filter(file => !Under(file, output));
         }
 

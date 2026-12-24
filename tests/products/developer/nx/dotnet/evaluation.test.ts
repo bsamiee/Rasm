@@ -109,7 +109,10 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     'cases/TestingPrefix/TestingPrefix.csproj': [project(reference('Microsoft.Testing.Extensions.TrxReport')), { test: false }],
     'cases/Declined/Declined.csproj': [project(properties({ IsTestProject: 'false' }), reference('Microsoft.NET.Test.Sdk')), { test: false }],
     'cases/NoPlatform/NoPlatform.csproj': [project(properties({ IsTestingPlatformApplication: 'false' }), reference('Microsoft.NET.Test.Sdk')), { test: true }],
-    'cases/Bundle/Bundle.csproj': [project(properties({ IsTestProject: 'true', _AppBundleName: 'Host', AppBundleExtension: '.app' })), { evaluated: { outputs: ['cases/Bundle/bin/Debug/net10.0/Host.app', 'cases/Bundle/bin/Debug/net10.0/publish', 'cases/Bundle/obj/Debug/net10.0/ref/Bundle.dll'] } }],
+    'cases/Bundle/Bundle.csproj': [
+        project(properties({ IsTestProject: 'true', _AppBundleName: 'Host', AppBundleExtension: '.app' })),
+        { evaluated: { outputs: ['cases/Bundle/bin/Debug/net10.0/Host.app', 'cases/Bundle/bin/Debug/net10.0/publish', 'cases/Bundle/obj/Debug/net10.0/codesign', 'cases/Bundle/obj/Debug/net10.0/ref/Bundle.dll'] } },
+    ],
     'cases/OneFramework/OneFramework.csproj': [`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'"><IsTestProject>true</IsTestProject></PropertyGroup></Project>`, { test: true }],
     'cases/ReleaseTest/ReleaseTest.csproj': [project(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><IsTestProject>true</IsTestProject></PropertyGroup>`), { test: true }],
     'cases/RhinoBench/RhinoBench.csproj': [

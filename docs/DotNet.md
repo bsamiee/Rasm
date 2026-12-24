@@ -308,7 +308,7 @@ Inference rules:
 - Restores of projects write one solution of them in the workspace data of Nx, whose `Directory.Solution.props` selects static-graph evaluation
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
-- Build outputs hold output and publish folders, the app bundle alone of macOS suites and benchmarks, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
+- Build outputs hold output and publish folders, the app bundle alone of macOS suites and benchmarks, signing stamps of a bundle, as a build signs no file whose stamp stands, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command in one MSBuild run, each after the projects it depends on
 - Batches of several commands take one run per command, more where commands depend on each other. Dependents of a failed project are skipped
