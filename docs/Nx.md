@@ -72,7 +72,7 @@ Workspace configuration and operations for Nx plugins.
 - `pnpm-lock.yaml` alone decides what an edited override moved. Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
 - Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
+- Markdown is outside the default task inputs. `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
 
 ## [04]-[EXECUTION]
