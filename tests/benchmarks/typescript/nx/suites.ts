@@ -289,7 +289,7 @@ const suites = {
             const server = yield* serveRemoteCache(Effect.delay('40 millis'));
             const clearLocalCache = [execPath, '--eval', RM_SCRIPT, session.cacheDirectory] as const;
             const clearBoth = [execPath, '--input-type=module', '--eval', `import fs from 'node:fs'; ${RM_SCRIPT}; await fetch(process.argv[2], { method: 'DELETE' })`, session.cacheDirectory, server.reset] as const;
-            const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearBoth, variables: server.variables, profileTasks: true });
+            const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearBoth, variables: { ...server.variables, CI: 'true' }, profileTasks: true });
             const afterStore = yield* server.transfers;
             yield* afterStore.stored.length > 0 && afterStore.served.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache store', expected: 'writes and zero hits', actual: `${afterStore.stored.length} writes, ${afterStore.served.length} hits` }, store.benchmark.name));
             const hit = yield* session.measure({ name: 'cache:remote:hit', args, runs: 5, prepare: clearLocalCache, variables: server.variables, profileTasks: true });

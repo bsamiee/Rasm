@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -7,79 +7,102 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Fiber, Formatter, Latch, Option, Record } from 'effect';
+import { Array, Effect, Formatter, Function, Latch, Ref } from 'effect';
 import { HttpServerResponse } from 'effect/http';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const SETTINGS = { 'nx.json': '{ "analytics": false }', 'package.json': '{ "name": "repository", "private": true }', '.gitignore': '.cache\nnode_modules\nout\n*.signal\n' };
-const REFUSAL = /507 Insufficient Storage/gv;
-const it = Workspace.it.extend('repository', ({ workspace }) => workspace.write(SETTINGS).install(import.meta.resolve('nx/package.json')));
+const LEFT = '/v1/cache/left';
+const it = Workspace.it.extend('repository', ({ workspace }) => workspace.write({ 'nx.json': '{ "analytics": false }', 'package.json': '{ "name": "repository", "private": true }', '.gitignore': '.cache\nnode_modules\nout\n' }).install(import.meta.resolve('nx/package.json')));
 
-const projects = (commands: Record.ReadonlyRecord<string, { readonly command: string; readonly dependsOn?: readonly object[] }>) =>
-    Record.mapEntries(commands, ({ command, dependsOn = [] }, name) => [
-        `${name}/project.json`,
-        Formatter.formatJson({ name, targets: { build: { executor: 'nx:run-commands', cache: true, dependsOn, inputs: [{ env: 'ROUND' }], outputs: [`{workspaceRoot}/out/${name}`], options: { command: `mkdir -p out && ${command} && date +%s%N > out/${name}` } } } }),
-    ]);
+const project = (name: string, command = 'true', dependsOn: readonly object[] = []) => ({
+    [`${name}/project.json`]: Formatter.formatJson({ name, targets: { build: { executor: 'nx:run-commands', cache: true, dependsOn, inputs: [{ env: 'ROUND' }], outputs: [`{workspaceRoot}/out/${name}`], options: { command: `mkdir -p out && ${command} && date +%s%N > out/${name}` } } } }),
+});
 const build = (workspace: Workspace, env: NodeJS.ProcessEnv) => {
     const [file, args, { cwd, env: variables }] = workspace.spawned(execPath, [NX, 'run-many', '-t', 'build'], { env });
     return Effect.map(run([file, ...args], { cwd, env: variables, extendEnv: false }), ({ stdout, stderr }) => `${stdout}${stderr}`);
 };
-const built = (workspace: Workspace, ...names: readonly string[]) => names.map((name) => readFileSync(join(workspace.root, 'out', name), 'utf-8'));
-const refused = HttpServerResponse.text('storage is full', { status: 507 });
+const serveRefusal = Effect.fnUntraced(function* (status: number) {
+    const left = yield* Latch.make();
+    const uploads = yield* Ref.make(Array.empty<string>());
+    const server = yield* serveRemoteCache(
+        Effect.fnUntraced(function* (answer, request) {
+            yield* request.url === LEFT ? Latch.await(left) : Effect.void;
+            yield* request.method === 'PUT' ? Ref.update(uploads, Array.append(request.url)) : Effect.void;
+            return yield* request.method === 'GET' || Latch.isOpen(left)
+                ? answer
+                : Effect.sync(() => {
+                      toIncomingMessage(request).socket.once('close', () => {
+                          Latch.openUnsafe(left);
+                      });
+                      return HttpServerResponse.text('refused', { status });
+                  });
+        }),
+    );
+    return { ...server, left: Latch.await(left), uploads: Ref.get(uploads) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('ends a run while its results still wait for the cache server, which holds every one of them after', ({ repository }) =>
+it('ends a run before the cache server takes its results, which reach it whole after the local cache dropped them', ({ repository }) =>
     Effect.gen(function* () {
+        const names = Array.makeBy(24, (index) => `project-${index}`);
         const taking = yield* Latch.make();
-        const server = yield* serveRemoteCache((answer, { method }) => (method === 'PUT' ? Effect.andThen(Latch.await(taking), answer) : answer));
-        repository.write(projects({ one: { command: 'true' }, two: { command: 'true' } }));
+        const server = yield* serveRemoteCache((answer, { method }) => (method === 'PUT' ? Latch.whenOpen(taking, answer) : answer));
+        const built = () => names.map((name) => readFileSync(join(repository.root, 'out', name), 'utf-8'));
+        repository.write({ 'nx.json': '{ "analytics": false, "maxCacheSize": "1B" }' });
+        names.forEach((name) => {
+            repository.write(project(name));
+        });
 
         yield* build(repository, server.variables);
-        const written = built(repository, 'one', 'two');
-        const taken = (yield* server.transfers).stored.length;
+        const written = built();
         yield* Latch.open(taking);
-        yield* server.holds(2);
+        yield* server.holds(names.length);
         yield* build(repository, { ...server.variables, NX_CACHE_DIRECTORY: join(repository.root, '.cache/other/cache'), NX_WORKSPACE_DATA_DIRECTORY: join(repository.root, '.cache/other/data') });
 
-        expect({ taken, served: (yield* server.transfers).served.length, read: built(repository, 'one', 'two') }).toStrictEqual({ taken: 0, served: 2, read: written });
+        expect(built()).toStrictEqual(written);
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 
-it('holds a run in CI until the cache server took its results, as a runner stops what a job leaves behind', ({ repository }) =>
+it('leaves the results of a CI run on the cache server as the run ends', ({ repository }) =>
     Effect.gen(function* () {
-        const asked = yield* Latch.make();
-        const taking = yield* Latch.make();
-        const server = yield* serveRemoteCache((answer, { method }) => (method === 'PUT' ? Latch.open(asked).pipe(Effect.andThen(Latch.await(taking)), Effect.andThen(answer)) : answer));
-        repository.write(projects({ one: { command: 'true' }, two: { command: 'true' } }));
+        const server = yield* serveRemoteCache(Function.identity);
+        repository.write(project('one'));
 
-        const running = yield* Effect.forkChild(build(repository, { ...server.variables, CI: 'true' }));
-        yield* Effect.race(Latch.await(asked), Fiber.join(running));
-        const ended = yield* Fiber.await(running).pipe(Effect.timeoutOption('2 seconds'));
-        yield* Latch.open(taking);
-        yield* Fiber.join(running);
+        yield* build(repository, { ...server.variables, CI: 'true' });
 
-        expect({ ended: Option.isSome(ended), taken: (yield* server.transfers).stored.length }).toStrictEqual({ ended: false, taken: 2 });
+        expect((yield* server.transfers).stored).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 
-it('asks a cache server once after it refuses a result, and tells the reason to the next run alone', ({ repository }) =>
+it.for([
+    { status: 409, CI: undefined, told: [false, false] },
+    { status: 403, CI: undefined, told: [false, false] },
+    { status: 401, CI: undefined, told: [false, true] },
+    { status: 507, CI: 'true', told: [true, false] },
+])('offers a result once to a server answering $status with CI=$CI, telling the refused run and the next one $told', ({ status, CI, told }, { repository }) =>
     Effect.gen(function* () {
-        const left = join(repository.root, 'left.signal');
-        const requests = { refused: 0 };
-        const server = yield* serveRemoteCache((answer, request) =>
-            request.method === 'PUT' && !existsSync(left)
-                ? Effect.sync(() => {
-                      requests.refused += 1;
-                      toIncomingMessage(request).socket.once('close', () => writeFileSync(left, ''));
-                      return refused;
-                  })
-                : answer,
-        );
-        repository.write(projects({ one: { command: 'true' }, two: { command: 'until [ -e left.signal ]; do sleep 0.05; done', dependsOn: [{ projects: ['one'], target: 'build' }] } }));
+        const server = yield* serveRefusal(status);
+        repository.write(project('one'));
 
-        const runs = yield* Effect.forEach(['1', '2', '3'], (ROUND) => build(repository, { ...server.variables, ROUND }));
+        const refused = yield* build(repository, { ...server.variables, CI, ROUND: '1' });
+        yield* server.left;
+        const next = yield* build(repository, { ...server.variables, CI, ROUND: '2' });
+        yield* server.holds(1);
+        const uploads = yield* server.uploads;
 
-        expect({ ...requests, told: runs.map((output) => [...output.matchAll(REFUSAL)].length), taken: (yield* server.transfers).stored.length > 0 }).toStrictEqual({ refused: 1, told: [0, 1, 0], taken: true });
+        expect({ uploads: uploads.length, results: new Set(uploads).size, told: [refused, next].map((output) => output.includes('remote cache')) }).toStrictEqual({ uploads: 2, results: 2, told });
+    }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise),
+);
+
+it('ends the uploads of a run at the first failure, which the next run writing results tells alone', ({ repository }) =>
+    Effect.gen(function* () {
+        const server = yield* serveRefusal(507);
+        repository.write({ ...project('one'), ...project('two', `'${execPath}' --input-type=module --eval 'await fetch(process.argv[1])' '${new URL(LEFT, server.variables.NX_SELF_HOSTED_REMOTE_CACHE_SERVER).href}'`, [{ projects: 'one', target: 'build' }]) });
+
+        const outputs = yield* Effect.forEach(['1', '1', '2', '3'], (ROUND) => build(repository, { ...server.variables, ROUND }));
+        yield* server.holds(4);
+
+        expect({ uploads: (yield* server.uploads).length, told: outputs.map((output) => output.includes('507 Insufficient Storage')) }).toStrictEqual({ uploads: 5, told: [false, false, true, false] });
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
