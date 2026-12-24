@@ -166,6 +166,7 @@ export default {
 - `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks and exports metrics
 - Outcomes `timeout`, `read_error` and `write_error` of that metric sit beside `miss`, which counts a timeout too
 - `compiler.cache.level.requests` repeats that server's hits, misses and writes at each cache level, hits at Derby's level being restored results
+- `clang-tidy-cache --print-stats` states hits and misses per level, repeated in that metric. `compiler.cache.tool` names the program read
 - Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
 - Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`

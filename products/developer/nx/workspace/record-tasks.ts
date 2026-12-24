@@ -10,6 +10,7 @@ import { Otlp } from 'effect/observability';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const executed = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
+const caches = { compiler: 'sccache', lint: 'clang-tidy-cache' } as const;
 const CLOCK_TICKS = 100;
 const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
 
@@ -33,6 +34,7 @@ const CompilerCache = Schema.fromJsonString(
         }),
     }),
 );
+const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ hit_count: Schema.optionalKey(Schema.Finite), miss_count: Schema.optionalKey(Schema.Finite) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,16 +56,11 @@ const cpuTime = FileSystem.FileSystem.use((files) => files.readFileString('/proc
     Effect.orElseSucceed(Record.empty<string, number>),
 );
 
-const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
-    Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
-    Effect.andThen(Config.String('RUSTC_WRAPPER')),
-    Effect.filterOrFail((wrapper) => basename(wrapper) === 'sccache'),
-    Effect.flatMap((sccache) =>
-        Effect.flatMap(
-            Effect.promise(() => import('@rasm/process/child/run')),
-            ({ run }) => run([sccache, '--show-stats', '--stats-format', 'json']),
-        ),
-    ),
+const child = Effect.promise(() => import('@rasm/process/child/run'));
+
+const compilerRows = Config.String('RUSTC_WRAPPER').pipe(
+    Effect.filterOrFail((wrapper) => basename(wrapper) === caches.compiler),
+    Effect.flatMap((wrapper) => Effect.flatMap(child, ({ run }) => run([wrapper, '--show-stats', '--stats-format', 'json']))),
     Effect.flatMap(({ stdout }) => Schema.decodeEffect(CompilerCache)(stdout)),
     Effect.zip(
         Config.String('SCCACHE_SERVER_UDS').pipe(
@@ -72,19 +69,33 @@ const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
             Effect.orElseSucceed(Record.empty<string, string>),
         ),
     ),
-    Effect.flatMap(([{ stats }, server]) =>
-        Effect.forEach(
-            [
-                ...Record.toEntries({ hit: stats.cache_hits.counts, miss: stats.cache_misses.counts, error: stats.cache_errors.counts, uncacheable: stats.not_cached }).flatMap(([outcome, counts]) =>
-                    Record.toEntries(counts).map(([subject, count]) => [compilations, { 'compiler.cache.outcome': outcome, 'compiler.cache.subject': subject }, count] as const),
-                ),
-                ...Record.toEntries({ timeout: stats.cache_timeouts, read_error: stats.cache_read_errors, write_error: stats.cache_write_errors }).map(([outcome, count]) => [compilations, { 'compiler.cache.outcome': outcome }, count] as const),
-                ...(stats.multi_level ?? []).flatMap(({ name, hits, misses, writes }) => Record.toEntries({ hit: hits, miss: misses, write: writes }).map(([outcome, count]) => [levelRequests, { 'compiler.cache.level': name, 'compiler.cache.outcome': outcome }, count] as const)),
-            ],
-            ([requests, attributes, count]) => requests.pipe(Metric.withAttributes({ ...attributes, ...server }), Metric.update(count)),
-            { discard: true },
+    Effect.map(([{ stats }, server]) =>
+        [
+            ...Record.toEntries({ hit: stats.cache_hits.counts, miss: stats.cache_misses.counts, error: stats.cache_errors.counts, uncacheable: stats.not_cached }).flatMap(([outcome, counts]) =>
+                Record.toEntries(counts).map(([subject, count]) => [compilations, { 'compiler.cache.outcome': outcome, 'compiler.cache.subject': subject }, count] as const),
+            ),
+            ...Record.toEntries({ timeout: stats.cache_timeouts, read_error: stats.cache_read_errors, write_error: stats.cache_write_errors }).map(([outcome, count]) => [compilations, { 'compiler.cache.outcome': outcome }, count] as const),
+            ...(stats.multi_level ?? []).flatMap(({ name, hits, misses, writes }) => Record.toEntries({ hit: hits, miss: misses, write: writes }).map(([outcome, count]) => [levelRequests, { 'compiler.cache.level': name, 'compiler.cache.outcome': outcome }, count] as const)),
+        ].map(([requests, attributes, count]) => [requests, { ...attributes, ...server, 'compiler.cache.tool': caches.compiler }, count] as const),
+    ),
+    Effect.orElseSucceed(() => []),
+);
+
+const lintRows = Effect.flatMap(child, ({ run }) => run([caches.lint, '--print-stats'])).pipe(
+    Effect.flatMap(({ stdout }) => Schema.decodeEffect(LintCache)(stdout)),
+    Effect.map((levels) =>
+        Record.toEntries(levels).flatMap(([level, { hit_count, miss_count }]) =>
+            Record.toEntries(Record.filter({ hit: hit_count, miss: miss_count }, Predicate.isNotUndefined)).map(([outcome, count]) => [levelRequests, { 'compiler.cache.tool': caches.lint, 'compiler.cache.level': level, 'compiler.cache.outcome': outcome }, count] as const),
         ),
     ),
+    Effect.orElseSucceed(() => []),
+);
+
+const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+    Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
+    Effect.andThen(Effect.all([compilerRows, lintRows])),
+    Effect.flatMap((tools) => Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true })),
+    Effect.withTracerEnabled(false),
     Effect.ignore,
 );
 
