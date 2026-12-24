@@ -4,7 +4,6 @@ use core::{iter, mem};
 use std::error::Report;
 use std::sync::Arc;
 
-use axum::body::Body;
 use axum::extract::Request;
 use axum::response::Response;
 use backon::{BackoffBuilder as _, ExponentialBuilder};
@@ -103,7 +102,7 @@ pub(crate) struct Status {
 
 pub(crate) struct Proxy {
     hub: Arc<Hub<Relay>>,
-    http: StreamableHttpService<Connection<Relay>, LocalSessionManager>,
+    http: StreamableHttpService<Connection, LocalSessionManager>,
 }
 
 impl Proxy {
@@ -168,7 +167,7 @@ impl Proxy {
         })
     }
 
-    pub(crate) async fn respond(&self, request: Request) -> Response { self.http.handle(request).await.map(Body::new) }
+    pub(crate) async fn respond(&self, request: Request) -> Response { rasm_mcp::http::handle(&self.http, request).await }
 
     pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service().state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
 
