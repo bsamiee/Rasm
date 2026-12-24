@@ -210,19 +210,18 @@ describe('vcpkg overlay ports', () => {
 describe('build folders', () => {
     test('take each value of a variable, and go with a preset no presets file states any more', async ({ workspace, graphed }) => {
         const variant = { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/$env{VARIANT}' };
-        const built = async (value: string, configurePresets: readonly object[]) => {
+        const built = async (value: string, configuration: string, configurePresets: readonly object[]) => {
             vi.stubEnv('VARIANT', value);
-            await workspace.execute(runCmake, { graph: await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } }), project: 'kit', target: 'configure' });
+            await workspace.execute(runCmake, { graph: await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } }), project: 'kit', target: 'configure', configuration });
             return readdirSync(join(workspace.root, 'build')).toSorted();
         };
+        const stated = [variant, { name: 'dropped', ...BINARY }];
 
-        const first = await built('one', [variant, { name: 'dropped', ...BINARY }]);
-        const second = await built('two', [variant]);
+        const dropped = await built('one', 'dropped', stated);
+        const first = await built('one', 'variant', stated);
+        const second = await built('two', 'variant', [variant]);
 
-        expect([first, second]).toStrictEqual([
-            ['dropped', 'one'],
-            ['one', 'two'],
-        ]);
+        expect([dropped, first, second]).toStrictEqual([['dropped'], ['dropped', 'one'], ['one', 'two']]);
     });
 });
 
