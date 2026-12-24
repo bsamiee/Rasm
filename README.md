@@ -154,7 +154,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
 - `explore` runs generated tests uncached and prints a fresh seed. `--seed=<number>` on `test` or `test-host` replays it on runners taking seeds
-- `configure` writes CMake preset trees and compile databases, `restore` resolves .NET packages once per solution, and `resolve` digests Cargo's units
+- `configure` writes CMake preset trees and compile databases, `restore` resolves the .NET packages of a solution or project, and `resolve` digests Cargo's units
 - `codegen` generates declarations, SDKs, bindings, WebAssembly packages, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward

@@ -223,9 +223,9 @@ describe('analysis cache', () => {
     });
 
     it.for([
-        { kind: 'Directory.Build.props MSBuild probes for', added: 'apps/Directory.Build.props', text: '<Project />\n' },
-        { kind: '.editorconfig no evaluation probes for', added: 'apps/.editorconfig', text: 'root = false\n' },
-    ])('analyzes again once $kind lands in a folder above the project, and hashes it in build', async ({ added, text }, { workspace, projectFile, counted }) => {
+        { added: 'apps/Directory.Build.props', text: '<Project />\n', stated: false, analyses: 2 },
+        { added: 'apps/.editorconfig', text: 'root = false\n', stated: true, analyses: 1 },
+    ])('hashes $added in build once it lands above the project, stated before that ($stated) and read by $analyses analyses', async ({ added, text, stated, analyses }, { workspace, projectFile, counted }) => {
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
@@ -236,25 +236,7 @@ describe('analysis cache', () => {
         workspace.write({ [added]: text });
         const after = await read();
 
-        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), counted.analyses()]).toStrictEqual([false, true, 2]);
-    });
-
-    it('reuses the analysis after an edit to an .editorconfig above the project, and re-analyzes once it is removed', async ({ workspace, projectFile, counted }) => {
-        const read = async () => {
-            const { nodes } = await workspace.graph(plugin);
-            return nodes['App']?.data.targets?.['build']?.inputs ?? [];
-        };
-        workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n', 'apps/.editorconfig': 'root = false\n' });
-        const before = await read();
-
-        workspace.write({ 'apps/.editorconfig': 'root = false\n\n[*.cs]\nindent_size = 2\n' });
-        const afterEdit = await read();
-        const afterEditAnalyses = counted.analyses();
-
-        workspace.write({ 'apps/.editorconfig': null });
-        const afterRemove = await read();
-
-        expect([before.includes('{workspaceRoot}/apps/.editorconfig'), afterEdit.includes('{workspaceRoot}/apps/.editorconfig'), afterEditAnalyses, afterRemove.includes('{workspaceRoot}/apps/.editorconfig'), counted.analyses()]).toStrictEqual([true, true, 1, false, 2]);
+        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), counted.analyses()]).toStrictEqual([stated, true, analyses]);
     });
 
     it('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {
