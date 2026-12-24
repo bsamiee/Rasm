@@ -77,7 +77,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     internal static unsafe ShownWidget Of(Func<rhino_handle> handle)
         => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, bounds))
-            .Map(static bounds => bounds.IfNone(BoundingBox.Empty)), WidgetNeeds.None) {
+            .Bind(static bounds => IO.lift(bounds.ToFin(Fault.Of(RhinoReason.Missing, typeof(ShownWidget))))), WidgetNeeds.None) {
             Handle = handle(),
             ViewBounds = viewport => NativeBounds(viewport, handle),
             ViewInput = viewport => Observed(viewport, handle).Map(static shown => shown.Exists(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.live))),
