@@ -1,5 +1,4 @@
-import { Array, Config, Context, Duration, Effect, Exit, Fiber, FileSystem, flow, Number, Option, Schedule, Schema, Struct } from 'effect';
-import { SecureRandom } from 'effect/crypto';
+import { Array, Config, Context, Duration, Effect, Exit, FileSystem, Number, Option, Schedule, Schema, Struct } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Host } from 'effect/net';
 
@@ -7,7 +6,7 @@ import { Host } from 'effect/net';
 
 const PATIENCE = Duration.seconds(10);
 const PACE = Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('1 second')]).pipe(Schedule.jittered);
-const TRANSITIONS: ReadonlySet<string | undefined> = new Set(['idempotency_in_progress', 'sandbox_restoring', 'sandbox_securing']);
+const TRANSITIONS: ReadonlySet<string | undefined> = new Set(['idempotency_in_progress', 'sandbox_restoring', 'sandbox_securing', 'sandbox_starting', 'IP_RATE_LIMIT_EXCEEDED']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +14,12 @@ const Size = Schema.Literals(['small', 'default', 'large', 'xlarge']);
 const Instant = Schema.OptionFromOptionalNullOr(Schema.DateTimeUtcFromString);
 const Text = Schema.OptionFromOptionalNullOr(Schema.String);
 
-const Fault = Schema.Struct({ code: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String), retryAfterSeconds: Schema.optionalKey(Schema.Finite) });
+const Message = Struct.Record(['code', 'message'], Schema.optionalKey(Schema.String));
+const Fault = Schema.Struct({
+    ...Message,
+    ...Struct.Record(['retryAfter', 'retryAfterSeconds'], Schema.optionalKey(Schema.Finite)),
+    error: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ ...Message, details: Schema.optionalKey(Schema.Struct({ retryable: Schema.optionalKey(Schema.Boolean), retryAfter: Schema.optionalKey(Schema.Finite) })) })])),
+});
 const Window = Schema.Struct({ remaining: Schema.Int }).pipe(Schema.NullOr, Schema.optionalKey);
 const Limits = Schema.Struct({
     canStart: Schema.Boolean,
@@ -41,8 +45,7 @@ const Sandbox = Schema.Struct({
     lastReboot: Schema.OptionFromOptionalNullOr(Schema.Struct({ at: Schema.DateTimeUtcFromString, reason: Schema.Literals(['crash', 'clean', 'unknown']) })),
 });
 const Info = Schema.Struct({ sandbox: Sandbox });
-const Created = Schema.Struct({ ttlSeconds: Schema.NullOr(Schema.Finite), sandbox: Schema.Struct({ id: Schema.String }) });
-const Access = Schema.Struct({ hostKey: Schema.NonEmptyString, sshUser: Schema.NonEmptyString, machineIp: Schema.OptionFromOptionalNullOr(Schema.HostFromString), sshEndpoint: Schema.OptionFromOptionalNullOr(Schema.HostPortFromString) });
+const Access = Schema.Struct({ hostKey: Schema.Trim.check(Schema.isNonEmpty()), sshUser: Schema.NonEmptyString, machineIp: Schema.OptionFromOptionalNullOr(Schema.HostFromString), sshEndpoint: Schema.OptionFromOptionalNullOr(Schema.HostPortFromString) });
 const Deletion = Schema.Struct({ operation: Schema.Struct({ id: Schema.String, status: Schema.Literals(['pending', 'processing', 'blocked', 'completed']), stage: Text, expectedBy: Instant, completedAt: Instant }) });
 const Usage = Schema.Struct({
     seconds: Schema.Finite,
@@ -58,6 +61,7 @@ class BoatError extends Schema.TaggedError<BoatError, { readonly brand: unique s
     reason: Schema.TaggedUnion({
         Refused: { status: Schema.Int, code: Schema.optionalKey(Schema.String), detail: Schema.String, retryAfter: Schema.Duration },
         Unresolved: { detail: Schema.String, retryAfter: Schema.Duration, cause: Schema.optionalKey(Schema.Defect()) },
+        Invalid: { detail: Schema.String, cause: Schema.Defect() },
         Ended: { id: Schema.String, state: Sandbox.fields.state, detail: Schema.String },
     }),
 }) {
@@ -68,7 +72,7 @@ class BoatError extends Schema.TaggedError<BoatError, { readonly brand: unique s
 
 class Boat extends Context.Service<Boat>()('@rasm/nx-workspace/boat', {
     make: Effect.gen(function* () {
-        const [http, files, random] = yield* Effect.all([HttpClient.HttpClient, FileSystem.FileSystem, SecureRandom.SecureRandom]);
+        const [http, files] = yield* Effect.all([HttpClient.HttpClient, FileSystem.FileSystem]);
         const token = yield* Config.NonEmptyString('BOAT_API_KEY_FILE').pipe(Effect.flatMap((file) => files.readFileString(file)));
         const client = http.pipe(
             HttpClient.mapRequest((request) => request.pipe(HttpClientRequest.prependUrl('https://boat.dev/api/v1'), HttpClientRequest.bearerToken(token.trim()), HttpClientRequest.setHeader('x-boat-org', 'personal'))),
@@ -77,7 +81,8 @@ class Boat extends Context.Service<Boat>()('@rasm/nx-workspace/boat', {
 
         const call = <A, I>(schema: Schema.Codec<A, I>) => {
             const decode = HttpClientResponse.schemaBodyJson(schema);
-            return (request: HttpClientRequest.HttpClientRequest) => client.execute(request).pipe(Effect.flatMap(decode), Effect.timeout(PATIENCE), Effect.catchTags({ HttpClientError: unresolved, SchemaError: unresolved, TimeoutError: unresolved }), Effect.retry(resolution));
+            return (request: HttpClientRequest.HttpClientRequest) =>
+                client.execute(request).pipe(Effect.flatMap(decode), Effect.catchTags({ HttpClientError: (cause) => (cause.reason._tag === 'TransportError' ? unresolved(cause) : invalid(cause)), SchemaError: invalid }), Effect.retry(resolution), Effect.timeout(PATIENCE), Effect.catchTag('TimeoutError', unresolved));
         };
         const read = call(Info);
         const capacity = call(Limits)(HttpClientRequest.get('/limits')).pipe(
@@ -93,19 +98,19 @@ class Boat extends Context.Service<Boat>()('@rasm/nx-workspace/boat', {
             Effect.withSpan('Boat.capacity'),
         );
 
-        const start = Effect.fnUntraced(function* (body: Record<string, unknown>) {
-            const request = HttpClientRequest.post('/sandboxes', { headers: { 'idempotency-key': yield* random.uuidV4() } }).pipe(HttpClientRequest.bodyJsonUnsafe(body));
-            const { sandbox, ttlSeconds } = yield* call(Created)(request);
+        const start = Effect.fnUntraced(function* (attempt: string, body: object) {
+            const { sandbox } = yield* read(HttpClientRequest.post('/sandboxes', { headers: { 'idempotency-key': attempt } }).pipe(HttpClientRequest.bodyJsonUnsafe(body)));
             const { id } = sandbox;
             const dispose = yield* call(Deletion)(HttpClientRequest.delete(`/sandboxes/${id}`, { headers: { 'x-ascii-confirm-delete': id } })).pipe(
                 Effect.map(({ operation }) => Option.some(operation)),
                 Effect.catchIf(isAbsent, () => Effect.succeedNone),
                 Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
             );
-            return { id, ttlSeconds, dispose };
+            return { sandbox, dispose };
         });
-        const settle = Effect.fnUntraced(function* (id: string) {
-            const { sandbox } = yield* read(HttpClientRequest.get(`/sandboxes/${id}`)).pipe(Effect.repeat({ schedule: PACE, until: ({ sandbox: { state } }) => !isStarting(state) }));
+        const settle = Effect.fnUntraced(function* (created: typeof Sandbox.Type) {
+            const { id } = created;
+            const sandbox = yield* isStarting(created.state) ? read(HttpClientRequest.get(`/sandboxes/${id}`)).pipe(Effect.map(Struct.get('sandbox')), Effect.repeat({ schedule: PACE, until: ({ state }) => !isStarting(state) })) : Effect.succeed(created);
             return yield* isMachine(sandbox) ? Effect.succeed(Struct.pick(sandbox, ['id', 'type', 'vcpu', 'memoryGB'])) : new BoatError({ reason: { _tag: 'Ended', id, state: sandbox.state, detail: Option.getOrElse(sandbox.error, () => `${id} is ${sandbox.state}`) } });
         });
         const authorize = Effect.fnUntraced(function* (id: string, key: string) {
@@ -123,24 +128,17 @@ class Boat extends Context.Service<Boat>()('@rasm/nx-workspace/boat', {
 
         return {
             capacity,
-            acquire: Effect.fn('Boat.acquire')(function* ({ type, publicKey, labels = {}, lease }: { readonly type: typeof Size.Type; readonly publicKey: string; readonly labels?: Readonly<Record<string, string>>; readonly lease?: Duration.Input }) {
-                const starting = yield* Effect.acquireRelease(Effect.forkDetach(start({ type, labels, failFast: true, noEnv: true, snapshots: false, ...(lease !== undefined && { ttlSeconds: Math.ceil(Duration.toSeconds(Duration.fromInputUnsafe(lease))) }) })), (fiber) =>
-                    Fiber.await(fiber).pipe(Effect.flatMap(Exit.match({ onFailure: () => Effect.void, onSuccess: ({ id, dispose }) => dispose.pipe(Effect.ignore({ log: 'Warn', message: `${id} stays until its lease ends` })) }))),
-                );
-                const { id, ttlSeconds, dispose } = yield* Fiber.join(starting);
-                yield* Effect.annotateCurrentSpan('boat.sandbox.id', id);
-                const machine = yield* settle(id);
-                yield* ttlSeconds === null
-                    ? Effect.void
-                    : read(HttpClientRequest.patch(`/sandboxes/${id}`).pipe(HttpClientRequest.bodyJsonUnsafe({ ttlSeconds, extendOnly: true }))).pipe(
-                          Effect.retry({ schedule: PACE, while: ({ reason }) => reason._tag === 'Unresolved' }),
-                          Effect.repeat(Schedule.spaced(Duration.seconds(ttlSeconds / 2))),
-                          Effect.catchIf(isAbsent, () => Effect.void),
-                          Effect.ignore({ log: 'Warn', message: `${id} keeps its current deadline` }),
-                          Effect.forkScoped,
-                      );
-                return { ...machine, ssh: yield* authorize(id, publicKey), dispose };
-            }),
+            acquire: Effect.fn('Boat.acquire')(
+                function* (request: { readonly attempt: string; readonly type: typeof Size.Type; readonly publicKey: string; readonly labels?: Readonly<Record<string, string>>; readonly lease: Duration.Duration; readonly startup: Duration.Duration }) {
+                    const { attempt, type, publicKey, labels, lease } = request;
+                    const ttlSeconds = yield* seconds(Math.ceil(Duration.toSeconds(lease)));
+                    const { sandbox, dispose } = yield* Effect.acquireRelease(start(attempt, { type, labels: { ...labels, attempt }, failFast: true, noEnv: true, snapshots: false, ttlSeconds }), (guest) => guest.dispose.pipe(Effect.ignore({ log: 'Warn', message: `${guest.sandbox.id} stays until its lease ends` })));
+                    yield* Effect.annotateCurrentSpan('boat.sandbox.id', sandbox.id);
+                    const machine = yield* settle(sandbox);
+                    return { ...machine, ssh: yield* authorize(machine.id, publicKey), dispose };
+                },
+                (effect, { startup, lease }) => effect.pipe(Effect.timeout(Duration.min(startup, lease)), Effect.catchTag('TimeoutError', unresolved)),
+            ),
             inspect: Effect.fn('Boat.inspect')((id: string) =>
                 read(HttpClientRequest.get(`/sandboxes/${id}`, { urlParams: { include: 'healthCode' } })).pipe(
                     Effect.map(({ sandbox }) => Option.some(sandbox)),
@@ -155,32 +153,26 @@ class Boat extends Context.Service<Boat>()('@rasm/nx-workspace/boat', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const seconds = Schema.decodeEffect(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_592_000 })));
 const isMachine = Schema.is(Machine);
 const isStarting = Schema.is(Schema.Literals(['init', 'provisioning', 'provisioned', 'cloning']));
 const isAbsent = ({ reason }: BoatError) => reason._tag === 'Refused' && reason.status === 404;
 
+const invalid = (cause: Error) => new BoatError({ reason: { _tag: 'Invalid', detail: cause.message, cause } });
 const unresolved = (cause: Error) => new BoatError({ reason: { _tag: 'Unresolved', detail: cause.message, retryAfter: Duration.zero, cause } });
 const decodeFault = Schema.decodeUnknownOption(Fault);
 const refuse = Effect.fnUntraced(function* ({ status, headers, json }: HttpClientResponse.HttpClientResponse) {
-    const {
-        code,
-        message = `HTTP ${status}`,
-        retryAfterSeconds,
-    } = yield* json.pipe(
-        Effect.option,
-        Effect.map(
-            flow(
-                Option.flatMap(decodeFault),
-                Option.getOrElse(() => Fault.make({})),
-            ),
-        ),
-    );
-    const retryAfter = Duration.seconds(retryAfterSeconds ?? Option.getOrElse(Number.parse(headers['retry-after'] ?? ''), () => 0));
-    return yield* new BoatError({ reason: (status >= 500 && code !== 'no_ready_machine') || TRANSITIONS.has(code) ? { _tag: 'Unresolved', detail: message, retryAfter } : { _tag: 'Refused', status, detail: message, retryAfter, ...(code !== undefined && { code }) } });
+    const fault = yield* json.pipe(Effect.option, Effect.map(Option.flatMap(decodeFault)), Effect.map(Option.getOrElse(() => Fault.make({}))));
+    const error = typeof fault.error === 'string' ? { code: fault.error, message: undefined, details: undefined } : fault.error;
+    const code = fault.code ?? error?.code;
+    const detail = fault.message ?? error?.message ?? code ?? `HTTP ${status}`;
+    const retryAfter = Duration.seconds(fault.retryAfterSeconds ?? fault.retryAfter ?? error?.details?.retryAfter ?? Option.getOrElse(Number.parse(headers['retry-after'] ?? ''), () => 0));
+    const retry = code !== 'no_ready_machine' && (error?.details?.retryable ?? (status >= 500 || TRANSITIONS.has(code)));
+    return yield* new BoatError({ reason: retry ? { _tag: 'Unresolved', detail, retryAfter } : { _tag: 'Refused', status, detail, retryAfter, ...(code !== undefined && { code }) } });
 });
 const resolution = PACE.pipe(
     Schedule.setInputType<BoatError>(),
-    Schedule.while(({ input: { reason }, elapsed }) => reason._tag === 'Unresolved' && elapsed < Duration.toMillis(PATIENCE) && Duration.isLessThanOrEqualTo(reason.retryAfter, PATIENCE)),
+    Schedule.while(({ input: { reason } }) => reason._tag === 'Unresolved' && Duration.isLessThan(reason.retryAfter, PATIENCE)),
     Schedule.modifyDelay(({ input: { reason }, duration }) => Effect.succeed(reason._tag === 'Unresolved' ? Duration.max(duration, reason.retryAfter) : duration)),
 );
 

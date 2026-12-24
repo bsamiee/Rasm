@@ -5,7 +5,7 @@ import { basename, join, relative } from 'node:path';
 import type { Task, TaskResult } from '@nx/devkit';
 import { createTaskId, nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
-import { TaskRecord } from '@rasm/nx/executors/remote/record';
+import { TaskRecord } from '@rasm/nx-workspace/record';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Bytes, MutableList, Option, Order, Record, Result, Schema, Struct } from 'effect';
@@ -115,7 +115,7 @@ const OTEL_ENV_KEYS: readonly string[] = [
     'GITHUB_STEP_SUMMARY',
     'RUSTC_WRAPPER',
     'TRACEPARENT',
-    TaskRecord.invocation,
+    NxWorkspace.invocation,
     TaskRecord.request,
     TaskRecord.variable,
     'NX_INVOCATION_ANCESTOR_PIDS',
@@ -307,7 +307,7 @@ describe('postTasksExecution', () => {
             makeTask({ project: 'l', target: 'build' }, 'failure', { cache: true, startTime: 8000, endTime: 9000 }),
         ];
         const taskResults = Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]);
-        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci', [TaskRecord.invocation]: 'run-metrics' });
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci', [NxWorkspace.invocation]: 'run-metrics' });
 
         await plugin.postTasksExecution?.({}, { id: 'run-metrics', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults });
 
@@ -513,7 +513,7 @@ describe('postTasksExecution', () => {
 
         expect(valuesOf(workerRunSpan?.attributes ?? [])).toMatchObject({ 'nx.run.role': 'worker', 'nx.request.id': 'req-nested-1', 'nx.attempt.id': 'attempt-nested', 'nx.task.parent': 'parent-app:build:production' });
 
-        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_ENDPOINT: collector.baseUrl, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', NX_INVOCATION_ANCESTOR_PIDS: '4242', NX_TASK_TARGET_PROJECT: 'parent-app', NX_TASK_TARGET_TARGET: 'build', [TaskRecord.invocation]: 'req-controller-outer' });
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_ENDPOINT: collector.baseUrl, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', NX_INVOCATION_ANCESTOR_PIDS: '4242', NX_TASK_TARGET_PROJECT: 'parent-app', NX_TASK_TARGET_TARGET: 'build', [NxWorkspace.invocation]: 'req-controller-outer' });
         await plugin.postTasksExecution?.({}, { id: 'run-inner-controller', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'codegen'], startTime: 500, endTime: 3500, taskResults: { [inner.task.id]: inner } });
 
         const controllerTraceRequest = MutableList.toArray(collector.requests).findLast((request) => request.path?.endsWith('/v1/traces'));

@@ -3479,6 +3479,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/nx-cpp':
+        specifier: workspace:*
+        version: link:../cpp
       '@rasm/nx-swift':
         specifier: workspace:*
         version: link:../swift
@@ -3873,6 +3876,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rasm/ssh':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/network/ssh
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../../libs/typescript/observability/telemetry

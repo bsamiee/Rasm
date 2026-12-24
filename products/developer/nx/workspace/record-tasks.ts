@@ -3,13 +3,14 @@ import { hashArray, type PostTasksExecution, type TaskResult } from '@nx/devkit'
 import { createTaskId, isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
-import { TaskRecord } from '@rasm/nx/executors/remote/record';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { Array, Config, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, String, Struct, type Tracer } from 'effect';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { Otlp } from 'effect/observability';
 import { expandOutputs } from 'nx/src/native';
 import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
+import { TaskRecord } from '#/record';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -99,10 +100,10 @@ const measure = Effect.fnUntraced(function* (
     const { attempt, requestId, parentTask, traceParent } = attribution;
     const role = TaskRecord.role(attempt);
     const selected = new Set(attempt?.selected);
-    const native = rows.filter((row) => !selected.has(row.id));
+    const native = selected.size === 0 ? rows : rows.filter((row) => !selected.has(row.id));
     const executedIntervals = (list: readonly ReturnType<typeof classify>[]) => list.flatMap(({ outcome, target, interval }) => (executedOutcomes.has(outcome) && interval !== undefined ? [{ target, interval }] : []));
     const ran = executedIntervals(native);
-    const allRan = executedIntervals(rows);
+    const allRan = native === rows ? ran : executedIntervals(rows);
     yield* Effect.forEach(native, ({ target, outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.target': target, 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
     yield* allRan.length === 0 ? Effect.void : compilerCache;
     yield* Effect.forEach(Record.toEntries(Array.groupBy(ran, Struct.get('target'))), ([target, members]) => taskDuration.pipe(Metric.withAttributes({ 'nx.task.target': target }), Metric.update(Duration.millis(occupied(members.map(Struct.get('interval')))))), { discard: true });
@@ -151,6 +152,7 @@ const measure = Effect.fnUntraced(function* (
             const failure = row.outcome === 'failure' ? `${row.id} failed` : undefined;
             const attributes = {
                 ...attemptAttributes,
+                ...(selected.has(row.id) && { 'nx.task.forwarded': true }),
                 ...Record.filter(
                     { ...row.inputs, 'nx.request.id': requestId, 'nx.run.id': id, 'nx.run.role': role, 'nx.task.project': row.project, 'nx.task.target': row.target, 'nx.task.configuration': row.configuration, 'nx.task.outcome': row.outcome, 'nx.task.hash': row.hash, 'nx.task.code': row.code },
                     Predicate.isNotUndefined,
@@ -178,7 +180,7 @@ const recordTasks = Effect.fnUntraced(function* (context: Parameters<PostTasksEx
     const written = (variable: string, write: (path: string) => Effect.Effect<void, Error>) => setting(variable).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: write })));
     const { attempt, inheritedRequest, parentTask, traceParent } = yield* Effect.all({
         attempt: setting(TaskRecord.request).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.undefined, onSome: decodeAttempt }))),
-        inheritedRequest: nested ? setting(TaskRecord.invocation).pipe(Effect.map(Option.getOrUndefined)) : Effect.undefined,
+        inheritedRequest: nested ? setting(NxWorkspace.invocation).pipe(Effect.map(Option.getOrUndefined)) : Effect.undefined,
         parentTask: nested
             ? Effect.all({ project: setting('NX_TASK_TARGET_PROJECT'), target: setting('NX_TASK_TARGET_TARGET'), configuration: setting('NX_TASK_TARGET_CONFIGURATION') }).pipe(
                   Effect.map(({ project, target, configuration }) =>

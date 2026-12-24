@@ -32,7 +32,6 @@ class TaskRecord extends Schema.Opaque<TaskRecord>()(
     }),
 ) {
     static readonly Attempt = Schema.fromJsonString(Attempt);
-    static readonly invocation = 'NX_TASK_REQUEST';
     static readonly request = 'NX_TASK_ATTEMPT';
     static readonly variable = 'NX_TASK_RECORD';
     static readonly Json = Schema.fromJsonString(TaskRecord);
