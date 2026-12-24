@@ -94,41 +94,21 @@ class UvWorkspace {
 
     installations(folder: string, targets: readonly Target[], python?: string) {
         const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
-        const minorVersion = Option.fromUndefinedOr(python).pipe(
-            Option.flatMap((spec) => Option.fromUndefinedOr(spec.split('.')[1])),
-            Option.filter((part) => /^\d+$/v.test(part)),
-            Option.map((part) => Number.parseInt(part, 10)),
-            Option.getOrUndefined,
-        );
-        const cpMinor = (tag: string) => Option.fromNullishOr(CPYTHON_MINOR.exec(tag)?.groups?.['minor']).pipe(Option.map((part) => Number.parseInt(part, 10)));
+        const interpreter = python === undefined ? undefined : minor(python);
+        const minorOf = (tag: string) => globalThis.Number(CPYTHON_MINOR.exec(tag)?.groups?.['minor']);
+        const loads = (filename: string, platform: Target['platform'], arch: NonNullable<Target['arch']>) => {
+            const [pythons = [], abis = [], systems = []] = filename
+                .replace(/\.whl$/v, '')
+                .split('-')
+                .slice(-3)
+                .map((tags) => tags.split('.'));
+            const compatible = abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || abis.some((abi) => (abi === 'abi3' ? pythons.some((tag) => minorOf(tag) <= interpreter) : minorOf(abi) === interpreter));
+            return compatible && systems.some((tag) => tag === 'any' || (!UNSUPPORTED_TAG.test(tag) && Option.contains(NxWorkspace.platform(tag), platform) && (tag.endsWith('_universal2') || Option.contains(NxWorkspace.architecture(tag), arch))));
+        };
         const pending = (this.stale === undefined ? selected : [])
             .map(({ platform, arch }) => {
                 const arches = arch === undefined ? Struct.keys(ARCHITECTURES) : [arch];
-                return {
-                    platform,
-                    arch,
-                    needsBuild: new Set(
-                        Record.keys(this.resolution).filter((id) => {
-                            const entry = this.resolution[id];
-                            return (
-                                entry?.sdist !== undefined &&
-                                !arches.every((wanted) =>
-                                    entry.wheels.some(({ filename }) => {
-                                        const parts = (filename.endsWith('.whl') ? filename.slice(0, -4) : filename).split('-');
-                                        const pyTags = (parts.at(-3) ?? '').split('.');
-                                        const abiTags = (parts.at(-2) ?? '').split('.');
-                                        const tags = (parts.at(-1) ?? '').split('.');
-                                        const compatible =
-                                            (abiTags.includes('none') && pyTags.some((tag) => tag.startsWith('py3') || tag.startsWith('cp3'))) ||
-                                            (abiTags.includes('abi3') && pyTags.some((tag) => tag === 'py3' || tag === 'cp3' || Option.exists(cpMinor(tag), (version) => minorVersion === undefined || version <= minorVersion))) ||
-                                            abiTags.some((tag) => Option.exists(cpMinor(tag), (version) => minorVersion === undefined || version === minorVersion));
-                                        return compatible && tags.some((tag) => tag === 'any' || (!UNSUPPORTED_TAG.test(tag) && Option.contains(NxWorkspace.platform(tag), platform) && ((platform === 'darwin' && tag.endsWith('_universal2')) || Option.contains(NxWorkspace.architecture(tag), wanted))));
-                                    }),
-                                )
-                            );
-                        }),
-                    ),
-                };
+                return { platform, arch, needsBuild: new Set(Record.keys(Record.filter(this.resolution, ({ sdist, wheels }) => sdist !== undefined && !arches.every((wanted) => wheels.some(({ filename }) => loads(filename, platform, wanted)))))) };
             })
             .filter(({ needsBuild }) => needsBuild.size > 0);
         const compiled = Effect.forEach(
@@ -171,8 +151,6 @@ class UvWorkspace {
         const parts = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
         return parts.length === 1 && validRange(specifier) && Option.exists(Array.head(UvWorkspace.clauses(parts.join(''))), ({ operator = '', prefix, version = '' }) => (operator === '==' || operator === '===') && prefix === undefined && !version.includes('*'));
     };
-    // --- [INTERPRETERS]
-
     static readonly python = (range: string | undefined): string | undefined =>
         Option.fromUndefinedOr(range).pipe(
             Option.flatMapNullishOr((spec) => {

@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { globSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import process from 'node:process';
@@ -80,33 +80,10 @@ const outermostRoots = (roots: readonly string[]) => {
     const distinct = new Set(roots);
     return [...distinct].filter((at) => distinct.isDisjointFrom(new Set(NxWorkspace.ancestors(at))));
 };
-const collectLinks = (folder: string): readonly string[] =>
-    readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
-        Match.value(entry).pipe(
-            Match.when(
-                (item) => item.isSymbolicLink(),
-                (item) => [join(folder, item.name)],
-            ),
-            Match.when(
-                (item) => item.isDirectory(),
-                (item) => collectLinks(join(folder, item.name)),
-            ),
-            Match.orElse(Array.empty<string>),
-        ),
-    );
 const resolveEditableTargets = (workspaceRoot: string, dir: string) => {
     const at = join(workspaceRoot, dir);
-    const links = Match.value(lstatSync(at, { throwIfNoEntry: false })).pipe(
-        Match.when(
-            (stat) => stat?.isSymbolicLink() === true,
-            () => [at],
-        ),
-        Match.when(
-            (stat) => stat?.isDirectory() === true,
-            () => collectLinks(at),
-        ),
-        Match.orElse(Array.empty<string>),
-    );
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    const links = stat?.isDirectory() === true ? globSync('**/*', { cwd: at, withFileTypes: true }).flatMap((entry) => (entry.isSymbolicLink() ? [join(entry.parentPath, entry.name)] : [])) : stat?.isSymbolicLink() === true ? [at] : [];
     return links.flatMap((link) => {
         const target = UndefinedOr.liftThrowable((entry: string) => realpathSync(entry))(link) ?? resolve(dirname(link), readlinkSync(link));
         const rel = NxWorkspace.relativize(workspaceRoot, target);
