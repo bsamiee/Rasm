@@ -1,3 +1,4 @@
+use core::fmt;
 use core::future::ready;
 #[cfg(feature = "http")]
 use core::net::{IpAddr, SocketAddr};
@@ -10,29 +11,33 @@ use std::error::Report;
 use std::sync::nonpoison::Mutex;
 use std::sync::{Arc, OnceLock, Weak};
 
+use futures::future::BoxFuture;
 use futures::{FutureExt as _, StreamExt as _, sink, stream};
 #[cfg(feature = "http")]
 use http::uri::Authority;
 use itertools::Either;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::model::{
-    CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskMethod, CancelTaskParams, CancelledNotificationParam, CompleteRequestMethod, CompleteRequestParams,
-    CompleteResult, ConstString as _, CreateTaskResult, CustomNotification, CustomRequest, CustomResult, DiscoverRequestMethod, DiscoverResult, GetPromptRequestMethod, GetPromptRequestParams,
-    GetPromptResponse, GetPromptResult, GetSkillRequestMethod, GetSkillRequestParams, GetSkillResult, GetTaskMethod, GetTaskParams, GetTaskResult, InitializeRequestParams, InitializeResult,
-    InitializeResultMethod, InputRequiredResult, ListPromptsRequestMethod, ListPromptsResult, ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesRequestMethod,
-    ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsRequestMethod, ListToolsResult, MetaObject, PaginatedRequestParams, PingRequestMethod, ProgressNotificationParam,
-    PromptListChangedNotification, ProtocolVersion, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ServerNotification,
-    SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams, UpdateTaskMethod, UpdateTaskParams,
+    CallToolRequest, CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskMethod, CancelTaskParams, CancelTaskRequest, CancelledNotification,
+    CancelledNotificationParam, ClientNotification, ClientRequest, CompleteRequest, CompleteRequestMethod, CompleteRequestParams, CompleteResult, ConstString as _, CreateTaskResult,
+    CustomNotification, CustomRequest, CustomResult, DiscoverRequest, DiscoverRequestMethod, DiscoverResult, GetPromptRequest, GetPromptRequestMethod, GetPromptRequestParams, GetPromptResponse,
+    GetPromptResult, GetSkillRequest, GetSkillRequestMethod, GetSkillRequestParams, GetSkillResult, GetTaskMethod, GetTaskParams, GetTaskRequest, GetTaskResult, InitializeRequest,
+    InitializeRequestParams, InitializeResult, InitializeResultMethod, InitializedNotification, InputRequiredResult, ListPromptsRequest, ListPromptsRequestMethod, ListPromptsResult,
+    ListResourceTemplatesRequest, ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesRequest, ListResourcesRequestMethod, ListResourcesResult, ListSkillsRequest,
+    ListSkillsRequestMethod, ListSkillsResult, ListToolsRequest, ListToolsRequestMethod, ListToolsResult, PaginatedRequestParams, PingRequest, PingRequestMethod, ProgressNotification,
+    ProgressNotificationParam, PromptListChangedNotification, ProtocolVersion, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestMethod, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification,
+    ResourceUpdatedNotification, ResourceUpdatedNotificationParam, RootsListChangedNotification, ServerConfig, ServerNotification, ServerResult, SubscribeRequestMethod, SubscribeRequestParams,
+    SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams, UpdateTaskMethod, UpdateTaskParams, UpdateTaskRequest,
 };
-use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
+use rmcp::service::{DynService, NotificationContext, RequestContext, SubscriptionContext};
 #[cfg(feature = "stdio")]
 use rmcp::service::{QuitReason, ServerInitializeError};
 #[cfg(feature = "http")]
 use rmcp::transport::streamable_http_server::SessionManager;
 #[cfg(feature = "http")]
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{ErrorData, RoleServer, ServerHandler, Service};
+use rmcp::{ErrorData, RoleServer, ServerHandler, Service, ServiceError};
 use serde_json::json;
 use tokio::sync::{OnceCell, broadcast};
 use tokio_stream::wrappers::BroadcastStream;
@@ -46,6 +51,7 @@ use crate::McpError;
 use crate::errors::Attachment;
 #[cfg(feature = "stdio")]
 use crate::errors::StdioError;
+use crate::errors::refuse;
 use crate::telemetry::{Instrumentation, Session, Target};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,6 +62,18 @@ pub trait Publisher: Service<RoleServer> {
     fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError>;
 
     fn drain(&self) -> impl Future<Output = ()> + Send { ready(()) }
+}
+
+trait Publish: Send + Sync + 'static {
+    fn accepts(&self, uri: &str) -> Result<(), McpError>;
+    fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError>;
+    fn drain(&self) -> BoxFuture<'_, ()>;
+}
+
+impl<S: Publisher> Publish for S {
+    fn accepts(&self, uri: &str) -> Result<(), McpError> { Publisher::accepts(self, uri) }
+    fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError> { Publisher::subscribe(self, uri).map(futures::FutureExt::boxed) }
+    fn drain(&self) -> BoxFuture<'_, ()> { Box::pin(Publisher::drain(self)) }
 }
 
 #[derive(Debug, Default)]
@@ -101,9 +119,9 @@ impl SubscriptionResources {
     }
 }
 
-#[derive(Debug)]
-pub struct Hub<S> {
-    service: S,
+struct HubCore {
+    service: Arc<dyn DynService<RoleServer>>,
+    publisher: Arc<dyn Publish>,
     notifier: broadcast::Sender<ServerNotification>,
     stopping: CancellationToken,
     requests: TaskTracker,
@@ -111,90 +129,18 @@ pub struct Hub<S> {
     drained: OnceCell<()>,
 }
 
-impl<S> Hub<S>
-where S: Publisher
-{
-    pub async fn new<X>(build: impl AsyncFnOnce(broadcast::Sender<ServerNotification>) -> Result<S, X>) -> Result<Arc<Self>, X> {
-        let notifier = broadcast::Sender::new(64);
-        let service = build(notifier.clone()).await?;
-        Ok(Arc::new(Self { service, notifier, stopping: CancellationToken::new(), requests: TaskTracker::new(), subscriptions: Arc::default(), drained: OnceCell::new() }))
-    }
+impl fmt::Debug for HubCore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("HubCore").finish_non_exhaustive() }
+}
 
-    pub const fn service(&self) -> &S { &self.service }
-
-    #[must_use]
-    pub fn connection(self: &Arc<Self>) -> Connection<S> { Connection { hub: self.clone(), subscribed: Arc::default(), relay: OnceLock::new(), tasks: Mutex::default(), session: Session::default() } }
-
-    // --- [TRANSPORTS]
-
-    #[cfg(feature = "http")]
-    pub fn http<M>(self: &Arc<Self>, bound: SocketAddr, sessions: Arc<M>, mut config: StreamableHttpServerConfig) -> StreamableHttpService<Connection<S>, M>
-    where
-        S: ServerHandler,
-        M: SessionManager,
-    {
-        let endpoint = bound.ip().to_string();
-        (!config.allowed_hosts.contains(&endpoint)).then(|| config.allowed_hosts.push(endpoint));
-        let origin_authority = |host: &String| match host.parse::<IpAddr>() {
-            Ok(ip) => Some(SocketAddr::new(ip, bound.port()).to_string()),
-            Err(_) => {
-                let authority = host.parse::<Authority>().inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), host, "invalid origin authority")).ok()?;
-                Some(match authority.port_u16() {
-                    Some(_) => authority.to_string(),
-                    None => format!("{authority}:{}", bound.port()),
-                })
-            }
-        };
-        let derived = config.allowed_origins.is_empty().then_some(&config.allowed_hosts).into_iter().flatten().filter_map(origin_authority);
-        config.allowed_origins.extend(derived.flat_map(|authority| ["http", "https"].map(|scheme| format!("{scheme}://{authority}"))));
-        let hub = self.clone();
-        StreamableHttpService::new(move || Ok(hub.connection()), sessions, config)
-    }
-
-    #[cfg(feature = "stdio")]
-    pub async fn stdio(self: &Arc<Self>, stop: impl Future<Output = ()>) -> Result<(), StdioError>
-    where S: ServerHandler {
-        let streams = cfg_select! {
-            unix => {{
-                let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
-                rasm_cli::stdio::detach().map_err(attached(Attachment::Terminal))?;
-                rasm_cli::stdio::streams().map_err(attached(Attachment::Streams))?
-            }}
-            windows => rmcp::transport::stdio(),
-        };
-        let stopping = CancellationToken::new();
-        let _stopping = stopping.drop_guard_ref();
-        let mut serving = pin!(async {
-            match Box::pin(rmcp::ServiceExt::serve_with_ct(self.connection(), streams, stopping.clone())).await {
-                Ok(running) => match running.waiting().await {
-                    Err(source) | Ok(QuitReason::JoinError(source)) => Err(StdioError::Serve { source }),
-                    Ok(_) => Ok(()),
-                },
-                Err(ServerInitializeError::Cancelled) => Ok(()),
-                Err(source) => Err(StdioError::Initialize { source: Box::new(source) }),
-            }
-        });
-        let served = tokio::select! {
-            biased;
-            () = stop => {
-                stopping.cancel();
-                serving.await
-            }
-            served = &mut serving => served,
-        };
-        self.drain().await;
-        served
-    }
-
-    // --- [SUBSCRIPTIONS]
-
+impl HubCore {
     fn subscribe(&self, uri: &str) -> Result<Arc<DropGuard>, McpError> {
         let Subscriptions { tracker, resources } = &mut *self.subscriptions.lock();
         (!tracker.is_closed()).ok_or(McpError::Stopping)?;
         match resources.get(uri).and_then(Weak::upgrade) {
             Some(active) => Ok(active),
             None => {
-                let subscription = self.service.subscribe(uri)?;
+                let subscription = self.publisher.subscribe(uri)?;
                 let stopping = self.stopping.child_token();
                 let lease = Arc::new(stopping.clone().drop_guard());
                 let generation = Arc::downgrade(&lease);
@@ -237,9 +183,7 @@ where S: Publisher
         self.stopping.clone().run_until_cancelled_owned(deliver).map(drop)
     }
 
-    // --- [SHUTDOWN]
-
-    pub async fn drain(&self) {
+    async fn drain(&self) {
         self.drained
             .get_or_init(async || {
                 self.requests.close();
@@ -250,163 +194,244 @@ where S: Publisher
                 });
                 self.stopping.cancel();
                 subscriptions.wait().await;
-                self.service.drain().await;
+                self.publisher.drain().await;
             })
             .await;
     }
 }
 
 #[derive(Debug)]
-pub struct Connection<S> {
-    hub: Arc<Hub<S>>,
+pub struct Hub<S> {
+    service: Arc<S>,
+    core: Arc<HubCore>,
+}
+
+impl<S> Hub<S>
+where S: Publisher
+{
+    pub async fn new<X>(build: impl AsyncFnOnce(broadcast::Sender<ServerNotification>) -> Result<S, X>) -> Result<Arc<Self>, X> {
+        let notifier = broadcast::Sender::new(64);
+        Ok(Self::assemble(build(notifier.clone()).await?, notifier))
+    }
+
+    #[must_use]
+    pub fn from_fn(build: impl FnOnce(broadcast::Sender<ServerNotification>) -> S) -> Arc<Self> {
+        let notifier = broadcast::Sender::new(64);
+        Self::assemble(build(notifier.clone()), notifier)
+    }
+
+    fn assemble(service: S, notifier: broadcast::Sender<ServerNotification>) -> Arc<Self> {
+        let service = Arc::new(service);
+        let core = Arc::new(HubCore {
+            service: service.clone(),
+            publisher: service.clone(),
+            notifier,
+            stopping: CancellationToken::new(),
+            requests: TaskTracker::new(),
+            subscriptions: Arc::default(),
+            drained: OnceCell::new(),
+        });
+        Arc::new(Self { service, core })
+    }
+
+    #[must_use]
+    pub fn service(&self) -> &S { &self.service }
+
+    #[must_use]
+    pub fn connection(&self) -> Connection { Connection::new(self.core.clone()) }
+
+    // --- [TRANSPORTS]
+
+    #[cfg(feature = "http")]
+    pub fn http<M>(&self, bound: SocketAddr, sessions: Arc<M>, config: StreamableHttpServerConfig) -> StreamableHttpService<Connection, M>
+    where M: SessionManager {
+        let core = self.core.clone();
+        StreamableHttpService::new(move || Ok(Connection::new(core.clone())), sessions, http_config(bound, config))
+    }
+
+    #[cfg(feature = "stdio")]
+    pub async fn stdio(&self, stop: impl Future<Output = ()>) -> Result<(), StdioError> {
+        let stopping = CancellationToken::new();
+        let _stopping = stopping.drop_guard_ref();
+        let mut serving = pin!(serve_stdio(self.connection(), stopping.clone()));
+        let served = tokio::select! {
+            biased;
+            () = stop => {
+                stopping.cancel();
+                serving.await
+            }
+            served = &mut serving => served,
+        };
+        self.core.drain().await;
+        served
+    }
+
+    // --- [SHUTDOWN]
+
+    pub async fn drain(&self) { self.core.drain().await }
+}
+
+#[derive(Debug)]
+pub struct Connection {
+    hub: Arc<HubCore>,
     subscribed: Arc<Mutex<BTreeMap<String, Arc<DropGuard>>>>,
     relay: OnceLock<AbortOnDropHandle<()>>,
     tasks: Mutex<HashSet<String>>,
     session: Session,
 }
 
-impl<S> Connection<S>
-where S: ServerHandler + Publisher
-{
-    async fn serve<R>(
-        &self,
-        method: Cow<'static, str>,
-        target: Option<Target>,
-        context: RequestContext<RoleServer>,
-        answered: impl for<'answer> FnOnce(&Self, &'answer mut R, &mut Instrumentation) -> Option<&'answer mut Option<MetaObject>>,
-        call: impl AsyncFnOnce(RequestContext<RoleServer>) -> Result<R, ErrorData>,
-    ) -> Result<R, ErrorData> {
+impl Connection {
+    fn new(hub: Arc<HubCore>) -> Self { Self { hub, subscribed: Arc::default(), relay: OnceLock::new(), tasks: Mutex::default(), session: Session::default() } }
+
+    async fn serve(&self, method: Cow<'static, str>, target: Option<Target>, context: RequestContext<RoleServer>, owner: Option<&str>, request: ClientRequest) -> Result<ServerResult, ErrorData> {
         let requests = &self.hub.requests;
         let ticket = (!requests.is_closed()).then(|| requests.token()).filter(|_| !requests.is_closed());
         let mut measured = Instrumentation::start(method, target, &context);
         let admitted = async {
             ticket.as_ref().ok_or(McpError::Stopping)?;
-            call(context).await
+            owner.filter(|&task| uses_legacy_lifecycle(&context) && !self.tasks.lock().contains(task)).map_or(Ok(()), |task| Err(McpError::Task { task: task.to_owned() }))?;
+            self.hub.service.handle_request(request, context).await
         };
 
-        let mut result = admitted.instrument(measured.call.span.clone()).await;
-        drop(
-            result
-                .as_mut()
-                .ok()
-                .and_then(|answer| answered(self, answer, &mut measured))
-                .and_then(|meta| meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(ServerHandler::get_info(&self.hub.service).server_info))),
-        );
+        let mut outcome = admitted.instrument(measured.call.span.clone()).await;
+        let meta = outcome.as_mut().ok().and_then(|answer| match answer {
+            ServerResult::InitializeResult(initialized) => {
+                self.session.open(&initialized.protocol_version);
+                measured.version = Some(initialized.protocol_version.clone());
+                None
+            }
+            ServerResult::CallToolResult(CallToolResult { meta, is_error, .. }) => {
+                measured.failed = *is_error == Some(true);
+                Some(meta)
+            }
+            ServerResult::CreateTaskResult(CreateTaskResult { meta, task, .. }) => {
+                measured.version.as_ref().is_none_or(ProtocolVersion::has_initialize).then(|| self.tasks.lock().insert(task.task_id.clone()));
+                Some(meta)
+            }
+            ServerResult::DiscoverResult(DiscoverResult { meta, .. })
+            | ServerResult::ListToolsResult(ListToolsResult { meta, .. })
+            | ServerResult::InputRequiredResult(InputRequiredResult { meta, .. })
+            | ServerResult::ListPromptsResult(ListPromptsResult { meta, .. })
+            | ServerResult::GetPromptResult(GetPromptResult { meta, .. })
+            | ServerResult::ListResourcesResult(ListResourcesResult { meta, .. })
+            | ServerResult::ListResourceTemplatesResult(ListResourceTemplatesResult { meta, .. })
+            | ServerResult::ReadResourceResult(ReadResourceResult { meta, .. })
+            | ServerResult::CompleteResult(CompleteResult { meta, .. })
+            | ServerResult::GetTaskResult(GetTaskResult { meta, .. })
+            | ServerResult::ListSkillsResult(ListSkillsResult { meta, .. })
+            | ServerResult::GetSkillResult(GetSkillResult { meta, .. }) => Some(meta),
+            _ => None,
+        });
+        drop(meta.and_then(|meta| meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(self.hub.service.get_info().server_info))));
+        measured.finish(outcome)
+    }
+
+    async fn serve_subscription(&self, method: &'static str, uri: String, context: RequestContext<RoleServer>, apply: impl FnOnce() -> Result<(), ErrorData>) -> Result<(), ErrorData> {
+        let requests = &self.hub.requests;
+        let ticket = (!requests.is_closed()).then(|| requests.token()).filter(|_| !requests.is_closed());
+        let measured = Instrumentation::start(Cow::Borrowed(method), Some(Target::Resource(uri)), &context);
+        let result = async {
+            ticket.as_ref().ok_or(McpError::Stopping)?;
+            apply()
+        }
+        .instrument(measured.call.span.clone())
+        .await;
         measured.finish(result)
+    }
+
+    async fn notify(&self, notification: ClientNotification, context: NotificationContext<RoleServer>) {
+        self.hub.service.handle_notification(notification, context).await.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "notification handler failed"));
     }
 }
 
 macro_rules! serve {
-    (@notifications $($method:ident($($notification:ident: $event:ty)?);)*) => {$(
-        fn $method(&self, $($notification: $event,)? context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ {
-            self.hub.service.$method($($notification,)? context)
-        }
-    )*};
+    (@build new $request:ident, $params:ident) => { $request::new($params) };
+    (@build optional $request:ident, $params:ident) => { $request { params: $params, ..Default::default() } };
+    (@build unit $request:ident,) => { $request::default() };
+    (@build raw $request:ident, $params:ident) => { $params };
     (@target) => { None };
     (@target $target:expr) => { Some($target) };
-    (@answered) => { |_, answer, _| Some(&mut answer.meta) };
-    (@answered $answered:expr) => { $answered };
-    ($($method:ident($($request:ident: $params:ty)?) -> $answer:ty = $name:expr $(, target $target:expr)? $(, answered $answered:expr)? $(, owner $owner:ident . $task:ident)?;)*) => {$(
+    (@owner) => { None };
+    (@owner $owner:expr) => { Some($owner) };
+    (@binding (), $result:ident) => { _ };
+    (@binding $answer:ty, $result:ident) => { $result };
+    (@answer (), $result:ident) => { () };
+    (@answer $answer:ty, $result:ident) => { $result.into() };
+    (@notifications $($method:ident($($notification:ident: $event:ty)?) $build:ident $wire:ident;)*) => {$(
+        async fn $method(&self, $($notification: $event,)? context: NotificationContext<RoleServer>) {
+            self.notify(ClientNotification::$wire(serve!(@build $build $wire, $($notification)?)), context).await;
+        }
+    )*};
+    ($($method:ident($($request:ident: $params:ty)?) $build:ident $wire:ident -> $answer:tt = $name:expr $(, target $target:expr)? $(, owner $owner:expr)? => { $($variant:ident),+ };)*) => {$(
         async fn $method(&self, $($request: $params,)? context: RequestContext<RoleServer>) -> Result<$answer, ErrorData> {
-            self.serve::<$answer>(Cow::from($name), serve!(@target $($target)?), context, serve!(@answered $($answered)?), async |context| {
-                $(
-                    let owned = !uses_legacy_lifecycle(&context) || self.tasks.lock().contains(&$owner.$task);
-                    owned.ok_or_else(|| McpError::Task { task: $owner.$task.clone() })?;
-                )?
-                self.hub.service.$method($($request,)? context).await
-            })
-            .await
+            let (method, target, owner) = (Cow::from($name), serve!(@target $($target)?), serve!(@owner $($owner)?).map(str::to_owned));
+            let wire = ClientRequest::$wire(serve!(@build $build $wire, $($request)?));
+            match self.serve(method, target, context, owner.as_deref(), wire).await? {
+                $(ServerResult::$variant(serve!(@binding $answer, result)) => Ok(serve!(@answer $answer, result)),)+
+                _ => Err(refuse(ServiceError::UnexpectedResponse)),
+            }
         }
     )*};
 }
 
-impl<S> ServerHandler for Connection<S>
-where S: ServerHandler + Publisher
-{
-    reuse ServerHandler::{get_info, supported_protocol_versions, get_tool} { &self.hub.service }
+impl ServerHandler for Connection {
+    fn get_info(&self) -> ServerConfig { self.hub.service.get_info() }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { self.hub.service.supported_protocol_versions() }
 
     // --- [REQUESTS]
 
     serve! {
-        initialize(request: InitializeRequestParams) -> InitializeResult = InitializeResultMethod::VALUE, answered |connection, result, measured| {
-            connection.session.open(&result.protocol_version);
-            measured.version = Some(result.protocol_version.clone());
-            None
-        };
-        ping() -> () = PingRequestMethod::VALUE, answered |_, (), _| None;
-        discover() -> DiscoverResult = DiscoverRequestMethod::VALUE;
+        initialize(request: InitializeRequestParams) new InitializeRequest -> InitializeResult = InitializeResultMethod::VALUE => { InitializeResult };
+        ping() unit PingRequest -> () = PingRequestMethod::VALUE => { EmptyResult };
+        discover() unit DiscoverRequest -> DiscoverResult = DiscoverRequestMethod::VALUE => { DiscoverResult };
 
-        list_tools(request: Option<PaginatedRequestParams>) -> ListToolsResult = ListToolsRequestMethod::VALUE;
-        call_tool(request: CallToolRequestParams) -> CallToolResponse = CallToolRequestMethod::VALUE, target Target::Tool(request.name.clone()), answered |connection, answer, measured| match answer {
-            CallToolResponse::Complete(CallToolResult { meta, is_error, .. }) => {
-                measured.failed = *is_error == Some(true);
-                Some(meta)
-            }
-            CallToolResponse::InputRequired(InputRequiredResult { meta, .. }) => Some(meta),
-            CallToolResponse::Task(CreateTaskResult { meta, task, .. }) => {
-                measured.version.as_ref().is_none_or(ProtocolVersion::has_initialize).then(|| connection.tasks.lock().insert(task.task_id.clone()));
-                Some(meta)
-            }
-            _ => None,
-        };
+        list_tools(request: Option<PaginatedRequestParams>) optional ListToolsRequest -> ListToolsResult = ListToolsRequestMethod::VALUE => { ListToolsResult };
+        call_tool(request: CallToolRequestParams) new CallToolRequest -> CallToolResponse = CallToolRequestMethod::VALUE,
+            target Target::Tool(request.name.clone()) => { CallToolResult, CreateTaskResult, InputRequiredResult };
 
-        list_prompts(request: Option<PaginatedRequestParams>) -> ListPromptsResult = ListPromptsRequestMethod::VALUE;
-        get_prompt(request: GetPromptRequestParams) -> GetPromptResponse = GetPromptRequestMethod::VALUE, target Target::Prompt(request.name.clone()), answered |_, answer, _| match answer {
-            GetPromptResponse::Complete(GetPromptResult { meta, .. }) | GetPromptResponse::InputRequired(InputRequiredResult { meta, .. }) => Some(meta),
-            _ => None,
-        };
+        list_prompts(request: Option<PaginatedRequestParams>) optional ListPromptsRequest -> ListPromptsResult = ListPromptsRequestMethod::VALUE => { ListPromptsResult };
+        get_prompt(request: GetPromptRequestParams) new GetPromptRequest -> GetPromptResponse = GetPromptRequestMethod::VALUE,
+            target Target::Prompt(request.name.clone()) => { GetPromptResult, InputRequiredResult };
 
-        list_resources(request: Option<PaginatedRequestParams>) -> ListResourcesResult = ListResourcesRequestMethod::VALUE;
-        list_resource_templates(request: Option<PaginatedRequestParams>) -> ListResourceTemplatesResult = ListResourceTemplatesRequestMethod::VALUE;
-        read_resource(request: ReadResourceRequestParams) -> ReadResourceResponse = ReadResourceRequestMethod::VALUE,
-            target Target::Resource(request.uri.clone()), answered |_, answer, _| match answer {
-            ReadResourceResponse::Complete(ReadResourceResult { meta, .. }) | ReadResourceResponse::InputRequired(InputRequiredResult { meta, .. }) => Some(meta),
-            _ => None,
-        };
-        read_resource_directory(request: ReadResourceDirectoryRequestParams) -> ReadResourceDirectoryResult = ReadResourceDirectoryRequestMethod::VALUE;
+        list_resources(request: Option<PaginatedRequestParams>) optional ListResourcesRequest -> ListResourcesResult = ListResourcesRequestMethod::VALUE => { ListResourcesResult };
+        list_resource_templates(request: Option<PaginatedRequestParams>) optional ListResourceTemplatesRequest -> ListResourceTemplatesResult =
+            ListResourceTemplatesRequestMethod::VALUE => { ListResourceTemplatesResult };
+        read_resource(request: ReadResourceRequestParams) new ReadResourceRequest -> ReadResourceResponse = ReadResourceRequestMethod::VALUE,
+            target Target::Resource(request.uri.clone()) => { ReadResourceResult, InputRequiredResult };
+        read_resource_directory(request: ReadResourceDirectoryRequestParams) new ReadResourceDirectoryRequest -> ReadResourceDirectoryResult =
+            ReadResourceDirectoryRequestMethod::VALUE => { ListResourcesResult };
 
-        complete(request: CompleteRequestParams) -> CompleteResult = CompleteRequestMethod::VALUE;
+        complete(request: CompleteRequestParams) new CompleteRequest -> CompleteResult = CompleteRequestMethod::VALUE => { CompleteResult };
 
-        get_task(request: GetTaskParams) -> GetTaskResult = GetTaskMethod::VALUE, owner request.task_id;
-        update_task(request: UpdateTaskParams) -> () = UpdateTaskMethod::VALUE, answered |_, (), _| None, owner request.task_id;
-        cancel_task(request: CancelTaskParams) -> () = CancelTaskMethod::VALUE, answered |_, (), _| None, owner request.task_id;
+        get_task(request: GetTaskParams) new GetTaskRequest -> GetTaskResult = GetTaskMethod::VALUE, owner request.task_id.as_str() => { GetTaskResult };
+        update_task(request: UpdateTaskParams) new UpdateTaskRequest -> () = UpdateTaskMethod::VALUE, owner request.task_id.as_str() => { TaskAckResult, EmptyResult };
+        cancel_task(request: CancelTaskParams) new CancelTaskRequest -> () = CancelTaskMethod::VALUE, owner request.task_id.as_str() => { TaskAckResult, EmptyResult };
 
-        list_skills(request: Option<PaginatedRequestParams>) -> ListSkillsResult = ListSkillsRequestMethod::VALUE;
-        get_skill(request: GetSkillRequestParams) -> GetSkillResult = GetSkillRequestMethod::VALUE;
+        list_skills(request: Option<PaginatedRequestParams>) optional ListSkillsRequest -> ListSkillsResult = ListSkillsRequestMethod::VALUE => { ListSkillsResult };
+        get_skill(request: GetSkillRequestParams) new GetSkillRequest -> GetSkillResult = GetSkillRequestMethod::VALUE => { GetSkillResult };
 
-        on_custom_request(request: CustomRequest) -> CustomResult = request.method.clone(), answered |_, _, _| None;
+        on_custom_request(request: CustomRequest) raw CustomRequest -> CustomResult = request.method.clone() => { CustomResult };
     }
 
     // --- [SUBSCRIPTIONS]
 
     async fn subscribe(&self, request: SubscribeRequestParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        self.serve::<()>(
-            SubscribeRequestMethod::VALUE.into(),
-            Some(Target::Resource(request.uri.clone())),
-            context,
-            |_, (), _| None,
-            async |_| {
-                let subscribable = ServerHandler::get_info(self).capabilities.resources.and_then(|resources| resources.subscribe) == Some(true);
-                subscribable.ok_or_else(ErrorData::method_not_found::<SubscribeRequestMethod>)?;
-                let held = self.hub.subscribe(&request.uri)?;
-                drop(self.subscribed.with_mut(|uris| uris.insert(request.uri, held)));
-                Ok(())
-            },
-        )
+        self.serve_subscription(SubscribeRequestMethod::VALUE, request.uri.clone(), context, || {
+            let subscribable = ServerHandler::get_info(self).capabilities.resources.and_then(|resources| resources.subscribe) == Some(true);
+            subscribable.ok_or_else(ErrorData::method_not_found::<SubscribeRequestMethod>)?;
+            let held = self.hub.subscribe(&request.uri)?;
+            drop(self.subscribed.with_mut(|uris| uris.insert(request.uri, held)));
+            Ok(())
+        })
         .await
     }
 
     async fn unsubscribe(&self, request: UnsubscribeRequestParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        self.serve::<()>(
-            UnsubscribeRequestMethod::VALUE.into(),
-            Some(Target::Resource(request.uri.clone())),
-            context,
-            |_, (), _| None,
-            async |_| {
-                drop(self.subscribed.with_mut(|uris| uris.remove(&request.uri)));
-                Ok(())
-            },
-        )
+        self.serve_subscription(UnsubscribeRequestMethod::VALUE, request.uri.clone(), context, || {
+            drop(self.subscribed.with_mut(|uris| uris.remove(&request.uri)));
+            Ok(())
+        })
         .await
     }
 
@@ -414,7 +439,7 @@ where S: ServerHandler + Publisher
         let mut filter = requested.supported_by(&ServerHandler::get_info(self).capabilities);
         let accepted = |uri: &String| {
             let active = self.hub.subscriptions.lock().resources.get(uri).is_some_and(|held| held.strong_count() > 0);
-            active || self.hub.service.accepts(uri).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), uri, "subscription refused")).is_ok()
+            active || self.hub.publisher.accepts(uri).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), uri, "subscription refused")).is_ok()
         };
         filter.resource_subscriptions.iter_mut().for_each(|uris| uris.retain(accepted));
         Some(filter)
@@ -440,15 +465,15 @@ where S: ServerHandler + Publisher
         self.hub.subscriptions.with_mut(|subscriptions| {
             (!subscriptions.tracker.is_closed()).then(|| self.relay.get_or_init(|| relay(&subscriptions.tracker)));
         });
-        self.hub.service.on_initialized(context).await;
+        self.notify(ClientNotification::InitializedNotification(InitializedNotification::default()), context).await;
     }
 
     serve! {
         @notifications
-        on_cancelled(notification: CancelledNotificationParam);
-        on_progress(notification: ProgressNotificationParam);
-        on_roots_list_changed();
-        on_custom_notification(notification: CustomNotification);
+        on_cancelled(notification: CancelledNotificationParam) new CancelledNotification;
+        on_progress(notification: ProgressNotificationParam) new ProgressNotification;
+        on_roots_list_changed() unit RootsListChangedNotification;
+        on_custom_notification(notification: CustomNotification) raw CustomNotification;
     }
 }
 
@@ -464,6 +489,15 @@ macro_rules! implementation {
 #[must_use]
 pub fn uses_legacy_lifecycle(context: &RequestContext<RoleServer>) -> bool { context.protocol_version().is_none_or(|version| version.has_initialize()) }
 
+pub fn negotiate_initialize(info: ServerConfig, versions: Cow<'static, [ProtocolVersion]>, request: &InitializeRequestParams) -> Result<InitializeResult, ErrorData> {
+    struct Negotiator(ServerConfig, Cow<'static, [ProtocolVersion]>);
+    impl ServerHandler for Negotiator {
+        fn get_info(&self) -> ServerConfig { self.0.clone() }
+        fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { self.1.clone() }
+    }
+    Negotiator(info, versions).negotiate_initialize(request)
+}
+
 pub fn resync<U>(filter: &SubscriptionFilter, uris: U) -> impl Iterator<Item = ServerNotification> + use<U>
 where U: IntoIterator<Item = String> {
     [
@@ -474,4 +508,43 @@ where U: IntoIterator<Item = String> {
     .into_iter()
     .filter_map(|(listed, notification)| (listed == Some(true)).then_some(notification))
     .chain(uris.into_iter().map(|uri| ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri)).into()))
+}
+
+#[cfg(feature = "http")]
+fn http_config(bound: SocketAddr, mut config: StreamableHttpServerConfig) -> StreamableHttpServerConfig {
+    let endpoint = bound.ip().to_string();
+    (!config.allowed_hosts.contains(&endpoint)).then(|| config.allowed_hosts.push(endpoint));
+    let origin_authority = |host: &String| match host.parse::<IpAddr>() {
+        Ok(ip) => Some(SocketAddr::new(ip, bound.port()).to_string()),
+        Err(_) => {
+            let authority = host.parse::<Authority>().inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), host, "invalid origin authority")).ok()?;
+            Some(match authority.port_u16() {
+                Some(_) => authority.to_string(),
+                None => format!("{authority}:{}", bound.port()),
+            })
+        }
+    };
+    let derived = config.allowed_origins.is_empty().then_some(&config.allowed_hosts).into_iter().flatten().filter_map(origin_authority);
+    config.allowed_origins.extend(derived.flat_map(|authority| ["http", "https"].map(|scheme| format!("{scheme}://{authority}"))));
+    config
+}
+
+#[cfg(feature = "stdio")]
+async fn serve_stdio(connection: Connection, stopping: CancellationToken) -> Result<(), StdioError> {
+    let streams = cfg_select! {
+        unix => {{
+            let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
+            rasm_cli::stdio::detach().map_err(attached(Attachment::Terminal))?;
+            rasm_cli::stdio::streams().map_err(attached(Attachment::Streams))?
+        }}
+        windows => rmcp::transport::stdio(),
+    };
+    match Box::pin(rmcp::ServiceExt::serve_with_ct(connection, streams, stopping)).await {
+        Ok(running) => match running.waiting().await {
+            Err(source) | Ok(QuitReason::JoinError(source)) => Err(StdioError::Serve { source }),
+            Ok(_) => Ok(()),
+        },
+        Err(ServerInitializeError::Cancelled) => Ok(()),
+        Err(source) => Err(StdioError::Initialize { source: Box::new(source) }),
+    }
 }

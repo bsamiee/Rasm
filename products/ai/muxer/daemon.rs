@@ -2,20 +2,20 @@ use core::future::ready;
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::error::Report;
 use std::path::Path;
 use std::process;
 use std::sync::Arc;
+use std::sync::nonpoison::Mutex;
 
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse as _, Json, Response};
 use axum::routing::get;
-use futures::future::OptionFuture;
 use futures::{Stream, StreamExt as _, stream};
 use http::StatusCode;
 use jiff::Timestamp;
-use moka::future::Cache;
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::command::{Invocation, InvocationError, Operation};
@@ -58,7 +58,7 @@ pub(crate) struct Daemon {
 
     build: Binary,
     started: Timestamp,
-    proxies: Cache<Arc<Command>, Arc<Proxy>>,
+    proxies: Arc<Mutex<BTreeMap<Arc<Command>, Arc<Proxy>>>>,
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
 
     stopping: CancellationToken,
@@ -73,12 +73,12 @@ impl Daemon {
         let home = dirs::home_dir().ok_or(DaemonError::Home)?.into();
         let listeners = rasm_mcp::http::bind(listen, PORT).await?;
 
-        let proxies = Cache::<Arc<Command>, Arc<Proxy>>::builder().build();
+        let proxies = Arc::new(Mutex::new(BTreeMap::<Arc<Command>, Arc<Proxy>>::new()));
         let pids = {
             let proxies = proxies.clone();
             move || {
                 let mut pids = vec![process::id()];
-                proxies.iter().for_each(|(_, proxy)| proxy.pids(&mut pids));
+                proxies.lock().values().for_each(|proxy| proxy.pids(&mut pids));
                 pids
             }
         };
@@ -112,7 +112,8 @@ impl Daemon {
         rounds.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let replaced = stream::poll_fn(|context| rounds.poll_tick(context).map(Some))
             .any(async |_| {
-                let servers = stream::iter(self.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
+                let proxies = self.proxies.lock().values().cloned().collect::<Vec<_>>();
+                let servers = stream::iter(proxies).for_each_concurrent(None, async |proxy| proxy.refresh().await);
                 let ((), current) = tokio::join!(servers, Binary::read(self.build.path.clone()));
                 current.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "executable unread")).is_ok_and(|current| current != self.build)
             })
@@ -129,8 +130,7 @@ impl Daemon {
     fn snapshot(State(daemon): State<Arc<Self>>) -> impl Future<Output = Response> {
         let readings = daemon.memory.as_ref().map_or_default(|read| read());
         let memory = |pid: Option<u32>| readings.get(&pid?).copied();
-        let mut routes = Vec::from_iter(daemon.proxies.iter());
-        routes.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        let routes = daemon.proxies.lock();
         let servers = routes
             .iter()
             .map(|(command, proxy)| {
@@ -147,16 +147,20 @@ impl Daemon {
         match daemon.tasks.token() {
             _ if daemon.stopping.is_cancelled() => Ok(StatusCode::SERVICE_UNAVAILABLE.into_response()),
             admission => {
-                let created = async {
-                    let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token()).await;
-                    drop(daemon.tasks.spawn(proxy.clone().run()));
-                    proxy
+                let (proxy, fresh) = match daemon.proxies.lock().entry(command.clone()) {
+                    Entry::Occupied(entry) => (entry.get().clone(), false),
+                    Entry::Vacant(entry) => {
+                        let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token());
+                        drop(daemon.tasks.spawn(proxy.clone().run()));
+                        (entry.insert(proxy).clone(), true)
+                    }
                 };
-                let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
                 drop(admission);
-                let proxy = entry.value();
                 let response = proxy.respond(request).await;
-                OptionFuture::from((entry.is_fresh() && response.status().is_client_error() && proxy.retire_unstarted()).then(|| daemon.proxies.invalidate(&command))).await;
+                (fresh && response.status().is_client_error() && proxy.retire_unstarted()).then(|| {
+                    let mut proxies = daemon.proxies.lock();
+                    drop(proxies.get(&command).is_some_and(|held| Arc::ptr_eq(held, &proxy)).then(|| proxies.remove(&command)));
+                });
                 Ok(response)
             }
         }
