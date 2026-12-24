@@ -11,7 +11,7 @@ import { Array, Effect, Option, Record, Schema, String, Struct, UndefinedOr } fr
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
-const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT']);
+const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'ROSLYN_CACHE_PATH']);
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
@@ -40,6 +40,12 @@ const plugin = Plugin({
         const evaluation = yield* MSBuild.evaluate(context, missed);
         const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
+        const compilerCache = (yield* MsbuildAnalyzer.compilerCache).pipe(
+            Option.map((at) => NxWorkspace.relativize(workspaceRoot, at)),
+            Option.filter(NxWorkspace.isContained),
+            Option.map(escapeGlob),
+            Option.toArray,
+        );
         const nodes = evaluation.nodes.map((node) => {
             const benchmarks = node.benchmarks.filter((benchmark) => {
                 const hosts = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
@@ -90,13 +96,14 @@ const plugin = Plugin({
                     projects: {
                         [root]: {
                             name: context.readProjectName(root, posix.parse(file).name),
+                            ...(compilerCache.length > 0 && { clean: { cachePatterns: compilerCache } }),
                             targets: [
                                 restore(file, configurations, [...inputs, ...members]),
                                 context.upgrade({
                                     weight: context.cores,
                                     options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rolled !== undefined && { workloads: rolled }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                     inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
-                                    description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
+                                    description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then removes the compiler cache, restores the moved versions and updates lock files`,
                                 }),
                             ],
                         },

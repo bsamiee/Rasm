@@ -37,6 +37,7 @@
         <EmbedAllSources>true</EmbedAllSources>
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
         <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink>
+        <UseRoslynCompilerCache>true</UseRoslynCompilerCache>
     </PropertyGroup>
 
     <PropertyGroup Label="Address Sanitizer" Condition="'$(Configuration)' == 'xcode-asan' and $([MSBuild]::IsOSPlatform(`OSX`))">

@@ -24,7 +24,7 @@ const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(run(['dotne
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Limits = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) });
+const Variables = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))), ROSLYN_CACHE_PATH: Schema.OptionFromOptionalKey(Schema.NonEmptyString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,8 +64,9 @@ const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
 
 const MsbuildAnalyzer = {
     environment: ENVIRONMENT,
-    variables: Struct.keys(Limits.fields),
-    maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
+    variables: Struct.keys(Variables.fields),
+    maxCpuCount: Config.schema(Variables).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
+    compilerCache: Config.schema(Variables).pipe(Config.option, Config.map(Option.flatMap(Struct.get('ROSLYN_CACHE_PATH')))),
     encode: (element: Xml.Element) => Stream.fromIterable(Xml.toEvents(element)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
     escape: (text: string) => text.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`),
     settings,
