@@ -8,15 +8,13 @@ import { expect } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NIX = `printf '%s\\n' "$*" >> nix.log
-index=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --out-link) link=$2; shift ;;
-        .#broken) echo 'error: recipe of broken failed' >&2; exit 1 ;;
-        .#*) ln -s "$PWD/store/\${1#.#}" "$link$([ $index -eq 0 ] || echo "-$index")"; index=$((index + 1)) ;;
+for argument do
+    case "$argument" in
+        *#broken) echo 'error: recipe of broken failed' >&2; exit 1 ;;
+        *#*) printf '%s\\n' "$PWD/store/\${argument#*#}" ;;
     esac
-    shift
-done`;
+done > nix.outputs
+jq -Rn '[inputs | { outputs: { out: . } }]' < nix.outputs`;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

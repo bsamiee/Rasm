@@ -1,8 +1,9 @@
 import { symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { getOutputs, interpolate } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Stream } from 'effect';
+import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Stream } from 'effect';
 import { ExecutorCommand } from '#/command';
 import { install } from '#/delivery/install';
 import { executor } from '#/executor';
@@ -12,19 +13,21 @@ import { Generator } from '#/generator';
 
 const attributeOf = ({ package: name, system }: Extract<typeof Generator.Source.Type, { readonly package: string }>) => (system === undefined ? name : `packages.${system}.${name}`);
 
+const outputs = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ outputs: Schema.Struct({ out: Schema.NonEmptyString }) }))));
+
 const realize = Effect.fnUntraced(function* (root: string, attributes: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
     const build = Effect.fnUntraced(function* (chosen: readonly string[]) {
         const link = join(yield* fs.makeTempDirectoryScoped(), 'package');
-        yield* chosen.length === 0 ? Effect.void : run(['nix', 'build', '--no-update-lock-file', '--out-link', link, ...chosen.map((attribute) => `.#${attribute}`)], { cwd: root });
-        return yield* Effect.all(Record.fromIterableWith(chosen.entries(), ([index, attribute]) => [attribute, fs.realPath(index === 0 ? link : `${link}-${index}`)]));
+        const flake = `git+${pathToFileURL(root).href}`;
+        const built = yield* chosen.length === 0 ? Effect.succeed([]) : run(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...chosen.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => outputs(stdout)));
+        return yield* Effect.all(Record.fromIterableWith(chosen.entries(), ([index, attribute]) => [attribute, Effect.fromNullishOr(built[index]?.outputs.out)]));
     });
     return yield* build(attributes).pipe(
         Effect.map(Record.map(Effect.succeed)),
-        Effect.catch(() =>
+        Effect.catch((error) =>
             Effect.forEach(attributes, (attribute) =>
-                build([attribute]).pipe(
-                    Effect.map((built) => built[attribute] ?? ''),
+                (attributes.length === 1 ? Effect.fail(error) : build([attribute]).pipe(Effect.flatMap((built) => Effect.fromNullishOr(built[attribute])))).pipe(
                     Effect.exit,
                     Effect.map((exit) => [attribute, exit] as const),
                 ),
@@ -74,11 +77,7 @@ const codegen = executor.batch(
                             const stage = join(workspace, home);
                             const link = Effect.forEach(
                                 installed,
-                                (held) =>
-                                    Effect.andThen(
-                                        fs.makeDirectory(dirname(join(workspace, held)), { recursive: true }),
-                                        Effect.promise(() => symlink(join(root, held), join(workspace, held), 'junction')),
-                                    ),
+                                (held) => Effect.andThen(fs.makeDirectory(dirname(join(workspace, held)), { recursive: true }), Effect.promise(() => symlink(join(root, held), join(workspace, held), 'junction')).pipe(Effect.when(Effect.map(fs.exists(join(workspace, held)), Boolean.not)))),
                                 { discard: true },
                             );
                             const made = yield* 'source' in producer
@@ -86,7 +85,11 @@ const codegen = executor.batch(
                                       Array.match(producer.commands, {
                                           onEmpty: () => Effect.succeed(join(tree, output)),
                                           onNonEmpty: (commands) =>
-                                              install([[tree, stage]]).pipe(Effect.andThen(link), Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, cwd: '.', __unparsed__: [] }), { discard: true })), Effect.as(join(workspace, at))),
+                                              install([[tree, stage]], install.writable).pipe(
+                                                  Effect.andThen(link),
+                                                  Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, cwd: '.', __unparsed__: [] }), { discard: true })),
+                                                  Effect.as(join(workspace, at)),
+                                              ),
                                       }),
                                   )
                                 : Effect.gen(function* () {

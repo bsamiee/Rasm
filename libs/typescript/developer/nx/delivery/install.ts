@@ -1,11 +1,12 @@
 import { hash } from 'node:crypto';
 import { chmod, constants, cp, link, lstat, readdir } from 'node:fs/promises';
-import { platform, tmpdir } from 'node:os';
+import { platform } from 'node:os';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { FileLock } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Ref, UndefinedOr } from 'effect';
+import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
 import { Runtime } from '#/runtime';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,10 +21,10 @@ const STAGING = '.nx-install-';
 
 const io = <A>(method: string, pathOrDescriptor: string, operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
 const entry = (at: string) => io('lstat', at, () => lstat(at, { bigint: true })).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
-const own = Effect.fnUntraced(function* (folder: string) {
+const own = Effect.fnUntraced(function* (folder: string, files: boolean = false) {
     const [{ join }, held] = yield* Effect.all([Path.Path, io('readdir', folder, () => readdir(folder, { recursive: true, withFileTypes: true }))]);
-    const folders = held.flatMap((each) => (each.isDirectory() ? [join(each.parentPath, each.name)] : []));
-    yield* Effect.forEach(folders, (at) => io('chmod', at, () => lstat(at).then(({ mode }) => chmod(at, (mode & 0o7777) | constants.S_IWUSR))), { concurrency: 'unbounded', discard: true });
+    const paths = held.flatMap((each) => ((files ? each.isFile() : each.isDirectory()) ? [join(each.parentPath, each.name)] : []));
+    yield* Effect.forEach(paths, (at) => io('chmod', at, () => lstat(at).then(({ mode }) => chmod(at, (mode & 0o7777) | constants.S_IWUSR))), { concurrency: 'unbounded', discard: true });
 });
 
 const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darwin' | 'linux']) {
@@ -142,7 +143,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         { concurrency: 'unbounded' },
     );
     const directories = Array.dedupe(targets.map(({ directory }) => directory)).toSorted();
-    yield* Effect.forEach(directories, (directory) => Runtime.hold(join(tmpdir(), `nx-install-${hash('sha256', directory)}.lock`)), { discard: true });
+    yield* Effect.forEach(directories, (directory) => Runtime.hold(join(workspaceDataDirectory, 'install', `${hash('sha256', directory)}.lock`)), { discard: true });
     yield* Effect.all(commits, { discard: true });
     const staged = yield* Effect.forEach(operations === undefined ? [] : directories, (directory) =>
         Effect.map(
@@ -155,6 +156,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
 }, Effect.scoped);
 
 const install = Object.assign(replace, {
+    writable: (folder: string) => own(folder, true),
     files: (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted())),
     stage: Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
         const [fs, { dirname, join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
