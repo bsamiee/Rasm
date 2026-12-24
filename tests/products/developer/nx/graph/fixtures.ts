@@ -19,7 +19,7 @@ const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
             platform: 'AnyCPU',
             targetExt: '.dll',
             artifacts: '.artifacts/dotnet',
-            evaluated: { configuration: 'Debug', outputs: [], documents: [], packed: '' },
+            evaluated: { configuration: 'Debug', outputs: [], documents: [], packed: '', platforms: [] },
             ...Struct.Record(['test', 'packable', 'publishable', 'portable'], false),
             ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
             ...Struct.Record(['testResults', 'assets', 'artifactsName'], ''),

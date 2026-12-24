@@ -31,7 +31,7 @@
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <FileWrites Include="$(_MetalLibrary);@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
-        <NxCheckTarget Include="AnalyzeMetal" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
+        <NxCheckTarget Include="AnalyzeMetal" Platforms="macOS" Condition="'@(MetalSource)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Metal Platform" Condition="'$(EmbedMetalLibrary)' == 'true' and '@(MetalSource)' != ''">

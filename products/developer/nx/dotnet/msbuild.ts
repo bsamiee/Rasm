@@ -10,7 +10,8 @@ import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'documents'], Schema.Array(Schema.String)) });
+const Systems = Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() }));
+const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'documents'], Schema.Array(Schema.String)), platforms: Systems });
 const Report = Schema.fromJsonString(
     Schema.Struct({
         nodes: Schema.Array(
@@ -18,11 +19,9 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'assets', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable', 'portable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'packages', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], Schema.Array(Schema.String)),
-                ...Struct.Record(
-                    ['platforms', 'nativeRuntimes'],
-                    Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() })),
-                ),
+                ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'packages', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths'], Schema.Array(Schema.String)),
+                checks: Schema.Array(Schema.Struct({ target: Schema.String, platforms: Systems })),
+                ...Struct.Record(['platforms', 'nativeRuntimes'], Systems),
                 projectType: Schema.Literals(['application', 'library']),
                 benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), host: Schema.Boolean, arguments: Schema.Array(Schema.String) })),
                 evaluated: Mode,
@@ -95,7 +94,10 @@ const MSBuild = {
         const environment = ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...Array.dedupe(parts.flatMap(Struct.get('variables')).map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))];
         const failures = new Map(parts.flatMap(Struct.get('failures')).map(({ file, message }) => [file, message] as const));
         return {
-            nodes: Array.dedupeWith(parts.flatMap(Struct.get('nodes')), (left, right) => left.file === right.file),
+            nodes: Array.dedupeWith(parts.flatMap(Struct.get('nodes')), (left, right) => left.file === right.file).map((node) => ({
+                ...node,
+                limits: Record.fromEntries(node.declared.filter(({ platforms }) => platforms.length > 0).map(({ configuration, platforms }) => [configuration.toLowerCase(), platforms] as const)),
+            })),
             solutions: Record.fromEntries(parts.flatMap(({ solutions }) => Record.toEntries(solutions))),
             refuse: (file: string) => UndefinedOr.match(failures.get(file), { onUndefined: () => NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild'), onDefined: (message) => new Cause.UnknownError(file, message) }),
             stamp: (root: string, { files, listings = [], installed = [] }: { readonly files: readonly string[]; readonly listings?: readonly string[]; readonly installed?: readonly string[] }) => {
