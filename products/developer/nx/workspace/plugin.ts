@@ -1,5 +1,6 @@
-import { execPath } from 'node:process';
+import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { TaskRecord } from '@rasm/nx/executors/remote/record';
 import { Plugin } from '@rasm/nx/plugin';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
 import { recordTasks } from '#/record-tasks';
@@ -57,6 +58,9 @@ const plugin = Plugin({
                   })
                 : unregistered('.'),
     hooks: {
+        preTasksExecution: (_, { id }) => {
+            process.env[TaskRecord.invocation] = id;
+        },
         postTasksExecution: Effect.fnUntraced(function* (_, context) {
             const { taskResults, workspaceRoot, targetName } = context;
             const clean = Record.values(taskResults).find(({ status, task: { projectRoot, target } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache');
