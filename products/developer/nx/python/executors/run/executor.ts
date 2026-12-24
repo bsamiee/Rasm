@@ -7,8 +7,12 @@ import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { run as start } from '@rasm/process/child/run';
-import { Array, Clock, Effect, Formatter, Number, Option, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Clock, Effect, Formatter, Number, Option, Order, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Environment } from '#/environment';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MYPY_NOTE = /^[^\n:]+: note: /v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,34 +53,14 @@ const run = executor.batch(
                         const endTime = yield* Clock.currentTimeMillis;
                         return { failure, startTime, endTime };
                     });
-                    const fail = (group: readonly (typeof entries)[number][], terminalOutput: string, startTime: number, endTime: number): readonly BatchExecutorTaskResult[] => group.map(({ task: { id } }) => ({ task: id, result: { success: false, terminalOutput, startTime, endTime } }));
+                    const fail = (group: readonly (typeof entries)[number][], outcome: { readonly failure: Option.Option<string>; readonly startTime: number; readonly endTime: number } | undefined): readonly BatchExecutorTaskResult[] =>
+                        outcome === undefined ? [] : Option.match(outcome.failure, { onNone: Array.empty<BatchExecutorTaskResult>, onSome: (terminalOutput) => group.map(({ task: { id } }) => ({ task: id, result: { success: false, terminalOutput, startTime: outcome.startTime, endTime: outcome.endTime } })) });
                     const [lockedEntries, frozenEntries] = Array.partition(entries, (entry) => (entry.task.options.locked ? Result.succeed(entry) : Result.fail(entry)));
-                    return yield* Array.isReadonlyArrayNonEmpty(lockedEntries)
-                        ? sync(true).pipe(
-                              Effect.flatMap(({ failure, startTime, endTime }) =>
-                                  Option.match(failure, {
-                                      onNone: () => Effect.succeed({ ready: entries.map(Struct.get('task')), failures: Array.empty<BatchExecutorTaskResult>() }),
-                                      onSome: (output) => {
-                                          const lockedFailures = fail(lockedEntries, output, startTime, endTime);
-                                          return Array.isReadonlyArrayNonEmpty(frozenEntries)
-                                              ? sync(false).pipe(
-                                                    Effect.map((fallback) =>
-                                                        Option.match(fallback.failure, {
-                                                            onNone: () => ({ ready: frozenEntries.map(Struct.get('task')), failures: lockedFailures }),
-                                                            onSome: (frozenOutput) => ({ ready: Array.empty<(typeof tasks)[number]>(), failures: [...lockedFailures, ...fail(frozenEntries, frozenOutput, fallback.startTime, fallback.endTime)] }),
-                                                        }),
-                                                    ),
-                                                )
-                                              : Effect.succeed({ ready: Array.empty<(typeof tasks)[number]>(), failures: lockedFailures });
-                                      },
-                                  }),
-                              ),
-                          )
-                        : sync(false).pipe(
-                              Effect.map(({ failure, startTime, endTime }) =>
-                                  Option.match(failure, { onNone: () => ({ ready: frozenEntries.map(Struct.get('task')), failures: Array.empty<BatchExecutorTaskResult>() }), onSome: (output) => ({ ready: Array.empty<(typeof tasks)[number]>(), failures: fail(frozenEntries, output, startTime, endTime) }) }),
-                              ),
-                          );
+                    const primary = Array.isReadonlyArrayNonEmpty(lockedEntries) ? yield* sync(true) : undefined;
+                    const fallback = Array.isReadonlyArrayNonEmpty(frozenEntries) && (primary === undefined || Option.isSome(primary.failure)) ? yield* sync(false) : undefined;
+                    const lockedReady = primary !== undefined && Option.isNone(primary.failure) ? lockedEntries : [];
+                    const frozenReady = Array.isReadonlyArrayNonEmpty(frozenEntries) && Option.isNone(fallback?.failure ?? primary?.failure ?? Option.none()) ? frozenEntries : [];
+                    return { ready: [...lockedReady, ...frozenReady].map(Struct.get('task')), failures: [...fail(lockedEntries, primary), ...fail(frozenEntries, fallback)] };
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(
@@ -93,7 +77,7 @@ const run = executor.batch(
                                     const uv = Environment.run(selected, cwd, { ...process.env, ...env });
                                     const program = Array.headNonEmpty(command);
                                     const cwdPath = resolve(root, cwd);
-                                    const bases = group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((at) => resolve(cwdPath, at));
+                                    const bases = Array.dedupe(group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((at) => resolve(cwdPath, at)));
                                     const passed = [...command, ...words];
                                     const cacheLock =
                                         program === 'mypy'
@@ -121,43 +105,55 @@ const run = executor.batch(
                                         return { ...outcome, startTime, endTime };
                                     }).pipe(workers.withPermits(permits));
                                     const { stdout, stderr, reason, message, startTime, endTime } = yield* cacheLock === undefined ? runProcess : Effect.scoped(Runtime.hold(cacheLock).pipe(Effect.andThen(runProcess)));
-                                    const said = stripVTControlCharacters(`${stdout}${stderr}`);
+                                    const outText = stripVTControlCharacters(stdout);
+                                    const errText = stripVTControlCharacters(stderr);
+                                    const said = `${outText}${errText}`;
+                                    const bySource = Array.sortWith(group, ({ options: { source } }) => source?.length ?? -1, Order.flip(Order.Number));
                                     const textLines = jsonMypy
                                         ? Array.empty<{ readonly line: string; readonly owner: string }>()
                                         : Array.mapAccum(said.split('\n'), Option.none<string>(), (held, line) => {
-                                              const owner = Array.findFirst(group, ({ options: { source } }) => group.length === 1 || (source !== undefined && (line.startsWith(`${source}/`) || line.startsWith(`${source}:`)))).pipe(Option.map(Struct.get('id')));
+                                              const owner = Array.findFirst(bySource, ({ options: { source } }) => group.length === 1 || (source !== undefined && (line.startsWith(`${source}/`) || line.startsWith(`${source}:`)))).pipe(Option.map(Struct.get('id')));
                                               const reached = /^\s/v.test(line) ? held : owner;
                                               return [reached, { line, owner: Option.getOrElse(reached, () => '') }] as const;
                                           })[1];
                                     const byId = new Map(group.map((task) => [task.id, task] as const));
                                     const records = jsonMypy
-                                        ? said
-                                              .split('\n')
-                                              .filter(String.isNonEmpty)
-                                              .map((line) =>
-                                                  Option.match(decodeMypyDiagnostic(line), {
-                                                      onNone: () => ({ owner: '', text: line, error: true, unownedError: true }),
-                                                      onSome: (diagnostic) => {
-                                                          const file = normalizePath(diagnostic.file);
-                                                          const matched = Array.findFirst(group, ({ options: { source } }) => source !== undefined && (file === source || file.startsWith(`${source}/`)));
-                                                          return Option.match(matched, {
-                                                              onNone: () => ({ owner: '', text: line, error: diagnostic.severity === 'error', unownedError: diagnostic.severity === 'error' }),
-                                                              onSome: ({ id, project, options: { source } }) => {
-                                                                  const at = posix.normalize(posix.relative(cwd, project.data.root));
-                                                                  const path = source !== undefined && (file === source || file.startsWith(`${source}/`)) ? file.replace(source, () => at) : file;
-                                                                  const location = [path, ...Array.takeWhile([diagnostic.line, diagnostic.column], (position) => position > 0)].join(':');
-                                                                  const header = `${location}: ${diagnostic.severity}: ${diagnostic.message}${diagnostic.code === null ? '' : ` [${diagnostic.code}]`}`;
-                                                                  return { owner: id, text: diagnostic.hint === null ? header : `${header}\n${diagnostic.hint}`, error: diagnostic.severity === 'error', unownedError: false };
-                                                              },
-                                                          });
-                                                      },
-                                                  }),
-                                              )
+                                        ? [
+                                              ...outText
+                                                  .split('\n')
+                                                  .filter(String.isNonEmpty)
+                                                  .map((line) =>
+                                                      Option.match(decodeMypyDiagnostic(line), {
+                                                          onNone: () => {
+                                                              const note = MYPY_NOTE.test(line);
+                                                              return { owner: '', text: line, error: !note, unownedError: !note };
+                                                          },
+                                                          onSome: (diagnostic) => {
+                                                              const file = normalizePath(diagnostic.file);
+                                                              const matched = Array.findFirst(bySource, ({ options: { source } }) => source !== undefined && (file === source || file.startsWith(`${source}/`)));
+                                                              return Option.match(matched, {
+                                                                  onNone: () => ({ owner: '', text: line, error: diagnostic.severity === 'error', unownedError: diagnostic.severity === 'error' }),
+                                                                  onSome: ({ id, project, options: { source } }) => {
+                                                                      const at = posix.normalize(posix.relative(cwd, project.data.root));
+                                                                      const path = UndefinedOr.match(source, { onUndefined: () => file, onDefined: (prefix) => (file === prefix ? at : posix.join(at, file.slice(prefix.length + 1))) });
+                                                                      const location = [path, ...Array.takeWhile([diagnostic.line, diagnostic.column], (position) => position > 0)].join(':');
+                                                                      const header = `${location}: ${diagnostic.severity}: ${diagnostic.message}${diagnostic.code === null ? '' : ` [${diagnostic.code}]`}`;
+                                                                      return { owner: id, text: diagnostic.hint === null ? header : `${header}\n${diagnostic.hint}`, error: diagnostic.severity === 'error', unownedError: false };
+                                                                  },
+                                                              });
+                                                          },
+                                                      }),
+                                                  ),
+                                              ...errText
+                                                  .split('\n')
+                                                  .filter(String.isNonEmpty)
+                                                  .map((line) => ({ owner: '', text: line, error: true, unownedError: true })),
+                                          ]
                                         : textLines.map(({ line, owner }) => {
                                               const task = byId.get(owner);
                                               const source = task?.options.source;
                                               const at = task === undefined ? '' : posix.normalize(posix.relative(cwd, task.project.data.root));
-                                              return { owner, text: source !== undefined && line.startsWith(`${source}/`) ? line.replace(source, () => at) : line, error: owner !== '', unownedError: false };
+                                              return { owner, text: source !== undefined && line.startsWith(`${source}/`) ? posix.join(at, line.slice(source.length + 1)) : line, error: owner !== '', unownedError: false };
                                           });
                                     const halted = !jsonMypy && program === 'refurb' && textLines.some(({ line }) => /:\d+: error: /v.test(line));
                                     const owned = Map.groupBy(records, Struct.get('owner'));

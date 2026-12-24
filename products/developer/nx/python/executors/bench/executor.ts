@@ -33,10 +33,10 @@ const bench = executor(
         const fs = yield* FileSystem.FileSystem;
         const suiteName = suite ?? project.name;
         const selected = { project: cwd, selection, environment: kept, compiled, locked };
-        const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'pytest-benchmark-' });
-        const gate = yield* BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds });
-        const trees = yield* checkouts(context, { base });
-        yield* Effect.forEach([trees.base, trees.head], ({ root: tree, environment }) => Environment.sync(selected, { root: tree, env: { ...environment, ...BENCHMARK_ENVIRONMENT, ...env }, stdio: 'inherit' }), { discard: true });
+        const [rounds, gate, trees] = yield* Effect.all([fs.makeTempDirectoryScoped({ prefix: 'pytest-benchmark-' }), BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds }), checkouts(context, { base })], {
+            concurrency: 'unbounded',
+        });
+        yield* Effect.forEach([trees.base, trees.head], ({ root: tree, environment }) => Environment.sync(selected, { root: tree, env: { ...environment, ...BENCHMARK_ENVIRONMENT, ...env }, stdio: 'inherit' }), { concurrency: 'unbounded', discard: true });
         yield* gate.paired({
             ...trees,
             measure: ({ root: tree, environment }, label) => {

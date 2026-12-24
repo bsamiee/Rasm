@@ -11,6 +11,10 @@ import { type Array, Effect, type Record, Schema, UndefinedOr } from 'effect';
 const INTERPRETER = ['UV_PYTHON', 'UV_PYTHON_ARCH', 'UV_PYTHON_PREFERENCE'] as const;
 const COMPILER = ['CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'] as const;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const lockEnv = (locked: boolean) => ({ UV_LOCKED: `${locked}`, UV_FROZEN: `${!locked}` });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Environment extends Schema.Opaque<Environment>()(
@@ -34,7 +38,13 @@ class Environment extends Schema.Opaque<Environment>()(
                 Effect.scoped(
                     Runtime.hold(`${resolve(root, folder)}.lock`).pipe(
                         Effect.andThen(
-                            run(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
+                            run(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], {
+                                cwd: resolve(root, selected.project),
+                                env: { ...env, ...lockEnv(selected.locked), UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) },
+                                extendEnv: true,
+                                stdout: stdio,
+                                stderr: stdio,
+                            }),
                         ),
                         Effect.asVoid,
                     ),
@@ -46,8 +56,8 @@ class Environment extends Schema.Opaque<Environment>()(
         variables: NodeJS.ProcessEnv = process.env,
     ): { readonly command: Array.NonEmptyReadonlyArray<string>; readonly env: Record.ReadonlyRecord<string, string> } =>
         UndefinedOr.match(Environment.location({ environment, compiled }, variables), {
-            onUndefined: () => ({ command: ['uv', 'run', '--isolated', locked ? '--locked' : '--frozen', '--no-active', '--project', posix.relative(cwd, project) || '.', ...selection], env: { VIRTUAL_ENV: '' } }),
-            onDefined: (folder) => ({ command: ['uv', 'run', '--no-sync', '--no-active', '--project', posix.relative(cwd, project) || '.'], env: { UV_PROJECT_ENVIRONMENT: posix.relative(project, folder) } }),
+            onUndefined: () => ({ command: ['uv', 'run', '--isolated', locked ? '--locked' : '--frozen', '--no-active', '--project', posix.relative(cwd, project) || '.', ...selection], env: { VIRTUAL_ENV: '', ...lockEnv(locked) } }),
+            onDefined: (folder) => ({ command: ['uv', 'run', '--no-sync', '--no-active', '--project', posix.relative(cwd, project) || '.'], env: { ...lockEnv(locked), UV_PROJECT_ENVIRONMENT: posix.relative(project, folder) } }),
         });
 }
 

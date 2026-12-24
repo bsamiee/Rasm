@@ -11,9 +11,11 @@ import { Array, Effect, Formatter, Function, Option, Predicate, Record, Schema, 
 
 const LOCK = 'uv.lock';
 const METADATA = ['uv', '--color', 'never', 'workspace', 'metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet'] as const;
+const FROZEN_ENV = { UV_LOCKED: 'false', UV_FROZEN: 'true' } as const;
 const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
-const MOBILE_TAG = /[\-.](?:ios|tvos)_/iv;
+const UNSUPPORTED_TAG = /^(?:android|ios|maccatalyst|musllinux|tvos)_/iv;
+const CPYTHON_MINOR = /^cp3(?<minor>\d+)$/v;
 const SYSTEMS = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' };
 const ARCHITECTURES = { arm64: 'aarch64', x64: 'x86_64' };
 
@@ -92,25 +94,50 @@ class UvWorkspace {
 
     installations(folder: string, targets: readonly Target[], python?: string) {
         const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
+        const minorVersion = Option.fromUndefinedOr(python).pipe(
+            Option.flatMap((spec) => Option.fromUndefinedOr(spec.split('.')[1])),
+            Option.filter((part) => /^\d+$/v.test(part)),
+            Option.map((part) => Number.parseInt(part, 10)),
+            Option.getOrUndefined,
+        );
+        const cpMinor = (tag: string) => Option.fromNullishOr(CPYTHON_MINOR.exec(tag)?.groups?.['minor']).pipe(Option.map((part) => Number.parseInt(part, 10)));
+        const pending = (this.stale === undefined ? selected : [])
+            .map(({ platform, arch }) => {
+                const arches = arch === undefined ? Struct.keys(ARCHITECTURES) : [arch];
+                return {
+                    platform,
+                    arch,
+                    needsBuild: new Set(
+                        Record.keys(this.resolution).filter((id) => {
+                            const entry = this.resolution[id];
+                            return (
+                                entry?.sdist !== undefined &&
+                                !arches.every((wanted) =>
+                                    entry.wheels.some(({ filename }) => {
+                                        const parts = (filename.endsWith('.whl') ? filename.slice(0, -4) : filename).split('-');
+                                        const pyTags = (parts.at(-3) ?? '').split('.');
+                                        const abiTags = (parts.at(-2) ?? '').split('.');
+                                        const tags = (parts.at(-1) ?? '').split('.');
+                                        const compatible =
+                                            (abiTags.includes('none') && pyTags.some((tag) => tag.startsWith('py3') || tag.startsWith('cp3'))) ||
+                                            (abiTags.includes('abi3') && pyTags.some((tag) => tag === 'py3' || tag === 'cp3' || Option.exists(cpMinor(tag), (version) => minorVersion === undefined || version <= minorVersion))) ||
+                                            abiTags.some((tag) => Option.exists(cpMinor(tag), (version) => minorVersion === undefined || version === minorVersion));
+                                        return compatible && tags.some((tag) => tag === 'any' || (!UNSUPPORTED_TAG.test(tag) && Option.contains(NxWorkspace.platform(tag), platform) && ((platform === 'darwin' && tag.endsWith('_universal2')) || Option.contains(NxWorkspace.architecture(tag), wanted))));
+                                    }),
+                                )
+                            );
+                        }),
+                    ),
+                };
+            })
+            .filter(({ needsBuild }) => needsBuild.size > 0);
         const compiled = Effect.forEach(
-            this.stale === undefined ? selected : [],
-            ({ platform, arch }) => {
+            pending,
+            ({ platform, arch, needsBuild }) => {
                 const triple = arch === undefined ? { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform] : `${ARCHITECTURES[arch]}-${SYSTEMS[platform]}`;
-                return run(['uv', 'tree', '--quiet', '--frozen', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder }).pipe(
+                return run(['uv', 'tree', '--quiet', '--frozen', '--project', '.', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder, env: FROZEN_ENV }).pipe(
                     Effect.flatMap(({ stdout }) => NxWorkspace.decode(Tree, folder)(stdout)),
                     Effect.map(({ resolution }) => {
-                        const needsBuild = new Set(
-                            Record.keys(this.resolution).filter((id) => {
-                                const entry = this.resolution[id];
-                                return (
-                                    entry?.sdist !== undefined &&
-                                    !entry.wheels.some(({ filename }) => {
-                                        const tag = filename.slice(filename.lastIndexOf('-'));
-                                        return tag === '-any.whl' || (!MOBILE_TAG.test(tag) && Option.contains(NxWorkspace.platform(tag), platform) && (arch === undefined || Option.getOrElse(NxWorkspace.architecture(tag), () => arch) === arch));
-                                    })
-                                );
-                            }),
-                        );
                         const { reach } = Reach(
                             Record.keys(this.resolution),
                             Record.toEntries(this.resolution).flatMap(([source, entry]) => (resolution[source] ?? entry).dependencies.map(({ id }) => [source, id] as const)),
@@ -168,7 +195,7 @@ class UvWorkspace {
 const resolved = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
-    return run(METADATA, { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } }).pipe(
+    return run(METADATA, { cwd: folder, env: { ...FROZEN_ENV, UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } }).pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.map((metadata) => new UvWorkspace(root, metadata)),
         Effect.catchIf(
