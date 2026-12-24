@@ -25,8 +25,8 @@ type Members<O, A, F> = Partial<{
     readonly readSource: (ctx: ActionsContext<O, A, F>) => ActionEffect<{ readonly currentVersion: string; readonly manifestPath: string } | null>;
     readonly readVersion: (manifest: Source & { readonly manifest: A }, ctx: ActionsContext<O, A, F>) => ActionEffect<string>;
     readonly readRegistry: (ctx: ActionsContext<O, A, F>, metadata: Record.ReadonlyRecord<string, unknown>) => ActionEffect<{ readonly currentVersion: string | null; readonly logText: string } | null>;
-    readonly updateVersion: (ctx: ActionsContext<O, A, F>, newVersion: string) => ActionEffect<readonly Source[]>;
     readonly writeVersion: (manifest: Source & { readonly manifest: A }, version: string, ctx: ActionsContext<O, A, F>) => ActionEffect<string>;
+    readonly updateVersion: (manifest: Source & { readonly manifest: A }, version: string, ctx: ActionsContext<O, A, F>) => ActionEffect<readonly Source[]>;
     readonly readDependencies: (ctx: ActionsContext<O, A, F>, projectGraph: ProjectGraph) => ActionEffect<readonly ProjectGraphDependency[]>;
     readonly readDependency: (ctx: ActionsContext<O, A, F>, projectGraph: ProjectGraph, dependencyProjectName: string) => ActionEffect<{ readonly currentVersion: string | null; readonly dependencyCollection: string | null }>;
     readonly updateDependencies: (ctx: ActionsContext<O, A, F>, update: { readonly projectGraph: ProjectGraph; readonly dependenciesToUpdate: Record.ReadonlyRecord<string, string>; readonly resolveVersion: ResolveVersionForDependency | undefined }) => ActionEffect<readonly Source[]>;
@@ -52,14 +52,13 @@ const versionActions = Object.assign(
         readonly options: Schema.Codec<O, E>;
         readonly manifests: readonly string[] | ((actions: VersionActions, options: O) => readonly string[] | null) | null;
         readonly decode: (source: Source, context: SourceContext<O>) => Effect.Effect<A, F, Runtime['Services']>;
-        readonly excludeManifestsFromFormatting?: boolean;
     }) =>
         (members: Members<O, A, F>): VersionActionsConstructor => {
-            const { options, manifests, decode, excludeManifestsFromFormatting = true } = spec;
+            const { options, manifests, decode } = spec;
             const { validate, readSource, readVersion, readRegistry, updateVersion, writeVersion, readDependencies, readDependency, updateDependencies } = members;
             const decodeSync = Schema.decodeUnknownSync(options);
             return class extends VersionActions {
-                override readonly excludeManifestsFromFormatting = excludeManifestsFromFormatting;
+                override readonly excludeManifestsFromFormatting = true;
                 #initialized = false;
                 #decodedOptions: Option.Option<O> = Option.none();
                 readonly #readOptions = (): O =>
@@ -125,18 +124,17 @@ const versionActions = Object.assign(
                     return this.#run(
                         tree,
                         Effect.fnUntraced(function* (ctx) {
-                            const written =
-                                writeVersion === undefined
-                                    ? Array.empty<Source>()
-                                    : yield* Effect.forEach(
-                                          ctx.manifestsToUpdate,
-                                          Effect.fnUntraced(function* (file) {
-                                              const text = yield* writeVersion(yield* ctx.read(file), newVersion, ctx);
-                                              const actual = readVersion === undefined ? newVersion : yield* readVersion({ text, file, manifest: yield* decode({ text, file }, ctx) }, ctx);
-                                              return actual === newVersion ? { file, text } : yield* NxError.of({ _tag: 'Mismatch', field: 'version', expected: newVersion, actual }, file);
-                                          }),
-                                      );
-                            return commit(tree, [...written, ...(updateVersion === undefined ? [] : yield* updateVersion(ctx, newVersion))]);
+                            const edits = yield* Effect.forEach(
+                                ctx.manifestsToUpdate,
+                                Effect.fnUntraced(function* (file) {
+                                    const held = yield* ctx.read(file);
+                                    const text = writeVersion === undefined ? held.text : yield* writeVersion(held, newVersion, ctx);
+                                    const actual = writeVersion === undefined || readVersion === undefined ? newVersion : yield* readVersion({ text, file, manifest: yield* decode({ text, file }, ctx) }, ctx);
+                                    yield* actual === newVersion ? Effect.void : NxError.of({ _tag: 'Mismatch', field: 'version', expected: newVersion, actual }, file);
+                                    return [{ file, text }, ...(updateVersion === undefined ? [] : yield* updateVersion(held, newVersion, ctx))];
+                                }),
+                            );
+                            return commit(tree, edits.flat());
                         }),
                     );
                 }

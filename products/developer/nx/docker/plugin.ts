@@ -1,5 +1,4 @@
 import { posix } from 'node:path';
-import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
@@ -30,7 +29,7 @@ const plugin = Plugin({
                 help: 'regctl tag ls --help',
             });
             const project = { ...(engine && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : beside[0]) && { targets: [upgrade] }) };
-            return context.isProject(root) ? { ...(Struct.keys(project).length > 0 && { projects: { [root]: project } }), sources: [file, manifest].map(escapeGlob), listings: [posix.join(escapeGlob(root), '{Dockerfile,Containerfile}')] } : context.unregistered(root, [escapeGlob(file)]);
+            return context.isProject(root) && Struct.keys(project).length > 0 ? { projects: { [root]: project } } : {};
         };
     },
 });

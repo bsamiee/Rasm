@@ -146,82 +146,92 @@ const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<Re
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const bench = Object.assign(
-    executor(
-        Schema.Struct({
-            packagePath: Schema.NonEmptyString.annotate({ description: 'Swift package directory relative to the workspace root' }),
-            mode: executor.defaulted(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
-            target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
-            executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
-            outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where the suite report is written' }),
-            ...checkouts.options,
-            ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01 }),
-        }).annotate({ description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics' }),
-        function* ({ packagePath, mode, target, executable, outputDir, base, __unparsed__: words, ...gating }, context) {
-            const { root, project } = context;
-            const cwd = join(root, packagePath);
-            const scratch = resolve(root, SwiftPackage.scratch(yield* SwiftPackage.cacheRoot, packagePath));
-            const fs = yield* FileSystem.FileSystem;
-            const report = outputDir === undefined ? undefined : resolve(root, outputDir);
-            const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
-                const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env({ BENCHMARK_MODE: environment }), stdin: 'inherit' });
-                const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
-                const [output, errors, code] = yield* Effect.all([lines(handle.stdout, Console.log), lines(handle.stderr, Console.error), handle.exitCode], { concurrency: 'unbounded' });
-                const refusals = errors.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
-                yield* Array.match(refusals, {
-                    onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${environment} benchmark run refused by its host`, findings }, project.name)),
-                    onEmpty: () => (code === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `swift package benchmark exited ${code} in ${environment} mode` }, project.name))),
-                });
-                return output;
-            }, Effect.scoped);
-            const head = { cwd, scratch };
-            const invoke = (selected: keyof typeof MODES, exported: readonly string[], at = head) => {
-                const { environment, traits, flags } = MODES[selected];
-                const traited = SwiftPackage.traited(at.scratch, traits);
-                const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', SwiftPackage.caching, 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
-                return execute(argv, environment, at.cwd);
-            };
-            const scratchFolder = fs.makeTempDirectoryScoped({ prefix: 'bench-swift-' });
-            yield* report === undefined ? Effect.void : fs.remove(report, { recursive: true, force: true });
-            return yield* Match.value(mode).pipe(
-                Match.when('executable', () =>
-                    Effect.fromNullishOr(executable).pipe(
-                        Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
-                        Effect.flatMap((companion) => {
-                            const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, '-c', 'release', companion, ...words] as const;
-                            return Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }));
+const bench = executor(
+    Schema.Struct({
+        packagePath: Schema.NonEmptyString.annotate({ description: 'Swift package directory relative to the workspace root' }),
+        mode: executor.defaulted(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
+        target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
+        executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
+        outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where the suite report is written' }),
+        ...checkouts.options,
+        ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01 }),
+    }).annotate({ description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics' }),
+    function* ({ packagePath, mode, target, executable, outputDir, base, __unparsed__: words, ...gating }, context) {
+        const { root, project } = context;
+        const cwd = join(root, packagePath);
+        const scratch = resolve(root, SwiftPackage.scratch(yield* SwiftPackage.cacheRoot, packagePath));
+        const fs = yield* FileSystem.FileSystem;
+        const report = outputDir === undefined ? undefined : resolve(root, outputDir);
+        const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
+            const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env({ BENCHMARK_MODE: environment }), stdin: 'inherit' });
+            const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
+            const [output, errors, code] = yield* Effect.all([lines(handle.stdout, Console.log), lines(handle.stderr, Console.error), handle.exitCode], { concurrency: 'unbounded' });
+            const refusals = errors.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+            yield* Array.match(refusals, {
+                onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${environment} benchmark run refused by its host`, findings }, project.name)),
+                onEmpty: () => (code === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `swift package benchmark exited ${code} in ${environment} mode` }, project.name))),
+            });
+            return output;
+        }, Effect.scoped);
+        const head = { cwd, scratch };
+        const invoke = (selected: keyof typeof MODES, exported: readonly string[], at = head) => {
+            const { environment, traits, flags } = MODES[selected];
+            const argv = [
+                'swift',
+                'package',
+                ...(traits.length === 0 ? [] : ['--traits', traits.join(',')]),
+                '--disable-sandbox',
+                '--scratch-path',
+                [at.scratch, ...traits].join('-'),
+                '--force-resolved-versions',
+                SwiftPackage.caching,
+                'benchmark',
+                ...flags,
+                ...exported,
+                ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]),
+                ...words,
+            ] as const;
+            return execute(argv, environment, at.cwd);
+        };
+        const scratchFolder = fs.makeTempDirectoryScoped({ prefix: 'bench-swift-' });
+        yield* report === undefined ? Effect.void : fs.remove(report, { recursive: true, force: true });
+        return yield* Match.value(mode).pipe(
+            Match.when('executable', () =>
+                Effect.fromNullishOr(executable).pipe(
+                    Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
+                    Effect.flatMap((companion) => {
+                        const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, '-c', 'release', companion, ...words] as const;
+                        return Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }));
+                    }),
+                ),
+            ),
+            Match.when('bench', () =>
+                Effect.gen(function* () {
+                    const activeInst = yield* instrumentation;
+                    yield* Array.isReadonlyArrayNonEmpty(activeInst) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Metal validation, capture, or HUD variables distort a measured run', findings: activeInst }, project.name)) : Effect.void;
+                    const phases = ['instructions', 'counted', 'timed'] as const;
+                    const folder = yield* scratchFolder;
+                    const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
+                    const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
+                    const gate = yield* BenchGate.open({ ecosystem: 'swift', suite: project.name, gpu, toolchain, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
+                    const sides = yield* checkouts(context, { base });
+                    yield* gate.paired({
+                        base: { ...sides.base, cwd: join(sides.base.root, packagePath), scratch: join(sides.base.root, '.cache', packagePath, basename(scratch)) },
+                        head,
+                        measure: Effect.fnUntraced(function* (side, label) {
+                            const suites = yield* Effect.forEach(phases, (phase) => {
+                                const exported = `${join(folder, label)}-${phase}`;
+                                return invoke(phase, [...EXPORT_FLAGS, '--path', exported], side).pipe(Effect.flatMap((output) => decodeRun({ mode: phase, folder: exported, output })));
+                            }).pipe(Effect.flatMap(decodeRuns));
+                            return new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) });
                         }),
-                    ),
-                ),
-                Match.when('bench', () =>
-                    Effect.gen(function* () {
-                        const activeInst = yield* instrumentation;
-                        yield* Array.isReadonlyArrayNonEmpty(activeInst) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Metal validation, capture, or HUD variables distort a measured run', findings: activeInst }, project.name)) : Effect.void;
-                        const phases = ['instructions', 'counted', 'timed'] as const;
-                        const folder = yield* scratchFolder;
-                        const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
-                        const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
-                        const gate = yield* BenchGate.open({ ecosystem: 'swift', suite: project.name, gpu, toolchain, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
-                        const sides = yield* checkouts(context, { base });
-                        yield* gate.paired({
-                            base: { ...sides.base, cwd: join(sides.base.root, packagePath), scratch: join(sides.base.root, '.cache', packagePath, basename(scratch)) },
-                            head,
-                            measure: Effect.fnUntraced(function* (side, label) {
-                                const suites = yield* Effect.forEach(phases, (phase) => {
-                                    const exported = `${join(folder, label)}-${phase}`;
-                                    return invoke(phase, [...EXPORT_FLAGS, '--path', exported], side).pipe(Effect.flatMap((output) => decodeRun({ mode: phase, folder: exported, output })));
-                                }).pipe(Effect.flatMap(decodeRuns));
-                                return new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) });
-                            }),
-                        });
-                    }).pipe(Effect.scoped),
-                ),
-                Match.when('stacks', () => Effect.asVoid(invoke('stacks', []))),
-                Match.exhaustive,
-            );
-        },
-    ),
-    { modes: MODES },
+                    });
+                }).pipe(Effect.scoped),
+            ),
+            Match.when('stacks', () => Effect.asVoid(invoke('stacks', []))),
+            Match.exhaustive,
+        );
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

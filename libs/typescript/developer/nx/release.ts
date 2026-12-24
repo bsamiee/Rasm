@@ -1,6 +1,6 @@
 import type { ExecutorContext, ProjectGraph, Tree } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
-import { Array, DateTime, Effect, Function, Option, Order, Predicate, Record, SemVer } from 'effect';
+import { Array, Cause, DateTime, Effect, Function, Option, Order, Predicate, Record, SemVer } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig, DEFAULT_VERSION_ACTIONS_PATH, handleNxReleaseConfigError, type NxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
@@ -25,7 +25,7 @@ const Release = {
     config,
     graph: (spec: { readonly tree: Tree; readonly projectGraph: ProjectGraph; readonly nxReleaseConfig: NxReleaseConfig; readonly projects: readonly string[]; readonly firstRelease?: boolean; readonly verbose?: boolean; readonly skipVersionResolution?: boolean }) =>
         Effect.promise(() => createReleaseGraph({ tree: spec.tree, projectGraph: spec.projectGraph, nxReleaseConfig: spec.nxReleaseConfig, filters: { projects: [...spec.projects] }, firstRelease: spec.firstRelease ?? false, verbose: spec.verbose ?? false, skipVersionResolution: spec.skipVersionResolution ?? true })),
-    tag: Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'projectName' | 'root'>) {
+    tag: Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'projectName' | 'root'>, { dryRun }: { readonly dryRun: boolean }) {
         const project = yield* Effect.fromNullishOr(context.projectName);
         const [nxReleaseConfig, { stdout }] = yield* Effect.all([config(context), run(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: context.root })], { concurrency: 'unbounded' });
         const tags = Function.constant(Promise.resolve(stdout.split('\n').filter((line) => line.length > 0)));
@@ -34,7 +34,8 @@ const Release = {
             ([releaseGroupName, group]) => Effect.promise(() => getLatestGitTagForPattern(group.releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project), releaseGroupName }, tags, group.releaseTag)),
             { concurrency: 'unbounded' },
         );
-        return Array.findFirst(found, Predicate.isNotNull);
+        const held = Array.findFirst(found, Predicate.isNotNull);
+        return yield* !dryRun && Option.isNone(held) ? Cause.done(`skipped ${project}: no tag at HEAD`) : Effect.succeed(held);
     }),
     gitTag: (options: ConstructorParameters<typeof ReleaseVersion>[0]): string => new ReleaseVersion(options).gitTag,
     githubRepo: (releaseGroup: Pick<VersionActions['releaseGroup'], 'changelog'>, subject: string) =>

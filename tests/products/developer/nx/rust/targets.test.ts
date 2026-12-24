@@ -162,9 +162,10 @@ describe('test', () => {
             .graph(rust);
         cargo('generate-lockfile');
 
-        const { success } = await workspace.execute(runCargo, { graph, project: 'kit', target: 'test' });
+        const suites = Record.keys(Record.filter(graph.nodes['kit']?.data.targets ?? {}, ({ executor }, target) => target.startsWith('test') && executor === '@rasm/nx-rust:cargo'));
+        const results = await Promise.all(suites.map((target) => workspace.execute(runCargo, { graph, project: 'kit', target })));
 
-        expect(success).toBe(true);
+        expect(results.every(({ success }) => success)).toBe(true);
         expect(Record.map(ran, (_, name) => existsSync(join(workspace.root, 'crates/kit', name)))).toStrictEqual(ran);
     });
 });

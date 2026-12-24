@@ -6,7 +6,6 @@ import { normalizePath } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Data, Effect, FileSystem, Match, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
-import { UserDirectories } from 'effect/persistence';
 import { Manifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,9 +18,10 @@ const Launcher = Manifest.fromJson(Schema.Struct({ InstallationList: Schema.Arra
 const decodeRegistry = Schema.decodeUnknownEffect(Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) }));
 const decodeBuildVersion = Schema.decodeEffect(Manifest.fromJson(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int })));
 
-class Engine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: string; readonly saved: string; readonly stampFiles: readonly string[] }> {
-    get digest() {
-        return hash('sha256', this.identity);
+class Engine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: (typeof Engine.hosts)[keyof typeof Engine.hosts]; readonly searched: readonly string[] }> {
+    get saved() {
+        const { root, version, host } = this;
+        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((installed) => join(...(installed ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'Engine']), 'Saved')));
     }
     get scripts() {
         return buildFile(this.root, 'BatchFiles');
@@ -29,14 +29,14 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
 
     // --- [HOSTS]
 
-    static readonly environment = ['DEVELOPER_DIR', 'LINUX_MULTIARCH_ROOT', 'XDG_CONFIG_HOME'];
+    static readonly environment = ['DEVELOPER_DIR', 'LINUX_MULTIARCH_ROOT'];
     static readonly order: Order.Order<string> = Order.mapInput(Order.Array(Order.Number), (release) => release.split('.').map(Number));
     static readonly hosts = {
         darwin: {
             name: 'Mac',
             platforms: ['Mac'],
             shared: '/Users/Shared/Epic Games',
-            settings: Effect.sync(() => join(homedir(), 'Library', 'Application Support', 'Epic')),
+            settings: join('Library', 'Application Support', 'Epic'),
             compiler: Effect.fnUntraced(function* (root: string) {
                 const fs = yield* FileSystem.FileSystem;
                 const link = '/var/db/xcode_select_link';
@@ -52,7 +52,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
             name: 'Linux',
             platforms: ['Linux', 'LinuxArm64'],
             shared: undefined,
-            settings: Effect.orElseSucceed(UserDirectories.make({ platform: 'linux' }).config('Epic'), () => join(homedir(), '.config', 'Epic')),
+            settings: join('.config', 'Epic'),
             compiler: Effect.fnUntraced(function* (root: string) {
                 const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
                 const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
@@ -62,16 +62,14 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
         },
     };
 
-    static readonly release = (version: string | undefined) => Option.fromNullishOr(RELEASE.exec(version?.trim() ?? '')?.groups?.['release']);
+    static readonly release = (version: string | undefined) => Option.fromNullishOr(RELEASE.exec(version ?? '')?.groups?.['release']);
     static readonly platforms = (allowed: readonly string[] | undefined, denied: readonly string[] = []) => Struct.keys(Engine.hosts).filter((host) => Engine.hosts[host].platforms.some((name) => allowed?.includes(name) ?? true) && !Engine.hosts[host].platforms.some((name) => denied.includes(name)));
 
     // --- [RESOLUTION]
 
-    static readonly #locate = Effect.fnUntraced(function* (project: string, rawAssociation: string) {
+    static readonly #locate = Effect.fnUntraced(function* (project: string, association: string) {
         const fs = yield* FileSystem.FileSystem;
-        const association = rawAssociation.trim();
         const [, host] = yield* Record.findFirst(Engine.hosts, (_, key) => key === platform).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Unsupported', expected: Struct.keys(Engine.hosts).join(' | '), actual: platform }, project)));
-        const epic = yield* host.settings;
         const { located, searched } = yield* Match.value(association).pipe(
             Match.when('', () => {
                 const chain = NxWorkspace.ancestors(project);
@@ -80,8 +78,8 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
             Match.when(Predicate.or(String.includes('/'), String.includes('\\')), (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), normalizePath(value))), searched: [] })),
             Match.orElse(
                 Effect.fnUntraced(function* (value: string) {
-                    const ini = join(epic, 'UnrealEngine', 'Install.ini');
-                    const launcher = join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
+                    const ini = join(homedir(), host.settings, 'UnrealEngine', 'Install.ini');
+                    const launcher = join(homedir(), host.settings, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
                     const [launched, installed] = yield* Effect.all(
                         [
                             NxWorkspace.decodeFile(Launcher, launcher).pipe(Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
@@ -89,10 +87,9 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
                         ],
                         { concurrency: 'unbounded' },
                     );
-                    const installations = { ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed };
+                    const installations = Record.mapKeys({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed }, unprefixed);
                     const release = Engine.release(value);
-                    const keys = Array.dedupe([value, ...Array.dedupe([value.replace(/^UE_/v, ''), ...Option.toArray(release)]).flatMap((key) => [key, `UE_${key}`])]);
-                    const registered = Array.findFirst(keys, (key) => Option.map(Record.get(installations, key), (at) => resolve(at.trim())));
+                    const registered = Array.findFirst([unprefixed(value), ...Option.toArray(release)], (key) => Option.map(Record.get(installations, key), (at) => resolve(at)));
                     const fallback = Option.all([Option.fromUndefinedOr(host.shared), release]).pipe(Option.map(([folder, v]) => join(folder, `UE_${v}`)));
                     return { located: Option.orElse(registered, () => fallback), searched: [ini, launcher] };
                 }),
@@ -103,15 +100,14 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
         const probes = Array.dedupe([...searched, versionFile]);
         const missing = NxError.from({ _tag: 'Missing', searched: probes }, project);
         const text = yield* fs.readFileString(versionFile).pipe(Effect.mapError(missing));
-        const [{ MajorVersion, MinorVersion }, installed, identity] = yield* Effect.all([decodeBuildVersion(text).pipe(Effect.mapError(missing)), fs.exists(buildFile(root, 'InstalledBuild.txt')), host.compiler(root)], { concurrency: 'unbounded' });
-        const version = `${MajorVersion}.${MinorVersion}`;
-        return new Engine({ project, root, version, identity: [association, text, identity.text].join('\n'), host: host.name, saved: join(installed ? join(epic, 'UnrealEngine', version) : join(root, 'Engine'), 'Saved'), stampFiles: Array.dedupe([...probes, ...identity.stampFiles]) });
+        const { MajorVersion, MinorVersion } = yield* decodeBuildVersion(text).pipe(Effect.mapError(missing));
+        return new Engine({ project, root, version: `${MajorVersion}.${MinorVersion}`, identity: [association, text].join('\n'), host, searched: probes });
     });
 
     static readonly probe = (project: string, association: string) =>
         Engine.#locate(project, association).pipe(
-            Effect.map((engine) => ({ engine: Option.some(engine), stampFiles: engine.stampFiles })),
-            Effect.catchReasons('NxError', { Missing: ({ searched }) => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: searched ?? [] }), Unsupported: () => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: [] }) }),
+            Effect.flatMap(({ root, version, identity, host, searched }) => Effect.map(host.compiler(root), ({ text, stampFiles }) => ({ engines: [{ version, digest: hash('sha256', [identity, text].join('\n')) }], stampFiles: [...searched, ...stampFiles] }))),
+            Effect.catchReasons('NxError', { Missing: ({ searched }) => Effect.succeed({ engines: [], stampFiles: searched ?? [] }), Unsupported: () => Effect.succeed({ engines: [], stampFiles: [] }) }),
         );
 
     static readonly find = Effect.fnUntraced(function* (project: string) {
@@ -122,6 +118,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const unprefixed = String.replace(/^UE_/v, '');
 const buildFile = (at: string, file = 'Build.version') => join(at, 'Engine', 'Build', file);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

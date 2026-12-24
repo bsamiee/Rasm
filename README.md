@@ -103,17 +103,12 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 
 [Development shells](.config/nix/shells.nix) compose locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
-From the checkout root, prepare workspace dependencies, then enter the default environment. Shell activation links the editor tools at `.cache/editor-tools`.
+From the checkout root, prepare workspace dependencies with `flakenv exec -- dev-setup`. Shell activation links the editor tools at `.cache/editor-tools`.
 
-```sh
-nix run .#setup
-nix develop
-```
-
-- Machines with `flakenv` enter the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
-- Run `flakenv exec -- <command>` in the directory’s environment without changing your shell. Without `flakenv`, use `nix develop -c <command>`
-- Machines supply `flakenv` and `sccache`. Without them builds run uncached, and `nix develop` enters every shell
-- `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
+- `flakenv` enters the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
+- Run `flakenv exec -- <command>` in the directory’s environment without changing your shell, `--dev-shell <name>` for another shell
+- Machines supply `flakenv` and `sccache`. CI runners enter shells through `nix develop`, which copies and evaluates the checkout on every call
+- `dev-setup` prepares the shell it runs in, `dev-setup <step>` one setup step, and `nix run .#setup` a checkout on machines without `flakenv`
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Name a checkout `git+file://$PWD` in flake references and `builtins.getFlake`, as a bare path copies ignored files into the Nix store
 - `nix flake metadata --inputs-from . nixpkgs --json | jq -r .path` prints an input's store path

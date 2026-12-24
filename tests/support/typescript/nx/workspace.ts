@@ -214,15 +214,16 @@ class Workspace {
                 globSync(['*/package.json', '@*/*/package.json'], { cwd: modules, followSymlinks: true }).flatMap((file) => {
                     const manifest = realpathSync(join(modules, file));
                     const { version } = decodeManifest(readJsonFile(manifest));
-                    const packageName = NxWorkspace.normalizeRoot(dirname(file));
-                    const external = `npm:${packageName}`;
-                    return version === undefined || NxWorkspace.isWorkspacePath(relative(this.root, manifest)) ? [] : [[external, { name: external, type: 'npm', data: { packageName, version } }] as const];
+                    return version === undefined || NxWorkspace.isWorkspacePath(relative(this.root, manifest)) ? [] : [[NxWorkspace.normalizeRoot(dirname(file)), version] as const];
                 }),
             );
-            const { projectGraph, projectFileMapCache } = yield* attempt(() => buildProjectGraphUsingProjectFileMap(read.projects, { ...installed, ...read.externalNodes }, fileMap, rustReferences, (previous && this.#fileMaps.get(previous)) ?? null, specifiedPlugins, read.sourceMaps));
+            const { projectGraph, projectFileMapCache } = yield* attempt(() => buildProjectGraphUsingProjectFileMap(read.projects, { ...packageNodes(installed), ...read.externalNodes }, fileMap, rustReferences, (previous && this.#fileMaps.get(previous)) ?? null, specifiedPlugins, read.sourceMaps));
             this.#fileMaps.set(projectGraph, projectFileMapCache);
             return projectGraph;
         }).pipe(Effect.scoped, Effect.runPromise);
+    }
+    static released(graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string>): ProjectGraph {
+        return { ...graph, externalNodes: { ...graph.externalNodes, ...packageNodes(versions) } };
     }
     static unportable(graph: ProjectGraph) {
         return Record.values(graph.nodes)
@@ -377,6 +378,8 @@ class Workspace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) }));
+
+const packageNodes = (versions: Record.ReadonlyRecord<string, string>): NonNullable<ProjectGraph['externalNodes']> => Record.mapEntries(versions, (version, packageName) => [`npm:${packageName}`, { type: 'npm', name: `npm:${packageName}`, data: { packageName, version } }]);
 
 const isExit = Schema.is(ExitError);
 const Failure = Schema.Struct({ message: Schema.String });

@@ -7,9 +7,9 @@ import { Suite } from '@rasm/benchmark/suite';
 import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -145,7 +145,7 @@ const bench = Object.assign(
                 const runInstructions = Effect.fnUntraced(function* () {
                     const timing = yield* Effect.fromNullishOr(targets.find((target) => target.profile === 'timing')).pipe(Effect.mapError(missing('timing benchmark target listing the cases', project.name)));
                     const listing = yield* compile(timing.name);
-                    const cacheRoot = yield* NxWorkspace.userCache;
+                    const runners = yield* UserDirectories.make().cache('gungraun');
                     const prepare = Effect.fnUntraced(function* <S extends (typeof sides)['head'] & { readonly binary: string }>(side: S) {
                         const at = resolve(side.root, cwd);
                         const [{ stdout }, { stdout: compiler }, { stdout: sysroot }, { stdout: listed }] = yield* Effect.all(
@@ -158,8 +158,8 @@ const bench = Object.assign(
                             { concurrency: 'unbounded' },
                         );
                         const pkgid = stdout.trim();
-                        const runner = join(cacheRoot, 'gungraun', hashArray([pkgid, compiler.trim(), sysroot.trim()]));
-                        const runnerBin = join(runner, 'bin', process.platform === 'win32' ? 'gungraun-runner.exe' : 'gungraun-runner');
+                        const runner = join(runners, hashArray([pkgid, compiler.trim(), sysroot.trim()]));
+                        const runnerBin = join(runner, 'bin', 'gungraun-runner');
                         const install = Effect.gen(function* () {
                             const staged = yield* fs.makeTempDirectoryScoped({ directory: dirname(runner), prefix: '.install-' });
                             yield* run(['cargo', 'install', '--locked', '--root', staged, pkgid.replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit', env: side.environment });

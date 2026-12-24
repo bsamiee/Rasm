@@ -21,8 +21,8 @@ const attach = executor(
         description: 'Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag',
     }),
     function* ({ dryRun, __unparsed__ }, context) {
-        const { files, project, root } = context;
-        const tag = yield* Option.match(yield* Release.tag(context), { onNone: () => (dryRun ? Effect.succeed('<tag>') : Cause.done(`skipped ${project.name}: no tag at HEAD`)), onSome: (head) => Effect.succeed(head.tag) });
+        const { files, root } = context;
+        const { tag } = Option.getOrElse(yield* Release.tag(context, { dryRun }), () => ({ tag: '<tag>' }));
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
         const upload = (items: readonly string[]) => ['gh', 'release', 'upload', tag, ...items, ...__unparsed__] as const;
         const create = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...__unparsed__] as const;

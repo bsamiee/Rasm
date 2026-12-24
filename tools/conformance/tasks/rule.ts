@@ -222,12 +222,14 @@ const rule = createConformanceRule({
                 ...overlaps.map(({ inner, outer }) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ...unhashed,
                 ...unproduced,
-                ...cached.flatMap(({ node, id, read }) =>
-                    Array.difference(
-                        read.filter(({ fileset, ignored }) => !GLOB_SYNTAX.test(fileset) && !outside(fileset) && tree.isFile(unescaped(fileset)) && (ignored || !isGitIgnored(unescaped(fileset)))).map(({ fileset }) => posix.normalize(unescaped(fileset))),
-                        planned.get(defaults.get(id) ?? id)?.files ?? [],
-                    ).map((fileset) => ({ sourceProject: node.name, message: `${id} states ${fileset} and an exclusion among its inputs drops it, scope that exclusion to the files it belongs to` })),
-                ),
+                ...cached.flatMap(({ node, id, read }) => {
+                    const hashed = new Set(planned.get(defaults.get(id) ?? id)?.files);
+                    return read
+                        .filter(({ fileset }) => !GLOB_SYNTAX.test(fileset))
+                        .map(({ fileset, ignored }) => ({ fileset, ignored, file: posix.normalize(unescaped(fileset)) }))
+                        .filter(({ fileset, ignored, file }) => !hashed.has(file) && !outside(fileset) && tree.isFile(file) && (ignored || !isGitIgnored(file)))
+                        .map(({ file }) => ({ sourceProject: node.name, message: `${id} states ${file} and an exclusion among its inputs drops it, scope that exclusion to the files it belongs to` }));
+                }),
                 ...configStrings.filter(({ text }) => matchesMachinePath(text)).map(({ owner, at, text }) => ({ ...owner, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
                 ...outsideFolders.map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, write it under an ignored folder inside` })),
                 ...cached.flatMap(({ node, id, read }) =>

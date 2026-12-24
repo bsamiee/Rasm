@@ -28,7 +28,8 @@ Workspace configuration and operations for Nx plugins.
 - Projects made of several parts state a list under `clean`, one contribution per part with its own `cwd`, and the plugin joins them into one target
 - Publish rows state the variables they read in `credentials`
 - Publish rows wait on the publishing of their dependencies
-- Track files a plugin reads while inferring targets. Use glob listings when the target depends on which paths exist
+- Track what a plugin reads while inferring targets, tools it looked for in vain included. Use glob listings when the target depends on which paths exist
+- `Plugin` tracks each matched file, the matches and manifests beside it, and whether its folder is a workspace project
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling
@@ -72,7 +73,7 @@ Workspace configuration and operations for Nx plugins.
 - `pnpm-lock.yaml` alone decides what an edited override moved. Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
 - Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
+- Markdown is outside the default task inputs. `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
 
 ## [04]-[EXECUTION]
@@ -142,6 +143,11 @@ export default {
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
+- Every machine reads and writes every cached result, debug and release builds alike
+- Runs outside CI end once results are in the local cache. A process they start uploads the results beside and after them, pinned against eviction
+- Each upload is tried once. Outside CI the first failure ends the run's uploads, and the next run that writes results reports it
+- CI jobs wait for their uploads, as a runner stops every process its job leaves behind
+- Nx packs an upload with gzip on one thread, so a build costs its size in CPU
 - Vitest, Playwright, Cargo and pytest hash the platform. Mypy and refurb hash it when their settings omit it
 - Browser keys include font configuration, patched Playwright and the OS release outside Linux
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
@@ -150,12 +156,11 @@ export default {
 ## [07]-[RUN_RECORDS]
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
-- `nx.tasks` counts tasks by target and outcome, `local_kept` naming a hit with outputs already in place
+- `nx.tasks` counts tasks by outcome, `local_kept` naming a hit with outputs already in place
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks
+- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks and exports metrics
 - Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
 - Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
 - Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within 500 ms of run end. `sum_over_time` totals the metric deltas
-- `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none
