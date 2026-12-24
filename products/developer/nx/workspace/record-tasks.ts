@@ -148,7 +148,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
         Struct.get('on'),
     );
     yield* Effect.forEach(placed.none ?? [], ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
-    const handed = Option.all({ caller: NxWorkspace.caller(), rows: Option.liftPredicate(placed.caller ?? [], Array.isReadonlyArrayNonEmpty), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
+    const handed = Option.all({ caller: NxWorkspace.caller(workspaceRoot), rows: Option.liftPredicate(placed.caller ?? [], Array.isReadonlyArrayNonEmpty), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
     yield* Option.match(handed, {
         onNone: () => Effect.void,
         onSome: ({ caller, rows, call: [verb, ...words] }) => {

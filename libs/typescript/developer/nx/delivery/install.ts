@@ -1,7 +1,7 @@
 import { constants, type Dirent } from 'node:fs';
 import { chmod, cp, lstat, readdir } from 'node:fs/promises';
 import { type } from 'node:os';
-import process, { pid, platform } from 'node:process';
+import process, { pid } from 'node:process';
 import { workspaceRoot } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
@@ -40,11 +40,11 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     const [fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const holds = (outer: string, inner: string) => Option.isSome(resolveWithin(outer, relative(outer, inner)));
     const located = (at: string) => Effect.map(fs.realPath(dirname(resolve(at))), (directory) => ({ directory, at: join(directory, basename(resolve(at))) }));
-    const receiver = Option.filter(NxWorkspace.caller(), (caller) => prepare === undefined && caller.platform === platform);
+    const receiver = Option.filter(NxWorkspace.receiver(workspaceRoot), () => prepare === undefined);
     const [fetches, placed] = Array.partition(pairs, ([source, destination]) =>
         Option.all({ caller: receiver, from: Option.fromUndefinedOr(source) }).pipe(
             Option.filter(({ from }) => holds(workspaceRoot, from) && !holds(workspaceRoot, destination)),
-            Option.match({ onNone: () => Result.fail([source, destination] as const), onSome: ({ caller, from }) => Result.succeed(caller.fetch(relative(workspaceRoot, resolve(from)), resolve(destination))) }),
+            Option.match({ onNone: () => Result.fail([source, destination] as const), onSome: ({ caller, from }) => Result.succeed(caller.fetch(resolve(from), resolve(destination))) }),
         ),
     );
     yield* Effect.all(fetches, { discard: true });

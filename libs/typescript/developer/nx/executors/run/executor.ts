@@ -18,11 +18,11 @@ const runCommands = executor(
         parallel: executor.defaulted(Schema.Boolean, false, 'Runs entries concurrently when true, or in order when false'),
         keepGoing: executor.defaulted(Schema.Boolean, false, 'Runs every entry past a failure and fails with each failure once all finish when true, or stops at the first failure when false'),
     }).annotate({ description: 'Runs lists of commands with per-command cwd and env' }),
-    function* ({ commands, parallel, keepGoing, ...options }, { files, launch, root }) {
+    function* ({ commands, parallel, keepGoing, ...options }, { files, host, launch, root }) {
         const readsFile = ({ command }: ExecutorCommand) => command.some((word) => word.includes(FILE_TOKEN));
         const read = commands.some(readsFile) ? yield* Effect.filterOrFail(files, Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: `a dependency output for ${FILE_TOKEN}` }, root)) : [];
         const entries = commands.flatMap((entry) => (readsFile(entry) ? read.map((file) => ({ ...entry, command: Array.map(entry.command, (word) => word.replaceAll(FILE_TOKEN, resolve(root, file))) })) : [entry]));
-        const perform = (entry: ExecutorCommand) => ExecutorCommand.run(entry, { ...options, root });
+        const perform = (entry: ExecutorCommand) => host(ExecutorCommand.run(entry, { ...options, root }), Effect.succeed(ExecutorCommand.act(entry, options)));
         const order = { concurrency: parallel ? 'unbounded' : 1, discard: true } as const;
         yield* keepGoing || launch.channels !== undefined ? Effect.validate(entries, perform, order) : Effect.forEach(entries, perform, order);
     },

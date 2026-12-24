@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import process from 'node:process';
 import uxp from '@rasm/nx-uxp';
 import { install } from '@rasm/nx-uxp/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -28,6 +29,7 @@ const it = Workspace.it
         return home.path;
     })
     .extend('adobe', ({ home }) => {
+        vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
         vi.stubEnv('HOME', home);
         vi.stubEnv('USERPROFILE', home);
         return join(home, 'Library', 'Application Support', 'Adobe');
