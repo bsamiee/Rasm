@@ -30,16 +30,14 @@ public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.Sh
         };
 
     private static ISymbol? HidingSymbol(ExpressionSyntax use, ExpressionSyntax? qualifier, SimpleNameSyntax name, SemanticModel model, CancellationToken token)
-        => model.GetSymbolInfo(name, token).Symbol is { } target && !IsInSource(target)
-        && (qualifier is null ? target : model.GetSymbolInfo(qualifier, token).Symbol) is INamespaceOrTypeSymbol owner
-        && (qualifier is null || (target is not INamespaceSymbol
+        => Iterate(qualifier, static part => Split(part).Qualifier).LastOrDefault() is var root
+        && root is null or (TypeSyntax and not AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword })
+        && (qualifier is null ? null : model.GetSymbolInfo(qualifier, token).Symbol) is var owner && (qualifier is null || owner is INamespaceOrTypeSymbol)
+        && model.GetSymbolInfo(name, token).Symbol is { } target && !IsInSource(target)
+        && (owner is null ? target is INamespaceOrTypeSymbol : target is not INamespaceSymbol
             && (model.GetImportScopes(use.SpanStart, token).Any(scope => scope.Imports.Any(import => IsSame(import.NamespaceOrType, owner)))
-                || (owner is INamespaceSymbol && ContainingSymbols(model.GetEnclosingSymbol(use.SpanStart, token)).Any(container => IsSame(container, owner))))))
-        && Iterate(qualifier, static part => Split(part).Qualifier).LastOrDefault() switch {
-            AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword } => false,
-            IdentifierNameSyntax root => model.GetAliasInfo(root, token) is null,
-            _ => true,
-        }
+                || (owner is INamespaceSymbol && ContainingSymbols(model.GetEnclosingSymbol(use.SpanStart, token)).Any(container => IsSame(container, owner)))))
+        && (root is not IdentifierNameSyntax identifier || model.GetAliasInfo(identifier, token) is null)
             ? (SyntaxFacts.IsInNamespaceOrTypeContext(use)
                 ? model.LookupNamespacesAndTypes(use.SpanStart, name: name.Identifier.ValueText)
                 : model.LookupSymbols(use.SpanStart, name: name.Identifier.ValueText))
