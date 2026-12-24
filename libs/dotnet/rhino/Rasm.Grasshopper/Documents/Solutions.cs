@@ -50,16 +50,15 @@ public sealed class DocumentEvaluation {
 
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
         => DocumentEdit.Exclusive(_host,
-            from assigned in IO.lift(() => {
-                Option<string> missing = values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name));
-                return Fault.Unless(missing.IsNone, RhinoReason.Missing, missing).Map(_ => toSeq(_inputs)
+            from assigned in IO.lift(() => values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name))
+                .Match(Some: static Fin<Unit> (name) => Fault.Of(RhinoReason.Missing, name), None: static () => unit)
+                .Map(_ => toSeq(_inputs)
                     .Map(row => (row.Value.Parameter, Tree: values.Find(row.Key).IfNone(row.Value.Fallback)))
                     .Filter(static row => !ReferenceEquals(row.Parameter.PersistentDataWeak, row.Tree))
                     .Iter(static row => {
                         row.Parameter.PersistentDataWeak = row.Tree;
                         row.Parameter.Expire();
-                    }));
-            }).OnMainThread
+                    }))).OnMainThread
             from report in Solutions.Solve(_host, SolutionMode.Headless, model, frame: null)
             from evaluated in IO.lift(() => Read(report)).OnMainThread
             select evaluated);
