@@ -2,7 +2,6 @@ using System.Data.Common;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
-using DotNet.Testcontainers.Networks;
 using Npgsql;
 using NpgsqlTypes;
 using Rasm.Databases.Postgres;
@@ -21,8 +20,6 @@ namespace Rasm.Databases.Tests.Postgres;
 public sealed class PostgresFixture : ICollectionFixture<PostgresCluster>;
 
 public sealed class PostgresCluster : PostgresServer {
-    private const string PrimaryHost = "primary";
-    private readonly INetwork _network = new NetworkBuilder().Build();
     private readonly Pooler _pool;
 
     public PostgresCluster(IMessageSink sink) : base(sink) {
@@ -32,12 +29,11 @@ public sealed class PostgresCluster : PostgresServer {
 
     public PostgresServer Standby { get; }
 
-    private PostgreSqlBuilder Node
-        => Pinned.WithCommand(new OverwriteEnumerable<string>([.. Settings, "-c", "wal_level=logical", "-c", "max_prepared_transactions=8"])).WithNetwork(_network);
+    private static PostgreSqlBuilder Node
+        => Pinned.WithCommand(new OverwriteEnumerable<string>([.. Settings, "-c", "wal_level=logical", "-c", "max_prepared_transactions=8"]));
 
     protected override PostgreSqlBuilder Configure()
-        => Node.WithNetworkAliases(PrimaryHost)
-            .WithResourceMapping("echo 'host replication all all scram-sha-256' >> \"$PGDATA/pg_hba.conf\"\n"u8.ToArray(),
+        => Node.WithResourceMapping("echo 'host replication all all scram-sha-256' >> \"$PGDATA/pg_hba.conf\"\n"u8.ToArray(),
                 FilePath.Of("/docker-entrypoint-initdb.d/replication.sh"));
 
     protected override async ValueTask InitializeAsync() {
@@ -85,18 +81,17 @@ public sealed class PostgresCluster : PostgresServer {
     }
 
     protected override async ValueTask DisposeAsyncCore() {
-        await using INetwork network = _network;
         await Task.WhenAll(new IAsyncDisposable[] { Standby, _pool }.Select(static node => node.DisposeAsync().AsTask()));
         await base.DisposeAsyncCore();
     }
 
     private sealed class Replica(IMessageSink sink, PostgresCluster cluster) : PostgresServer(sink) {
         protected override PostgreSqlBuilder Configure()
-            => cluster.Node.DependsOn(cluster.Container)
+            => Node.DependsOn(cluster.Container)
                 .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
                 .WithEntrypoint("bash", "-ec", $"""
                     install -d -m 0700 -o postgres -g postgres "$PGDATA"
-                    gosu postgres pg_basebackup -h {PrimaryHost} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
+                    gosu postgres pg_basebackup -h {cluster.Container.IpAddress} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
                     exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"
                     """, "--");
     }
@@ -105,9 +100,8 @@ public sealed class PostgresCluster : PostgresServer {
         protected override ContainerBuilder Configure()
             => new ContainerBuilder(ContainerImages.Pinned("pg-bouncer"))
                 .DependsOn(cluster.Container)
-                .WithNetwork(cluster._network)
                 .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
-                .WithEnvironment("DB_HOST", PrimaryHost)
+                .WithEnvironment("DB_HOST", cluster.Container.IpAddress)
                 .WithEnvironment("DB_USER", PostgreSqlBuilder.DefaultUsername)
                 .WithEnvironment("DB_PASSWORD", PostgreSqlBuilder.DefaultPassword)
                 .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
