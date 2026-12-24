@@ -210,7 +210,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                : Published(folder, capture.Output, requested, published, versions)
            from paths in Paths(folder, capture.Output, names, received, reusable.Map(static (_, row) => row.Path))
            from saved in received.Filter(static receipt => !receipt.Written.IsEmpty || receipt.Pending.Exists(static held => held.State is StageState.Published))
-               .Map(receipt => new FolderAddress(folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store => receipt.Confirmed(store)))
+               .Map(receipt => new FolderAddress(folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now), store => receipt.Confirmed(store)))
                .IfNone(static () => IO.pure(Seq<FileReceipt>()))
            let files = requested.Zip(paths).Map(static row => row.First.File(row.Second)).Strict()
            select new DeliveryPlan(files, free, folder) {
@@ -326,7 +326,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
         return candidates.IsEmpty ? IO.pure(HashMap<int, (FilePath, FileReceipt)>()) :
             from named in OutputName.Plan(folder, candidates.Map(static row => row.Name), output.Convention, FileWriteMode.Overwrite)
             let matched = candidates.Zip(named).Filter(static pair => pair.First.Path == pair.Second.Path).Map(static row => row.First)
-            from confirmed in new FolderAddress(folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
+            from confirmed in new FolderAddress(folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
                 matched.MapM(row => store.Run(row.Receipt.Confirm()).Map(found => Conversions.Present(found, (row.Index, (row.Path, row.Receipt))))))
             select toHashMap(confirmed.Somes());
     }

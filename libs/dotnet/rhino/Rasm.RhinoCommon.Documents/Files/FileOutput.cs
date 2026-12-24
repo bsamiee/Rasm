@@ -125,7 +125,7 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
         => OutputName.Plan(address.Folder, address.Stem, names, Convention, Mode);
 
     public IO<T> Reserve<T>(OutputAddress address, NamePart purpose, Seq<OutputName> names, Func<Seq<(OutputName Name, FilePath Path)>, IO<T>> publish)
-        => FilePublication.Serialized(address.Folder, purpose, Plan(address, names).Bind(publish));
+        => FilePublication.Serialized(new FolderAddress(address.Folder, Owner: FolderOwner.Caller), purpose, Plan(address, names).Bind(publish));
 
     public static IO<Unit> EnsureFolder(FolderPath folder)
         => Archives.OffThread(IO.lift(() => ignore(Directory.CreateDirectory(folder)))

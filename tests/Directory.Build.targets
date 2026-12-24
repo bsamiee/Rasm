@@ -43,7 +43,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">
+    <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences;ResolvePackageAssets" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">
         <ItemGroup>
             <_PlugInBodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('ResolvePlugInBody', 'true'))" />
         </ItemGroup>
@@ -53,7 +53,17 @@
             <Output TaskParameter="TargetOutputs" ItemName="_PlugInBody" />
         </MSBuild>
         <ItemGroup>
-            <Reference Include="@(_PlugInBody)" Private="true" />
+            <_PlugInBodyNative Include="@(_PlugInBody->WithMetadataValue('AssetType', 'native'))" />
+        </ItemGroup>
+        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="$(RuntimeIdentifier)" Items="@(_PlugInBodyNative)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)"
+            Condition="'@(_PlugInBodyNative)' != '' and '$(RuntimeIdentifier)' != ''">
+            <Output TaskParameter="SelectedItems" ItemName="_PlugInBodyRuntimeNative" />
+        </SelectRuntimeIdentifierSpecificItems>
+        <ItemGroup>
+            <_PlugInBodyRuntimeNative Update="@(_PlugInBodyRuntimeNative)" Source="%(FullPath)" />
+            <_PlugInBodyAbsentNative Include="@(_PlugInBodyRuntimeNative->'%(Filename)%(Extension)')" Exclude="@(NativeCopyLocalItems->'%(Filename)%(Extension)')" />
+            <Reference Include="@(_PlugInBody)" Exclude="@(_PlugInBodyNative)" Private="true" />
+            <ReferenceCopyLocalPaths Include="@(_PlugInBodyAbsentNative->'%(Source)')" DestinationSubDirectory="" />
         </ItemGroup>
     </Target>
 </Project>
