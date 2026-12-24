@@ -456,7 +456,7 @@ Upgrade:
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`
-2. For a Rhino-hosted suite, add the folder `Directory.Build.props` importing parent and harness, and set `Type="Rhino Tests"` on its solution entry
+2. For a Rhino-hosted suite, place it under `tests/libs/dotnet/rhino/`, whose `Directory.Build.props` imports the harness, or add that file to its folder, and set `Type="Rhino Tests"` on its solution entry
 3. Add it to `Workspace.slnx` and write its lock as for a library
 
 Add a benchmark suite:
