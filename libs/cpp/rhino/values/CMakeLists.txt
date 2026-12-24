@@ -12,7 +12,7 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 add_library(rasm-rhino-abi INTERFACE)
 target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES errors.hpp)
-target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles magic_enum::magic_enum)
+target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles)
 
 # --- [SDK]
 

@@ -41,7 +41,13 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/viewport/displays.hpp"
+
+namespace rhino::viewport {
+
+struct Displays;
+struct Drawing;
+
+}
 
 namespace rhino::interactive::gestures {
 
@@ -370,12 +376,7 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
         return std::invoke(std::move(operation));
     }
 
-    auto evaluation(unsigned int serial, bool full = false) & [[clang::lifetimebound]] -> std::optional<Evaluation&> {
-        const auto found = std::ranges::find_last_if(evaluations, [this, serial, full](const Evaluation& held) {
-            return held.viewport == serial && held.complete == full && (serial == 0U || full || (held.published && held.published->defined == defined));
-        });
-        return found.empty() ? std::nullopt : std::optional<Evaluation&>{found.front()};
-    }
+    auto evaluation(unsigned int serial, bool full = false) & [[clang::lifetimebound]] -> std::optional<Evaluation&>;
 
 private:
     auto finish_read(Clock::time_point now) noexcept -> void;
@@ -541,17 +542,15 @@ auto pool_of(const rhino_display_list& list [[clang::lifetimebound]]) noexcept -
 }
 
 inline auto places_of(Reader reader, rhino_range places) {
-    const auto point = [reader](const auto&... components) { return place_of(reader, rhino_place{components...}); };
-    return slice(reader.rows().scalars, places) | std::views::adjacent_transform<coordinates>(point) | std::views::stride(coordinates);
+    const std::span<const rhino_scalar> scalars = slice(reader.rows().scalars, places);
+    return std::views::indices(places.count / coordinates) | std::views::transform([reader, scalars](std::uint32_t index) {
+        const std::uint32_t first = index * coordinates;
+        return place_of(reader, rhino_place{.x = scalars[first], .y = scalars[first + 1U], .z = scalars[first + 2U]});
+    });
 }
 
 inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_inset& inset) -> std::optional<const ON_Curve&> {
     return inset.clip == 0U ? std::nullopt : as<ON_Curve>(rows.geometries[inset.clip - 1U]);
-}
-
-inline auto inset_anchor(const Reader& reader, const rhino_inset& inset) -> ON_3dPoint {
-    const auto places = places_of(reader, inset.anchor);
-    return places.empty() ? place_of(reader, inset.center) : places.front();
 }
 
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
@@ -566,8 +565,6 @@ auto drag_slice(const Rows& rows, std::optional<std::uint32_t> part, const std::
 inline auto drag_motions(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::span<const rhino_motion> {
     return drag_slice(rows, part, rows.motions, &rhino_drag::motions);
 }
-
-inline auto values_of(const List_snapshot& list, double Value::* field) -> std::vector<double> { return list.values | std::views::transform(field) | std::ranges::to<std::vector>(); }
 
 inline auto scale_of(const rhino_component& component) -> Scale {
     return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve, .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
@@ -624,7 +621,9 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
 
 auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool;
 
-auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+auto validate_list_rows(
+    const data::handles::Slot_map<std::shared_ptr<viewport::Drawing>, rhino_handle, values::Rhino_error>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior)
+    -> std::expected<Rows, Refusal>;
 
 auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
 
