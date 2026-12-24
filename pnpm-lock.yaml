@@ -4393,6 +4393,9 @@ importers:
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
+      '@rasm/benchmark':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/benchmark
       '@rasm/darwin':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/macos/darwin

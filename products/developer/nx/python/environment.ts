@@ -1,7 +1,6 @@
 import { posix, resolve } from 'node:path';
 import process from 'node:process';
 import { hashArray } from '@nx/devkit';
-import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { type Array, Effect, type Record, Schema, UndefinedOr } from 'effect';
@@ -31,13 +30,8 @@ class Environment extends Schema.Opaque<Environment>()(
         UndefinedOr.match(Environment.location(selected, env === undefined ? process.env : { ...process.env, ...env }), {
             onUndefined: () => Effect.void,
             onDefined: (folder) =>
-                Effect.scoped(
-                    Runtime.hold(`${resolve(root, folder)}.lock`).pipe(
-                        Effect.andThen(
-                            run(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
-                        ),
-                        Effect.asVoid,
-                    ),
+                Effect.asVoid(
+                    run(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
                 ),
         });
     static readonly run = (

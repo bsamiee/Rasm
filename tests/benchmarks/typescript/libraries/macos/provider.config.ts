@@ -1,5 +1,6 @@
 import { pid } from 'node:process';
 import { nodeProvider } from '@rasm/bench/provider';
+import { BenchGate } from '@rasm/benchmark/gate';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Notifications } from '@rasm/darwin/notifications';
@@ -8,7 +9,6 @@ import { Array, Effect, Layer, ManagedRuntime, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const P_CORE_FLOOR = 0.98;
 const SAMPLES = 5;
 const SPAN = 100;
 
@@ -28,10 +28,9 @@ const runtime = Processes.make.pipe(Layer.effect(Processes), Layer.provide([Laye
 
 const provider = nodeProvider(async ({ time, read }) => {
     const { value, pCoreRatio } = await spent(time);
+    await Effect.runPromise(BenchGate.resident(value.cold ? [] : [{ name: 'timing', shares: [pCoreRatio] }], '@rasm/bench-macos'));
     const samples = await Effect.runPromise(Effect.forEach(Array.range(1, SAMPLES), () => Effect.promise(() => read(async (work) => Struct.pick(await spent(work), ['instructions']), SPAN))));
-    return value.cold || pCoreRatio >= P_CORE_FLOOR
-        ? { result: value.result, metrics: { instructions: { samples: Array.map(samples, Struct.get('instructions')), unit: 'count', polarity: 'lower', budget: 'instructions' }, p_core_ratio: { samples: [pCoreRatio], polarity: 'higher', budget: 'latency', sampling: 'context' } } }
-        : Promise.reject(new Error(`${(pCoreRatio * 100).toFixed(1)}% of its cycles ran on performance cores, below ${P_CORE_FLOOR * 100}%`));
+    return { result: value.result, metrics: { instructions: { samples: Array.map(samples, Struct.get('instructions')), unit: 'count', polarity: 'lower', budget: 'instructions' }, p_core_ratio: { samples: [pCoreRatio], polarity: 'higher', budget: 'latency', sampling: 'context' } } };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
