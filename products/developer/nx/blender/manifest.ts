@@ -17,10 +17,8 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true });
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
     version: Schema.NonEmptyString,
-    type: Schema.optionalKey(Schema.Literals(['add-on', 'asset-library', 'theme'])),
     platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     wheels: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    asset_library: Schema.optionalKey(Schema.Struct({ remote_url: Schema.NonEmptyString, auth: Schema.optionalKey(Schema.Struct({ required: Schema.Boolean, auth_method: Schema.Literal('TOKEN') })) })),
     build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) })),
     document: Schema.Record(Schema.String, Schema.Unknown),
 }) {

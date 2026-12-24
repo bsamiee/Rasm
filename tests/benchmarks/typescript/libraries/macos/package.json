@@ -8,6 +8,7 @@
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/darwin": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/metrics": "workspace:*",

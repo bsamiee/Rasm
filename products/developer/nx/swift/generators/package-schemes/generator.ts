@@ -147,7 +147,7 @@ const generate = (tree: Tree) =>
                 catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate shared Xcode schemes, Xcode projects, and Swift packages'),
             });
             const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(found, extname);
-            const reader = yield* SwiftPackage.open({ workspaceRoot: tree.root, manifests, cacheRoot: yield* SwiftPackage.cacheRoot });
+            const reader = yield* SwiftPackage.open({ workspaceRoot: tree.root, manifests, cacheRoot: NxWorkspace.cacheRoot(tree.root) });
             const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.map(reader.read(join(folder, 'Package.swift')), Struct.get('decoded')) });
             const synced = yield* Effect.forEach(files.toSorted(Order.String), (file) =>
                 Effect.map(

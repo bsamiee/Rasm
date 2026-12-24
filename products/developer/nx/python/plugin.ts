@@ -96,7 +96,7 @@ const parseManyWith = (fs: FileSystem.FileSystem, workspaceRoot: string, fileLis
                 Effect.mapBoth({ onFailure: (cause) => ({ file, cause }), onSuccess: (table) => [file, table] as const }),
             ),
         { concurrency: 'unbounded' },
-    ).pipe(Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', files: Array.map(failures, Struct.get('file')) }, lock, failures.map(Struct.get('cause')))));
+    ).pipe(Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, lock)));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

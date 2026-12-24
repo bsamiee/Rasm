@@ -11,10 +11,10 @@ import { Hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
+import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
 import { Array, Effect, FileSystem, Function, Match, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { hashFile } from 'nx/src/native';
-import { serveRemoteCache } from '#/remote-cache';
 import { openNxSession } from '#/session';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -286,7 +286,7 @@ const suites = {
         const remote = yield* Effect.gen(function* () {
             const { project, target } = yield* requireLeaf(loaded, 'cache:remote');
             const args = ['run', `${project}:${target}`];
-            const server = yield* serveRemoteCache('40 millis');
+            const server = yield* serveRemoteCache(Effect.delay('40 millis'));
             const clearLocalCache = [execPath, '--eval', RM_SCRIPT, session.cacheDirectory] as const;
             const clearBoth = [execPath, '--input-type=module', '--eval', `import fs from 'node:fs'; ${RM_SCRIPT}; await fetch(process.argv[2], { method: 'DELETE' })`, session.cacheDirectory, server.reset] as const;
             const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearBoth, variables: server.variables, profileTasks: true });

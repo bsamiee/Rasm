@@ -8,7 +8,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Order, Schema } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
-import { restore } from '#/restore';
+import { restore } from '#/executors/restore/executor';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ const bench = Object.assign(
         }).annotate({ description: 'Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds' }),
         function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, __unparsed__: words, ...gating }, context) {
             const { root, project: node } = context;
-            yield* restore(context, [context]);
+            yield* restore.prepare(context);
             const fs = yield* FileSystem.FileSystem;
             const { ecosystem, profiles } = runnable(benchHost);
             yield* profiles.includes(profile) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${profile} profile runs on headless dotnet benchmarks alone` }, node.name);

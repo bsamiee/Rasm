@@ -197,7 +197,7 @@ const resolved = (workspaceRoot: string, root: string) => {
             (error) => (Predicate.isTagged(error, 'NxError') ? error.reason._tag === 'Mismatch' : Predicate.isTagged(error, 'ExitError') && error.reason._tag === 'Exited' && error.reason.code === 1),
             ({ message }) => Effect.map(Effect.all([listed(), listed('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
         ),
-        Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [lock] }, lock)),
+        Effect.mapError(NxError.undecodable(lock)),
         Effect.cached,
         Effect.runSync,
     );

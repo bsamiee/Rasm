@@ -1,4 +1,3 @@
-import { hash } from 'node:crypto';
 import { constants, type Dirent } from 'node:fs';
 import { chmod, cp, lstat, readdir } from 'node:fs/promises';
 import { type } from 'node:os';
@@ -76,8 +75,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { concurrency: 'unbounded' },
     );
-    const directories = Array.dedupe(targets.map(({ to }) => to.directory)).toSorted();
-    yield* Effect.forEach(directories, (directory) => Runtime.hold(join(workspaceDataDirectory, 'install', `${hash('sha256', directory)}.lock`)), { discard: true });
+    yield* Runtime.hold(join(workspaceDataDirectory, 'install.lock'));
     yield* Effect.forEach(
         staged,
         Effect.fnUntraced(function* ({ at, folder, artifact, previous, made }) {
@@ -92,7 +90,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { discard: true },
     );
-    const beside = yield* Effect.forEach(directories, (directory) =>
+    const beside = yield* Effect.forEach(Array.dedupe(targets.map(({ to }) => to.directory)), (directory) =>
         Effect.map(
             fs.readDirectory(directory),
             Array.map((name) => ({ at: join(directory, name), owner: STAGING.exec(name)?.groups?.['owner'] })),

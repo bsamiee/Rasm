@@ -1,16 +1,20 @@
 {
     "name": "@rasm/test-nx-graph",
     "private": true,
-    "description": "Project graph suites: what each plugin spawns and writes over the real workspace, and what a lock file change selects",
+    "description": "Suites of the patched Nx and packages every checkout runs on: what a warm graph reads, what a lock file change selects, when results reach the cache server, and packages several checkouts patch at once",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/tsgo": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
         "vitest": "catalog:"

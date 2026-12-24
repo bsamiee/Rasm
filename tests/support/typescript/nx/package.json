@@ -9,6 +9,7 @@
     },
     "exports": {
         "./match-error": "./match-error.ts",
+        "./remote-cache": "./remote-cache.ts",
         "./win32-path": "./win32-path.ts",
         "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
@@ -19,6 +20,7 @@
         "@typescript/native": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",

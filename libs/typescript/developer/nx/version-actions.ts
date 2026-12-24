@@ -18,8 +18,15 @@ type DependencyCollection = Extract<VersionActions['finalConfigForProject']['pre
 type VersionActionsConstructor = new (...args: ConstructorParameters<typeof VersionActions>) => VersionActions;
 type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
 type Source = { readonly text: string; readonly file: string };
-type SourceContext<O> = { readonly actions: VersionActions; readonly tree: Tree; readonly options: O; readonly root: string; readonly manifestPath: (fallback?: string) => string; readonly manifestsToUpdate: readonly string[] };
-type ActionsContext<O, A, F> = SourceContext<O> & { readonly read: (file?: string) => Effect.Effect<Source & { readonly manifest: A }, F | Cause.NoSuchElementError, Runtime['Services']> };
+type ActionsContext<O, A, F> = {
+    readonly actions: VersionActions;
+    readonly tree: Tree;
+    readonly options: O;
+    readonly root: string;
+    readonly manifestPath: (fallback?: string) => string;
+    readonly manifestsToUpdate: readonly string[];
+    readonly read: (file?: string) => Effect.Effect<Source & { readonly manifest: A }, F | Cause.NoSuchElementError, Runtime['Services']>;
+};
 type Members<O, A, F> = Partial<{
     readonly validate: (ctx: ActionsContext<O, A, F>) => ActionEffect<void>;
     readonly readSource: (ctx: ActionsContext<O, A, F>) => ActionEffect<{ readonly currentVersion: string; readonly manifestPath: string } | null>;
@@ -48,15 +55,21 @@ const commit = (tree: Tree, edits: readonly Source[]) =>
         });
 
 const versionActions = Object.assign(
-    <O, E, A, F extends Error | readonly Error[]>(spec: {
-        readonly options: Schema.Codec<O, E>;
-        readonly manifests: readonly string[] | ((actions: VersionActions, options: O) => readonly string[] | null) | null;
-        readonly decode: (source: Source, context: SourceContext<O>) => Effect.Effect<A, F, Runtime['Services']>;
-    }) =>
+    <O, E, A, F extends Error | readonly Error[]>(spec: { readonly options: Schema.Codec<O, E>; readonly manifests: readonly string[] | ((actions: VersionActions, options: O) => readonly string[] | null) | null; readonly decode: (source: Source) => Effect.Effect<A, F, Runtime['Services']> }) =>
         (members: Members<O, A, F>): VersionActionsConstructor => {
             const { options, manifests, decode } = spec;
             const { validate, readSource, readVersion, readRegistry, updateVersion, writeVersion, readDependencies, readDependency, updateDependencies } = members;
             const decodeSync = Schema.decodeUnknownSync(options);
+            const parsed = new Map<string, Source & { readonly manifest: A }>();
+            const parse = ({ text, file }: Source) => {
+                const held = parsed.get(file);
+                return held?.text === text
+                    ? Effect.succeed(held)
+                    : decode({ text, file }).pipe(
+                          Effect.map((manifest) => ({ text, file, manifest })),
+                          Effect.tap((read) => Effect.sync(() => parsed.set(file, read))),
+                      );
+            };
             return class extends VersionActions {
                 override readonly excludeManifestsFromFormatting = true;
                 #initialized = false;
@@ -76,8 +89,7 @@ const versionActions = Object.assign(
                             const existing = candidates.find((file) => tree.exists(file));
                             const manifestsToUpdate = this.#initialized ? this.manifestsToUpdate.map(Struct.get('manifestPath')) : UndefinedOr.match(existing, { onUndefined: () => candidates, onDefined: (f) => [f] });
                             const manifestPath = (fallback?: string) => this.manifestsToUpdate[0]?.manifestPath ?? existing ?? (fallback === undefined ? (candidates[0] ?? '') : joinPathFragments(root, fallback));
-                            const source: SourceContext<O> = { actions: this, tree, options: stated, root, manifestPath, manifestsToUpdate };
-                            return yield* operate({ ...source, read: (file = manifestPath()) => readText(tree, file).pipe(Effect.flatMap((text) => Effect.map(decode({ text, file }, source), (manifest) => ({ text, file, manifest })))) });
+                            return yield* operate({ actions: this, tree, options: stated, root, manifestPath, manifestsToUpdate, read: (file = manifestPath()) => Effect.flatMap(readText(tree, file), (text) => parse({ text, file })) });
                         }),
                     );
 
@@ -127,11 +139,11 @@ const versionActions = Object.assign(
                             const edits = yield* Effect.forEach(
                                 ctx.manifestsToUpdate,
                                 Effect.fnUntraced(function* (file) {
-                                    const held = yield* ctx.read(file);
-                                    const text = writeVersion === undefined ? held.text : yield* writeVersion(held, newVersion, ctx);
-                                    const actual = writeVersion === undefined || readVersion === undefined ? newVersion : yield* readVersion({ text, file, manifest: yield* decode({ text, file }, ctx) }, ctx);
+                                    const current = yield* ctx.read(file);
+                                    const text = writeVersion === undefined ? current.text : yield* writeVersion(current, newVersion, ctx);
+                                    const actual = writeVersion === undefined || readVersion === undefined ? newVersion : yield* readVersion(yield* parse({ text, file }), ctx);
                                     yield* actual === newVersion ? Effect.void : NxError.of({ _tag: 'Mismatch', field: 'version', expected: newVersion, actual }, file);
-                                    return [{ file, text }, ...(updateVersion === undefined ? [] : yield* updateVersion(held, newVersion, ctx))];
+                                    return [{ file, text }, ...(updateVersion === undefined ? [] : yield* updateVersion(current, newVersion, ctx))];
                                 }),
                             );
                             return commit(tree, edits.flat());
