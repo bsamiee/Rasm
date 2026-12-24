@@ -4,7 +4,6 @@ use core::{iter, mem};
 use std::error::Report;
 use std::sync::Arc;
 
-use axum::body::Body;
 use axum::extract::Request;
 use axum::response::Response;
 use backon::{BackoffBuilder as _, ExponentialBuilder};
@@ -103,14 +102,12 @@ pub(crate) struct Status {
 
 pub(crate) struct Proxy {
     hub: Arc<Hub<Relay>>,
-    http: StreamableHttpService<Connection<Relay>, LocalSessionManager>,
+    http: StreamableHttpService<Connection, LocalSessionManager>,
 }
 
 impl Proxy {
-    pub(crate) async fn new(command: Arc<Command>, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
-        let hub = Hub::new(async |notifier| Ok::<_, !>(Relay { command, timeouts, stopping, tasks: TaskTracker::new(), state: watch::Sender::new(State { launch: Launch::default(), .. }), notifier }))
-            .await
-            .into_ok();
+    pub(crate) fn new(command: Arc<Command>, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
+        let hub = Hub::from_fn(|notifier| Relay { command, timeouts, stopping, tasks: TaskTracker::new(), state: watch::Sender::new(State { launch: Launch::default(), .. }), notifier });
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
         Arc::new(Self { hub, http })
     }
@@ -168,7 +165,7 @@ impl Proxy {
         })
     }
 
-    pub(crate) async fn respond(&self, request: Request) -> Response { self.http.handle(request).await.map(Body::new) }
+    pub(crate) async fn respond(&self, request: Request) -> Response { rasm_mcp::http::handle(&self.http, request).await }
 
     pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service().state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
 

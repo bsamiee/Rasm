@@ -3,6 +3,8 @@
 
 // --- [MODULES] -------------------------------------------------------------------------
 
+#[cfg(feature = "client")]
+pub mod client;
 pub mod errors;
 pub mod handles;
 #[cfg(feature = "http")]

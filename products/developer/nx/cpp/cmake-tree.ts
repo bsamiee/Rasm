@@ -31,6 +31,7 @@ const IDENTITY = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'VCPKG_ABI_ENVIRONMENT_ID', 'SD
 );
 const INITIAL = [...LANGUAGES.map((language) => `CMAKE_${language}_COMPILER_LAUNCHER`), 'TOOLCHAIN_LTO_CACHE_DIR', ...Record.values(OVERLAYS)];
 const STEP = /(?=^\[\d+\/\d+\] )/mv;
+const STATUS = /^\[\d+\/\d+\] .*\r?\n/gmv;
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -179,13 +180,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     yield* Ref.set(progress, { tail: parts.at(-1) ?? '', done, waiting: rest });
                     yield* Effect.forEach(complete, ({ member }) => report(member, Exit.succeed('')), { discard: true });
                 });
-                const decoder = new TextDecoder();
-                const observed = Sink.foldArray(
-                    () => new Uint8Array(),
-                    Function.constFalse,
-                    (_, chunks: Array.NonEmptyReadonlyArray<Uint8Array>) => pipe(Bytes.concat(chunks), (bytes) => Effect.as(observe(decoder.decode(bytes, { stream: true })), bytes)),
-                );
-                const built = yield* run(command, { ...shell, stdout: observed }).pipe(
+                const built = yield* run(command, { ...shell, stdout: observed(observe) }).pipe(
                     Effect.tap(({ stderr }) => say(stderr)),
                     Effect.catchTag('ExitError', (error) =>
                         ExitError.of({
@@ -249,10 +244,18 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     ),
                 build: <M extends { readonly root: string; readonly units: readonly string[] }>(args: readonly string[], members: readonly M[], forwarded: readonly string[] = [], report: (member: M, exit: Exit.Exit<string, Error>) => Effect.Effect<unknown> = () => Effect.void) => {
                     const command = ['cmake', '--build', ...args, '--target', ...Array.dedupe(members.flatMap(Struct.get('units'))), ...forwarded] as const;
+                    const unread = Ref.makeUnsafe('');
+                    const showSteps = Effect.fnUntraced(function* (chunk: string) {
+                        const text = `${yield* Ref.get(unread)}${chunk}`;
+                        const end = text.lastIndexOf('\n') + 1;
+                        yield* Ref.set(unread, text.slice(end));
+                        yield* say((text.slice(0, end).match(STATUS) ?? []).join(''));
+                    });
                     return ninja && members.length > 1
                         ? buildTogether([...command, ...(forwarded.includes('--') ? [] : ['--']), '-k', '0'], members, report)
-                        : run(command, shell).pipe(
-                              Effect.map(({ stdout, stderr }) => stdout + stderr),
+                        : run(command, { ...shell, stdout: observed(showSteps) }).pipe(
+                              Effect.map(({ stdout, stderr }) => stdout.replaceAll(STATUS, '') + stderr),
+                              Effect.catchTag('ExitError', (error) => ExitError.of({ ...error, stdout: error.stdout.replaceAll(STATUS, '') })),
                               Effect.exit,
                               Effect.map((exit) => members.map((member) => ({ member, exit }))),
                           );
@@ -285,6 +288,14 @@ const tally = (names: readonly string[]): Record.ReadonlyRecord<string, number> 
 const stepsOf = (output: string) => output.split(STEP).flatMap((text) => Array.fromNullishOr(/^\[\d+\/\d+\] (?<name>.*)/v.exec(text)?.groups?.['name']).map((name) => ({ name, text, failed: /^FAILED: (?:\[code=\d+\] )?(?<outputs>.*)$/mv.exec(text)?.groups?.['outputs']?.trim().split(' ') ?? [] })));
 
 const isFinished = ({ failed }: ReturnType<typeof stepsOf>[number]) => failed.length === 0;
+const observed = (observe: (text: string) => Effect.Effect<void>) => {
+    const decoder = new TextDecoder();
+    return Sink.foldArray(
+        () => new Uint8Array(),
+        Function.constFalse,
+        (_, chunks: Array.NonEmptyReadonlyArray<Uint8Array>) => pipe(Bytes.concat(chunks), (bytes) => Effect.as(observe(decoder.decode(bytes, { stream: true })), bytes)),
+    );
+};
 const say = (text: string) => (String.isEmpty(text.trim()) ? Effect.void : Console.log(text.trimEnd()));
 
 // --- [PRESETS]

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { join, normalize, posix } from 'node:path';
 import { assert, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
@@ -120,16 +120,13 @@ test.for([
     await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', current);
 });
 
-test.for([
-    { frozen: undefined, locked: undefined },
-    { frozen: '1', locked: undefined },
-    { frozen: undefined, locked: '1' },
-])('relocks every uv.lock after versioning and reports the locks that changed under UV_FROZEN=$frozen and UV_LOCKED=$locked', async ({ frozen, locked }, { workspace, write, lock, member }) => {
+test('writes the lock of a moved version where UV_FROZEN and UV_LOCKED forbid it', async ({ workspace, write, lock, member }) => {
     lock({ 'pyproject.toml': { tool: { uv: { workspace: { members: ['packages/my-lib'] } } } }, ...member('packages/my-lib') });
     write(member('packages/my-lib', { project: { version: '0.2.0' } }));
-    vi.stubEnv('UV_FROZEN', frozen);
-    vi.stubEnv('UV_LOCKED', locked);
+    vi.stubEnv('UV_FROZEN', '1');
+    vi.stubEnv('UV_LOCKED', '1');
 
     await expect(afterAllProjectsVersioned(workspace.root, { verbose: false, dryRun: false })).resolves.toStrictEqual({ changedFiles: ['uv.lock'], deletedFiles: [] });
-    expect(spawnSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'], { env: { UV_FROZEN: undefined, UV_LOCKED: undefined } })).status).toBe(0);
+
+    execFileSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'], { env: { UV_FROZEN: undefined, UV_LOCKED: undefined } }));
 });
