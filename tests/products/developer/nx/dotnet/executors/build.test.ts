@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
-import { Formatter, Record, String } from 'effect';
+import { Formatter, Record, String, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -162,9 +162,12 @@ describe('one MSBuild run per batch', () => {
             })
             .graph({});
 
+        const printed = vi.spyOn(console, 'error').mockReturnValue();
+
         const ran = await workspace.batch(build, { graph, projects: ['lib', 'app'], target: 'build' });
 
-        expect(Record.map(ran, ({ success, terminalOutput }) => ({ success, refused: /error NU1004/v.test(terminalOutput) }))).toStrictEqual({ 'lib:build': { success: false, refused: true }, 'app:build': { success: false, refused: true } });
+        expect(Record.map(ran, Struct.pick(['success', 'terminalOutput']))).toStrictEqual({ 'lib:build': { success: false, terminalOutput: '' }, 'app:build': { success: false, terminalOutput: '' } });
+        expect(printed.mock.calls).toStrictEqual([[expect.stringMatching(/^[^\n]*error NU1004[^\n]*$/v)]]);
     });
 
     test('fails with the refusal of MSBuild where a forwarded switch ends the run', async ({ workspace }) => {

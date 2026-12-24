@@ -1,7 +1,6 @@
-import process, { execPath } from 'node:process';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
 import { recordTasks } from '#/record-tasks';
 
