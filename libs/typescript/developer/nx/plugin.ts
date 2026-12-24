@@ -91,6 +91,7 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly target: TargetConfiguration;
     readonly release?: boolean;
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
+    readonly local?: boolean;
     readonly technology?: string | null;
     readonly variant?: string;
     readonly merge?: boolean;
@@ -522,6 +523,7 @@ const makePluginContext = <Options>(
         },
         install: ({ dependsOn, ...row }: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => ({
             verb: 'install',
+            local: true,
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
         }),
         publish: (
@@ -697,7 +699,7 @@ const Plugin = Object.assign(
                         const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: LAUNCH, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
-                        const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, platforms, elsewhere: platforms.length > 0 && !platforms.some((system) => system === process.platform) };
+                        const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, local: row.local === true, platforms, elsewhere: platforms.length > 0 && !platforms.some((system) => system === process.platform) };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
                     });
                     const release = rows.some((row) => row.release && row.elsewhere) ? undefined : project.release;
@@ -709,6 +711,7 @@ const Plugin = Object.assign(
                     );
                     const merged = Record.map(contributing, (named) => Array.reduce(Array.tailNonEmpty(named), Array.headNonEmpty(named).target, (earlier, { target }) => joinTargets(earlier, target)));
                     const limits = Record.map(contributing, (named) => systemsOf(named.map(Struct.get('platforms'))));
+                    const locals = new Set(rows.filter(Struct.get('local')).map(Struct.get('name')));
                     const declared = Record.map(merged, (target): TargetConfiguration => {
                         const states = Array.filterMap([target.options, ...Record.values<string, unknown>(target.configurations ?? {})], Filter.fromPredicateOption(decodeStatedOutputs));
                         return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((i) => `{options.outputs.${i}}`) }), ...(SEQUENCED_EXECUTORS.has(target.executor ?? '') ? spreadTarget(target) : target) };
@@ -773,7 +776,7 @@ const Plugin = Object.assign(
                         Record.union(joins, finalized, (joining, contributed) => mergeTargetConfigurations(contributed, joining)),
                         (target, name) => {
                             const platforms = systemsOf([...Option.toArray(Record.get(limits, name)), ...(memberships[name] ?? []).map((member) => limits[member.name] ?? [])]);
-                            return { ...target, ...(platforms.length > 0 && { metadata: { ...target.metadata, platforms } }) };
+                            return { ...target, ...((platforms.length > 0 || locals.has(name)) && { metadata: { ...target.metadata, ...(platforms.length > 0 && { platforms }), ...(locals.has(name) && { local: true }) } }) };
                         },
                     );
                     const { platforms = NxWorkspace.Platform.literals, ...stating } = metadata ?? {};

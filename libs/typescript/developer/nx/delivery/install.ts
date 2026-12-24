@@ -1,12 +1,14 @@
 import { constants, type Dirent } from 'node:fs';
 import { chmod, cp, lstat, readdir } from 'node:fs/promises';
 import { type } from 'node:os';
-import process, { pid } from 'node:process';
+import process, { pid, platform } from 'node:process';
+import { workspaceRoot } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
 import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
 import { Runtime } from '#/runtime';
+import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -34,12 +36,20 @@ const discard = Effect.fnUntraced(function* (folder: string) {
     yield* Effect.when(Effect.andThen(unseal(folder), fs.remove(folder, { recursive: true, force: true })), fs.exists(join(folder, MARK)));
 });
 
-const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
+const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, E, R>) {
     const [fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const holds = (outer: string, inner: string) => Option.isSome(resolveWithin(outer, relative(outer, inner)));
     const located = (at: string) => Effect.map(fs.realPath(dirname(resolve(at))), (directory) => ({ directory, at: join(directory, basename(resolve(at))) }));
+    const receiver = Option.filter(NxWorkspace.caller(), (caller) => prepare === undefined && caller.platform === platform);
+    const [fetches, placed] = Array.partition(pairs, ([source, destination]) =>
+        Option.all({ caller: receiver, from: Option.fromUndefinedOr(source) }).pipe(
+            Option.filter(({ from }) => holds(workspaceRoot, from) && !holds(workspaceRoot, destination)),
+            Option.match({ onNone: () => Result.fail([source, destination] as const), onSome: ({ caller, from }) => Result.succeed(caller.fetch(relative(workspaceRoot, resolve(from)), resolve(destination))) }),
+        ),
+    );
+    yield* Effect.all(fetches, { discard: true });
     const found = yield* Effect.forEach(
-        pairs,
+        placed,
         Effect.fnUntraced(function* ([source, destination]) {
             const from = yield* Option.fromUndefinedOr(source).pipe(Option.map(located), Effect.transposeOption);
             yield* Option.isSome(from) ? fs.makeDirectory(dirname(resolve(destination)), { recursive: true }) : Effect.void;
@@ -67,7 +77,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
                 Effect.fnUntraced(function* (origin) {
                     yield* Effect.uninterruptible(type() === 'Darwin' ? run(['/bin/cp', '-cpR', origin, artifact]) : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
                     yield* unseal(folder);
-                    yield* prepare(artifact, destination);
+                    yield* prepare?.(artifact, destination) ?? Effect.void;
                     return yield* io('lstat', artifact, () => lstat(artifact));
                 }),
             );

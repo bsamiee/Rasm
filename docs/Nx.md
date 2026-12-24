@@ -29,7 +29,9 @@ Workspace configuration and operations for Nx plugins.
 - Rows only some systems can run state them in `platforms`, and every system keeps them in its graph
 - Other systems hold such rows uncached and without inputs, and their executor ends each without running it
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
+- Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
+- `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers
 - Projects made of parts state a list under `clean`, one contribution per part with its own `cwd`, and the plugin joins them into one target
 - Publish rows state the variables they read in `credentials`

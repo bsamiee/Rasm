@@ -130,7 +130,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const hosts = [...matches.map(({ name, regex }) => ({ name, test: (word: string) => regex.test(word) })), ...packaged];
     const hostOf = (words: readonly string[]) => hosts.find(({ test }) => words.some(test))?.name;
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'sampling' | 'release'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'sampling' | 'release' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
     const defaults = context.nxJsonConfiguration.namedInputs?.['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'];
 
     // --- [PROJECTS]
@@ -241,15 +241,19 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
             ),
             ...when(installable.includes(root) ? configurations : [], (held) => {
                 const prerequisites = members.filter(({ root: at }) => installs.has(at) && dependenciesByRoot[root]?.includes(at) === true).map(Struct.get('name'));
-                return rowOf('install', {
-                    executor: context.executor('install'),
-                    weight: 1,
-                    cache: false,
-                    ...configured(held, ({ step }) => ({ tree, preset: step })),
-                    dependsOn: [...(buildable ? [targetName('build')] : []), ...(prerequisites.length > 0 ? [{ projects: prerequisites, target: targetName('install'), params: 'forward' as const }] : [])],
-                    inputs: scopedInputs(held),
-                    metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
-                });
+                return rowOf(
+                    'install',
+                    {
+                        executor: context.executor('install'),
+                        weight: 1,
+                        cache: false,
+                        ...configured(held, ({ step }) => ({ tree, preset: step })),
+                        dependsOn: [...(buildable ? [targetName('build')] : []), ...(prerequisites.length > 0 ? [{ projects: prerequisites, target: targetName('install'), params: 'forward' as const }] : [])],
+                        inputs: scopedInputs(held),
+                        metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
+                    },
+                    { local: true },
+                );
             }),
             ...when(packed, (held) =>
                 rowOf(
