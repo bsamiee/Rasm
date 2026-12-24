@@ -17,7 +17,7 @@ const reference = (id: string) => `<ItemGroup><PackageReference Include="${id}" 
 const documented = (directory: string, options = '') => project(properties({ OpenApiDocumentsDirectory: directory, OpenApiGenerateDocumentsOptions: options }));
 const documents = (...listed: readonly string[]) => ({ evaluated: { documents: listed }, declared: [{ configuration: 'Release', documents: listed }] });
 const configs = (...folders: readonly string[]) => ['', ...folders.map((folder) => `${folder}/`)].flatMap((folder) => [`${folder}.editorconfig`, `${folder}.globalconfig`]);
-const locked = (direct: string, id: string, version: string, dependencies: Record.ReadonlyRecord<string, string> = {}) => ({ [id]: { type: direct, resolved: version, contentHash: `sha512-${id.toLowerCase()}`, dependencies, ...(direct === 'Direct' && { requested: `[${version}, )` }) } });
+const locked = (...ids: readonly string[]) => Struct.Record(ids, { type: 'Transitive', resolved: '1.0.0', contentHash: '' });
 
 const SUPPORT = {
     'shared/Directory.Build.props': '<Project><Import Project="$(MSBuildThisFileDirectory)build/Common.props" /></Project>',
@@ -35,14 +35,8 @@ const SUPPORT = {
     'relocated/Directory.Build.props': `<Project>${properties(Record.mapEntries({ BaseOutputPath: 'bin', BaseIntermediateOutputPath: 'obj' }, (folder, name) => [name, `$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/${folder}/`]))}</Project>`,
     'layout/Directory.Build.props': `<Project>${properties({ UseArtifactsOutput: 'true' })}</Project>`,
     'release/Directory.Build.props': `<Project>${properties({ Version: '2.0.0' })}</Project>`,
-    'locked/App/packages.lock.json': Formatter.formatJson({
-        version: 2,
-        dependencies: {
-            'net10.0': { ...locked('Direct', 'Serilog.Sinks.File', '7.0.0', { Serilog: '4.3.0', 'Serilog.Formatting': '1.0.0' }), ...locked('Transitive', 'Serilog', '4.3.0'), ...locked('Transitive', 'Serilog.Formatting', '1.0.0', { Serilog: '4.3.0' }), core: { type: 'Project' } },
-            'net10.0-windows': { ...locked('Direct', 'serilog', '4.3.0', { 'Serilog.Platform': '2.0.0' }), ...locked('Transitive', 'Serilog.Platform', '2.0.0') },
-        },
-    }),
-    'locked/Custom/locks/custom.json': Formatter.formatJson({ version: 2, dependencies: { 'net10.0': {} } }),
+    'locked/App/packages.lock.json': Formatter.formatJson({ version: 2, dependencies: { 'net10.0': { ...locked('Serilog', 'Serilog.Formatting'), core: { type: 'Project' } }, 'net10.0-windows': locked('Serilog', 'Serilog.Platform') } }),
+    'locked/locks/custom.json': Formatter.formatJson({ version: 2, dependencies: { 'net10.0': {} } }),
     ...Struct.Record(['stated/Rules/AnalyzerReleases.Shipped.md', 'stated/Rules/AnalyzerReleases.Unshipped.md'], ''),
     'cases/RhinoBench/Directory.Build.props': `<Project><PropertyGroup><Configurations>Interface;Headless;Debug</Configurations><Configuration Condition="'$(Configuration)' == ''">Headless</Configuration><Optimize Condition="'$(Configuration)' != 'Debug'">true</Optimize><NxBenchArguments Condition="'$(Configuration)' == 'Interface'">--anyCategories Interface</NxBenchArguments><NxBenchSuite Condition="'$(Configuration)' == 'Interface'">Interface</NxBenchSuite></PropertyGroup></Project>`,
     'requested/Core/Core.csproj': project(),
@@ -86,19 +80,8 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     'relocated/src/Core/Core.csproj': [project(), { evaluated: { outputs: ['relocated/dist/Core/bin/Debug/net10.0', 'relocated/dist/Core/obj/Debug/net10.0/ref/Core.dll'], packed: 'relocated/dist/Core/bin/Debug' } }],
     'tests/Platform/Platform.csproj': [project(properties({ OutputType: 'Exe', IsTestingPlatformApplication: 'true' })), { test: true, testResults: 'tests/Platform/TestResults/Platform.csproj' }],
     'layout/tests/ApiTests/ApiTests.csproj': [project(properties({ IsTestProject: 'true' })), { test: true, testResults: 'layout/artifacts/test/layout/tests/ApiTests/ApiTests.csproj' }],
-    'locked/App/App.csproj': [
-        project(),
-        {
-            locks: ['locked/App/packages.lock.json'],
-            packages: [
-                { id: 'Serilog.Sinks.File', version: '7.0.0', hash: 'sha512-serilog.sinks.file', direct: true, dependencies: ['Serilog', 'Serilog.Formatting'] },
-                { id: 'Serilog', version: '4.3.0', hash: 'sha512-serilog', direct: true, dependencies: ['Serilog.Platform'] },
-                { id: 'Serilog.Formatting', version: '1.0.0', hash: 'sha512-serilog.formatting', direct: false, dependencies: ['Serilog'] },
-                { id: 'Serilog.Platform', version: '2.0.0', hash: 'sha512-serilog.platform', direct: false, dependencies: [] },
-            ],
-        },
-    ],
-    'locked/Custom/Custom.csproj': [project(properties({ NuGetLockFilePath: 'locks/custom.json' })), { locks: ['locked/Custom/locks/custom.json'] }],
+    'locked/App/App.csproj': [project(), { locks: ['locked/App/packages.lock.json'], packages: ['Serilog', 'Serilog.Formatting', 'Serilog.Platform'] }],
+    'locked/Custom/Custom.csproj': [project(properties({ NuGetLockFilePath: '../locks/custom.json' })), { locks: ['locked/locks/custom.json'], inputs: expect.arrayContaining(['locked/locks/custom.json']) }],
     'stated/Plugin/Plugin.csproj': [
         `<Project Sdk="Microsoft.NET.Sdk">${properties({ TargetFrameworks: 'net10.0;net10.0-windows', EnableWindowsTargeting: 'true', TestHost: 'rhino' })}<ItemGroup><NxImplicitDependency Include="Host" /><NxTestPackage Include="Shell" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxEnvironmentInput Include="HOST_INSTALLER" /><NxTestPackage Include="Installer" /></ItemGroup></Project>`,
         { testHost: 'rhino', projectType: 'library', environment: expect.arrayContaining(['HOST_INSTALLER']), testPackages: ['Installer', 'Shell'], implicit: [{ name: 'Host', linked: true, copied: true }], platforms: ['Linux', 'Windows', 'macOS'] },

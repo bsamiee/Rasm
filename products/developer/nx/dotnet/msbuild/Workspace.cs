@@ -8,7 +8,6 @@ using Microsoft.Build.Framework;
 using Microsoft.Build.Globbing;
 using Microsoft.Build.Graph;
 using NuGet.Configuration;
-using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -21,8 +20,6 @@ namespace MsbuildAnalyzer;
 internal sealed record Reference(string Root, string Declared, bool Linked, bool Copied, bool NamedOutput);
 
 internal sealed record Implicit(string Name, bool Linked, bool Copied);
-
-internal sealed record Package(string Id, string Version, string Hash, bool Direct, ImmutableArray<string> Dependencies);
 
 internal sealed record Tracking(string Shipped, string Unshipped);
 
@@ -54,7 +51,7 @@ internal sealed record Node(
     ImmutableArray<string> Supplied,
     ImmutableArray<string> Assemblies,
     ImmutableArray<string> Bases,
-    ImmutableArray<Package> Packages,
+    ImmutableArray<string> Packages,
     ImmutableArray<string> Locks,
     ImmutableArray<string> Restored,
     string TestResults,
@@ -364,9 +361,9 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
                         Kept(reference, "Private"),
                         !string.IsNullOrEmpty(reference.GetMetadataValue("OutputItemType")))))
                     .Distinct()],
-                Patterns(read + held.Loaded.Map(at => Path.Combine(root, at)), Outside),
+                Patterns(read + locks + held.Loaded.Map(at => Path.Combine(root, at)), Outside),
                 Sorted(inside + held.Loaded),
-                Patterns(imports + content + held.Loaded.Map(at => Path.Combine(root, at)), Outside),
+                Patterns(imports + content + locks + held.Loaded.Map(at => Path.Combine(root, at)), Outside),
                 Patterns(
                     from instance in instances
                     from item in toSeq(instance.GetItems("None"))
@@ -375,18 +372,11 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
                     supplied => Under(supplied, root)),
                 Sorted((evaluated + declared.Bind(static mode => mode.Instances)).Map(Assembly).Map(Placed)),
                 [.. bases.Map(at => Relative(root, at)).Distinct()],
-                [.. locks
-                    .Bind(static locked => toSeq(PackagesLockFileFormat.Read(locked).Targets))
-                    .Bind(static target => toSeq(target.Dependencies))
-                    .Filter(static dependency => dependency.Type is not PackageDependencyType.Project)
-                    .AsEnumerable()
-                    .GroupBy(static dependency => new PackageIdentity(dependency.Id, dependency.ResolvedVersion), PackageIdentityComparer.Default)
-                    .Select(static dependencies => new Package(
-                        dependencies.Key.Id,
-                        dependencies.Key.Version.ToNormalizedString(),
-                        dependencies.First().ContentHash,
-                        dependencies.Any(static dependency => dependency.Type is PackageDependencyType.Direct),
-                        [.. dependencies.SelectMany(static dependency => dependency.Dependencies).Select(static held => held.Id).Distinct(StringComparer.OrdinalIgnoreCase)]))],
+                Sorted(from locked in locks
+                       from target in toSeq(PackagesLockFileFormat.Read(locked).Targets)
+                       from dependency in toSeq(target.Dependencies)
+                       where dependency.Type is not PackageDependencyType.Project
+                       select dependency.Id),
                 [.. locks.Map(locked => Relative(root, locked))],
                 Sorted(instances.Bind(static instance => toSeq(instance.ImportPaths).Filter(import => Under(import, Extensions(instance)))).Map(restored => Relative(root, restored))),
                 Relative(root, Flag(outer, "UseArtifactsOutput")

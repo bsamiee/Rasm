@@ -1,10 +1,12 @@
 import { join, posix, resolve } from 'node:path';
+import process from 'node:process';
 import type { ExecutorContext } from '@nx/devkit';
+import { hashFile, hashObject } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, Formatter, Option, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,6 +23,7 @@ const Options = Schema.Struct({ project: Schema.NonEmptyString.annotate({ descri
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSubject = Schema.decodeUnknownOption(Options);
+const decodeRestored = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 
 const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly string[]) {
     const file = join(directory, 'batch.slnx');
@@ -29,45 +32,54 @@ const writeSolution = Effect.fnUntraced(function* (directory: string, projects: 
     return file;
 });
 
-const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, configurationName, taskGraph }: ExecutorContext, words: readonly string[] = []) {
+const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, configurationName, taskGraph }: ExecutorContext, words?: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
-    const record = join(directory, 'restored');
+    const record = join(directory, 'restored.json');
     yield* Runtime.hold(`${record}.lock`);
-    const invocation = yield* Config.option(Config.NonEmptyString(NxWorkspace.invocation));
-    const [held, ...lines] = Option.match(yield* NxWorkspace.read(record), { onNone: Array.empty<string>, onSome: (text) => text.split('\n') });
-    const restored = new Set(words.length === 0 && Option.exists(invocation, (id) => id === held) ? lines : []);
-    const pending = (targets: readonly { readonly project: string; readonly configuration?: string | undefined }[]) =>
-        new Map(
-            targets
-                .flatMap(({ project, configuration = '' }) =>
-                    Record.values(projectGraph.nodes[project]?.data.targets ?? {})
-                        .filter((target) => target.executor === RESTORE)
-                        .flatMap(({ options, configurations }) => Option.toArray(decodeSubject({ ...options, ...configurations?.[configuration] }))),
-                )
-                .map((subject) => [Formatter.formatJson(subject), subject] as const)
-                .filter(([key]) => !restored.has(key)),
-        );
+    const { stdout } = yield* run(['dotnet', '--version'], { cwd: root, env: MsbuildAnalyzer.environment });
+    const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.read(record), decodeRestored), Record.empty<string, string>);
     const planned = Record.values(taskGraph?.tasks ?? {}).map(Struct.get('target'));
     const own = projectName === undefined ? planned : [{ project: projectName, configuration: configurationName }];
-    const subjects = pending(own).size === 0 || Option.isNone(invocation) ? pending(own) : pending([...own, ...planned]);
+    const find = (targets: readonly { readonly project: string; readonly configuration?: string | undefined }[]) =>
+        Record.fromEntries(
+            targets.flatMap(({ project, configuration = '' }) =>
+                Record.values(projectGraph.nodes[project]?.data.targets ?? {})
+                    .filter((target) => target.executor === RESTORE)
+                    .flatMap(({ options, configurations, inputs = [] }) => Option.toArray(decodeSubject({ ...options, ...configurations?.[configuration] })).map((subject) => [Formatter.formatJson(subject), { subject, inputs }] as const)),
+            ),
+        );
+    const read = (rows: ReturnType<typeof find>) => {
+        const hashes = new Map<string, string | null>();
+        return Record.map(rows, ({ inputs }) => {
+            const files = inputs.filter(Predicate.isString).map((input) => [input, hashes.getOrInsertComputed(input, () => hashFile(resolve(root, input.replace('{workspaceRoot}/', '').replaceAll('\\', ''))))]);
+            const environment = inputs.flatMap((input) => (!Predicate.isString(input) && 'env' in input ? [[input.env, process.env[input.env]]] : []));
+            return hashObject([stdout, files, environment]);
+        });
+    };
+    const pending = (rows: ReturnType<typeof find>) => {
+        const states = read(rows);
+        return Record.filter(rows, (_, key) => words !== undefined || restored[key] !== states[key]);
+    };
+    const stale = pending(find(own));
+    const rows = Record.isEmptyRecord(stale) || words !== undefined ? stale : pending(find([...own, ...planned]));
     yield* Effect.forEach(
-        Record.values(Array.groupBy(subjects.values(), ({ project, configuration = '' }) => Formatter.formatJson([configuration, SOLUTIONS.has(posix.extname(project)) ? project : '']))),
+        Record.values(Array.groupBy(Record.values(rows).map(Struct.get('subject')), ({ project, configuration = '' }) => Formatter.formatJson([configuration, SOLUTIONS.has(posix.extname(project)) ? project : '']))),
         Effect.fnUntraced(function* (group) {
             const [{ project, configuration }] = group;
             const files = Array.map(group, (subject) => resolve(root, subject.project));
             const subject = files.length === 1 ? files[0] : yield* Effect.flatMap(fs.makeTempDirectoryScoped({ directory }), (folder) => writeSolution(folder, files));
-            yield* run(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...words], { cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'), env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
+            yield* run(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], { cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'), env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
         }, Effect.scoped),
         { discard: true },
     );
-    yield* Option.match(invocation, { onNone: () => Effect.void, onSome: (id) => fs.writeFileString(record, [id, ...restored, ...subjects.keys()].join('\n')) });
+    yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows) }));
 }, Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const restore = Object.assign(
-    executor.batch(Options, (tasks, context) => Stream.fromIterable(tasks.map(({ id }) => ({ task: id, result: { success: true, terminalOutput: '' } }))).pipe(Stream.onStart(prepare(context, tasks[0]?.options.__unparsed__)))),
+    executor.batch(Options, (tasks, context) => Stream.fromIterable(tasks.map(({ id }) => ({ task: id, result: { success: true, terminalOutput: '' } }))).pipe(Stream.onStart(prepare(context, tasks[0]?.options.__unparsed__ ?? [])))),
     { prepare, writeSolution },
 );
 
