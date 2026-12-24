@@ -53,10 +53,10 @@ pub(crate) enum Signing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) async fn adapter<'places>(
+pub(super) async fn adapter(
     start: &Start<Target>,
     mut environment: Environment,
-    places: impl IntoIterator<Item = &'places SourcePath>,
+    places: &[&SourcePath],
     interpreter: Option<&Utf8Path>,
     binary: Option<&Utf8Path>,
     address: Option<SocketAddr>,
@@ -97,7 +97,7 @@ pub(super) async fn adapter<'places>(
     let root = marked.unwrap_or_else(|| environment.folder.parent().map_or(&environment.root, |_| &environment.folder).clone());
 
     let handled = "process handle SIGUSR1 -p true -s false -n false".to_owned();
-    let listed = places.into_iter().filter_map(|place| match place {
+    let listed = places.iter().filter_map(|place| match place {
         SourcePath::File(file) => Some(format!("source list --file {file:?} --count 1")),
         SourcePath::Virtual(_) => None,
     });

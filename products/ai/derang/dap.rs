@@ -18,7 +18,7 @@ use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{DeserializeOwned, Deserializer, IntoDeserializer, Visitor};
 use serde::{Deserialize, Serialize as _, forward_to_deserialize_any};
 use serde_json::ser::{Formatter, Serializer};
-use serde_json::{Map, Value};
+use serde_json::{Number, Value};
 use tokio::io::AsyncWrite;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
@@ -40,20 +40,19 @@ const SEPARATOR: &str = "\r\n\r\n";
 #[derive(Deserialize)]
 struct Envelope {
     event: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Signed {
-    body: Payload,
+    body: Option<Payload>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Payload {
+    Null,
+    Bool(bool),
     Integer(i64),
+    Number(Number),
+    String(String),
     Items(Vec<Self>),
     Fields(BTreeMap<String, Self>),
-    Scalar(Value),
 }
 
 impl IntoDeserializer<'_, serde_json::Error> for Payload {
@@ -68,10 +67,13 @@ impl<'de> Deserializer<'de> for Payload {
     fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, serde_json::Error>
     where V: Visitor<'de> {
         match self {
+            Self::Null => visitor.visit_unit(),
+            Self::Bool(flag) => visitor.visit_bool(flag),
             Self::Integer(integer) => visitor.visit_i64(integer),
+            Self::Number(number) => number.deserialize_any(visitor),
+            Self::String(text) => visitor.visit_string(text),
             Self::Items(items) => visitor.visit_seq(SeqDeserializer::new(items.into_iter())),
             Self::Fields(fields) => visitor.visit_map(MapDeserializer::new(fields.into_iter())),
-            Self::Scalar(scalar) => scalar.deserialize_any(visitor),
         }
     }
 
@@ -79,15 +81,15 @@ impl<'de> Deserializer<'de> for Payload {
     where V: Visitor<'de> {
         match self {
             Self::Integer(id) => visitor.visit_u64(id.cast_unsigned()),
-            Self::Items(_) | Self::Fields(_) | Self::Scalar(_) => self.deserialize_any(visitor),
+            other @ (Self::Null | Self::Bool(_) | Self::Number(_) | Self::String(_) | Self::Items(_) | Self::Fields(_)) => other.deserialize_any(visitor),
         }
     }
 
     fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, serde_json::Error>
     where V: Visitor<'de> {
         match self {
-            Self::Scalar(scalar) if scalar.is_null() => visitor.visit_none(),
-            Self::Integer(_) | Self::Items(_) | Self::Fields(_) | Self::Scalar(_) => visitor.visit_some(self),
+            Self::Null => visitor.visit_none(),
+            other @ (Self::Bool(_) | Self::Integer(_) | Self::Number(_) | Self::String(_) | Self::Items(_) | Self::Fields(_)) => visitor.visit_some(other),
         }
     }
 
@@ -96,11 +98,11 @@ impl<'de> Deserializer<'de> for Payload {
         visitor.visit_newtype_struct(self)
     }
 
-    fn deserialize_enum<V>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, serde_json::Error>
+    fn deserialize_enum<V>(self, _name: &'static str, _variants: &'static [&'static str], visitor: V) -> Result<V::Value, serde_json::Error>
     where V: Visitor<'de> {
         match self {
-            Self::Scalar(scalar) => scalar.deserialize_enum(name, variants, visitor),
-            Self::Integer(_) | Self::Items(_) | Self::Fields(_) => self.deserialize_any(visitor),
+            Self::String(variant) => visitor.visit_enum(variant.into_deserializer()),
+            other @ (Self::Null | Self::Bool(_) | Self::Integer(_) | Self::Number(_) | Self::Items(_) | Self::Fields(_)) => other.deserialize_any(visitor),
         }
     }
 
@@ -156,13 +158,11 @@ impl Decoder for Framing {
         Ok(size.filter(|&size| size <= src.len()).map(|size| {
             self.body = None;
             let frame = src.split_to(size);
-            decoded::<Envelope>(&frame).and_then(|Envelope { event }| match event.as_deref() {
-                Some(events::Breakpoint::EVENT) => {
-                    let Signed { body } = decoded(&frame)?;
-                    serde_path_to_error::deserialize(body).map(Events::Breakpoint).map(Box::new).map(Message::Event)
-                }
-                _ => decoded(&frame),
-            })
+            match decoded::<Envelope>(&frame)? {
+                Envelope { event: Some(event), body: Some(body) } if event == events::Breakpoint::EVENT =>
+                    serde_path_to_error::deserialize(body).map(Events::Breakpoint).map(Box::new).map(Message::Event),
+                _ => serde_path_to_error::deserialize(decoded::<Payload>(&frame)?),
+            }
         }))
     }
 
@@ -206,8 +206,8 @@ impl Requests {
         let pending = self.waiters.remove(&seq);
         let permit = self.outgoing.as_ref().ok().filter(|_| self.cancels && pending.is_some()).cloned().map(mpsc::Sender::try_reserve_owned);
         match permit {
-            Some(Ok(permit)) => match encode::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None }) {
-                Ok(message) => drop(permit.send(message(self.sequence()))),
+            Some(Ok(permit)) => match serde_json::to_value(CancelArguments { request_id: Some(seq), progress_id: None }) {
+                Ok(arguments) => drop(permit.send(Message::Request(messages::Request { seq: self.sequence(), command: Cancel::COMMAND.to_owned(), arguments: Some(arguments) }))),
                 Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel undecodable"),
             },
             Some(Err(error)) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent"),
@@ -255,35 +255,56 @@ impl Connection {
 
     pub(crate) async fn begin<R>(&self, arguments: R::Arguments) -> Result<impl Future<Output = Result<R::Response, DerangError>>, DerangError>
     where R: Request {
-        let request = encode::<R>(arguments)?;
+        let pending = self.start_request(R::COMMAND, serde_json::to_value(arguments).map_err(io::Error::from)?).await?;
+        Ok(async move {
+            match pending.await? {
+                Some(body) => serde_path_to_error::deserialize(body),
+                None => serde_path_to_error::deserialize(Payload::Null).or_else(|_null| serde_path_to_error::deserialize(Payload::Fields(BTreeMap::new()))),
+            }
+            .map_err(|source| DerangError::from(Fault::Answer { command: R::COMMAND, source }))
+        })
+    }
+
+    async fn start_request(&self, command: &'static str, arguments: Value) -> Result<impl Future<Output = Result<Option<Payload>, DerangError>>, DerangError> {
         let (waiter, answered) = oneshot::channel();
-        let sent = self.send(request, Some(waiter)).await?;
-        let abandoned = DropGuard::new(sent, |seq| {
-            self.0.requests.with_mut(|link| link.abandon(seq));
-        });
+        let sent = self.send(Message::Request(messages::Request { seq: 0, command: command.to_owned(), arguments: Some(arguments) }), Some(waiter)).await?;
+        let abandoned = DropGuard::new(sent, |seq| self.0.requests.with_mut(|link| link.abandon(seq)));
+        let substitute = |format: String, variables: Option<BTreeMap<String, String>>| variables.iter().flatten().fold(format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value));
         Ok(async move {
             let _abandoned = abandoned;
             let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };
-            decode_response::<R>(answered.await.map_err(closed)?)
+            let Response { success, body, message, .. } = answered.await.map_err(closed)?;
+            let unreadable = |source| DerangError::from(Fault::Answer { command, source });
+            if success {
+                body.map(serde_path_to_error::deserialize::<_, Payload>).transpose().map_err(unreadable)
+            } else {
+                let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(unreadable)?.and_then(|refused| refused.error);
+                let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(unreadable)?;
+                Err(Fault::Refused { command, message, detail: refusal.map(|held| substitute(held.format, variables)) }.into())
+            }
         })
     }
 
     pub(crate) fn answer(&self, response: Response) { _ = self.0.requests.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| drop(waiter.send(response))); }
 
     pub(crate) async fn respond(&self, asked: &messages::Request, refusal: Option<String>) -> Result<(), DerangError> {
-        let answer = |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal });
-        self.send(answer, None).await.map(drop)
+        self.send(Message::Response(Response { seq: 0, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal }), None).await.map(drop)
     }
 
-    async fn send(&self, message: impl FnOnce(u64) -> Message, waiter: Option<oneshot::Sender<Response>>) -> Result<u64, DerangError> {
+    async fn send(&self, mut message: Message, waiter: Option<oneshot::Sender<Response>>) -> Result<u64, DerangError> {
         let died = |source| DerangError::Died { suspension: None, source };
         let sender = self.0.requests.lock().outgoing.clone().map_err(died)?;
         let reserved = sender.reserve_owned().await.map_err(|_| died(self.cause()))?;
         self.0.requests.with_mut(|link| {
             link.outgoing.as_ref().map_err(|source| died(source.clone()))?;
             let seq = link.sequence();
+            match &mut message {
+                Message::Request(request) => request.seq = seq,
+                Message::Response(response) => response.seq = seq,
+                Message::Event(_) => (),
+            }
             link.waiters.extend(waiter.map(|waiter| (seq, waiter)));
-            drop(reserved.send(message(seq)));
+            drop(reserved.send(message));
             Ok(seq)
         })
     }
@@ -308,28 +329,6 @@ impl Connection {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn encode<R>(arguments: R::Arguments) -> Result<impl FnOnce(u64) -> Message, io::Error>
-where R: Request {
-    let arguments = Some(serde_json::to_value(arguments)?);
-    Ok(move |seq| Message::Request(messages::Request { seq, command: R::COMMAND.to_owned(), arguments }))
-}
-
-fn decode_response<R>(response: Response) -> Result<R::Response, DerangError>
-where R: Request {
-    let Response { success, body, message, .. } = response;
-    let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
-    match (success, body) {
-        (true, Some(body)) => serde_path_to_error::deserialize::<_, Payload>(body).and_then(serde_path_to_error::deserialize).map_err(unreadable),
-        (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(unreadable),
-        (false, body) => {
-            let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(unreadable)?.and_then(|refused| refused.error);
-            let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(unreadable)?;
-            let detail = refusal.map(|held| variables.iter().flatten().fold(held.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value)));
-            Err(Fault::Refused { command: R::COMMAND, message, detail }.into())
-        }
-    }
-}
 
 pub(crate) fn decoded<T>(input: &[u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
 where T: DeserializeOwned {

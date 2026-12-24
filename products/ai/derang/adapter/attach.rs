@@ -395,7 +395,7 @@ impl AttachTarget {
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
 
-        let mut prepared = super::configuration::adapter(start, environment, core::iter::empty(), None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
+        let mut prepared = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
         prepared.adapter.release = release;
         Ok(prepared)
     }

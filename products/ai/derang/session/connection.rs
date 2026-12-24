@@ -95,7 +95,7 @@ impl Session {
         let quit = CancellationToken::new();
         let preparing = quit.clone().drop_guard();
         let (prepared, request) = match &start.target {
-            Target::Launch(launch) => (launch.prepare(&start, caller, registry.places()).await, StartDebuggingRequestArgumentsRequest::Launch),
+            Target::Launch(launch) => (launch.prepare(&start, caller, &registry.places().collect::<Vec<_>>()).await, StartDebuggingRequestArgumentsRequest::Launch),
             Target::Attach(attached) => (attached.prepare(&start, caller, process.as_ref(), tracker, &spawned, tools, &quit).await, StartDebuggingRequestArgumentsRequest::Attach),
         };
         let Prepared { adapter, transport, configuration, notice } = match prepared {
