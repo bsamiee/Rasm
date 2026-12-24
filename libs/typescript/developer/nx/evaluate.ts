@@ -47,16 +47,17 @@ const send = (pool: Pool.Pool<Worker>, request: typeof WorkerRequest.Type, subje
     Pool.use(pool, (worker) =>
         worker.threadId === -1
             ? Effect.as(Pool.invalidate(pool, worker), Option.none<typeof WorkerReply.Type>())
-            : Effect.sync(() => {
-                  worker.ref();
-                  worker.postMessage(request, []);
-              }).pipe(
+            : Effect.raceAllFirst([
+                  received(worker, subject, 'message'),
+                  Effect.flatMap(received(worker, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
                   Effect.andThen(
-                      Effect.raceFirst(
-                          received(worker, subject, 'message'),
-                          Effect.flatMap(received(worker, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
-                      ),
+                      Effect.sync(() => {
+                          worker.ref();
+                          worker.postMessage(request, []);
+                      }),
+                      Effect.never,
                   ),
+              ]).pipe(
                   Effect.flatMap(([raw]) => Effect.fromOption(decodeReply(raw), () => new Cause.UnknownError(raw, subject))),
                   Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.sync(() => worker.unref()) : Pool.invalidate(pool, worker))),
                   Effect.asSome,

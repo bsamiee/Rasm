@@ -9,7 +9,9 @@ import { describe, expect } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = Workspace.it.extend('history', async ({ workspace }) => {
-    const graph = await workspace.write({ '.gitignore': '.bin/\n.cache/\nbuilt.txt\nlocal.txt\n', 'package.json': '{ "name": "repo", "workspaces": ["lib"] }', 'lib/package.json': '{ "name": "lib", "nx": { "targets": { "bench": { "executor": "nx:noop" } } } }', 'input.txt': 'fork' }).graph({});
+    const graph = await workspace
+        .write({ '.gitignore': '.bin/\n.cache/\nbuilt.txt\nlocal.txt\n', 'package.json': '{ "name": "repo", "workspaces": ["lib"] }', 'package-lock.json': '{}', 'lib/package.json': '{ "name": "lib", "nx": { "targets": { "bench": { "executor": "nx:noop" } } } }', 'input.txt': 'fork' })
+        .graph({});
     const task = { graph, project: 'lib', target: 'bench' };
     const git = workspace.nested(task).committed();
     const fork = git('rev-parse', 'HEAD').toString().trim();

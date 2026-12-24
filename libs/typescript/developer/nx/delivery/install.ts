@@ -1,46 +1,62 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { hash } from 'node:crypto';
-import { chmod, constants, cp, lstat, readdir } from 'node:fs/promises';
-import { platform } from 'node:os';
+import { constants, type Dirent } from 'node:fs';
+import { chmod, cp, lstat, readdir } from 'node:fs/promises';
+import { type } from 'node:os';
 import process, { pid } from 'node:process';
+import { promisify } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Result, Struct } from 'effect';
+import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
 import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
 import { Runtime } from '#/runtime';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
+const MARK = '.gitignore';
 const STAGING = /^\.nx-install-(?<owner>\d+)-/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const io = <A>(method: string, pathOrDescriptor: string, operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
 
-const own = Effect.fnUntraced(function* (folder: string) {
+const own = Effect.fnUntraced(function* (folder: string, covers: (entry: Dirent) => boolean) {
     const { join } = yield* Path.Path;
     const held = yield* io('readdir', folder, () => readdir(folder, { recursive: true, withFileTypes: true }));
     yield* Effect.forEach(
-        held.flatMap((each) => (each.isSymbolicLink() ? [] : [join(each.parentPath, each.name)])),
+        held.filter(covers).map(({ parentPath, name }) => join(parentPath, name)),
         (at) => io('chmod', at, () => lstat(at).then(({ mode }) => chmod(at, (mode & 0o7777) | constants.S_IWUSR))),
         { concurrency: 'unbounded', discard: true },
     );
 });
+const unseal = (folder: string) => own(folder, (entry) => entry.isDirectory());
 
-const discard = (folder: string) => own(folder).pipe(Effect.andThen(FileSystem.FileSystem.use((fs) => fs.remove(folder, { recursive: true, force: true }))));
+const discard = Effect.fnUntraced(function* (folder: string) {
+    const [fs, { join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    yield* Effect.when(Effect.andThen(unseal(folder), fs.remove(folder, { recursive: true, force: true })), fs.exists(join(folder, MARK)));
+});
+
+const isEnded = (owner: number) => Option.exists(Result.getFailure(Result.try({ try: () => process.kill(owner, 0), catch: (cause) => cause })), (cause) => Predicate.hasProperty(cause, 'code') && cause.code === 'ESRCH');
+
+const copy = (from: string, to: string) => Effect.uninterruptible(io<unknown>('cp', from, () => (type() === 'Darwin' ? promisify(execFile)('/bin/cp', ['-cpR', from, to]) : cp(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))));
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
     const [fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const holds = (outer: string, inner: string) => Option.isSome(resolveWithin(outer, relative(outer, inner)));
     const located = (at: string) => Effect.map(fs.realPath(dirname(resolve(at))), (directory) => ({ directory, at: join(directory, basename(resolve(at))) }));
-    const targets = yield* Effect.forEach(
+    const found = yield* Effect.forEach(
         pairs,
         Effect.fnUntraced(function* ([source, destination]) {
             const from = yield* Option.fromUndefinedOr(source).pipe(Option.map(located), Effect.transposeOption);
-            yield* fs.makeDirectory(dirname(resolve(destination)), { recursive: true });
-            return { from: Option.map(from, Struct.get('at')), to: yield* located(destination), destination };
+            yield* Option.isSome(from) ? fs.makeDirectory(dirname(resolve(destination)), { recursive: true }) : Effect.void;
+            const to = yield* located(destination).pipe(
+                Effect.asSome,
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+            );
+            return Option.map(to, (held) => ({ from: Option.map(from, Struct.get('at')), to: held, destination }));
         }),
     );
+    const targets = Array.getSomes(found);
     yield* Effect.forEach(
         targets.filter(({ to }, index) => targets.some((other, at) => Option.exists(other.from, (from) => holds(from, to.at) || holds(to.at, from)) || (index !== at && holds(other.to.at, to.at)))),
         ({ to }) => Effect.fail(PlatformError.badArgument({ module: 'FileSystem', method: 'install', description: `Install path overlaps a source or another destination: ${to.at}` })),
@@ -50,18 +66,18 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         targets,
         Effect.fnUntraced(function* ({ from, to: { at, directory }, destination }) {
             const folder = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.nx-install-${pid}-` }), (made) => Effect.orDie(discard(made)));
-            yield* fs.writeFileString(join(folder, '.gitignore'), '*\n');
+            yield* fs.writeFileString(join(folder, MARK), '*\n');
             const artifact = join(folder, basename(at));
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* io<unknown>('cp', origin, () => (platform() === 'darwin' ? Promise.try(() => execFileSync('/bin/cp', ['-cpR', origin, artifact], { stdio: 'pipe' })) : cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
-                    yield* own(folder);
+                    yield* copy(origin, artifact);
+                    yield* unseal(folder);
                     yield* prepare(artifact, destination);
                     return yield* io('lstat', artifact, () => lstat(artifact));
                 }),
             );
-            return { at, artifact, previous: join(folder, 'previous'), made: yield* Effect.transposeOption(copied) };
+            return { at, folder, artifact, previous: join(folder, 'previous'), made: yield* Effect.transposeOption(copied) };
         }),
         { concurrency: 'unbounded' },
     );
@@ -69,14 +85,16 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     yield* Effect.forEach(directories, (directory) => Runtime.hold(join(workspaceDataDirectory, 'install', `${hash('sha256', directory)}.lock`)), { discard: true });
     yield* Effect.forEach(
         staged,
-        Effect.fnUntraced(function* ({ at, artifact, previous, made }) {
+        Effect.fnUntraced(function* ({ at, folder, artifact, previous, made }) {
+            const retain = (cause: unknown) => Effect.andThen(fs.remove(join(folder, MARK)), Effect.die(new Error(`Could not restore ${at}. Previous installation remains at ${previous}`, { cause })));
+            const clear = fs.remove(at, { recursive: true, force: true });
             const aside = fs.rename(at, previous);
             yield* Effect.acquireRelease(
                 (Option.exists(made, (stats) => stats.isFile()) ? Effect.catch(fs.link(at, previous), () => aside) : aside).pipe(
                     Effect.as(true),
                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
                 ),
-                (held, exit) => Effect.orDie(Exit.isSuccess(exit) ? Effect.void : Effect.andThen(fs.remove(at, { recursive: true, force: true }), held ? fs.rename(previous, at) : Effect.void)),
+                (held, exit) => Effect.orDie(Exit.match(exit, { onSuccess: () => Effect.void, onFailure: () => (held ? Effect.catch(Effect.andThen(clear, fs.rename(previous, at)), retain) : clear) })),
             );
             yield* Option.isSome(made) ? fs.rename(artifact, at) : Effect.void;
         }),
@@ -88,11 +106,12 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             Array.map((name) => ({ at: join(directory, name), owner: STAGING.exec(name)?.groups?.['owner'] })),
         ),
     );
-    const abandoned = beside.flat().filter(({ owner }) => owner !== undefined && Result.isFailure(Result.try(() => process.kill(Number(owner), 0))));
+    const abandoned = beside.flat().filter(({ owner }) => owner !== undefined && isEnded(Number(owner)));
     yield* Effect.forEach(abandoned, ({ at }) => Effect.ignore(discard(at)), { discard: true });
 }, Effect.scoped);
 
 const install = Object.assign(replace, {
+    writable: (folder: string) => own(folder, (entry) => !entry.isSymbolicLink()),
     files: (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted())),
     stage: Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
         const [fs, { dirname, join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);

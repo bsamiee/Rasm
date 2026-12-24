@@ -23,7 +23,7 @@
                             "required": ["apply"],
                             "additionalProperties": true
                         },
-                        { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
+                        { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" } }, "required": ["executor"], "additionalProperties": true }
                     ]
                 }
             ],
@@ -41,37 +41,13 @@
                         "required": ["apply"],
                         "additionalProperties": true
                     },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
+                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" } }, "required": ["executor"], "additionalProperties": true }
                 ]
             }
         },
-        "cacheCommands": {
-            "type": "array",
-            "description": "Commands and executor steps run once every upgrade command succeeds, removing what the moved versions left stale",
-            "default": [],
-            "items": {
-                "anyOf": [
-                    { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "command": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                            "cwd": { "type": "string" },
-                            "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                            "forwardAllArgs": { "type": "boolean" },
-                            "when": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }
-                        },
-                        "required": ["command"],
-                        "additionalProperties": true
-                    },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
-                ]
-            }
-        },
-        "cwd": { "type": "string", "description": "Folder the commands run in, relative to the workspace root", "default": "." },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["commands"],
     "additionalProperties": true,
-    "description": "Runs the upgrade commands and executor steps of every tool of a project, then removes what they left stale"
+    "description": "Runs the upgrade commands and executor steps of every tool of a project"
 }

@@ -1,5 +1,7 @@
-import { chmodSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
+import { execPath, pid } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { Runtime } from '@rasm/nx/runtime';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -14,7 +16,7 @@ const test = Workspace.it.extend('installed', ({ workspace }) => {
     return {
         at,
         read: (folder: string) => Record.fromEntries([...workspace.files()].filter((file) => file.startsWith(`${folder}${sep}`)).map((file) => [file.slice(folder.length + 1), readFileSync(at(file), 'utf-8')] as const)),
-        run: (pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string) => Effect.Effect<unknown, Error>) =>
+        run: (pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, Error>) =>
             Runtime(install(pairs, prepare))
                 .then(() => undefined)
                 .catch((error: unknown) => error),
@@ -26,11 +28,20 @@ const test = Workspace.it.extend('installed', ({ workspace }) => {
 describe('install', () => {
     test('replaces a file with its source, keeping the mode of the source', async ({ workspace, installed: { at, run } }) => {
         workspace.write({ 'src/tool.sh': '#!/bin/sh\necho 2\n', 'dest/tool.sh': '#!/bin/sh\necho 1\n' });
-        chmodSync(at('src/tool.sh'), 0o751);
+        chmodSync(at('src/tool.sh'), 0o551);
 
         const failure = await run([[at('src/tool.sh'), at('dest/tool.sh')]]);
 
-        expect([failure, readFileSync(at('dest/tool.sh'), 'utf-8'), statSync(at('dest/tool.sh')).mode & 0o777]).toStrictEqual([undefined, '#!/bin/sh\necho 2\n', 0o751]);
+        expect([failure, readFileSync(at('dest/tool.sh'), 'utf-8'), statSync(at('dest/tool.sh')).mode & 0o777]).toStrictEqual([undefined, '#!/bin/sh\necho 2\n', 0o551]);
+    });
+
+    test('opens every file of the copy to edits where its preparation asks for it, leaving the source sealed', async ({ workspace, installed: { at, run } }) => {
+        workspace.write({ 'src/app/sealed.txt': 'sealed' });
+        chmodSync(at('src/app/sealed.txt'), 0o444);
+
+        const failure = await run([[at('src/app'), at('dest/app')]], install.writable);
+
+        expect([failure, ...['dest', 'src'].map((side) => statSync(at(`${side}/app/sealed.txt`)).mode & 0o777)]).toStrictEqual([undefined, 0o644, 0o444]);
     });
 
     test('replaces a folder with its source, keeping no file only the previous install held', async ({ workspace, installed: { at, read, run } }) => {
@@ -60,9 +71,10 @@ describe('install', () => {
         const failure = await run([
             [undefined, at('dest/app')],
             [undefined, at('dest/never')],
+            [undefined, at('absent/app')],
         ]);
 
-        expect([failure, read('dest')]).toStrictEqual([undefined, { 'other.txt': 'other' }]);
+        expect([failure, read('dest'), existsSync(at('absent'))]).toStrictEqual([undefined, { 'other.txt': 'other' }, false]);
     });
 
     test.for([
@@ -94,6 +106,33 @@ describe('install', () => {
         const failure = await run([[at('src/app'), at('dest/app')]], prepare);
 
         expect([matchError(reason)(failure), read('dest'), readdirSync(at('dest'))]).toStrictEqual([true, { 'app/kept.txt': 'old' }, ['app']]);
+    });
+
+    test('restores what it replaced and removed where a later destination refuses its install', async ({ workspace, installed: { at, read, run }, onTestFinished }) => {
+        workspace.write({ 'src/app/kept.txt': 'new', 'src/added.txt': 'new', 'src/last.txt': 'new', 'dest/app/kept.txt': 'old', 'dest/retired.txt': 'old', 'sealed/last.txt': 'old' });
+        onTestFinished(() => chmodSync(at('sealed'), 0o755));
+
+        const failure = await run(
+            [
+                [at('src/app'), at('dest/app')],
+                [at('src/added.txt'), at('dest/added.txt')],
+                [undefined, at('dest/retired.txt')],
+                [at('src/last.txt'), at('sealed/last.txt')],
+            ],
+            (_, to) => Effect.sync(() => (to === at('sealed/last.txt') ? chmodSync(at('sealed'), 0o555) : undefined)),
+        );
+
+        expect([matchError(/sealed/v)(failure), read('dest'), readFileSync(at('sealed/last.txt'), 'utf-8')]).toStrictEqual([true, { 'app/kept.txt': 'old', 'retired.txt': 'old' }, 'old']);
+    });
+
+    test('removes the staging folders of ended installs, leaving those of running ones and one holding what could not be restored', async ({ workspace, installed: { at, run } }) => {
+        const ended = execFileSync(execPath, ['--print', 'process.pid'], { encoding: 'utf-8' }).trim();
+        const [abandoned, running, foreign, retained] = [`${ended}-a`, `${pid}-b`, '1-c', `${ended}-d`].map((name) => `.nx-install-${name}`);
+        workspace.write({ 'src/tool.txt': 'new', [`dest/${abandoned}/.gitignore`]: '*', [`dest/${running}/.gitignore`]: '*', [`dest/${foreign}/.gitignore`]: '*', [`dest/${retained}/previous`]: 'old' });
+
+        const failure = await run([[at('src/tool.txt'), at('dest/tool.txt')]]);
+
+        expect([failure, new Set(readdirSync(at('dest')))]).toStrictEqual([undefined, new Set([running, foreign, retained, 'tool.txt'])]);
     });
 
     test('leaves one whole source installed after two installs into one destination at once', async ({ workspace, installed: { at, read, run } }) => {
