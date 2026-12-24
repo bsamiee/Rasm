@@ -168,7 +168,7 @@ auto press(const std::shared_ptr<scene::List>& list,
     const auto take = [&](std::vector<std::uint32_t> writes, scene::Evaluation& evaluation) {
         const scene::Reader reader{target, evaluation, part};
         const std::span<const rhino_motion> motions = scene::drag_motions(rows, part);
-        std::vector<double> initials = scene::values_of(target, &scene::Value::current);
+        std::vector<double> initials = target.values | std::views::transform(&scene::Value::current) | std::ranges::to<std::vector>();
         auto carriers = outer_of(reader);
         const ON_Xform outer = placement_of(reader, carriers, initials);
         const ON_Xform into = outer.Inverse();
@@ -604,6 +604,13 @@ auto apply_move(Holding& held, rhino_range columns, std::span<const double> requ
                     return apply_resolution(scene::Reader{*held.list, scene::viewless(*held.list, now), part}, held, primary, std::move(resolution), now);
                 });
         });
+}
+
+auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
+    const std::span<const rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
+    const std::span<const rhino_motion> dragged = scene::drag_motions(rows, part);
+    const auto carries = [dragged](const rhino_motion& motion) { return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; }); };
+    return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
 }
 
 // --- [FEEDBACK]

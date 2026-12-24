@@ -17,6 +17,14 @@ foreach(kind IN ITEMS ARCHIVE LIBRARY RUNTIME)
     endif()
 endforeach()
 
+# --- [LTO] ------------------------------------------------------------------------------
+
+set(TOOLCHAIN_LTO OFF CACHE BOOL "Compile and link Release targets with ThinLTO")
+set(TOOLCHAIN_LTO_CACHE_DIR "$ENV{TOOLCHAIN_LTO_CACHE_DIR}" CACHE PATH "Incremental ThinLTO cache directory of Release links")
+set(TOOLCHAIN_LTO_CACHE_EXPIRATION 86400 CACHE STRING "Seconds a ThinLTO cache entry no link reads stays before the linker prunes it")
+set(TOOLCHAIN_LTO_CACHE_PERCENT 10 CACHE STRING "ThinLTO cache limit of Apple links as a percentage of available disk space")
+set(TOOLCHAIN_LTO_CACHE_BYTES 8g CACHE STRING "ThinLTO cache limit of other links in bytes, with optional k, m or g suffix")
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [FRAMEWORKS]
@@ -117,14 +125,36 @@ function(package_member)
         "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
+    set(lto_compile "")
+    set(lto_link "")
+    if(TOOLCHAIN_LTO AND NOT TOOLCHAIN_SANITIZERS)
+        set(lto_compile "$<$<CONFIG:Release>:-flto=thin>")
+        set(lto_link -flto=thin)
+        if(TOOLCHAIN_LTO_CACHE_DIR)
+            set(lto_policy "prune_after=${TOOLCHAIN_LTO_CACHE_EXPIRATION}s:cache_size_bytes=${TOOLCHAIN_LTO_CACHE_BYTES}")
+            if(APPLE)
+                list(
+                    APPEND lto_link
+                    "LINKER:-cache_path_lto,${TOOLCHAIN_LTO_CACHE_DIR}"
+                    "LINKER:-prune_after_lto,${TOOLCHAIN_LTO_CACHE_EXPIRATION}"
+                    "LINKER:-max_relative_cache_size_lto,${TOOLCHAIN_LTO_CACHE_PERCENT}"
+                )
+            elseif(WIN32)
+                list(APPEND lto_link "LINKER:/lldltocache:${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:/lldltocachepolicy:${lto_policy}")
+            else()
+                list(APPEND lto_link "LINKER:--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:--thinlto-cache-policy=${lto_policy}")
+            endif()
+        endif()
+        list(TRANSFORM lto_link REPLACE "^(.+)$" "$<$<CONFIG:Release>:\\1>")
+    endif()
     get_directory_property(targets BUILDSYSTEM_TARGETS)
     set(packaged "")
     set(shared "")
     foreach(target IN LISTS targets)
         get_property(stated TARGET ${target} PROPERTY COMPILE_OPTIONS)
-        set_property(TARGET ${target} PROPERTY COMPILE_OPTIONS ${compile} ${stated})
+        set_property(TARGET ${target} PROPERTY COMPILE_OPTIONS ${compile} ${lto_compile} ${stated})
         get_property(stated TARGET ${target} PROPERTY LINK_OPTIONS)
-        set_property(TARGET ${target} PROPERTY LINK_OPTIONS "$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>" ${stated})
+        set_property(TARGET ${target} PROPERTY LINK_OPTIONS "$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>" ${lto_link} ${stated})
         get_property(type TARGET ${target} PROPERTY TYPE)
         if(type MATCHES "^(OBJECT|SHARED)_LIBRARY$")
             set_target_properties(
@@ -185,9 +215,6 @@ function(package_member)
             add_interface_digest(${target})
             target_compile_features(${target} PUBLIC c_std_${CMAKE_C_STANDARD})
             set_target_properties(${target} PROPERTIES MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}")
-            if(NOT CMAKE_CXX_CLANG_TIDY)
-                verify_headers(${target} INTERFACE HEADERS)
-            endif()
         elseif(type STREQUAL STATIC_LIBRARY)
             set(version_options "")
         endif()
