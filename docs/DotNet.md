@@ -234,19 +234,20 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [10]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props        | Local restores write locks, CI matches them  |
 |  [11]   | `RestoreUseStaticGraphEvaluation`                             | Both props files  | Static-graph restore                         |
 |  [12]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props        | No framework fallback, no audit fetch        |
-|  [13]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                      |
-|  [14]   | `CentralPackageTransitivePinningEnabled`                      | Catalog           | Pins in every project but Roslyn components  |
-|  [15]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props        | No commit stamp, sources inside each PDB     |
-|  [16]   | `DebugType` `embedded`                                        | Root props        | PDB inside each assembly                     |
-|  [17]   | `DeterministicTimestamp`                                      | Root props        | Identical packages from identical input      |
-|  [18]   | `SatelliteResourceLanguages` `en`                             | Root props        | English satellite assemblies alone           |
-|  [19]   | `Configuration` `Release` default                             | Root props        | Optimized builds unless `-c` names another   |
-|  [20]   | `xcode-asan` configuration                                    | Props and targets | Address Sanitizer native libraries on macOS  |
-|  [21]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets      | Publish compares file sizes and timestamps   |
-|  [22]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails |
-|  [23]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
-|  [24]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
-|  [25]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
+|  [13]   | `RestoreEnableAnalyzerAssets`                                 | Root props        | Analyzers under each reference's asset rules |
+|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                      |
+|  [15]   | `CentralPackageTransitivePinningEnabled`                      | Catalog           | Pins in every project but Roslyn components  |
+|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props        | No commit stamp, sources inside each PDB     |
+|  [17]   | `DebugType` `embedded`                                        | Root props        | PDB inside each assembly                     |
+|  [18]   | `DeterministicTimestamp`                                      | Root props        | Identical packages from identical input      |
+|  [19]   | `SatelliteResourceLanguages` `en`                             | Root props        | English satellite assemblies alone           |
+|  [20]   | `Configuration` `Release` default                             | Root props        | Optimized builds unless `-c` names another   |
+|  [21]   | `xcode-asan` configuration                                    | Props and targets | Address Sanitizer native libraries on macOS  |
+|  [22]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets      | Publish compares file sizes and timestamps   |
+|  [23]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails |
+|  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
+|  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
+|  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
