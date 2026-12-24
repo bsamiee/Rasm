@@ -38,7 +38,7 @@ const resolveUnits = executor(
         const directory = resolve(root, cwd);
         const output = resolve(root, outputDir);
         const cargo = <A>(schema: Schema.Codec<A, string>, ...args: readonly string[]) => run(['cargo', ...args, '--all-features', '--locked'], { cwd: directory }).pipe(Effect.flatMap(({ stdout, subject }) => NxWorkspace.decode(schema, subject)(stdout)));
-        const { lockfile } = yield* CargoConfig.load(root, cwd, (at) => NxWorkspace.read(resolve(root, at)));
+        const { lockfile } = yield* CargoConfig.load(root, cwd);
         const [lock, { profile, workspace = {} }, { packages }, graphs] = yield* Effect.all(
             [
                 fs.readFileString(resolve(root, lockfile)).pipe(Effect.flatMap(NxWorkspace.decode(Lock, lockfile, { parse: Toml.parse }))),

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { join, posix, resolve } from 'node:path';
+import { join, posix } from 'node:path';
 import process from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations } from '@nx/devkit/internal';
@@ -113,15 +113,14 @@ const plugin = Plugin({
                         .filter(NxWorkspace.isContained),
                 };
             });
-            const readFile = (at: string) => NxWorkspace.read(resolve(workspaceRoot, at));
             const [{ patch = {}, profile = {} }, config, installConfigs, packageTables] = yield* Effect.all(
                 [
                     NxWorkspace.decodeFile(CargoManifest, manifest, { root: workspaceRoot, parse: Toml.parse }),
-                    CargoConfig.load(workspaceRoot, cwd, readFile),
+                    CargoConfig.load(workspaceRoot, cwd),
                     Effect.all(
                         Record.fromIterableWith(
                             crates.filter(({ kinds, versioned }) => versioned && kinds('bin').length > 0),
-                            ({ root }) => [root, CargoConfig.load(workspaceRoot, cwd, readFile, root)] as const,
+                            ({ root }) => [root, CargoConfig.load(workspaceRoot, cwd, root)] as const,
                         ),
                         { concurrency: 'unbounded' },
                     ),
