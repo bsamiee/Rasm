@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel, Schema } from 'effect';
+import { Array, Effect, ErrorReporter, type LogLevel, Predicate, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,6 +16,9 @@ class NxError extends ReasonError.tagged<NxError>()('NxError', {
     Unavailable: {},
     Ambiguous: { candidates: Schema.NonEmptyArray(Schema.String) },
 }) {
+    static readonly single = (candidates: readonly string[], expected: string, subject: string): Effect.Effect<string, NxError> =>
+        Array.match(candidates, { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected }, subject)), onNonEmpty: (found) => (Predicate.isTupleOf(found, 1) ? Effect.succeed(found[0]) : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: found }, subject))) });
+
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return SEVERITY[this.reason._tag];
     }

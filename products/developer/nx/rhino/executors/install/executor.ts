@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Predicate, Schema, String } from 'effect';
+import { Array, Cause, Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Schema, String } from 'effect';
 import { Yaml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,13 +27,12 @@ const decodeVersion = Schema.decodeEffect(Schema.Trim.check(Schema.isPattern(/^[
 const installYak = executor(Schema.Struct({ name: Schema.NonEmptyString.annotate({ description: 'Name of the Rhino package being installed' }) }).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ name, __unparsed__ }, { files, root }) {
     const host = platform === 'darwin' || platform === 'win32' ? platform : yield* new Cause.IllegalArgumentError(`Yak packages install on darwin or win32, not ${platform}`);
     const distribution = host === 'darwin' ? '-mac.yak' : '-win.yak';
-    const [archive] = yield* files.pipe(
-        Effect.map((outputs) => {
+    const archive = yield* files.pipe(
+        Effect.flatMap((outputs) => {
             const visible = outputs.filter((file) => !basename(file).startsWith('.'));
             const native = visible.filter((file) => file.endsWith(distribution));
-            return Array.isReadonlyArrayNonEmpty(native) ? native : visible.filter((file) => file.endsWith('-any.yak'));
+            return NxError.single(Array.isReadonlyArrayNonEmpty(native) ? native : visible.filter((file) => file.endsWith('-any.yak')), 'built Yak archive', name);
         }),
-        Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'built Yak archive' }, name)),
     );
     const fs = yield* FileSystem.FileSystem;
     const absolute = resolve(root, archive);
@@ -69,9 +68,7 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
               const support = join(stage, APPLICATION_SUPPORT);
               yield* fs.makeDirectory(support, { recursive: true });
               yield* run(['yak', 'install', `./${basename(archive)}`, ...__unparsed__], { cwd: dirname(absolute), env: { HOME: stage, CFFIXED_USER_HOME: stage } });
-              const [marker] = yield* fs
-                  .glob(`**/${packageName}/${ACTIVE_VERSION}`, { root: support })
-                  .pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'installed Rhino package' }, packageName)));
+              const marker = yield* NxError.single(yield* fs.glob(`**/${packageName}/${ACTIVE_VERSION}`, { root: support }), 'installed Rhino package', packageName);
               const home = yield* Config.String('CFFIXED_USER_HOME').pipe(Config.option, Config.map(flow(Option.filter(isAbsolute), Option.getOrElse(homedir))));
               return [join(support, marker), join(home, APPLICATION_SUPPORT, dirname(dirname(marker)))] as const;
           });
