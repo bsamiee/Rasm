@@ -1,5 +1,4 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { join, normalize, posix } from 'node:path';
 import { assert, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
@@ -8,7 +7,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import python from '@rasm/nx-python';
 import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Arbitrary, Array, Effect, Record, Schema, Struct } from 'effect';
+import { Arbitrary, Array, Effect, Schema, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
@@ -122,13 +121,14 @@ test.for([
 });
 
 test.for([
-    { setting: 'no lock setting', variables: {} },
-    { setting: 'UV_FROZEN, which skips the lock', variables: { UV_FROZEN: '1' } },
-    { setting: 'UV_LOCKED, which refuses a stale lock', variables: { UV_LOCKED: '1' } },
-])('relocks every uv.lock after versioning and reports the locks that changed under $setting', async ({ variables }, { workspace, write, lock, member }) => {
+    { frozen: undefined, locked: undefined },
+    { frozen: '1', locked: undefined },
+    { frozen: undefined, locked: '1' },
+])('relocks every uv.lock after versioning and reports the locks that changed under UV_FROZEN=$frozen and UV_LOCKED=$locked', async ({ frozen, locked }, { workspace, write, lock, member }) => {
     lock({ 'pyproject.toml': { tool: { uv: { workspace: { members: ['packages/my-lib'] } } } }, ...member('packages/my-lib') });
     write(member('packages/my-lib', { project: { version: '0.2.0' } }));
-    Record.toEntries(variables).forEach(([name, value]) => vi.stubEnv(name, value));
+    vi.stubEnv('UV_FROZEN', frozen);
+    vi.stubEnv('UV_LOCKED', locked);
 
     await expect(afterAllProjectsVersioned(workspace.root, { verbose: false, dryRun: false })).resolves.toStrictEqual({ changedFiles: ['uv.lock'], deletedFiles: [] });
     expect(spawnSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'], { env: { UV_FROZEN: undefined, UV_LOCKED: undefined } })).status).toBe(0);
