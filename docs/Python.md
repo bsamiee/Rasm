@@ -302,7 +302,9 @@ Suites, support distributions, and Blender host runs:
 - `test-host` launches pytest from an environment its suite owns, which later launches reuse. Each launch gets its own profile, `HOME`, and extensions
 - Each test's own limit ends a hang, and a watch outside the interpreter ends Blender at twice that limit. Only measured sessions have a deadline
 - `test-host` prints the Blender log and pytest and crash reports, then removes its folder
-- Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence
+- Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence, in a folder per session where a run holds several
+- `test-host` divides a suite's test files among Blender sessions running at once, one per 2 threads of its weight
+- Suites get at most one session per `test_*.py` beside their manifest, and configuration `ui` runs one
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
 

@@ -5,7 +5,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
@@ -36,6 +36,7 @@ const testHost = executor(
         testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
         environmentPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse' }),
         suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
+        sessions: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Blender sessions a test run divides the test files of its suite among, all running at once'),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends' })),
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
@@ -44,7 +45,7 @@ const testHost = executor(
         ...checkouts.options,
         ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds' }),
-    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
+    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
         const { files, project, root, targetName = 'test-host' } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
@@ -74,7 +75,7 @@ const testHost = executor(
             const env = { ...variables, UV_PROJECT_ENVIRONMENT: path.resolve(tree, environmentPath) };
             const selection = ['--project', projectDir, '--package', suitePackage ?? runner.name, '--no-default-groups', '--group', group] as const;
             const sync = run(['uv', 'sync', '--locked', '--no-active', ...selection], { cwd: tree, env, stdout: 'inherit' });
-            const session = Effect.fnUntraced(function* (artifacts: string) {
+            const session = Effect.fnUntraced(function* (artifacts: string, share: number, shares: number) {
                 const { report, verdict, timings, metrics } = Record.map({ report: 'pytest.xml', verdict: 'session-exit.json', timings: 'benchmark.json', metrics: 'metrics.json' }, (file) => path.join(artifacts, file));
                 const uv = benchmark ? (['uv', 'run', '--no-sync', '--no-active', '--project', projectDir] as const) : (['uv', 'run', '--locked', '--no-active', '--exact', ...selection] as const);
                 yield* run(
@@ -96,6 +97,9 @@ const testHost = executor(
                         path.resolve(tree, project.data.root),
                         '--junitxml',
                         report,
+                        '--blender-share',
+                        `${share}`,
+                        `${shares}`,
                         ...(benchmark ? ['-o', `python_files=${glob}`, ...TIMED, '--benchmark-json', timings] : []),
                         ...words,
                     ],
@@ -108,23 +112,26 @@ const testHost = executor(
                     Effect.map(Array.flatMap((top) => (top.name === 'testsuites' ? top.children : [top]).filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === 'testsuite'))),
                     Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
                 );
-                yield* decodeTotals(suite.attributes).pipe(
-                    Effect.mapError(undecodable),
+                const { tests, skipped, failures, errors } = yield* Effect.mapError(decodeTotals(suite.attributes), undecodable);
+                const refusal = NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report);
+                yield* [skipped, failures, errors].every((count) => count === 0) ? Effect.void : Effect.fail(refusal);
+                return { verdict, timings, metrics, tests, refusal };
+            });
+            const divided = (folder: string, shares: number) =>
+                Effect.forEach(Array.makeBy(shares, Function.identity), (share) => session(shares === 1 ? folder : path.join(folder, `${share}`), share, shares), { concurrency: 'unbounded' }).pipe(
                     Effect.filterOrFail(
-                        ({ tests, skipped, failures, errors }) => tests > 0 && [skipped, failures, errors].every((count) => count === 0),
-                        ({ tests, skipped, failures, errors }) => NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report),
+                        Array.some(({ tests }) => tests > 0),
+                        ([{ refusal }]) => refusal,
                     ),
                 );
-                return { verdict, timings, metrics };
-            });
             const measure = Effect.fnUntraced(function* () {
                 const artifacts = yield* fs.makeTempDirectoryScoped();
-                const { verdict, timings, metrics } = yield* session(artifacts);
+                const [{ verdict, timings, metrics }] = yield* divided(artifacts, 1);
                 const texts = yield* Effect.all(Record.map({ benchmarkText: timings, verdictText: verdict, metricsText: metrics }, read), { concurrency: 'unbounded' });
                 return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(Effect.tap(({ host }) => BenchGate.resident([{ name: suiteName, shares: Array.fromNullishOr(host?.pCoreRatio) }], subject)));
             }, Effect.scoped);
             const kept = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
-            return { sync, measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, session).pipe(Effect.scoped) };
+            return { sync, measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, (folder) => divided(folder, sessions)).pipe(Effect.scoped) };
         });
         const head = yield* launcher({ root, environment: {} }, archive);
         yield* benchmark
