@@ -25,7 +25,7 @@ internal sealed record Tracking(string Shipped, string Unshipped);
 
 internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Documents, string Packed);
 
-internal sealed record Benchmark(string Configuration, string Framework, string Platform, ImmutableArray<string> Arguments, string Suite);
+internal sealed record Benchmark(string Configuration, string Framework, string Platform, bool Host, ImmutableArray<string> Arguments, string Suite);
 
 internal sealed record Node(
     string File,
@@ -334,19 +334,19 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
                 primary.GetPropertyValue("Language"),
                 outer.GetPropertyValue("Platform"),
                 primary.GetPropertyValue("TargetExt"),
-                instances.Exists(IsTest),
+                instances.Exists(IsTest) || testHost is not null,
                 testHost,
                 benchHost,
                 [.. instances
                     .Filter(static instance => Flag(instance, "Optimize")
-                        && instance.GetPropertyValue("OutputType").Equals("Exe", StringComparison.OrdinalIgnoreCase)
+                        && (instance.GetPropertyValue("OutputType").Equals("Exe", StringComparison.OrdinalIgnoreCase) || instance.GetPropertyValue("BenchHost").Trim().Length > 0)
                         && instance.GetPropertyValue("TargetFramework").Length > 0
-                        && !instance.GetPropertyValue("_IsHostTargetFramework").Equals("false", StringComparison.OrdinalIgnoreCase)
                         && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("BenchmarkDotNet", StringComparison.OrdinalIgnoreCase)))
                     .Map(static instance => new Benchmark(
                         instance.GetPropertyValue("Configuration"),
                         instance.GetPropertyValue("TargetFramework"),
                         instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))"),
+                        !instance.GetPropertyValue("_IsHostTargetFramework").Equals("false", StringComparison.OrdinalIgnoreCase),
                         [.. instance.GetPropertyValue("NxBenchArguments").Split([';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)],
                         instance.GetPropertyValue("NxBenchSuite").Trim()))
                     .AsEnumerable()

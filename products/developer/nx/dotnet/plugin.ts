@@ -5,7 +5,7 @@ import { hashObject } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -47,13 +47,18 @@ const plugin = Plugin({
             Option.toArray,
         );
         const nodes = evaluation.nodes.map((node) => {
-            const benchmarks = node.benchmarks.filter((benchmark) => {
-                const hosts = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
-                return !node.test && (hosts.some((host) => host === platform) || (benchmark.platform === '' && hosts.length === 0));
+            const placed = node.benchmarks.map((benchmark) => {
+                const stated = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
+                const here = benchmark.host && (stated.some((host) => host === platform) || (benchmark.platform === '' && stated.length === 0));
+                return { benchmark, here, systems: here ? stated : stated.filter((host) => host !== platform) };
             });
-            return { ...node, benchmarks, root: posix.dirname(node.file), released: node.version !== null && node.packable };
+            const benches = Array.partition(
+                placed.filter(({ here, systems }) => !node.test && (here || systems.length > 0)),
+                (held) => (held.here ? Result.succeed(held) : Result.fail(held)),
+            ).flatMap((held) => Array.match(held, { onEmpty: () => [], onNonEmpty: (some) => [{ benchmarks: Array.map(some, ({ benchmark }) => benchmark), platforms: some.every(({ systems }) => systems.length > 0) ? Array.dedupe(some.flatMap(({ systems }) => systems)) : [] }] }));
+            return { ...node, benches, root: posix.dirname(node.file), released: node.version !== null && node.packable };
         });
-        const runnable = nodes.some(({ benchmarks }) => benchmarks.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => bench.runnable)) : undefined;
+        const runnable = nodes.some(({ benches }) => benches.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => bench.runnable)) : undefined;
         const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
         const selected = (node: (typeof nodes)[number], configuration: string) => node.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase());
         const named = new Map([...context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
@@ -261,37 +266,34 @@ const plugin = Plugin({
                                               },
                                           ]
                                         : []),
-                                    ...Array.match(node.benchmarks, {
-                                        onEmpty: () => [],
-                                        onNonEmpty: (benchmarks) => {
-                                            const configured = ({ configuration, arguments: words, suite }: (typeof benchmarks)[number]) => ({
-                                                configuration,
-                                                frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
-                                                arguments: words,
-                                                suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
-                                            });
-                                            const row = Plugin.bench(context, {
-                                                weight: context.cores,
-                                                toolchain: WORKLOADS,
-                                                dependsOn: [buildName],
-                                                inputs: readInputs(inputs, 'default', '^default', context.platformInput),
-                                                options: {
-                                                    project: node.file,
-                                                    ...configured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
-                                                    outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
-                                                    ...(node.benchHost !== null && { benchHost: node.benchHost }),
-                                                },
-                                                configurations: {
-                                                    ...Record.fromIterableWith(
-                                                        (runnable?.(node.benchHost ?? undefined).profiles ?? []).filter((profile) => profile !== 'default'),
-                                                        (profile) => [profile, { profile }] as const,
-                                                    ),
-                                                    ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
-                                                },
-                                                description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
-                                            });
-                                            return [row];
-                                        },
+                                    ...node.benches.map(({ benchmarks, platforms }) => {
+                                        const configured = ({ configuration, arguments: words, suite }: (typeof benchmarks)[number]) => ({
+                                            configuration,
+                                            frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
+                                            arguments: words,
+                                            suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
+                                        });
+                                        const row = Plugin.bench(context, {
+                                            weight: context.cores,
+                                            toolchain: WORKLOADS,
+                                            dependsOn: [buildName],
+                                            inputs: readInputs(inputs, 'default', '^default', context.platformInput),
+                                            options: {
+                                                project: node.file,
+                                                ...configured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
+                                                outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
+                                                ...(node.benchHost !== null && { benchHost: node.benchHost }),
+                                            },
+                                            configurations: {
+                                                ...Record.fromIterableWith(
+                                                    (runnable?.(node.benchHost ?? undefined).profiles ?? []).filter((profile) => profile !== 'default'),
+                                                    (profile) => [profile, { profile }] as const,
+                                                ),
+                                                ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
+                                            },
+                                            description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
+                                        });
+                                        return { ...row, platforms };
                                     }),
                                     ...(node.packable
                                         ? [
