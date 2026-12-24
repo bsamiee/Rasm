@@ -13,26 +13,23 @@ function(target_metallib target)
 
     # --- [INPUTS]
 
-    if(NOT library_SOURCES)
-        foreach(provider IN LISTS library_INCLUDE_TARGETS)
+    set(roots "")
+    set(units ${library_SOURCES})
+    foreach(provider IN LISTS library_INCLUDE_TARGETS)
+        list(APPEND roots "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
+        if(NOT library_SOURCES)
             get_property(kernels TARGET ${provider} PROPERTY SOURCE_SET_kernels)
-            list(APPEND library_SOURCES ${kernels})
-        endforeach()
-    endif()
-    if(NOT library_SOURCES)
+            list(APPEND units ${kernels})
+        endif()
+    endforeach()
+    set(includes "$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${roots}>>")
+    if(NOT units)
         message(FATAL_ERROR "target_metallib(${target}) requires Metal source files")
     endif()
     if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
         message(FATAL_ERROR "target_metallib(${target}) requires CMAKE_OSX_DEPLOYMENT_TARGET")
     endif()
     set(metal_config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
-    set(include_directories "")
-    foreach(include_target IN LISTS library_INCLUDE_TARGETS)
-        get_property(roots TARGET ${include_target} PROPERTY HEADER_DIRS)
-        list(APPEND include_directories ${roots})
-    endforeach()
-    list(REMOVE_DUPLICATES include_directories)
-    list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
 
     # --- [COMPILER]
 
@@ -51,14 +48,11 @@ function(target_metallib target)
         set_property(GLOBAL PROPERTY "metal_version_${sdk}" "${metal_version}")
     endif()
     set(debug_info "$<NOT:$<CONFIG:Release>>")
-    set(metal_target ${driver} metal "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>")
-    set(metal_compile
-        ${metal_target}
-        --config
-        "${metal_config}"
-        ${library_OPTIONS}
-        "$<${debug_info}:-gline-tables-only>"
-    )
+    set(target_flags "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>")
+    set(compile_flags ${library_OPTIONS} "$<${debug_info}:-gline-tables-only>")
+    set(metal ${driver} metal ${target_flags})
+    set(identity "${metal_version}\n${sdk}\n${target_flags}")
+    cmake_path(RELATIVE_PATH metal_config BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE config_identity)
 
     # --- [COMPILATION]
 
@@ -74,36 +68,55 @@ function(target_metallib target)
     set(output "${runtime}/${target}.metallib")
     set(intermediates "${CMAKE_CURRENT_BINARY_DIR}/${metallib}-$<CONFIG>")
     set(compile_inputs "${intermediates}.compiler")
-    file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${metal_version}\n${metal_compile}\n${include_flags}\n")
+    file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${identity}\n${config_identity}\n${compile_flags}\n$<PATH:RELATIVE_PATH,${includes},${CMAKE_SOURCE_DIR}>\n" TARGET ${target})
 
-    set(units "")
+    set(sources "")
+    foreach(source IN LISTS units)
+        cmake_path(ABSOLUTE_PATH source NORMALIZE)
+        list(APPEND sources "${source}")
+    endforeach()
+    list(REMOVE_DUPLICATES sources)
+    list(SORT sources)
+
     set(air_files "")
-    foreach(source IN LISTS library_SOURCES)
-        cmake_path(ABSOLUTE_PATH source NORMALIZE OUTPUT_VARIABLE unit)
+    set(unit_identities "")
+    foreach(unit IN LISTS sources)
         cmake_path(RELATIVE_PATH unit BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE relative)
+        cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${unit}" local)
+        if(NOT local)
+            string(SHA256 external_hash "${unit}")
+            cmake_path(GET unit FILENAME unit_name)
+            set(relative "_external/${external_hash}/${unit_name}")
+        endif()
         set(air "${intermediates}.air/${relative}.air")
         cmake_path(GET air PARENT_PATH air_dir)
         set(depfile "${air}.d")
         add_custom_command(
             OUTPUT "${air}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${air_dir}"
-            COMMAND ${metal_compile} ${include_flags} -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
+            COMMAND ${metal} --config "${metal_config}" ${compile_flags} "$<LIST:TRANSFORM,${includes},PREPEND,-I>" -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
             DEPENDS "${unit}" "${metal_config}" "${compile_inputs}"
             DEPFILE "${depfile}"
             COMMAND_EXPAND_LISTS
             VERBATIM
         )
-        list(APPEND units "${unit}")
         list(APPEND air_files "${air}")
+        list(APPEND unit_identities "${relative}")
     endforeach()
 
     # --- [LINKING]
 
     set(link_inputs "${intermediates}.link")
-    set(metal_link ${metal_target} ${air_files} -o "${output}")
-    file(GENERATE OUTPUT "${link_inputs}" CONTENT "${metal_version}\n${metal_link}\n")
-    add_custom_command(OUTPUT "${output}" COMMAND "${CMAKE_COMMAND}" -E make_directory "${runtime}" COMMAND ${metal_link} DEPENDS ${air_files} "${link_inputs}" COMMAND_EXPAND_LISTS VERBATIM)
-    add_custom_target(${metallib} DEPENDS "${output}" SOURCES ${units} "${metal_config}")
+    file(GENERATE OUTPUT "${link_inputs}" CONTENT "${identity}\n${unit_identities}\n")
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${runtime}"
+        COMMAND ${metal} ${air_files} -o "${output}"
+        DEPENDS ${air_files} "${link_inputs}"
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+    )
+    add_custom_target(${metallib} DEPENDS "${output}" SOURCES ${sources} "${metal_config}")
 
     target_sources(${target} PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${runtime}" FILES "${output}")
     add_dependencies(${target} ${metallib})

@@ -69,6 +69,9 @@ if(TOOLCHAIN_LTO AND NOT TOOLCHAIN_SANITIZERS)
     foreach(language IN ITEMS C CXX)
         string(APPEND CMAKE_${language}_FLAGS_RELEASE_INIT " -flto=thin")
     endforeach()
+    foreach(kind IN ITEMS EXE SHARED MODULE)
+        string(APPEND CMAKE_${kind}_LINKER_FLAGS_RELEASE_INIT " -flto=thin")
+    endforeach()
 endif()
 
 # --- [DEBUG_INFO]

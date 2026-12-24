@@ -174,6 +174,12 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         const buildable = stating.some(({ name: command, words: [, kind = ''] }) => command === 'add_executable' || command === 'add_custom_target' || (command === 'add_library' && !['ALIAS', 'IMPORTED', 'INTERFACE'].includes(kind)));
         const packed = includesPack(stating) || (versioned.has(root) && includesPack(included)) ? building.flatMap((plan) => Array.fromNullishOr(plan.package).map((archive) => ({ ...plan, archive }))) : [];
         const stagedSubdirs = options.outputPath === undefined ? [...(packed.length > 0 ? ['packages/**'] : []), ...(benched && releases.length > 0 ? ['bench/**'] : [])] : [];
+        const nested = members.filter((each) => NxWorkspace.ancestors(each.binary).includes(binary)).map((each) => `${escapeGlob(posix.relative(binary, each.binary))}/**`);
+        const written = ({ configure, folder }: (typeof plans)[number]) =>
+            Array.match(presets.outputs(configure).filter(NxWorkspace.isContained), {
+                onEmpty: () => ({ kept: [posix.join(escapeGlob(directory(folder)), '**/*')], omitted: [...CONFIGURED, ...nested, ...stagedSubdirs].map((at) => posix.join(escapeGlob(directory(folder)), at)) }),
+                onNonEmpty: (outputs) => ({ kept: outputs.map((at) => posix.join(escapeGlob(at), name)), omitted: [] }),
+            });
         const tidy = (verb: string, selected: typeof plans, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>) =>
             when(mine.length === 0 ? [] : selected, (held) => {
                 const launched = held.flatMap(Struct.get('tidy'));
@@ -205,12 +211,10 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
             });
         const rows = [
             ...when(buildable ? configurations : [], (held) => {
-                const outputsOf = (configure: string) => presets.outputs(configure).filter(NxWorkspace.isContained);
-                const chosen = configured(held, ({ step, folder, configure }) => ({ tree, presets: [step], outputs: Array.match(outputsOf(configure), { onEmpty: () => [NxWorkspace.fileset(directory(folder), '**/*')], onNonEmpty: Array.map((at) => NxWorkspace.fileset(at, name)) }) }));
-                const inner = members.filter((each) => NxWorkspace.ancestors(each.binary).includes(binary)).map((each) => `${escapeGlob(posix.relative(binary, each.binary))}/**`);
-                const written = held.filter(({ configure }) => outputsOf(configure).length === 0).flatMap(({ folder }) => [...CONFIGURED, ...inner, ...stagedSubdirs].map((at) => `!${NxWorkspace.fileset(directory(folder), at)}`));
+                const chosen = configured(held, (plan) => ({ tree, presets: [plan.step], outputs: written(plan).kept.map((at) => `{workspaceRoot}/${at}`) }));
+                const omitted = held.flatMap((plan) => written(plan).omitted).map((at) => `!{workspaceRoot}/${at}`);
                 const slots = Array.dedupe(Record.values(chosen.configurations).flatMap(({ outputs }) => outputs.keys().toArray())).map((index) => `{options.outputs.${index}}`);
-                return rowOf('build', { weight: buildWeight(held), cache: true, ...chosen, ...(written.length > 0 && { outputs: [...slots, ...written] }), inputs: scopedInputs(held), metadata: describe(`Builds ${name} targets with CMake`, 'cmake --build', '--verbose') });
+                return rowOf('build', { weight: buildWeight(held), cache: true, ...chosen, ...(omitted.length > 0 && { outputs: [...slots, ...omitted] }), inputs: scopedInputs(held), metadata: describe(`Builds ${name} targets with CMake`, 'cmake --build', '--verbose') });
             }),
             ...tidy('check', checking, { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }),
             ...tidy('fix', fixing, { parallelism: false, metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),
@@ -239,7 +243,10 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                     executor: context.executor('install'),
                     weight: 1,
                     cache: false,
-                    ...configured(held, ({ configure }) => ({ tree, preset: { configure } })),
+                    ...configured(held, (plan) => {
+                        const { kept, omitted } = written(plan);
+                        return { tree, preset: plan.step, built: buildable ? [...kept, ...omitted.map((at) => `!${at}`)] : [] };
+                    }),
                     dependsOn: [...(buildable ? [targetName('build')] : []), ...(prerequisites.length > 0 ? [{ projects: prerequisites, target: targetName('install'), params: 'forward' as const }] : [])],
                     inputs: scopedInputs(held),
                     metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),

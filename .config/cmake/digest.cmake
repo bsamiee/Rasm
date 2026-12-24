@@ -22,8 +22,17 @@ foreach(header IN LISTS headers)
         message(FATAL_ERROR "Interface header ${header} sits under no base directory of ${interface_root}")
     endif()
     file(READ "${header}" declarations)
-    string(REGEX REPLACE "([ \t\r]|//[^\n]*|/\\*([^*]|\\*+[^*/])*\\*+/)+" " " declarations "${declarations}")
+    string(REPLACE "\r\n" "\n" declarations "${declarations}")
+    string(REPLACE "\r" "\n" declarations "${declarations}")
+    string(REPLACE "\\\n" "" declarations "${declarations}")
+    string(
+        REGEX REPLACE "(\"([^\"\\\n]|\\\\.)*\"|'([^'\\\n]|\\\\.)*')([ \t]|//[^\n]*|/\\*[^*]*\\*+([^/*][^*]*\\*+)*/)*|([ \t]|//[^\n]*|/\\*[^*]*\\*+([^/*][^*]*\\*+)*/)+"
+        "\\1 "
+        declarations
+        "${declarations}"
+    )
     string(REGEX REPLACE "( ?\n ?)+" "\n" declarations "${declarations}")
+    string(STRIP "${declarations}" declarations)
     string(SHA256 hash "${declarations}")
     string(APPEND manifest "${hash}  ${relative}\n")
 endforeach()

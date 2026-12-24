@@ -30,11 +30,12 @@
             "name": "tidy",
             "hidden": true,
             "environment": {
-                "CLANG_TIDY": "clang-tidy-cache;clang-tidy;-p;.;--experimental-custom-checks;--allow-enabling-analyzer-alpha-checkers;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}",
+                "CLANG_TIDY": "$env{CLANG_TIDY_LAUNCHER}clang-tidy;-p;.;--experimental-custom-checks;--allow-enabling-analyzer-alpha-checkers;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}",
+                "CLANG_TIDY_LAUNCHER": "clang-tidy-cache;",
                 "CLANG_TIDY_MODE": "",
-                "CTCACHE_DIR": "$penv{XDG_CACHE_HOME}/ctcache/$penv{CMAKE_SYSTEM_ENVIRONMENT_ID}",
                 "CTCACHE_HASH_INCLUDED_FILES": "1",
                 "CTCACHE_LOCAL": "1",
+                "CTCACHE_NO_LOCAL_STATS": "1",
                 "CTCACHE_SAVE_OUTPUT": "1",
                 "CTCACHE_STRIP": "${sourceDir}",
                 "CTCACHE_STRIP_SRC": "1",
@@ -55,7 +56,7 @@
             "name": "tidy-fix",
             "hidden": true,
             "inherits": "tidy",
-            "environment": { "CLANG_TIDY_MODE": ";--warnings-as-errors=-*", "CTCACHE_DISABLE": "1", "PRESET_DIRECTORY": "fix" },
+            "environment": { "CLANG_TIDY_LAUNCHER": "", "CLANG_TIDY_MODE": ";--warnings-as-errors=-*", "PRESET_DIRECTORY": "fix" },
             "cacheVariables": { "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJC_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes" }
         },
 

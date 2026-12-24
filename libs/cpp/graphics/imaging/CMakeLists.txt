@@ -1,4 +1,8 @@
-project(rasm-imaging-shaders VERSION 0.1.0 DESCRIPTION "Metal imaging layouts, pixel storage, compute kernels, and stitchable shaders" LANGUAGES C)
+if(APPLE)
+    project(rasm-imaging-shaders VERSION 0.1.0 DESCRIPTION "Metal imaging layouts, pixel storage, compute kernels, and stitchable shaders" LANGUAGES C)
+else()
+    project(rasm-imaging-shaders DESCRIPTION "Metal imaging layouts, pixel storage, compute kernels, and stitchable shaders" LANGUAGES C)
+endif()
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
