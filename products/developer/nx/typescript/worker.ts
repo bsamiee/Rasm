@@ -1,39 +1,48 @@
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Array, Cause, Effect, Predicate, type Record, Schema } from 'effect';
+import { readJsonFile } from '@nx/devkit';
+import { isRelativePath } from '@nx/devkit/internal';
+import { Array, Cause, Effect, Predicate, type Record, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const jsPlugins = Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey);
-const Settings = Schema.Struct({
-    jsPlugins,
-    overrides: Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey), jsPlugins }).pipe(Schema.Array, Schema.optionalKey),
-    options: Schema.Struct({ denyWarnings: Schema.optionalKey(Schema.Boolean), maxWarnings: Schema.optionalKey(Schema.Finite), typeAware: Schema.optionalKey(Schema.Boolean), typeCheck: Schema.optionalKey(Schema.Boolean) }).pipe(Schema.optionalKey),
-});
-type OxlintConfig = typeof Settings.Type & { readonly extends?: readonly (string | OxlintConfig)[] };
-const OxlintConfig: Schema.Codec<OxlintConfig> = Schema.Struct({ ...Settings.fields, extends: Schema.Array(Schema.Union([Schema.String, Schema.suspend(() => OxlintConfig)])).pipe(Schema.optionalKey) });
-const replies = { oxlint: Schema.Struct({ oxlint: OxlintConfig }), stylelint: Schema.Struct({ specifiers: Schema.Array(Schema.String) }), bench: Schema.Struct({ modes: Schema.Array(Schema.NonEmptyString) }) };
-const decodeOxlint = Schema.decodeUnknownEffect(replies.oxlint);
-const StylelintRaw = Schema.Struct({ extends: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown), Schema.Array(Schema.Unknown)]).pipe(Schema.optionalKey), plugins: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) });
-const decodeStylelint = Schema.decodeUnknownEffect(StylelintRaw);
-const decodeBench = Schema.decodeUnknownOption(replies.bench);
+const Options = Schema.Struct({ ...Struct.Record(['denyWarnings', 'typeAware', 'typeCheck'], Schema.optionalKey(Schema.Boolean)), maxWarnings: Schema.optionalKey(Schema.Finite) });
+const Linter = Schema.Struct({ ...Options.fields, specifiers: Schema.Array(Schema.String) });
+const replies = { oxlint: Linter, stylelint: Linter, bench: Schema.Struct({ modes: Schema.Array(Schema.NonEmptyString) }) };
+
+const decodeOxlint = Schema.decodeUnknownEffect(Schema.Struct({ jsPlugins, overrides: Schema.Struct({ jsPlugins }).pipe(Schema.Array, Schema.optionalKey), options: Schema.optionalKey(Options), extends: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
+const decodeStylelint = Schema.decodeUnknownEffect(Schema.Struct({ extends: Schema.optionalKey(Schema.Unknown), plugins: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
+const decodeBench = Schema.decodeUnknownEffect(replies.bench);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const load = (file: string) =>
+    Effect.tryPromise({ try: (): Promise<Record.ReadonlyRecord<string, unknown>> => (/\.jsonc?$/v.test(file) ? Promise.resolve({ default: readJsonFile<object>(file) }) : import(pathToFileURL(file).href)), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : `${file} does not load`) });
+
+const oxlint = (file: string, stated: unknown, seen: ReadonlySet<string> = new Set([file])): Effect.Effect<(typeof replies.oxlint)['Type'] & { readonly loaded: readonly string[] }, Schema.SchemaError | Cause.UnknownError> =>
+    Effect.gen(function* () {
+        const { extends: parents = [], overrides = [], options, ...own } = yield* decodeOxlint(stated);
+        const bases = yield* Effect.forEach(parents, (parent) => {
+            const path = Predicate.isString(parent) ? resolve(dirname(file), parent) : file;
+            return Predicate.isString(parent) ? Effect.flatMap(seen.has(path) ? Effect.succeed({ default: {} }) : load(path), ({ default: base }) => oxlint(path, base, seen.union(new Set([path])))) : oxlint(file, parent, seen);
+        });
+        const [local, specifiers] = Array.partition(
+            [own, ...overrides].flatMap(({ jsPlugins: plugins }) => plugins ?? []).map((plugin) => (Predicate.isString(plugin) ? plugin : plugin.specifier)),
+            (specifier) => (isRelativePath(specifier) ? Result.succeed(resolve(dirname(file), specifier)) : Result.fail(specifier)),
+        );
+        return { ...Array.reduce([...bases, ...Array.fromNullishOr(options)], {}, (held, base): typeof Options.Type => ({ ...held, ...base })), specifiers: [...specifiers, ...bases.flatMap(Struct.get('specifiers'))], loaded: [file, ...local, ...bases.flatMap(Struct.get('loaded'))] };
+    });
+
 const readers = {
-    oxlint: (module) => decodeOxlint({ oxlint: module['default'] }),
-    stylelint: (module) => decodeStylelint(module['default']).pipe(Effect.map((cfg) => ({ specifiers: [...Array.ensure(cfg.extends ?? []), ...(cfg.plugins ?? [])].filter(Predicate.isString) }))),
-    bench: (module, entry) => Effect.fromOption(decodeBench(module), () => new Cause.UnknownError(undefined, `${entry} exports no benchmark harness modes`)),
+    oxlint: (module, entry) => oxlint(entry, module['default']),
+    stylelint: (module) => Effect.map(decodeStylelint(module['default']), ({ extends: parents, plugins = [] }) => ({ specifiers: [...Array.ensure(parents), ...plugins].filter(Predicate.isString) })),
+    bench: (module, entry) => Effect.mapError(decodeBench(module), (cause) => new Cause.UnknownError(cause, `${entry} exports no benchmark harness modes`)),
 } satisfies { readonly [K in keyof typeof replies]: (module: Record.ReadonlyRecord<string, unknown>, entry: string) => Effect.Effect<(typeof replies)[K]['Type'], Schema.SchemaError | Cause.UnknownError> };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Object.assign(
-    ({ entry, kind }: { readonly entry: string; readonly kind: keyof typeof readers }) =>
-        Effect.tryPromise({ try: (): Promise<Record.ReadonlyRecord<string, unknown>> => import(pathToFileURL(entry).href), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : `${entry} does not load as a ${kind} module`) }).pipe(
-            Effect.flatMap((module): Effect.Effect<object, Schema.SchemaError | Cause.UnknownError> => readers[kind](module, entry)),
-        ),
-    { replies, decodeOxlint },
-);
+const handle = Object.assign(({ entry, kind }: { readonly entry: string; readonly kind: keyof typeof readers }) => Effect.flatMap(load(entry), (module): Effect.Effect<object, Schema.SchemaError | Cause.UnknownError> => readers[kind](module, entry)), { replies });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

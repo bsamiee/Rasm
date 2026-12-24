@@ -41,7 +41,7 @@ const build = executor.batch(
                         const fs = yield* FileSystem.FileSystem;
                         const first = yield* Effect.fromOption(Array.head(tasks));
                         const { compiler, solution } = first.options;
-                        const { api, library, programs } = yield* openSolution(root, compiler, solution, false);
+                        const { api, library, programs } = yield* openSolution(root, compiler, solution);
                         const programAt = Record.fromIterableBy(programs, Struct.get('path'));
                         const reached = Record.map(programAt, (_, path) => new Set(Reach.from([path], (from) => programAt[from]?.references ?? [])));
                         const typed = Record.filter(projectGraph.nodes, ({ data }) => data.metadata?.technologies?.includes('typescript') === true);

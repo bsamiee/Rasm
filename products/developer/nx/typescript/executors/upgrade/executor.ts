@@ -1,9 +1,10 @@
 import { join, posix, resolve } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
-import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
+import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, SemVer, String, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { installPackageToTmpAsync } from 'nx/src/devkit-internals';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -95,39 +96,21 @@ const upgrade = executor(
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Boolean.every));
-        const open = (file: string, outside: boolean) =>
-            Effect.map(fs.readFileString(join(root, file)), (text) => {
-                const tokens = [...new Parser().parse(text)];
-                return tokens.flatMap(select).map((row) => ({ ...row, file, outside, tokens }));
-            });
-        const present = (candidates: readonly string[]) => Effect.filter(Array.dedupe(candidates), (file) => fs.exists(join(root, file)), { concurrency: 'unbounded' });
-        const files = yield* present([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => posix.join(project.root, 'package.json'))]);
-        const primary = (yield* Effect.forEach(files, (file) => open(file, false), { concurrency: 'unbounded' })).flat();
-        const included = yield* present(
-            Array.difference(
-                primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//v.test(name) ? [posix.join(posix.dirname(file), name)] : [])),
-                files,
-            ),
-        );
-        const tracked = yield* fs.exists(join(root, '.git')).pipe(
-            Effect.flatMap((hasGit) =>
-                hasGit
-                    ? run(['git', 'ls-files', '-z', '--', `:(glob)**/${getLockFileName('npm')}`], { cwd: root }).pipe(
-                          Effect.map(Struct.get('stdout')),
-                          Effect.catchTag('ExitError', () => Effect.succeed('')),
-                      )
-                    : Effect.succeed(''),
-            ),
-        );
-        const foreign = yield* present(
-            tracked
-                .split('\0')
-                .filter(String.isNonEmpty)
-                .map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json'))
-                .filter((file) => !files.includes(file)),
-        );
-        const [imported, outside] = yield* Effect.all([Effect.forEach(included, (file) => open(file, false), { concurrency: 'unbounded' }), Effect.forEach(Array.difference(foreign, included), (file) => open(file, true), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-        const rows = [...primary, ...imported.flat(), ...outside.flat()];
+        const open = (paths: Iterable<string>, outside: boolean) =>
+            Effect.forEach(
+                paths,
+                Effect.fnUntraced(function* (file) {
+                    const tokens = Option.toArray(yield* NxWorkspace.read(join(root, file))).flatMap((text) => [...new Parser().parse(text)]);
+                    return tokens.flatMap(select).map((row) => ({ ...row, file, outside, tokens }));
+                }),
+                { concurrency: 'unbounded' },
+            ).pipe(Effect.map(Array.flatten));
+        const files = new Set([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => posix.join(project.root, 'package.json'))]);
+        const primary = yield* open(files, false);
+        const included = new Set(primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//v.test(name) ? [posix.join(posix.dirname(file), name)] : []))).difference(files);
+        const locked = yield* Effect.promise(() => globWithWorkspaceContext(root, [`**/${getLockFileName('npm')}`]));
+        const foreign = new Set(locked.map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json'))).difference(files.union(included));
+        const rows = [...primary, ...(yield* open(included, false)), ...(yield* open(foreign, true))];
         const pinned = rows.flatMap((row) =>
             (row.kind === 'catalog' || row.kind === 'dependency') && !row.outside
                 ? scalar(row.token).pipe(
