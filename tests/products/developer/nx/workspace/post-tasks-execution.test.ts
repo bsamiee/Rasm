@@ -5,16 +5,18 @@ import { basename, join, relative } from 'node:path';
 import type { Task, TaskResult } from '@nx/devkit';
 import { createTaskId, nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
+import { TaskRecord } from '@rasm/nx/executors/remote/record';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Bytes, MutableList, Option, Order, Record, Result, Schema } from 'effect';
+import { Array, Bytes, MutableList, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const KeyValue = Schema.Struct({ key: Schema.String, value: Schema.optionalKey(Schema.Struct({ stringValue: Schema.String })) });
+const AnyValue = Schema.Struct({ stringValue: Schema.optionalKey(Schema.String), doubleValue: Schema.optionalKey(Schema.Finite), intValue: Schema.optionalKey(Schema.Union([Schema.Finite, Schema.String])) });
+const KeyValue = Schema.Struct({ key: Schema.String, value: Schema.optionalKey(AnyValue) });
 
 const MetricsData = Schema.Struct({
     resourceMetrics: Schema.Array(
@@ -26,11 +28,27 @@ const MetricsData = Schema.Struct({
                         Schema.Struct({
                             name: Schema.String,
                             unit: Schema.String,
-                            sum: Schema.optionalKey(Schema.Struct({ aggregationTemporality: Schema.Int, isMonotonic: Schema.Boolean, dataPoints: Schema.Array(Schema.Struct({ asDouble: Schema.Finite, asInt: Schema.BigInt, attributes: Schema.Array(KeyValue) })) })),
+                            sum: Schema.optionalKey(
+                                Schema.Struct({
+                                    aggregationTemporality: Schema.Int,
+                                    isMonotonic: Schema.Boolean,
+                                    dataPoints: Schema.Array(Schema.Struct({ asDouble: Schema.optionalKey(Schema.Finite), asInt: Schema.optionalKey(Schema.Union([Schema.BigInt, Schema.Finite, Schema.String])), attributes: Schema.Array(KeyValue) })),
+                                }),
+                            ),
                             histogram: Schema.optionalKey(
                                 Schema.Struct({
                                     aggregationTemporality: Schema.Int,
-                                    dataPoints: Schema.Array(Schema.Struct({ count: Schema.BigInt, sum: Schema.Finite, min: Schema.Finite, max: Schema.Finite, bucketCounts: Schema.Array(Schema.BigInt), explicitBounds: Schema.Array(Schema.Finite), attributes: Schema.Array(KeyValue) })),
+                                    dataPoints: Schema.Array(
+                                        Schema.Struct({
+                                            count: Schema.Union([Schema.BigInt, Schema.Finite, Schema.String]),
+                                            sum: Schema.Finite,
+                                            min: Schema.optionalKey(Schema.Finite),
+                                            max: Schema.optionalKey(Schema.Finite),
+                                            bucketCounts: Schema.Union([Schema.BigInt, Schema.Finite, Schema.String]).pipe(Schema.Array, Schema.optionalKey),
+                                            explicitBounds: Schema.Finite.pipe(Schema.Array, Schema.optionalKey),
+                                            attributes: Schema.Array(KeyValue),
+                                        }),
+                                    ),
                                 }),
                             ),
                         }),
@@ -41,9 +59,27 @@ const MetricsData = Schema.Struct({
     ),
 });
 
+const TracesData = Schema.fromJsonString(
+    Schema.Struct({
+        resourceSpans: Schema.Array(Schema.Struct({ scopeSpans: Schema.Array(Schema.Struct({ spans: Schema.Array(Schema.Struct({ traceId: Schema.String, spanId: Schema.String, parentSpanId: Schema.optionalKey(Schema.String), name: Schema.String, attributes: KeyValue.pipe(Schema.Array, Schema.optionalKey) })) })) })),
+    }),
+);
+
+const LogsData = Schema.fromJsonString(
+    Schema.Struct({
+        resourceLogs: Schema.Array(
+            Schema.Struct({ scopeLogs: Schema.Array(Schema.Struct({ logRecords: Schema.Array(Schema.Struct({ traceId: Schema.optionalKey(Schema.String), spanId: Schema.optionalKey(Schema.String), body: Schema.optionalKey(AnyValue), attributes: KeyValue.pipe(Schema.Array, Schema.optionalKey) })) })) }),
+        ),
+    }),
+);
+
+const MetricsJson = Schema.fromJsonString(MetricsData);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const attributesOf = (items: readonly (typeof KeyValue.Type)[]): Record.ReadonlyRecord<string, string> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? ''] as const));
+const valuesOf = (items: readonly (typeof KeyValue.Type)[]): Record.ReadonlyRecord<string, string | number | undefined> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? value?.doubleValue ?? (typeof value?.intValue === 'string' ? Number(value.intValue) : value?.intValue)] as const));
+const pointTotal = ({ asDouble, asInt }: { readonly asDouble?: number | undefined; readonly asInt?: bigint | number | string | undefined }) => (asDouble ?? 0) + Number(asInt ?? 0);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -53,20 +89,39 @@ const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptorProto.FieldDescript
 const OTEL_ENV_KEYS: readonly string[] = [
     'OTEL_SDK_DISABLED',
     'OTEL_METRICS_EXPORTER',
+    'OTEL_TRACES_EXPORTER',
+    'OTEL_LOGS_EXPORTER',
     'OTEL_EXPORTER_OTLP_ENDPOINT',
     'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
     'OTEL_EXPORTER_OTLP_PROTOCOL',
     'OTEL_EXPORTER_OTLP_METRICS_PROTOCOL',
+    'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL',
+    'OTEL_EXPORTER_OTLP_LOGS_PROTOCOL',
     'OTEL_EXPORTER_OTLP_COMPRESSION',
     'OTEL_EXPORTER_OTLP_METRICS_COMPRESSION',
+    'OTEL_EXPORTER_OTLP_TRACES_COMPRESSION',
+    'OTEL_EXPORTER_OTLP_LOGS_COMPRESSION',
     'OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE',
     'OTEL_EXPORTER_OTLP_TIMEOUT',
     'OTEL_EXPORTER_OTLP_METRICS_TIMEOUT',
+    'OTEL_EXPORTER_OTLP_TRACES_TIMEOUT',
+    'OTEL_EXPORTER_OTLP_LOGS_TIMEOUT',
     'OTEL_METRIC_EXPORT_TIMEOUT',
     'OTEL_RESOURCE_ATTRIBUTES',
     'OTEL_SERVICE_NAME',
     'OTEL_SERVICE_VERSION',
     'GITHUB_STEP_SUMMARY',
+    'RUSTC_WRAPPER',
+    'TRACEPARENT',
+    TaskRecord.invocation,
+    TaskRecord.request,
+    TaskRecord.variable,
+    'NX_INVOCATION_ANCESTOR_PIDS',
+    'NX_TASK_TARGET_PROJECT',
+    'NX_TASK_TARGET_TARGET',
+    'NX_TASK_TARGET_CONFIGURATION',
 ];
 
 const metricsRegistry = ProtobufDescriptor.make([
@@ -169,11 +224,10 @@ const decodeMetrics = (body: Uint8Array) => {
     return ProtobufMessage.decode(message)(body).pipe(Result.getOrThrow, Schema.decodeUnknownSync(MetricsData));
 };
 
-const makeTask = (target: Task['target'], status: TaskResult['status'], details: Pick<Task, 'cache' | 'continuous' | 'startTime' | 'endTime'>): TaskResult => ({
-    status,
-    code: status === 'failure' ? 1 : 0,
-    task: { id: createTaskId(target.project, target.target, target.configuration), target, overrides: {}, outputs: [], ...details },
-});
+const makeTask = (target: Task['target'], status: TaskResult['status'], details: Pick<Task, 'cache' | 'continuous' | 'hash' | 'startTime' | 'endTime'> & { readonly outputs?: string[]; readonly terminalOutput?: string }): TaskResult => {
+    const { outputs = [], terminalOutput, ...taskDetails } = details;
+    return { status, code: status === 'failure' ? 1 : 0, ...(terminalOutput !== undefined && { terminalOutput }), task: { id: createTaskId(target.project, target.target, target.configuration), target, overrides: {}, outputs, ...taskDetails } };
+};
 
 const startCollector = async () => {
     const requests = MutableList.make<{ readonly method: string | undefined; readonly path: string | undefined; readonly contentType: string | undefined; readonly body: Uint8Array }>();
@@ -190,6 +244,7 @@ const startCollector = async () => {
     const { port } = Schema.decodeUnknownSync(Schema.Struct({ port: Schema.Int }))(server.address());
     return {
         requests,
+        baseUrl: `http://127.0.0.1:${port}/opentelemetry`,
         url: `http://127.0.0.1:${port}/opentelemetry/v1/metrics`,
         [Symbol.asyncDispose]: () => {
             const closed = server[Symbol.asyncDispose]();
@@ -252,7 +307,7 @@ describe('postTasksExecution', () => {
             makeTask({ project: 'l', target: 'build' }, 'failure', { cache: true, startTime: 8000, endTime: 9000 }),
         ];
         const taskResults = Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]);
-        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci' });
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci', [TaskRecord.invocation]: 'run-metrics' });
 
         await plugin.postTasksExecution?.({}, { id: 'run-metrics', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults });
 
@@ -274,7 +329,7 @@ describe('postTasksExecution', () => {
 
         expect(firstMetrics['nx.tasks']).toMatchObject({ unit: '{task}', sum: { aggregationTemporality: 1, isMonotonic: true } });
         expect(firstMetrics['nx.task.duration']).toMatchObject({ unit: 's', histogram: { aggregationTemporality: 1 } });
-        expect(taskPoints.map(({ attributes, asDouble, asInt }) => [`${attributesOf(attributes)['nx.task.target']} ${attributesOf(attributes)['nx.task.outcome']}`, asDouble + Number(asInt)] as const).toSorted(byFirst)).toStrictEqual([
+        expect(taskPoints.map(({ attributes, asDouble, asInt }) => [`${attributesOf(attributes)['nx.task.target']} ${attributesOf(attributes)['nx.task.outcome']}`, pointTotal({ asDouble, asInt })] as const).toSorted(byFirst)).toStrictEqual([
             ['build failure', 1],
             ['build local_hit', 1],
             ['build local_kept', 1],
@@ -294,7 +349,13 @@ describe('postTasksExecution', () => {
             ['test', 1n, 2],
         ]);
         expect(runPoints).toHaveLength(1);
-        expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({ temporality: 1, outcome: 'failure', count: 1n, sum: 60 });
+        expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], role: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.role'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({
+            temporality: 1,
+            outcome: 'failure',
+            role: 'controller',
+            count: 1n,
+            sum: 60,
+        });
 
         stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=production,host.name=derby' });
         await plugin.postTasksExecution?.({}, { id: 'run-override', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 2000, taskResults });
@@ -311,6 +372,155 @@ describe('postTasksExecution', () => {
             environment: 'production',
             hostName: 'derby',
         });
+    });
+
+    it('delivers atomic task records with expanded outputs and skips nested runs', async ({ workspace }) => {
+        workspace.write({ 'dist/a.js': 'a', 'dist/a.js.map': 'm', 'dist/sub/b.js': 'b', 'stale/old.js': 'old' });
+        const recordPath = join(workspace.root, 'record.json');
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'true', [TaskRecord.variable]: recordPath });
+
+        const tasks = [
+            makeTask({ project: 'pkg-a', target: 'build' }, 'success', { cache: true, hash: 'h-build', startTime: 1000, endTime: 4000, outputs: ['dist', '!dist/*.map'] }),
+            makeTask({ project: 'pkg-b', target: 'test' }, 'success', { cache: true, startTime: 4000, endTime: 5000, outputs: ['missing/out.xml'] }),
+            makeTask({ project: 'pkg-c', target: 'lint' }, 'failure', { cache: true, outputs: ['stale/old.js'], terminalOutput: 'lint failed' }),
+            makeTask({ project: 'pkg-d', target: 'watch' }, 'stopped', { cache: false, continuous: true, outputs: ['dist/a.js'] }),
+        ];
+        await plugin.postTasksExecution?.({}, { id: 'run-record', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 500, endTime: 6000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]) });
+
+        expect(existsSync(`${recordPath}.run-record`)).toBe(false);
+
+        const decoded = Schema.decodeSync(TaskRecord.Json)(readFileSync(recordPath, 'utf-8'));
+
+        expect({ version: decoded.version, id: decoded.id, role: TaskRecord.role(decoded.attempt), startTime: decoded.startTime, endTime: decoded.endTime }).toStrictEqual({ version: 1, id: 'run-record', role: 'controller', startTime: 500, endTime: 6000 });
+        expect([...(decoded.taskResults['pkg-a:build']?.task.outputs ?? [])].toSorted()).toStrictEqual(['dist/a.js', 'dist/sub/b.js']);
+        expect(decoded.taskResults['pkg-b:test']?.task.outputs).toStrictEqual([]);
+        expect(decoded.taskResults['pkg-c:lint']).toMatchObject({ status: 'failure', code: 1, terminalOutput: 'lint failed', task: { outputs: [], cache: true } });
+        expect(decoded.taskResults['pkg-d:watch']).toMatchObject({ status: 'stopped', task: { outputs: [], cache: false, continuous: true } });
+
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'true', [TaskRecord.variable]: recordPath, NX_INVOCATION_ANCESTOR_PIDS: '12345' });
+        await plugin.postTasksExecution?.({}, { id: 'run-nested', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'build'], startTime: 7000, endTime: 8000, taskResults: {} });
+
+        expect(Schema.decodeSync(TaskRecord.Json)(readFileSync(recordPath, 'utf-8')).id).toBe('run-record');
+    });
+
+    it('attributes worker attempts, skips selected task double-counting, and separates wall from batch time', async ({ workspace }) => {
+        await using collector = await startCollector();
+        const attempt = { request: 'req-origin-1', id: 'attempt-7f3a', origin: 'macbook.local', worker: 'ogden.ts.net', system: 'x64-linux', source: { base: 'aaa111', head: 'bbb222', staged: 'ccc333', working: 'ddd444' }, selected: ['a:build', 'b:build', 'c:test'] as const };
+        const recordPath = join(workspace.root, 'worker-record.json');
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_ENDPOINT: collector.baseUrl, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', TRACEPARENT: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', [TaskRecord.request]: Schema.encodeSync(TaskRecord.Attempt)(attempt), [TaskRecord.variable]: recordPath });
+
+        const tasks = [
+            makeTask({ project: 'a', target: 'build' }, 'success', { cache: true, startTime: 10_000, endTime: 50_000 }),
+            makeTask({ project: 'b', target: 'build' }, 'success', { cache: true, startTime: 10_000, endTime: 50_000 }),
+            makeTask({ project: 'c', target: 'test' }, 'failure', { cache: true, hash: 'h-fail', startTime: 55_000, endTime: 60_000 }),
+            makeTask({ project: 'dep', target: 'codegen' }, 'success', { cache: true, startTime: 2000, endTime: 12_000 }),
+        ];
+        await plugin.postTasksExecution?.({}, { id: 'run-worker', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many', '-t', 'build,test'], startTime: 0, endTime: 100_000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]) });
+
+        const requests = MutableList.toArray(collector.requests);
+        const text = (body: Uint8Array) => new TextDecoder().decode(body);
+        const byPath = (suffix: string) => requests.find((request) => request.path?.endsWith(suffix));
+
+        const metricsPayload = Schema.decodeSync(MetricsJson)(text(byPath('/v1/metrics')?.body ?? new Uint8Array()));
+        const metricMap = Record.fromEntries((metricsPayload.resourceMetrics[0]?.scopeMetrics[0]?.metrics ?? []).map((metric) => [metric.name, metric] as const));
+
+        expect(Struct.keys(metricMap).toSorted()).toStrictEqual(['nx.run.duration', 'nx.task.duration', 'nx.tasks']);
+        expect(metricMap['nx.tasks']?.sum?.dataPoints.map(({ attributes, asDouble, asInt }) => [`${attributesOf(attributes)['nx.task.target']} ${attributesOf(attributes)['nx.task.outcome']}`, pointTotal({ asDouble, asInt })] as const)).toStrictEqual([['codegen miss', 1]]);
+        expect(metricMap['nx.task.duration']?.histogram?.dataPoints.map(({ attributes, sum }) => [attributesOf(attributes)['nx.task.target'], sum] as const)).toStrictEqual([['codegen', 10]]);
+        expect(metricMap['nx.run.duration']?.histogram?.dataPoints.map(({ attributes, sum }) => [attributesOf(attributes)['nx.run.outcome'], attributesOf(attributes)['nx.run.role'], sum] as const)).toStrictEqual([['failure', 'worker', 100]]);
+
+        const tracesPayload = Schema.decodeSync(TracesData)(text(byPath('/v1/traces')?.body ?? new Uint8Array()));
+        const spans = tracesPayload.resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans: list }) => list));
+        const runSpan = spans.find(({ name }) => name === 'nx build test');
+        const taskSpans = spans.filter(({ spanId }) => spanId !== runSpan?.spanId);
+        const failedSpan = taskSpans.find(({ name }) => name === 'test');
+
+        expect(runSpan).toMatchObject({ traceId: '4bf92f3577b34da6a3ce929d0e0e4736', parentSpanId: '00f067aa0ba902b7' });
+        expect(valuesOf(runSpan?.attributes ?? [])).toMatchObject({
+            'nx.request.id': 'req-origin-1',
+            'nx.run.id': 'run-worker',
+            'nx.run.outcome': 'failure',
+            'nx.run.role': 'worker',
+            'nx.run.wall.duration': 100,
+            'nx.run.occupied.duration': 53,
+            'nx.run.task.duration': 95,
+            'nx.attempt.id': 'attempt-7f3a',
+            'nx.origin': 'macbook.local',
+            'nx.worker': 'ogden.ts.net',
+            'nx.worker.system': 'x64-linux',
+            'nx.source.base': 'aaa111',
+            'nx.source.head': 'bbb222',
+            'nx.source.index': 'ccc333',
+            'nx.source.id': 'ddd444',
+        });
+        expect(taskSpans).toHaveLength(4);
+        expect(taskSpans.every(({ parentSpanId, attributes }) => parentSpanId === runSpan?.spanId && valuesOf(attributes ?? [])['nx.run.role'] === 'worker')).toBe(true);
+
+        const logsPayload = Schema.decodeSync(LogsData)(text(byPath('/v1/logs')?.body ?? new Uint8Array()));
+        const logRecords = logsPayload.resourceLogs.flatMap(({ scopeLogs }) => scopeLogs.flatMap(({ logRecords: list }) => list));
+
+        expect(logRecords).toHaveLength(1);
+        expect(logRecords[0]).toMatchObject({ traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: failedSpan?.spanId, body: { stringValue: 'c:test failed' } });
+        expect(valuesOf(logRecords[0]?.attributes ?? [])).toMatchObject({
+            'nx.request.id': 'req-origin-1',
+            'nx.run.id': 'run-worker',
+            'nx.run.role': 'worker',
+            'nx.attempt.id': 'attempt-7f3a',
+            'nx.worker': 'ogden.ts.net',
+            'nx.task.project': 'c',
+            'nx.task.target': 'test',
+            'nx.task.outcome': 'failure',
+            'nx.task.hash': 'h-fail',
+            'nx.task.code': 1,
+        });
+
+        const writtenRecord = Schema.decodeSync(TaskRecord.Json)(readFileSync(recordPath, 'utf-8'));
+
+        expect(writtenRecord.attempt).toStrictEqual(attempt);
+        expect(TaskRecord.role(writtenRecord.attempt)).toBe('worker');
+    });
+
+    it('retains worker attempt and parent task attribution on nested runs', async ({ workspace }) => {
+        await using collector = await startCollector();
+        const attempt = { request: 'req-nested-1', id: 'attempt-nested', origin: 'macbook.local', worker: 'ogden.ts.net', system: 'x64-linux', source: { base: 'b1', head: 'h1', staged: 's1', working: 'w1' }, selected: ['parent-app:build:production'] as const };
+        const recordPath = join(workspace.root, 'nested-record.json');
+        stubOtelEnv({
+            OTEL_SDK_DISABLED: 'false',
+            OTEL_EXPORTER_OTLP_ENDPOINT: collector.baseUrl,
+            OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json',
+            NX_INVOCATION_ANCESTOR_PIDS: '4242',
+            NX_TASK_TARGET_PROJECT: 'parent-app',
+            NX_TASK_TARGET_TARGET: 'build',
+            NX_TASK_TARGET_CONFIGURATION: 'production',
+            [TaskRecord.request]: Schema.encodeSync(TaskRecord.Attempt)(attempt),
+            [TaskRecord.variable]: recordPath,
+        });
+
+        const inner = makeTask({ project: 'inner', target: 'codegen' }, 'success', { cache: true, startTime: 1000, endTime: 3000 });
+        await plugin.postTasksExecution?.({}, { id: 'run-inner-worker', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'codegen'], startTime: 500, endTime: 3500, taskResults: { [inner.task.id]: inner } });
+
+        expect(existsSync(recordPath)).toBe(false);
+
+        const text = (body: Uint8Array) => new TextDecoder().decode(body);
+        const requests = MutableList.toArray(collector.requests);
+        const workerMetrics = Schema.decodeSync(MetricsJson)(text(requests.find((request) => request.path?.endsWith('/v1/metrics'))?.body ?? new Uint8Array()));
+        const workerRunPoint = workerMetrics.resourceMetrics[0]?.scopeMetrics[0]?.metrics.find(({ name }) => name === 'nx.run.duration')?.histogram?.dataPoints[0];
+
+        expect(attributesOf(workerRunPoint?.attributes ?? [])['nx.run.role']).toBe('worker');
+
+        const workerTraces = Schema.decodeSync(TracesData)(text(requests.find((request) => request.path?.endsWith('/v1/traces'))?.body ?? new Uint8Array()));
+        const workerRunSpan = workerTraces.resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).find(({ name }) => name === 'nx codegen');
+
+        expect(valuesOf(workerRunSpan?.attributes ?? [])).toMatchObject({ 'nx.run.role': 'worker', 'nx.request.id': 'req-nested-1', 'nx.attempt.id': 'attempt-nested', 'nx.task.parent': 'parent-app:build:production' });
+
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_ENDPOINT: collector.baseUrl, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', NX_INVOCATION_ANCESTOR_PIDS: '4242', NX_TASK_TARGET_PROJECT: 'parent-app', NX_TASK_TARGET_TARGET: 'build', [TaskRecord.invocation]: 'req-controller-outer' });
+        await plugin.postTasksExecution?.({}, { id: 'run-inner-controller', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'codegen'], startTime: 500, endTime: 3500, taskResults: { [inner.task.id]: inner } });
+
+        const controllerTraceRequest = MutableList.toArray(collector.requests).findLast((request) => request.path?.endsWith('/v1/traces'));
+        const controllerTraces = Schema.decodeSync(TracesData)(text(controllerTraceRequest?.body ?? new Uint8Array()));
+        const controllerRunSpan = controllerTraces.resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).find(({ name }) => name === 'nx codegen');
+
+        expect(valuesOf(controllerRunSpan?.attributes ?? [])).toMatchObject({ 'nx.run.role': 'controller', 'nx.request.id': 'req-controller-outer', 'nx.task.parent': 'parent-app:build' });
     });
 
     it('resolves cleanly when the OTLP endpoint and step summary path fail', async ({ workspace }) => {
