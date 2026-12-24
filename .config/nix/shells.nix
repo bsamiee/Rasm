@@ -308,7 +308,10 @@
         };
 
         blender = {
-          requires = [ "native-build" ];
+          requires = [
+            "native-build"
+            "dotnet"
+          ];
           python = pythonBuild // {
             project = "libs/python/blender";
           };
