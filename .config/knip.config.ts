@@ -5,7 +5,7 @@ import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { Generator } from '@rasm/nx/generator';
-import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Manifest } from '@rasm/web-extension/manifest';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
@@ -21,7 +21,7 @@ const SCRIPT = /\.[cm]?ts$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
+const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct(NxWorkspace.dependencyFields)));
 const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
@@ -126,7 +126,7 @@ const configuration = Effect.gen(function* () {
                 manifest: fs.readFileString(join(workspaceRoot, workspace, packageFile)).pipe(Effect.flatMap(decodePackageManifest)),
             }).pipe(
                 Effect.map(({ named, imported, manifest }) => {
-                    const [published = [], tools = [], peers = []] = (['dependencies', 'devDependencies', 'peerDependencies'] as const).map((section) => WorkspaceDependencies.names(manifest, [section]));
+                    const [published = [], tools = [], peers = []] = (['dependencies', 'devDependencies', 'peerDependencies'] as const).map((section) => NxWorkspace.dependencyNames(manifest, [section]));
                     const read = named
                         .union(consumed)
                         .intersection(new Set([...published, ...tools]))

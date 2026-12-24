@@ -4,7 +4,7 @@ import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { Launch } from '@rasm/nx/launch';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, HashMap, Number, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,7 +19,7 @@ const ProjectSettings = Schema.Struct({
     implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 const PackageSettings = Schema.Struct({ nx: ProjectSettings });
-const Limits = Schema.Struct({ ...WorkspaceDependencies.fields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const Limits = Schema.Struct({ ...NxWorkspace.dependencyFields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.optionalKey(Schema.String), options: Schema.optionalKey(Schema.Struct({ channels: Schema.Array(Launch.Channel).pipe(Schema.optionalKey) })) }));
 const FilePatterns = Schema.Struct(Struct.Record(['include', 'exclude'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
@@ -127,7 +127,7 @@ const plugin = Plugin({
                                   const platforms = declaredPlatforms === undefined ? manifestPlatforms : manifestPlatforms.filter((system) => declaredPlatforms.includes(system));
                                   const browserDeps = Option.match(host === 'browser' ? manifest : Option.none(), {
                                       onNone: () => ({ packages: Array.empty<string>(), installed: Array.empty<string>() }),
-                                      onSome: (held) => Plugin.imports({ workspaceRoot, file: posix.join(root, 'package.json'), specifiers: WorkspaceDependencies.names(held, ['dependencies', 'devDependencies', 'optionalDependencies']).filter((name) => BROWSER_PACKAGES.test(name)) }),
+                                      onSome: (held) => Plugin.imports({ workspaceRoot, file: posix.join(root, 'package.json'), specifiers: NxWorkspace.dependencyNames(held, ['dependencies', 'devDependencies', 'optionalDependencies']).filter((name) => BROWSER_PACKAGES.test(name)) }),
                                   });
                                   const configInput = Plugin.configInputs({
                                       workspaceRoot,

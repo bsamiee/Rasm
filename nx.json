@@ -58,7 +58,7 @@
         "@rasm/nx-docker",
         { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } }
     ],
-    "pluginsConfig": { "@nx/js": { "analyzeSourceFiles": false, "projectsAffectedByDependencyUpdates": "auto" } },
+    "pluginsConfig": { "@nx/js": { "analyzeSourceFiles": false, "projectsAffectedByDependencyUpdates": "auto" }, "@rasm/nx": { "hostChannels": { "appkit": ["display"], "metal": ["gpu", "display"], "rhino": ["profile", "display"], "vision": ["gpu"], "wpf": ["display"] } } },
     "namedInputs": {
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],

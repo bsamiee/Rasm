@@ -4,14 +4,14 @@ import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getEnvPathsForTask, getGraphTimeDotEnvForTask, getServerAddress } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cache, Effect, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)));
 const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.optionalKey) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
-const Manifest = Schema.Struct({ ...WorkspaceDependencies.fields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
+const Manifest = Schema.Struct({ ...NxWorkspace.dependencyFields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
 const Exports = Schema.Struct({ exports: Schema.Unknown });
 const decodeDeclaredBuild = Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
 const Input = Schema.Union([Schema.Struct({ runtime: Schema.String }), Schema.Struct({ env: Schema.String }), Schema.Struct({ fileset: Schema.String, includeIgnored: Schema.optionalKey(Schema.Boolean) }), Schema.Struct({ externalDependencies: Schema.Array(Schema.String).pipe(Schema.mutable) })]);
@@ -73,10 +73,10 @@ const plugin = Plugin({
                           Option.getOrUndefined,
                       );
                       const platforms = declaredPlatforms === undefined ? manifestPlatforms : manifestPlatforms.filter((system) => declaredPlatforms.includes(system));
-                      const bundled = manifest.pipe(Option.match({ onNone: Array.empty<string>, onSome: (held) => WorkspaceDependencies.names(held, ['dependencies', 'optionalDependencies']) }));
+                      const bundled = manifest.pipe(Option.match({ onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held, ['dependencies', 'optionalDependencies']) }));
                       const build = targetName('build');
                       const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite', ...bundled], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
-                      const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: Option.match(manifest, { onNone: Array.empty<string>, onSome: (held) => WorkspaceDependencies.names(held) }) });
+                      const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: Option.match(manifest, { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held) }) });
                       const linked = yield* Effect.forEach(
                           workspace.filter((held) => held.root !== root && isProject(held.root)),
                           (held) => Cache.get(packages, held.root),

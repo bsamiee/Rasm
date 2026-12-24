@@ -4,7 +4,7 @@ import process from 'node:process';
 import { escapeGlob } from '@nx/devkit';
 import { Launch } from '@rasm/nx/launch';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Number, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,7 +17,7 @@ const HOST_BOUND_CHANNELS: ReadonlySet<typeof Launch.Channel.Type> = new Set(['d
 
 const decodeTarget = Schema.decodeUnknownResult(Schema.Struct(Struct.Record(['project', 'target'], Schema.String)));
 const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString), platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.optionalKey), channels: Schema.Array(Launch.Channel).pipe(Schema.optionalKey) })) });
-const Manifest = Schema.Struct({ ...WorkspaceDependencies.fields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
+const Manifest = Schema.Struct({ ...NxWorkspace.dependencyFields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
 const PlatformLimits = Schema.Struct({ os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
 const decodeDeclaredTarget = Schema.decodeUnknownOption(Schema.Struct({ options: Schema.optionalKey(Schema.Struct({ channels: Schema.Array(Launch.Channel).pipe(Schema.optionalKey) })) }));
 const Reply = Schema.Struct({
@@ -49,7 +49,7 @@ const plugin = Plugin({
             return isProject(home)
                 ? Effect.gen(function* () {
                       const manifest = readJson(posix.join(home, 'package.json'), Manifest);
-                      const declaredPackages = Option.match(manifest, { onNone: Array.empty<string>, onSome: (held) => WorkspaceDependencies.names(held, ['dependencies', 'devDependencies', 'optionalDependencies']) });
+                      const declaredPackages = Option.match(manifest, { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held, ['dependencies', 'devDependencies', 'optionalDependencies']) });
                       const {
                           host,
                           platforms: declaredPlatforms,

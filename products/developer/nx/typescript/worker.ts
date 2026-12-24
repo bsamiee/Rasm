@@ -7,7 +7,7 @@ const jsPlugins = Schema.Union([Schema.String, Schema.Struct({ specifier: Schema
 const Settings = Schema.Struct({
     jsPlugins,
     overrides: Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey), jsPlugins }).pipe(Schema.Array, Schema.optionalKey),
-    options: Schema.Struct({ denyWarnings: Schema.optionalKey(Schema.Boolean), maxWarnings: Schema.optionalKey(Schema.Finite) }).pipe(Schema.optionalKey),
+    options: Schema.Struct({ denyWarnings: Schema.optionalKey(Schema.Boolean), maxWarnings: Schema.optionalKey(Schema.Finite), typeAware: Schema.optionalKey(Schema.Boolean), typeCheck: Schema.optionalKey(Schema.Boolean) }).pipe(Schema.optionalKey),
 });
 type OxlintConfig = typeof Settings.Type & { readonly extends?: readonly (string | OxlintConfig)[] };
 const OxlintConfig: Schema.Codec<OxlintConfig> = Schema.Struct({ ...Settings.fields, extends: Schema.Array(Schema.Union([Schema.String, Schema.suspend(() => OxlintConfig)])).pipe(Schema.optionalKey) });

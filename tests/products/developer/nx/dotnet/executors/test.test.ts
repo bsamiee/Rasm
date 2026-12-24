@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
-import { TaskRecord } from '@rasm/nx/executors/remote/record';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
@@ -58,7 +58,7 @@ describe('build prerequisites', () => {
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
         workspace.commands({ dotnet: `[ "$1" = "--version" ] && echo 10.0.100 && exit 0\necho "$1" >> '${log}'` }, { folder });
-        vi.stubEnv(TaskRecord.invocation, 'test-invocation-1');
+        vi.stubEnv(NxWorkspace.invocation, 'test-invocation-1');
 
         await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1 })).resolves.toStrictEqual({ success: true });
         await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1 })).resolves.toStrictEqual({ success: true });

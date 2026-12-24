@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, Pull, Record, Result, Schema, SchemaAST, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, Pull, Record, Schema, SchemaAST, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import type { Launch } from '#/launch';
 import { Runtime } from '#/runtime';
@@ -39,9 +39,15 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
             onNone: () => Effect.succeed(inherited),
             onSome: ({ module }) => Effect.promise((): Promise<{ readonly Launch: typeof Launch }> => import(module)).pipe(Effect.flatMap((loaded) => loaded.Launch.prepare({ id, target, project, context, words: base.__unparsed__, seed: Predicate.hasProperty(raw, 'seed') ? raw.seed : undefined }))),
         });
-        const { tokens } = parseArgs({ args: [...words], options: flags, strict: false, allowNegative: true, tokens: true });
-        const consumed = new Set(Array.filterMap(tokens, (t) => (t.kind === 'option' && Object.hasOwn(flags, t.name) ? Result.succeed(t) : Result.failVoid)).flatMap(({ index, inlineValue }) => (inlineValue === false ? [index, index + 1] : [index])));
-        return { project, launch, options: { ...stated, __unparsed__: words.filter((_, index) => !consumed.has(index)) } };
+        const unparsed = Array.match(words, {
+            onEmpty: () => words,
+            onNonEmpty: (args) => {
+                const { tokens } = parseArgs({ args: [...args], options: flags, strict: false, allowNegative: true, tokens: true });
+                const consumed = new Set(tokens.flatMap((t) => (t.kind === 'option' && Object.hasOwn(flags, t.name) ? Array.range(t.index, t.index + Number(t.inlineValue === false)) : [])));
+                return args.filter((_, index) => !consumed.has(index));
+            },
+        });
+        return { project, launch, options: { ...stated, __unparsed__: unparsed } };
     });
 };
 
@@ -114,7 +120,7 @@ const executor = Object.assign(
                     const context: TaskContext = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[0] };
                     const { projectName = '', targetName = '', configurationName } = context;
                     const stated = call.length === 2 ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, raw: call[0] }] : Record.values(call[0].tasks).map(({ id, target: { project, target } }) => ({ id, name: project, target, raw: call[1][id] }));
-                    return Effect.forEach(stated, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })))
+                    return Effect.forEach(stated, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
                         .pipe(
                             Effect.map((tasks) => {
                                 const results = body(tasks, context);

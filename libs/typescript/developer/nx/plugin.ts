@@ -61,7 +61,7 @@ import type { Launch } from '#/launch';
 import type { MSBuild } from '#/msbuild';
 import { Reach } from '#/reach';
 import type { Runtime } from '#/runtime';
-import { NxWorkspace, WorkspaceDependencies } from '#/workspace';
+import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -87,6 +87,7 @@ type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'd
 type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
+    readonly portable?: boolean;
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
     readonly technology?: string | null;
     readonly variant?: string;
@@ -105,7 +106,7 @@ type PackageClosure = { readonly workspace: readonly { readonly name: string; re
 type ImportResult = PackageClosure & { readonly files: readonly string[]; readonly edges: readonly (readonly [from: string, to: string])[]; readonly dynamic: readonly (PackageClosure & { readonly name: string })[] };
 type Plugin<Options = unknown> = { readonly Context: PluginContext<Options>; readonly CleanContribution: CleanContribution; readonly ProjectDefinition: ProjectDefinition; readonly TargetRow: TargetRow; readonly NodeResult: NodeResult };
 
-const Limits = Schema.Struct({ os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), ...WorkspaceDependencies.fields });
+const Limits = Schema.Struct({ os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), ...NxWorkspace.dependencyFields });
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
@@ -415,7 +416,7 @@ const makePluginContext = <Options>(
     const codegen = resolveTargetName(raw, 'codegen');
     const realRoot = realpathMemo(workspaceRoot);
     const platformInput = 'platform' in (context.nxJsonConfiguration.namedInputs ?? {}) ? ('platform' as const) : PLATFORM_INPUT;
-    const limitsOf = (root: string) => Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), Limits), { onNone: () => ({ os: Array.empty<string>(), declared: Array.empty<string>() }), onSome: ({ os, ...held }) => ({ os, declared: WorkspaceDependencies.names(held) }) });
+    const limitsOf = (root: string) => Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), Limits), { onNone: () => ({ os: Array.empty<string>(), declared: Array.empty<string>() }), onSome: ({ os, ...held }) => ({ os, declared: NxWorkspace.dependencyNames(held) }) });
     return {
         ...context,
         options,
@@ -714,7 +715,7 @@ const Plugin = Object.assign(
                         const settings = { ...((launch || verb === 'check') && executor === RUN && { keepGoing: true }), ...(Predicate.isObject(options) && options), ...(row.channels !== undefined && { channels: row.channels }) };
                         const whole = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
                         const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
-                        const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
+                        const annotated = { ...(row.portable === true && { portable: true }), ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         const policy = { module: `${NxWorkspace.library.name}/launch`, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy, ...(row.sampling !== undefined && { requiresTaskHash: true }) } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
@@ -797,7 +798,7 @@ const Plugin = Object.assign(
                                 { default: ['{projectRoot}/**/*'], ...getNamedInputs(join(workspaceRoot, root), context), ...project.namedInputs },
                             );
                             const selection = joinInputs([...selfInputs.filter((each) => ('fileset' in each ? !each.fileset.startsWith('!') : 'json' in each || 'externalDependencies' in each)), ...depsInputs, ...projectInputs, ...depsFilesets, ...depsOutputs.map((each) => ({ ...each, transitive: true }))]);
-                            return { executor: 'nx:noop', dependsOn: [{ target: `${joined}--*`, params: 'forward' }], inputs: extendDependencies(selection), ...(!Record.isEmptyRecord(selectable) && { configurations: selectable }), ...(technologies.length > 0 && { metadata: { technologies } }) };
+                            return { executor: 'nx:noop', dependsOn: [{ target: `${joined}--*`, params: 'forward' }], '...': true, inputs: extendDependencies(selection), ...(!Record.isEmptyRecord(selectable) && { configurations: selectable }), ...(technologies.length > 0 && { metadata: { technologies } }) };
                         },
                     );
                     const targets = Record.union(joins, finalized, (joining, contributed) => mergeTargetConfigurations(contributed, joining));

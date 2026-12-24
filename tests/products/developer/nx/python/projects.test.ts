@@ -3,7 +3,7 @@ import { basename, join, posix } from 'node:path';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Record, Schema, Struct } from 'effect';
+import { Record, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
@@ -88,7 +88,15 @@ test('links a dependency by its Nx project name and reinstalls it by its distrib
     const graph = await workspace.graph(python);
 
     expect(graph.dependencies['application']?.map(Struct.get('target'))).toStrictEqual(['renamed']);
-    expect(Schema.decodeUnknownSync(Schema.Struct({ command: Schema.String }))(graph.nodes['application']?.data.targets?.['install']?.options).command).toMatch(/\| uv tool install .*--reinstall-package library .*proj\/application$/v);
+    expect(graph.nodes['application']?.data.targets?.['install']).toMatchObject({
+        executor: '@rasm/nx:run',
+        options: {
+            commands: [
+                { command: ['uv', '--color', 'never', 'export', '--locked', '--project', '.', '--package', 'application', '--no-default-groups', '--no-emit-project', '--no-editable', '--no-hashes', '--quiet', '--output-file', 'dist/requirements.txt'] },
+                ['uv', 'tool', 'install', '--with-requirements', 'dist/requirements.txt', '--reinstall-package', 'application', '--reinstall-package', 'library', '--python', '>=3.13', 'proj/application'],
+            ],
+        },
+    });
 });
 
 test('reads and links a member folder whose name is also a glob', async ({ workspace, lock, member }) => {

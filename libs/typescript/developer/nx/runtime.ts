@@ -3,10 +3,7 @@ import { once } from 'node:events';
 import { dirname } from 'node:path';
 import process from 'node:process';
 import { emitPluginWorkerLog, FileLock, killChildOnHostExit } from '@nx/devkit/internal';
-import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, ConfigProvider, Effect, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope, Stream } from 'effect';
-import { SecureRandom } from 'effect/crypto';
-import { FetchHttpClient } from 'effect/http';
+import { Array, Cause, ConfigProvider, Effect, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, type Scope, Stream } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -39,8 +36,7 @@ const trackedSpawner = ChildProcessSpawner.ChildProcessSpawner.pipe(
             Effect.fnUntraced(function* (command) {
                 const handle = yield* node.spawn(command);
                 const tracked = Object.assign(new ChildProcess(), { pid: handle.pid });
-                yield* Scope.addFinalizer(
-                    yield* Effect.scope,
+                yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
                         tracked.emit('exit');
                     }),
@@ -58,11 +54,11 @@ const logger = Logger.layer([
         Array.ensure(message).forEach((each) => emitPluginWorkerLog(logLevel === 'Warn' ? 'warn' : 'log', Inspectable.toStringUnknown(each)));
     }),
 ]);
-const nodeServices = Effect.promise(() => import('@effect/platform-node/NodeServices')).pipe(
-    Effect.map(({ layer }) => layer),
+const baseServices = Effect.promise(() => Promise.all([import('@effect/platform-node/NodeServices'), import('effect/http'), import('effect/crypto')])).pipe(
+    Effect.map(([{ layer }, { FetchHttpClient }, { SecureRandom }]) => Layer.mergeAll(layer, logger, FetchHttpClient.layer, SecureRandom.layerWebCrypto)),
     Layer.unwrap,
 );
-const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.mergeAll(nodeServices, logger, FetchHttpClient.layer, SecureRandom.layerWebCrypto)));
+const services = trackedSpawner.pipe(Layer.provideMerge(baseServices));
 
 const managed = ManagedRuntime.make(services);
 const provide = <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));

@@ -1,6 +1,5 @@
 import { type ExecutorContext, type ProjectGraphProjectNode, readTargetOptions, runExecutor } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
-import { TaskRecord } from '@rasm/nx/executors/remote/record';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
@@ -10,7 +9,7 @@ import { Array, Cause, Config, Effect, FileSystem, Option, Schema, Stream, Struc
 const targetOf = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['project', 'target'], Schema.NonEmptyString)));
 const restore = Effect.fnUntraced(function* (context: ExecutorContext, tasks: readonly { readonly project: ProjectGraphProjectNode; readonly id?: string }[]) {
     const fs = yield* FileSystem.FileSystem;
-    const request = yield* Config.option(Config.NonEmptyString(TaskRecord.invocation));
+    const request = yield* Config.option(Config.NonEmptyString(NxWorkspace.invocation));
     const targets = tasks.flatMap(({ project, id }) =>
         Option.toArray(targetOf(project.data.metadata?.['nuget'])).map((owner) => {
             const configuration = id === undefined ? context.configurationName : (context.taskGraph?.tasks[id]?.target.configuration ?? context.configurationName);

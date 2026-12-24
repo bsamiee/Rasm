@@ -52,8 +52,9 @@ const test = Workspace.it.extend('suites', async ({ workspace }) => {
     await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3') });
     const graph = await workspace.graph(blender, { testSupport: SUPPORT, artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
     workspace.commands({
-        uv: `case "$4" in
-    --no-project) PATH="\${PATH#*:}" exec uv "$@" ;;
+        uv: `case "$1:$4" in
+    sync:*) exit 0 ;;
+    *:--no-project) PATH="\${PATH#*:}" exec uv "$@" ;;
 esac
 exec node --input-type=module -e '
     import { copyFileSync, existsSync, writeFileSync } from "node:fs";

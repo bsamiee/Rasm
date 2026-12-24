@@ -3,9 +3,9 @@ import { chmod, constants, cp, link, lstat, readdir } from 'node:fs/promises';
 import { platform } from 'node:os';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { FileLock } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Ref, UndefinedOr } from 'effect';
+import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Ref, Stream, Struct, UndefinedOr } from 'effect';
+import { ChildProcess } from 'effect/process';
 import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
 import { Runtime } from '#/runtime';
 
@@ -24,7 +24,7 @@ const entry = (at: string) => io('lstat', at, () => lstat(at, { bigint: true }))
 const own = Effect.fnUntraced(function* (folder: string, files: boolean = false) {
     const [{ join }, held] = yield* Effect.all([Path.Path, io('readdir', folder, () => readdir(folder, { recursive: true, withFileTypes: true }))]);
     const paths = held.flatMap((each) => ((files ? each.isFile() : each.isDirectory()) ? [join(each.parentPath, each.name)] : []));
-    yield* Effect.forEach(paths, (at) => io('chmod', at, () => lstat(at).then(({ mode }) => chmod(at, (mode & 0o7777) | constants.S_IWUSR))), { concurrency: 'unbounded', discard: true });
+    yield* Effect.forEach(paths, (at) => io('chmod', at, () => lstat(at).then(({ mode }) => ((mode & constants.S_IWUSR) === 0 ? chmod(at, (mode & 0o7777) | constants.S_IWUSR) : undefined))), { concurrency: 'unbounded', discard: true });
 });
 
 const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darwin' | 'linux']) {
@@ -80,7 +80,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     );
     const host = platform();
     const operations = host === 'darwin' || host === 'linux' ? yield* native(NATIVE_PLATFORM[host]) : undefined;
-    const commits = yield* Effect.forEach(
+    const staged = yield* Effect.forEach(
         targets,
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {
             const retain = yield* Ref.make(false);
@@ -98,7 +98,18 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const vacant = entry(to).pipe(Effect.flatMap((found) => (found === undefined ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
             const prepared = yield* from.pipe(
                 Option.map((origin) =>
-                    (host === 'darwin' ? run(['/bin/cp', '-cpR', origin, artifact]) : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))).pipe(
+                    (host === 'darwin'
+                        ? ChildProcess.make('/bin/cp', ['-cpR', origin, artifact]).pipe(
+                              Effect.flatMap((handle) => Effect.all([handle.exitCode, handle.stderr.pipe(Stream.decodeText, Stream.mkString)], { concurrency: 'unbounded' })),
+                              Effect.filterOrFail(
+                                  ([code]) => code === 0,
+                                  ([code, stderr]) => systemError({ module: 'FileSystem', method: 'cp', pathOrDescriptor: origin, cause: new Error(stderr.trim() || `/bin/cp exited ${code}`) }),
+                              ),
+                              Effect.asVoid,
+                              Effect.scoped,
+                          )
+                        : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))
+                    ).pipe(
                         Effect.uninterruptible,
                         Effect.andThen(own(temporary)),
                         Effect.andThen(prepare(artifact, destination)),
@@ -109,7 +120,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
                 Effect.transposeOption,
             );
             const assertInstalled = entry(to).pipe(Effect.flatMap((found) => (Option.exists(prepared, ({ ino, dev }) => found?.ino === ino && found.dev === dev) ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
-            return Option.match(prepared, {
+            const commit = Option.match(prepared, {
                 onNone: () =>
                     Effect.acquireRelease(
                         (operations?.create(to, artifact) ?? fs.rename(to, artifact)).pipe(
@@ -139,19 +150,24 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
                         }),
                     }),
             });
+            return { temporary, commit };
         }),
         { concurrency: 'unbounded' },
     );
+    const active = new Set(staged.map(Struct.get('temporary')));
     const directories = Array.dedupe(targets.map(({ directory }) => directory)).toSorted();
     yield* Effect.forEach(directories, (directory) => Runtime.hold(join(workspaceDataDirectory, 'install', `${hash('sha256', directory)}.lock`)), { discard: true });
-    yield* Effect.all(commits, { discard: true });
-    const staged = yield* Effect.forEach(operations === undefined ? [] : directories, (directory) =>
-        Effect.map(
-            fs.glob(`${STAGING}*/.gitignore`, { root: directory }),
-            Array.map((marker) => join(directory, dirname(marker))),
-        ),
+    yield* Effect.forEach(staged, Struct.get('commit'), { discard: true });
+    const candidates = yield* Effect.forEach(
+        operations === undefined ? [] : directories,
+        (directory) =>
+            io('readdir', directory, () => readdir(directory, { withFileTypes: true })).pipe(
+                Effect.map((entries) => entries.flatMap((held) => (held.isDirectory() && held.name.startsWith(STAGING) ? [join(directory, held.name)] : [])).filter((folder) => !active.has(folder))),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
+            ),
+        { concurrency: 'unbounded' },
     );
-    const abandoned = staged.flat().filter((folder) => !new FileLock(join(folder, LOCK)).check());
+    const abandoned = yield* Effect.filter(candidates.flat(), (folder) => Effect.map(fs.exists(join(folder, '.gitignore')), (marked) => marked && !new FileLock(join(folder, LOCK)).check()), { concurrency: 'unbounded' });
     yield* Effect.forEach(abandoned, (folder) => own(folder).pipe(Effect.andThen(fs.remove(folder, { recursive: true, force: true })), Effect.ignore), { discard: true });
 }, Effect.scoped);
 

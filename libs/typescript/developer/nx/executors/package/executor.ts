@@ -5,6 +5,10 @@ import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
 import { NxWorkspace } from '#/workspace';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const GLOB_META = /[*\/?\[\]]/v;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const packageArchive = executor(
@@ -37,7 +41,7 @@ const packageArchive = executor(
         const temporary = yield* fs.makeTempFileScoped({ directory });
         yield* ZipArchive.write(
             temporary,
-            listed.filter(([entry]) => !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*\/?\[\]]/v.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
+            listed.filter(([entry]) => !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !GLOB_META.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
         );
         yield* fs.rename(temporary, destination);
         const earlier = yield* fs.glob(`*${archiveExt}`, { root: directory });

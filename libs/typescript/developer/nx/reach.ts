@@ -25,9 +25,13 @@ const Reach = Object.assign(
     {
         from: <N>(start: Iterable<N>, neighbors: (node: N) => Iterable<N>, excludeStart = false): readonly N[] => {
             const seeds = Array.dedupe(Array.fromIterable(start));
-            const waves = Array.unfold({ frontier: seeds, seen: new Set(seeds) }, ({ frontier, seen }) => {
+            const seen = new Set(seeds);
+            const waves = Array.unfold(seeds, (frontier) => {
                 const next = Array.dedupe(frontier.flatMap((node) => Array.fromIterable(neighbors(node)))).filter((node) => !seen.has(node));
-                return Option.liftPredicate(next, Array.isArrayNonEmpty).pipe(Option.map((nodes) => [nodes, { frontier: nodes, seen: seen.union(new Set(nodes)) }] as const));
+                next.forEach((node) => {
+                    seen.add(node);
+                });
+                return Option.liftPredicate(next, Array.isArrayNonEmpty).pipe(Option.map((nodes) => [nodes, nodes] as const));
             });
             const rest = Array.flatten(waves);
             return excludeStart ? rest : [...seeds, ...rest];

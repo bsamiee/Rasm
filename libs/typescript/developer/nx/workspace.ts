@@ -47,11 +47,7 @@ const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class WorkspaceDependencies extends Schema.Opaque<WorkspaceDependencies>()(
-    Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))))),
-) {
-    static readonly names = (held: WorkspaceDependencies, collections: readonly PackageJsonDependencySection[] = Struct.keys(WorkspaceDependencies.fields)): readonly string[] => Array.dedupe(collections.flatMap((collection) => Record.keys(held[collection])));
-}
+const dependencyFields = Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -85,7 +81,10 @@ const readPackageManifest = (moduleUrl: string) =>
 
 const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
+    invocation: 'NX_TASK_REQUEST',
     library: readPackageManifest(import.meta.url),
+    dependencyFields,
+    dependencyNames: (held: Schema.Struct.Type<typeof dependencyFields>, sections: readonly PackageJsonDependencySection[] = Struct.keys(dependencyFields)): readonly string[] => Array.dedupe(sections.flatMap((section) => Record.keys(held[section]))),
     findManifest,
     isContained,
     isWorkspacePath: (rel: string): boolean => isContained(rel) && !normalizePath(rel).split('/').includes('node_modules'),
@@ -154,4 +153,4 @@ const NxWorkspace = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { NxWorkspace, WorkspaceDependencies };
+export { NxWorkspace };

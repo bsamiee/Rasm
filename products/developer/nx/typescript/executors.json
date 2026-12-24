@@ -6,7 +6,7 @@
             "batchImplementation": "./dist/executors/build/executor#build",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
-            "description": "Checks the files of each batched project under every runtime whose config lists them, in one compiler process reading the declarations of its dependencies, and restores a project from the cache where those stay the same"
+            "description": "Checks the files of each batched project under every runtime whose config lists them, sharing a compiler process per solution and compiler and reading dependencies through their declarations"
         },
         "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
         "upgrade": {

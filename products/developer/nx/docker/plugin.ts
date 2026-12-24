@@ -1,12 +1,12 @@
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PackageManifest = Schema.Struct({ ...WorkspaceDependencies.fields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) })) })) })) });
+const PackageManifest = Schema.Struct({ ...NxWorkspace.dependencyFields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) })) })) })) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const plugin = Plugin({
             const held = context.readJson(manifest, PackageManifest);
             const beside = dockerfiles[root] ?? [];
             const pinned = Option.exists(held, ({ nx }) => !Record.isEmptyRecord(nx?.metadata?.docker?.images ?? {}));
-            const engine = file === manifest && Option.exists(held, (stated) => WorkspaceDependencies.names(stated, ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client))));
+            const engine = file === manifest && Option.exists(held, (stated) => NxWorkspace.dependencyNames(stated, ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client))));
             const upgrade = context.upgrade({
                 options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: beside } }] },
                 inputs: [...(pinned ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...beside.map((at) => NxWorkspace.fileset(at))],

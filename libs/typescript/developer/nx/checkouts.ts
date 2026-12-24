@@ -56,10 +56,11 @@ const checkouts = Object.assign(
             const { tasks } = yield* Effect.flatMap(run([...invoke, 'run', id, '--graph=stdout'], inside), ({ stdout }) => decodePlan(stdout));
             const required = (tasks.dependencies[id] ?? []).flatMap((each) => Array.fromNullishOr(tasks.tasks[each.id]?.target));
             yield* Effect.forEach(
-                Record.values(Array.groupBy(required, ({ configuration }) => configuration ?? '')),
+                Record.values(Array.groupBy(required, ({ configuration, target }) => createTaskId('', target, configuration))),
                 (group) => {
-                    const flags = Record.collect({ targets: 'target', projects: 'project', configuration: 'configuration' } as const, (flag, field) => ({ flag, values: Array.dedupe(group.flatMap((each) => Array.fromNullishOr(each[field]))).toSorted() })).filter(({ values }) => values.length > 0);
-                    return run([...invoke, 'run-many', ...flags.map(({ flag, values }) => `--${flag}=${values.join(',')}`)], { ...inside, stdout: 'inherit', stderr: 'inherit' });
+                    const [{ target, configuration }] = group;
+                    const projects = Array.dedupe(group.map(Struct.get('project'))).toSorted();
+                    return run([...invoke, 'run-many', `--targets=${target}`, `--projects=${projects.join(',')}`, ...Array.fromNullishOr(configuration).map((name) => `--configuration=${name}`)], { ...inside, stdout: 'inherit', stderr: 'inherit' });
                 },
                 { discard: true },
             );

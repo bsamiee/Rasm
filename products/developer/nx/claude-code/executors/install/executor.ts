@@ -4,7 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Path, Schema, String } from 'effect';
+import { Array, Console, Effect, FileSystem, Order, Path, Schema, String } from 'effect';
 import { Manifest, Marketplace } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,8 +23,12 @@ const install = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),
     function* ({ marketplace, __unparsed__ }, { project, root, sources }) {
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
-        const folder = project.data.root;
-        const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, posix.join(folder, Manifest.file), { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
+        const manifest = yield* Effect.fromOption(
+            Array.findFirst(Array.sortWith(files, String.length, Order.Number), (file) => posix.join(Manifest.root(file), Manifest.file) === file),
+            () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, project.name),
+        );
+        const folder = Manifest.root(manifest);
+        const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, manifest, { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
         const selection = yield* marketplace === undefined
             ? Effect.succeed([name])
             : Effect.map(Effect.all([NxWorkspace.decodeFile(Marketplace.Json, marketplace, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Added)], { concurrency: 'unbounded' }), ([catalog, added]) =>

@@ -7,6 +7,10 @@ import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { Release } from '#/release';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TOKEN = /\{args\.\w+\}/gv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const CommandTemplate = Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String)]);
@@ -20,9 +24,7 @@ const npmNotFound = Schema.decodeUnknownOption(Schema.Struct({ stdout: Schema.fr
 const substitute =
     (values: Record.ReadonlyRecord<string, string>) =>
     (template: typeof CommandTemplate.Type): string =>
-        Predicate.isString(template)
-            ? template.replaceAll(/\{args\.\w+\}/gv, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: quoteShellArg }))
-            : template.map((word) => quoteShellArg(word.replaceAll(/\{args\.\w+\}/gv, (token) => Option.getOrElse(Record.get(values, token), () => token)))).join(' ');
+        Predicate.isString(template) ? template.replaceAll(TOKEN, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: quoteShellArg })) : template.map((word) => quoteShellArg(word.replaceAll(TOKEN, (token) => Option.getOrElse(Record.get(values, token), () => token)))).join(' ');
 
 const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: string, configured: Record.ReadonlyRecord<string, unknown>) {
     const fs = yield* FileSystem.FileSystem;

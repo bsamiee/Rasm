@@ -44,11 +44,14 @@ const codegen = executor.batch(
     }),
     (tasks, { root, projectGraph, taskGraph }) =>
         Effect.gen(function* () {
-            const loaded = yield* Effect.forEach(tasks, ({ id, project, options: { generators } }) =>
-                Generator.load(root, generators).pipe(
-                    Effect.exit,
-                    Effect.map((producers) => ({ id, project, producers })),
-                ),
+            const loaded = yield* Effect.forEach(
+                tasks,
+                ({ id, project, options: { generators } }) =>
+                    Generator.load(root, generators).pipe(
+                        Effect.exit,
+                        Effect.map((producers) => ({ id, project, producers })),
+                    ),
+                { concurrency: 'unbounded' },
             );
             const packages = yield* realize(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (held) => Generator.sources(held).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
             const generate = Effect.fnUntraced(function* ({ project, producers }: (typeof loaded)[number]) {

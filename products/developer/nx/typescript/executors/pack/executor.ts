@@ -1,16 +1,38 @@
 import { lstatSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
-import { detectPackageManager, readJsonFile, writeJsonFile } from '@nx/devkit';
+import { detectPackageManager, normalizePath, readJsonFile, writeJsonFile } from '@nx/devkit';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cause, Effect, FileSystem, Formatter, PathFilter, Predicate, Record, Schema } from 'effect';
+import { Array, Boolean, Cause, Effect, FileSystem, Match, PathFilter, Predicate, Record, Schema } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MODULE_PATH = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v;
+const MODULES_AT = new Set(['exports', 'imports', 'sideEffects', 'bin', 'main', 'module']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Metadata = Schema.fromJsonString(Schema.Struct({ license: Schema.optionalKey(Schema.String), repository: Schema.optionalKey(Schema.Union([Schema.String, Schema.JsonObject])) }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const rewrite = (value: Schema.Json, outDir: string): Schema.Json =>
+    Match.value(value).pipe(
+        Match.withReturnType<Schema.Json>(),
+        Match.when(Predicate.isString, (text) => text.replace(MODULE_PATH, `./${outDir}/$<path>.$<module>js`)),
+        Match.when(
+            (node: Schema.Json): node is Schema.JsonArray => Array.isArray(node),
+            (items) => items.map((item) => rewrite(item, outDir)),
+        ),
+        Match.when(
+            (node: Schema.Json): node is Schema.JsonObject => Predicate.isObject(node) && !Array.isArray(node),
+            (entries) => Record.map(entries, (item) => rewrite(item, outDir)),
+        ),
+        Match.orElse(() => value),
+    );
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -26,26 +48,34 @@ const pack = executor(
         const source = resolve(root, directory);
         const cwd = yield* fs.makeTempDirectoryScoped();
         const selection = PathFilter.select(files ?? ['**'], { dot: true });
-        yield* Effect.tryPromise({
-            try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (at) => basename(at) !== 'node_modules' && basename(at) !== '.git' && (lstatSync(at).isDirectory() || !PathFilter.excludes(selection, relative(source, at))) }),
-            catch: (cause) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`),
-        });
         const workspace = join(root, NxWorkspace.MANIFESTS[1]);
-        yield* fs.symlink(workspace, join(cwd, NxWorkspace.MANIFESTS[1])).pipe(Effect.when(fs.exists(workspace)));
-        const licenses = yield* fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root });
-        yield* Effect.forEach(licenses, (file) => fs.copyFile(join(root, file), join(cwd, file)).pipe(Effect.when(Effect.map(fs.exists(join(cwd, file)), Boolean.not))));
         const modules = join(source, 'node_modules');
-        yield* fs.symlink(modules, join(cwd, 'node_modules')).pipe(Effect.when(fs.exists(modules)));
+        const [licenses, { license, repository }] = yield* Effect.all(
+            [
+                fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root }),
+                NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root }),
+                Effect.tryPromise({
+                    try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (at) => at === source || (basename(at) !== 'node_modules' && basename(at) !== '.git' && (lstatSync(at).isDirectory() || !PathFilter.excludes(selection, normalizePath(relative(source, at))))) }),
+                    catch: (cause) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`),
+                }),
+            ],
+            { concurrency: 'unbounded' },
+        );
+        yield* Effect.all(
+            [
+                fs.symlink(workspace, join(cwd, NxWorkspace.MANIFESTS[1])).pipe(Effect.when(Effect.all([fs.exists(workspace), fs.exists(join(cwd, NxWorkspace.MANIFESTS[1]))]).pipe(Effect.map(([hasWorkspace, staged]) => hasWorkspace && !staged)))),
+                fs.symlink(modules, join(cwd, 'node_modules')).pipe(Effect.when(fs.exists(modules))),
+                Effect.forEach(licenses, (file) => fs.copyFile(join(root, file), join(cwd, file)).pipe(Effect.when(Effect.map(fs.exists(join(cwd, file)), Boolean.not))), { concurrency: 'unbounded', discard: true }),
+            ],
+            { concurrency: 'unbounded', discard: true },
+        );
         const manifest = join(cwd, NxWorkspace.MANIFESTS[0]);
-        const { license, repository } = yield* NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root });
-        const emitted = Schema.decodeSync(Schema.fromJsonString(Schema.Json, { reviver: (_key, value: unknown) => (Predicate.isString(value) ? value.replace(/^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v, `./${outDir}/$<path>.$<module>js`) : value) }));
         const own = readJsonFile<Schema.JsonObject>(manifest);
-        const modulesAt = new Set(['exports', 'imports', 'sideEffects', 'bin', 'main', 'module']);
         writeJsonFile(manifest, {
             ...(license !== undefined && { license }),
             ...(repository !== undefined && { repository: Predicate.isString(repository) ? repository : { ...repository, directory } }),
             ...Record.map(own, (value, key) => {
-                const mapped = outDir !== undefined && modulesAt.has(key) ? emitted(Formatter.formatJson(value)) : value;
+                const mapped = outDir !== undefined && MODULES_AT.has(key) ? rewrite(value, outDir) : value;
                 return key === 'sideEffects' && Array.isArray(mapped) ? Array.dedupe(mapped) : mapped;
             }),
         });
