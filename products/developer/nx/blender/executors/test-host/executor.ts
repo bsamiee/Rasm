@@ -6,7 +6,7 @@ import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, Match, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
@@ -15,6 +15,7 @@ import { Pyproject } from '#/pyproject';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MODES = { headless: 'test', ui: 'test', bench: 'bench', viewport: 'bench' } as const;
+const GPU_BACKENDS: Partial<Record.ReadonlyRecord<NodeJS.Platform, 'metal' | 'vulkan'>> = { darwin: 'metal', linux: 'vulkan' };
 const TIMED = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -51,14 +52,7 @@ const testHost = executor(
         const group = MODES[mode];
         const glob = `${group}_*.py`;
         const benchmark = group === 'bench';
-        const resolvedGpu = yield* gpuBackend === 'auto'
-            ? Match.value(platform).pipe(
-                  Match.when('darwin', () => Option.some('metal' as const)),
-                  Match.when('linux', () => Option.some('vulkan' as const)),
-                  Match.orElse(() => Option.none()),
-                  Effect.fromOption(() => NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject)),
-              )
-            : Effect.succeed(gpuBackend);
+        const resolvedGpu = yield* gpuBackend === 'auto' ? Effect.fromNullishOr(GPU_BACKENDS[platform]).pipe(Effect.mapError(() => NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject))) : Effect.succeed(gpuBackend);
         const gpu = resolvedGpu ?? 'cpu';
         const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
         const floors = resolvedGpu !== undefined || mode === 'viewport' ? { minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } : { minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15 };
@@ -109,7 +103,7 @@ const testHost = executor(
                     ],
                     { cwd: tree, env: lockEnv, stdout: 'inherit' },
                 );
-                yield* fs.access(verdict).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: verdict }, subject, cause))));
+                yield* read(verdict);
                 const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
                 const [suite] = yield* read(report).pipe(
                     Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),

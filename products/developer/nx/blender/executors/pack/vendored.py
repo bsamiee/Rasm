@@ -7,7 +7,6 @@
 # ///
 """Stage private Python imports, select locked platform wheels, and seal the archives a Blender extension delivers."""
 
-from enum import StrEnum
 from functools import partial, reduce
 from pathlib import Path, PurePath, PurePosixPath
 import shutil
@@ -24,7 +23,6 @@ lazy from itertools import accumulate, filterfalse, pairwise
 lazy from token import STRING
 lazy from tokenize import detect_encoding, generate_tokens
 lazy import tomllib
-lazy from typing import Self
 
 from anyio import amap, run
 from anyio.to_thread import run_sync
@@ -39,63 +37,15 @@ lazy from packaging.version import InvalidVersion, Version
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_LEGACY_MANYLINUX = frozendict({"manylinux1": "2.5", "manylinux2010": "2.12", "manylinux2014": "2.17"})
+_LEGACY_MANYLINUX = frozendict({5: "manylinux1", 12: "manylinux2010", 17: "manylinux2014"})
+_MACHINES = frozendict({"linux-arm64": "aarch64", "macos-arm64": "arm64", "windows-arm64": "ARM64", "windows-x64": "AMD64"})
+_SYSTEMS = frozendict({
+    "linux": {"os_name": "posix", "platform_system": "Linux", "sys_platform": "linux"},
+    "macos": {"os_name": "posix", "platform_system": "Darwin", "sys_platform": "darwin"},
+    "windows": {"os_name": "nt", "platform_system": "Windows", "sys_platform": "win32"},
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Target(StrEnum):
-    """Blender extension platforms and the CPython marker environment each describes."""
-
-    sys_platform: str
-    os_name: str
-    platform_system: str
-    platform_machine: str
-
-    def __new__(cls, value: str, sys_platform: str, os_name: str, platform_system: str, platform_machine: str) -> Self:
-        """Bind each Blender platform identifier to its CPython marker fields."""
-        target = str.__new__(cls, value)
-        target._value_ = value
-        target.sys_platform = sys_platform
-        target.os_name = os_name
-        target.platform_system = platform_system
-        target.platform_machine = platform_machine
-        return target
-
-    MACOS_ARM64 = "macos-arm64", "darwin", "posix", "Darwin", "arm64"
-    MACOS_X64 = "macos-x64", "darwin", "posix", "Darwin", "x86_64"
-    LINUX_X64 = "linux-x64", "linux", "posix", "Linux", "x86_64"
-    LINUX_ARM64 = "linux-arm64", "linux", "posix", "Linux", "aarch64"
-    WINDOWS_X64 = "windows-x64", "win32", "nt", "Windows", "AMD64"
-    WINDOWS_ARM64 = "windows-arm64", "win32", "nt", "Windows", "ARM64"
-
-    def environment(self, python: str, marker: str, /) -> Environment:
-        """Derive the marker environment for this target, resolving its oldest `platform_release` through `Marker` when constrained."""
-        build = partial(_fields, python, os_name=self.os_name, platform_machine=self.platform_machine, platform_system=self.platform_system, sys_platform=self.sys_platform)
-        base = build()
-        required = Marker(marker)
-        if required.evaluate_prepared(base) or required.evaluate_prepared(build(platform_release="0")):
-            return msgspec.convert(base, Environment)
-        match next((candidate for version in _candidate_versions(required) if required.evaluate_prepared(candidate := build(platform_release=str(version)))), None):
-            case None:
-                raise ValueError(f"{self}: required environment {marker!r} does not match this platform")
-            case matched:
-                return msgspec.convert(matched, Environment)
-
-    def platforms(self, release: str, glibc: str | None, locked: Collection[str], /) -> Iterable[str]:
-        """Order the platform tags this target loads, newest system first and none under a lock stating no oldest system."""
-        match self.sys_platform, release, glibc:
-            case "darwin", version, _ if version and (darwin := Version(version).major) >= 4:
-                macos = (10, darwin - 4) if darwin < 20 else (darwin - 9 if darwin < 25 else max(darwin, 26), 0)
-                return mac_platforms(macos, self.platform_machine)
-            case "linux", _, str(oldest):
-                limit = Version(oldest)
-                tagged = ((rank, name) for name in locked if (rank := _manylinux_rank(name, self.platform_machine)) is not None and rank[0] <= limit)
-                return (*(name for _, name in sorted(tagged, reverse=True)), f"linux_{self.platform_machine}")
-            case "win32", _, _:
-                return (f"win_{self.platform_machine.lower()}",)
-            case _:
-                return ()
 
 
 class _Request(msgspec.Struct, frozen=True):
@@ -103,7 +53,7 @@ class _Request(msgspec.Struct, frozen=True):
 
     lock: str
     wheels: tuple[str, ...]
-    environments: Mapping[_Target, str]
+    environments: Mapping[str, str]
     glibc: str | None = None
 
 
@@ -256,73 +206,69 @@ def _write(added: Collection[Path], entry: tuple[Path, bytes], /) -> None:
         stream.write(contents)
 
 
-def _fields(python: str, /, *, os_name: str = "posix", platform_machine: str = "", platform_release: str = "", platform_system: str = "", sys_platform: str = "") -> dict[str, str]:
-    """Build complete CPython marker fields with no host leakage."""
-    return {
+def _environment(python: str, platform: str = "", marker: str = "", /) -> Environment:
+    """Build the CPython marker fields of a Blender platform with no host leakage, at the oldest `platform_release` its required environment admits."""
+    fields = {
         "implementation_name": "cpython",
         "implementation_version": f"{python}.0",
-        "os_name": os_name,
-        "platform_machine": platform_machine,
+        "os_name": "posix",
+        "platform_machine": _MACHINES.get(platform, "x86_64") if platform else "",
         "platform_python_implementation": "CPython",
-        "platform_release": platform_release,
-        "platform_system": platform_system,
+        "platform_release": "",
+        "platform_system": "",
         "platform_version": "",
         "python_full_version": f"{python}.0",
         "python_version": python,
-        "sys_platform": sys_platform,
+        "sys_platform": "",
+        **_SYSTEMS.get(platform.partition("-")[0], {}),
     }
+    if not marker:
+        return msgspec.convert(fields, Environment)
 
-
-def _candidate_versions(marker: Marker, /) -> tuple[Version, ...]:
     def parsed(literal: str, /) -> Version | None:
         try:
             return Version(str(ast.literal_eval(literal)).removesuffix(".*"))
         except InvalidVersion:
             return None
 
-    found = (version for token in generate_tokens(StringIO(str(marker)).readline) if token.type == STRING and (version := parsed(token.string)) is not None)
-    return tuple(sorted({candidate for version in found for candidate in (version, Version.from_parts(release=(*version.release, 1)), Version.from_parts(release=(version.major + 1,)))}))
+    required = Marker(marker)
+    stated = (version for token in generate_tokens(StringIO(str(required)).readline) if token.type == STRING and (version := parsed(token.string)) is not None)
+    releases = sorted({release for version in stated for release in (version, Version.from_parts(release=(*version.release, 1)), Version.from_parts(release=(version.major + 1,)))})
+    match next((candidate for release in ("0", *map(str, releases)) if required.evaluate_prepared(candidate := {**fields, "platform_release": release})), None):
+        case None:
+            raise ValueError(f"{platform}: required environment {marker!r} does not match this platform")
+        case matched:
+            return msgspec.convert(matched, Environment)
 
 
-def _manylinux_rank(tag: str, arch: str, /) -> tuple[Version, bool] | None:
-    suffix = f"_{arch}"
-    if not tag.endswith(suffix):
-        return None
-    prefix = tag.removesuffix(suffix)
-    if (legacy := _LEGACY_MANYLINUX.get(prefix)) is not None:
-        return (Version(legacy), False) if prefix == "manylinux2014" or arch in {"i686", "x86_64"} else None
-    match prefix.split("_"):
-        case ["manylinux", major, minor] if major.isascii() and major.isdecimal() and minor.isascii() and minor.isdecimal() and major == str(int(major)) and minor == str(int(minor)):
-            return Version(f"{major}.{minor}"), True
+def _platforms(environment: Environment, glibc: str | None, /) -> Iterable[str]:
+    """Order the platform tags an environment loads, newest system first and none under a lock stating no oldest system."""
+    machine = environment["platform_machine"]
+    match environment["sys_platform"], glibc:
+        case "darwin", _ if (darwin := Version(environment["platform_release"]).major) >= 4:
+            return mac_platforms((10, darwin - 4) if darwin < 20 else (darwin - 9 if darwin < 25 else max(darwin, 26), 0), machine)
+        case "linux", str(oldest):
+            major, newest = Version(oldest).release[:2]
+            supported = range(newest, 4 if machine == "x86_64" else 16, -1)
+            return (*(f"{name}_{machine}" for minor in supported for name in (f"manylinux_{major}_{minor}", _LEGACY_MANYLINUX.get(minor)) if name is not None), f"linux_{machine}")
+        case "win32", _:
+            return (f"win_{machine.lower()}",)
         case _:
-            return None
+            return ()
 
 
 def _selected(lock: Pylock, request: _Request, /) -> Iterator[PackageWheel]:
     """Choose the locked wheel of each registry package per required environment, or the one loading everywhere under a lock requiring none."""
     match tuple(lock.requires_python or ()):
-        case (Specifier(operator="==", version=stated),) if stated.endswith(".*") and (parsed := Version(stated.removesuffix(".*"))).epoch == 0 and len(parsed.release) == 2:
-            major, minor = parsed.release
-            python, version, interpreter = f"{major}.{minor}", (major, minor), f"cp{major}{minor}"
+        case (Specifier(operator="==", version=stated),) if stated.endswith(".*") and len(version := Version(stated.removesuffix(".*")).release) == 2:
+            python, interpreter = "{}.{}".format(*version), "cp{}{}".format(*version)
         case _:
             raise ValueError(f"requires-python {lock.requires_python}: expected a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in")
-    parsed = {wheel.filename: parse_wheel_filename(wheel.filename) for package in lock.packages for wheel in package.wheels or ()}
-    locked = {tag.platform for _, _, _, tags in parsed.values() for tag in tags}
-    packages = tuple(
-        copy.replace(package, wheels=sorted(package.wheels, key=lambda wheel: parsed[wheel.filename][2], reverse=True)) if package.wheels is not None else package for package in lock.packages
-    )
-    everywhere = copy.replace(lock, environments=None, packages=tuple(copy.replace(package, marker=None) for package in packages))
-    ranked = copy.replace(lock, packages=packages) if request.environments else everywhere
-    selections = (
-        (
-            (str(target), environment, tuple(target.platforms(environment["platform_release"], request.glibc, locked)))
-            for target, marker in request.environments.items()
-            for environment in (target.environment(python, marker),)
-        )
-        if request.environments
-        else (("every platform", msgspec.convert(_fields(python), Environment), ()),)
-    )
-    for platform, environment, platforms in selections:
+    newest = tuple(copy.replace(package, wheels=sorted(package.wheels or (), key=lambda wheel: parse_wheel_filename(wheel.filename)[2], reverse=True) or None) for package in lock.packages)
+    ranked = copy.replace(lock, packages=newest) if request.environments else copy.replace(lock, environments=None, packages=tuple(copy.replace(package, marker=None) for package in newest))
+    environments = {platform: _environment(python, platform, marker) for platform, marker in request.environments.items()} or {"every platform": _environment(python)}
+    for platform, environment in environments.items():
+        platforms = tuple(_platforms(environment, request.glibc))
         for package, source in ranked.select(environment=environment, tags=(*cpython_tags(version, (interpreter,), platforms), *compatible_tags(version, interpreter, platforms))):
             match source:
                 case PackageWheel(url=str()):

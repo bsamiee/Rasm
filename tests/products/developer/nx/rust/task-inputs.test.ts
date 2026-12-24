@@ -75,8 +75,10 @@ describe('Clippy configuration', () => {
         vi.stubEnv('CLIPPY_CONF_DIR', variable);
         const folders = ['other/clippy.toml', 'nested/other/clippy.toml', 'nested/.config/clippy.toml', 'nested/crates/kit/other/clippy.toml'];
         const limited = (files: readonly string[], limit: number) => Record.fromIterableWith(files, (file) => [file, `too-many-arguments-threshold = ${limit}\n`]);
+        const manifest = readFileSync(join(workspace.root, 'Cargo.toml'), 'utf-8');
+        workspace.write({ 'Cargo.toml': null });
         const before = await hashed('kit', 'check--clippy', {
-            'nested/Cargo.toml': readFileSync(join(workspace.root, 'Cargo.toml'), 'utf-8'),
+            'nested/Cargo.toml': manifest,
             'nested/.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`,
             'nested/crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\n',
             'nested/crates/kit/src/lib.rs': PACKAGES.kit.files['src/lib.rs'],

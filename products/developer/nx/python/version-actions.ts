@@ -5,7 +5,7 @@ import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
 import { clean, eq, explain, satisfies } from '@renovatebot/pep440';
-import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { UvWorkspace } from '#/workspace';
 
@@ -43,11 +43,9 @@ const toPep440 = (version: string) =>
 const parseRequirement = (row: string) => {
     const parsed = REQUIREMENT.exec(row);
     const head = parsed?.[0] ?? '';
-    const separator = String.indexOf(row, ';', head.length);
-    const specifier = head === '' ? '' : row.slice(head.length, Option.getOrUndefined(separator));
-    const marker = head === '' ? '' : Option.match(separator, { onNone: () => '', onSome: (at) => row.slice(at) });
-    const clauses = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
-    return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker, bounded: clauses.length > 0, pinned: UvWorkspace.isExactPin(specifier) };
+    const rest = row.slice(head.length);
+    const [specifier = ''] = rest.split(';', 1);
+    return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker: rest.slice(specifier.length), bounded: /^\s*[^\s@]/v.test(specifier), pinned: UvWorkspace.isExactPin(specifier) };
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -113,37 +111,44 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
                   return yield* Effect.forEach(manifestsToUpdate, (file) =>
                       read(file).pipe(
                           Effect.flatMap(({ text, manifest: { document } }) => {
-                              const rw = (row: string, collection: versionActions['DependencyCollection']): Result.Result<string, NxError> => {
-                                  const { head, name, specifier, marker, bounded, pinned } = parseRequirement(row);
-                                  return Option.match(bounded ? Option.fromUndefinedOr(floors.get(name)) : Option.none(), {
-                                      onNone: () => Result.succeed(row),
-                                      onSome: (version) => {
-                                          const parsed = explain(version);
-                                          const release = parsed?.release ?? [];
-                                          const moved = specifier
-                                              .split(',')
-                                              .map((clause) => {
-                                                  const groups = UvWorkspace.clauses(clause)[0] ?? {};
-                                                  const bound = groups['version'] ?? version;
-                                                  const { length } = explain(bound)?.release ?? release;
-                                                  const truncated = groups['prefix'] !== undefined || (!EXACT_OPERATORS.has(groups['operator'] ?? '') && parsed?.is_prerelease !== true && length < release.length);
-                                                  return LOWER_BOUNDS.has(groups['operator'] ?? '') ? clause.replace(bound, truncated ? release.slice(0, length).join('.') : version) : clause;
-                                              })
-                                              .join(',');
-                                          const [next, kept, refusal] =
-                                              !pinned && preserved.has(collection)
-                                                  ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${row}" in manifest "${file}". Update the range before releasing.`]
-                                                  : [`${head}${moved}${marker}`, moved, `${row}: excludes the released ${version} once each lower bound moves to it`];
-                                          return satisfies(version, kept) ? Result.succeed(next) : Result.fail(NxError.of({ _tag: 'Refused', detail: refusal }, file));
-                                      },
-                                  });
-                              };
-                              return Result.gen(function* () {
-                                  const dependencies = document.project.dependencies === undefined ? undefined : yield* Result.all(document.project.dependencies.map((r) => rw(r, 'dependencies')));
-                                  const optional = document.project['optional-dependencies'] === undefined ? undefined : yield* Result.all(Record.map(document.project['optional-dependencies'], (rows) => Result.all(rows.map((r) => rw(r, 'optionalDependencies')))));
-                                  const groups = document['dependency-groups'] === undefined ? undefined : yield* Result.all(Record.map(document['dependency-groups'], (rows) => Result.all(rows.map((e) => (Predicate.isString(e) ? rw(e, 'devDependencies') : Result.succeed(e))))));
-                                  return { ...document, project: { ...document.project, ...(dependencies !== undefined && { dependencies }), ...(optional !== undefined && { 'optional-dependencies': optional }) }, ...(groups !== undefined && { 'dependency-groups': groups }) };
+                              const moved = <A>(rows: readonly (A | string)[], collection: versionActions['DependencyCollection']) =>
+                                  Result.all(
+                                      rows.map((row): Result.Result<A | string, NxError> => {
+                                          const requirement = Predicate.isString(row) ? row : '';
+                                          const { head, name, specifier, marker, bounded, pinned } = parseRequirement(requirement);
+                                          return Option.match(bounded ? Option.fromUndefinedOr(floors.get(name)) : Option.none(), {
+                                              onNone: () => Result.succeed(row),
+                                              onSome: (version) => {
+                                                  const { release, is_prerelease: prerelease } = explain(version) ?? { release: [], is_prerelease: false };
+                                                  const raised = specifier
+                                                      .split(',')
+                                                      .map((clause) => {
+                                                          const { operator = '', prefix, version: bound = version } = UvWorkspace.clauses(clause)[0] ?? {};
+                                                          const { length } = explain(bound)?.release ?? release;
+                                                          const truncated = prefix !== undefined || (!EXACT_OPERATORS.has(operator) && !prerelease && length < release.length);
+                                                          return LOWER_BOUNDS.has(operator) ? clause.replace(bound, truncated ? release.slice(0, length).join('.') : version) : clause;
+                                                      })
+                                                      .join(',');
+                                                  const [next, kept, detail] =
+                                                      !pinned && preserved.has(collection)
+                                                          ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${requirement}" in manifest "${file}". Update the range before releasing.`]
+                                                          : [`${head}${raised}${marker}`, raised, `${requirement}: excludes the released ${version} once each lower bound moves to it`];
+                                                  return satisfies(version, kept) ? Result.succeed(next) : Result.fail(NxError.of({ _tag: 'Refused', detail }, file));
+                                              },
+                                          });
+                                      }),
+                                  );
+                              const { dependencies, 'optional-dependencies': optional } = document.project;
+                              return Result.all({
+                                  dependencies: moved(dependencies ?? [], 'dependencies'),
+                                  optional: Result.all(Record.map(optional ?? {}, (rows) => moved(rows, 'optionalDependencies'))),
+                                  groups: Result.all(Record.map(document['dependency-groups'] ?? {}, (rows) => moved(rows, 'devDependencies'))),
                               }).pipe(
+                                  Result.map((held) => ({
+                                      ...document,
+                                      project: { ...document.project, ...(dependencies !== undefined && { dependencies: held.dependencies }), ...(optional !== undefined && { 'optional-dependencies': held.optional }) },
+                                      ...(document['dependency-groups'] !== undefined && { 'dependency-groups': held.groups }),
+                                  })),
                                   Effect.fromResult,
                                   Effect.map((updated) => ({ file, text: patch(text, updated) })),
                               );
