@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-graph",
     "private": true,
-    "description": "Project graph suites: what each plugin spawns and writes over the real workspace, and what a lock file change selects",
+    "description": "Project graph suites: what each plugin spawns and writes over the real workspace, what it infers from a stale cache, and what a lock file change selects",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -18,6 +18,16 @@
     "nx": {
         "targets": {
             "test": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "MsbuildAnalyzer"
+                        ],
+                        "target": "build"
+                    }
+                ],
+                "weight": 5,
                 "inputs": [
                     "...",
                     {
@@ -36,6 +46,16 @@
                             "@rasm/nx-*"
                         ],
                         "dependencies": true
+                    },
+                    "{workspaceRoot}/rust-toolchain.toml",
+                    {
+                        "dependentTasksOutputFiles": "products/developer/nx/dotnet/msbuild/dist/**"
+                    },
+                    {
+                        "runtime": "cargo --version"
+                    },
+                    {
+                        "runtime": "uv --version"
                     }
                 ]
             }

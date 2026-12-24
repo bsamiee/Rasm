@@ -4,23 +4,12 @@ import process from 'node:process';
 import { workspaceRoot } from '@nx/devkit';
 import { Formatter, Option, Record, Struct } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Fixture {
-    readonly options?: object;
-    readonly files: Record.ReadonlyRecord<string, string>;
-    readonly links?: Record.ReadonlyRecord<string, string>;
-    readonly packages?: readonly string[];
-    readonly tools?: Record.ReadonlyRecord<string, string>;
-    readonly variables?: Record.ReadonlyRecord<string, string>;
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const TYPED = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }\n', 'tsconfig.node.json': '{ "extends": "./tsconfig.base.json", "include": ["libs"] }\n', 'tsconfig.base.json': '{ "compilerOptions": { "composite": true, "module": "preserve" } }\n' };
 const REPOSITORY = { 'package.json': '{ "name": "repository", "private": true, "type": "module", "workspaces": ["apps/*", "libs/*"] }\n' };
 
-const MSBUILD = {
+const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
     nodes: [
         {
             file: 'apps/App/App.csproj',
@@ -42,28 +31,27 @@ const MSBUILD = {
     failures: [],
     probed: [],
     variables: [],
-};
-const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson(MSBUILD).split('"@headers@"');
+}).split('"@headers@"');
 const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nfind native -name '*.h' | sort | sed 's/.*/"&"/' | paste -sd, - | tr -d '\\n'\nprintf '%s' '${AFTER_HEADERS}'`;
 
 const uvMember = (name: string, dependencies = '') => `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${dependencies}`;
 const uvLock = (root: string, ...members: readonly (readonly [name: string, source: string, dependency?: string])[]) =>
     [
         `version = 1\nrevision = 3\nrequires-python = ">=3.13"\n\n[manifest]\nmembers = [\n${[root, ...members.map(([name]) => name)].map((name) => `    "${name}",\n`).join('')}]\n`,
-        ...[[root, '.'] as const, ...members].map(([name, source, dependency]) => `[[package]]\nname = "${name}"\nversion = "0.1.0"\nsource = { virtual = "${source}" }\n${dependency === undefined ? '' : `dependencies = [\n    { name = "${dependency}" },\n]\n\n[package.metadata]\nrequires-dist = [{ name = "${dependency}", virtual = "libs/${dependency}" }]\n`}`),
+        ...[[root, '.'] as const, ...members].map(
+            ([name, source, dependency]) =>
+                `[[package]]\nname = "${name}"\nversion = "0.1.0"\nsource = { virtual = "${source}" }\n${dependency === undefined ? '' : `dependencies = [\n    { name = "${dependency}" },\n]\n\n[package.metadata]\nrequires-dist = [{ name = "${dependency}", virtual = "libs/${dependency}" }]\n`}`,
+        ),
     ].join('\n');
 
-const swiftDump = Formatter.formatJson({
-    name: 'Kit',
-    platforms: [],
-    products: [{ name: 'Kit', targets: ['Kit'], type: { library: ['automatic'] } }],
-    dependencies: [],
-    targets: [{ name: 'Kit', type: 'regular', exclude: [], resources: [], settings: [], dependencies: [] }],
-});
+const swiftDump = Formatter.formatJson({ name: 'Kit', platforms: [], products: [{ name: 'Kit', targets: ['Kit'], type: { library: ['automatic'] } }], dependencies: [], targets: [{ name: 'Kit', type: 'regular', exclude: [], resources: [], settings: [], dependencies: [] }] });
 const swift = { swift: `printf '%s' '${swiftDump}'`, xcrun: 'case "$*" in *--find*) command -v swift ;; *) printf \'{ "compilerVersion": "Apple Swift version 6.4.4 (swiftlang-6.4.4)" }\' ;; esac', 'xcode-select': 'pwd' };
 const SWIFT = { 'libs/kit/Package.swift': '// swift-tools-version: 6.4\nimport PackageDescription\n\nlet package = Package(name: "Kit", targets: [.target(name: "Kit")])\n', 'libs/kit/Sources/Kit/Kit.swift': 'public let kit = 1\n' };
 
-const fixtures: Record.ReadonlyRecord<string, Fixture> = {
+const fixtures: Record.ReadonlyRecord<
+    string,
+    { readonly options?: object; readonly files: Record.ReadonlyRecord<string, string>; readonly links?: Record.ReadonlyRecord<string, string>; readonly packages?: readonly string[]; readonly tools?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> }
+> = {
     '@rasm/nx-workspace': { files: { ...REPOSITORY, '.github/workflows/ci.yml': 'uses: actions/checkout@v4\n', 'flake.nix': '{ outputs = _: { }; }\n' } },
     '@rasm/nx-python': {
         options: { outputPath: '.artifacts/uv/{projectName}', environmentPath: '.cache/envs' },
@@ -102,7 +90,8 @@ const fixtures: Record.ReadonlyRecord<string, Fixture> = {
     },
     '@rasm/nx-cpp': {
         files: {
-            'CMakePresets.json': '{ "version": 10, "include": ["cmake/presets.json"], "configurePresets": [{ "name": "default", "generator": "Ninja", "binaryDir": "${sourceDir}/build", "toolchainFile": "$env{TOOLCHAIN_FILE}" }], "buildPresets": [{ "name": "default", "configurePreset": "default" }], "testPresets": [{ "name": "default", "configurePreset": "default" }] }\n',
+            'CMakePresets.json':
+                '{ "version": 10, "include": ["cmake/presets.json"], "configurePresets": [{ "name": "default", "generator": "Ninja", "binaryDir": "${sourceDir}/build", "toolchainFile": "$env{TOOLCHAIN_FILE}" }], "buildPresets": [{ "name": "default", "configurePreset": "default" }], "testPresets": [{ "name": "default", "configurePreset": "default" }] }\n',
             'cmake/presets.json': '{ "version": 10 }\n',
             'cmake/toolchain.cmake': 'set(CMAKE_CXX_STANDARD 23)\n',
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(libs/core)\nadd_subdirectory(apps/tool)\n',
@@ -130,7 +119,16 @@ const fixtures: Record.ReadonlyRecord<string, Fixture> = {
             'apps/pages/store.media.ts': 'export {};\n',
         },
     },
-    '@rasm/nx-claude-code': { options: { outputPath: '.artifacts/{projectName}' }, files: { ...REPOSITORY, '.claude-plugin/marketplace.json': '{ "name": "acme", "plugins": [] }\n', 'libs/delegate/package.json': '{ "name": "@acme/delegate", "private": true }\n', 'libs/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }\n', 'tools/loose/.claude-plugin/plugin.json': '{ "name": "loose", "version": "0.1.0" }\n' } },
+    '@rasm/nx-claude-code': {
+        options: { outputPath: '.artifacts/{projectName}' },
+        files: {
+            ...REPOSITORY,
+            '.claude-plugin/marketplace.json': '{ "name": "acme", "plugins": [] }\n',
+            'libs/delegate/package.json': '{ "name": "@acme/delegate", "private": true }\n',
+            'libs/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }\n',
+            'tools/loose/.claude-plugin/plugin.json': '{ "name": "loose", "version": "0.1.0" }\n',
+        },
+    },
     '@rasm/nx-unreal': {
         files: {
             'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
@@ -143,7 +141,10 @@ const fixtures: Record.ReadonlyRecord<string, Fixture> = {
         },
         variables: { TOOLCHAINS_FOLDER: 'toolchains' },
     },
-    '@rasm/nx-uxp': { options: { outputPath: '.artifacts/uxp/{projectName}' }, files: { ...REPOSITORY, 'apps/panel/package.json': '{ "name": "@acme/panel", "private": true }\n', 'apps/panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }\n' } },
+    '@rasm/nx-uxp': {
+        options: { outputPath: '.artifacts/uxp/{projectName}' },
+        files: { ...REPOSITORY, 'apps/panel/package.json': '{ "name": "@acme/panel", "private": true }\n', 'apps/panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }\n' },
+    },
     '@rasm/nx-pulumi': {
         files: {
             ...REPOSITORY,
@@ -190,7 +191,14 @@ const fixtures: Record.ReadonlyRecord<string, Fixture> = {
     },
     '@rasm/nx-vitest': {
         options: { outputPath: '.artifacts/vitest/{projectName}' },
-        files: { ...REPOSITORY, 'libs/lib/package.json': '{ "name": "lib", "type": "module" }\n', 'libs/lib/vitest.config.ts': "import { setupFiles } from '../../shared/settings.ts';\n\nexport default { test: { setupFiles } };\n", 'libs/lib/lib.test.ts': "import { test } from 'vitest';\n\ntest('passes', () => {});\n", 'shared/settings.ts': "export const setupFiles = ['../../shared/setup.ts'];\n", 'shared/setup.ts': 'export {};\n' },
+        files: {
+            ...REPOSITORY,
+            'libs/lib/package.json': '{ "name": "lib", "type": "module" }\n',
+            'libs/lib/vitest.config.ts': "import { setupFiles } from '../../shared/settings.ts';\n\nexport default { test: { setupFiles } };\n",
+            'libs/lib/lib.test.ts': "import { test } from 'vitest';\n\ntest('passes', () => {});\n",
+            'shared/settings.ts': "export const setupFiles = ['../../shared/setup.ts'];\n",
+            'shared/setup.ts': 'export {};\n',
+        },
         packages: ['vitest', 'vite'],
     },
     '@rasm/nx-playwright': {
@@ -198,7 +206,8 @@ const fixtures: Record.ReadonlyRecord<string, Fixture> = {
         files: {
             ...REPOSITORY,
             'apps/e2e/package.json': '{ "name": "e2e", "type": "commonjs" }\n',
-            'apps/e2e/playwright.config.js': "require('../../shared/base.js');\nmodule.exports = { testDir: '../../suites/e2e', webServer: { command: 'nx run site:' + (process.env.PW_TARGET ?? 'serve'), reuseExistingServer: true }, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
+            'apps/e2e/playwright.config.js':
+                "require('../../shared/base.js');\nmodule.exports = { testDir: '../../suites/e2e', webServer: { command: 'nx run site:' + (process.env.PW_TARGET ?? 'serve'), reuseExistingServer: true }, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
             'apps/site/project.json': '{ "name": "site", "targets": { "serve": { "executor": "nx:noop", "continuous": true } } }\n',
             'shared/package.json': '{ "type": "commonjs" }\n',
             'shared/base.js': 'module.exports = {};\n',
@@ -209,7 +218,7 @@ const fixtures: Record.ReadonlyRecord<string, Fixture> = {
         variables: { PW_TARGET: 'serve' },
     },
     '@rasm/nx-docker': { files: { ...REPOSITORY, 'apps/suite/package.json': '{ "name": "suite", "private": true, "devDependencies": { "testcontainers": "12.2.2" } }\n', 'apps/image/project.json': '{ "name": "image" }\n', 'apps/image/Dockerfile': 'FROM alpine:3.24\n' } },
-    '@rasm/nx-metal': { options: { checks: ['**/*.metal'], includes: ['shared'], headers: ['shared/**/*.h'] }, files: { ...SWIFT, '.config/metal.cfg': '-ffp-contract=off\n', 'shared/primitives.h': 'struct primitive { int x; };\n', 'shared/shader.metal': '#include <metal_stdlib>\n' }, tools: { ...swift, xcrun: `${swift.xcrun}` } },
+    '@rasm/nx-metal': { options: { checks: ['**/*.metal'], includes: ['shared'], headers: ['shared/**/*.h'] }, files: { ...SWIFT, '.config/metal.cfg': '-ffp-contract=off\n', 'shared/primitives.h': 'struct primitive { int x; };\n', 'shared/shader.metal': '#include <metal_stdlib>\n' }, tools: swift },
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -17,8 +17,7 @@ const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const workers = new Set<workerThreads.Worker>();
-const Trace = { recording: true, renew: () => Promise.all(Array.map([...workers], (worker) => worker.terminate())).then(() => workers.clear()) };
+const Trace = { recording: true };
 
 const locations = (path: string) => [path, pathToFileURL(path).href];
 const ownedBy = (scripts: readonly string[], at: string) => scripts.some((script) => at.startsWith(script));
@@ -73,11 +72,6 @@ const logRead = (kind: string, what: unknown) => {
     writeEvent({ kind, what: describe(what), at, owned: at !== '' && !throughNx });
 };
 const logLookup = (kind: string, what: unknown) => writeEvent({ kind, what: describe(what), at: '', owned: false });
-const logVariable = (name: string) => {
-    const { scriptName: reader = '' } = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url) ?? {};
-    Array.fromNullishOr(reader.startsWith('node:') ? undefined : name).forEach((read) => logLookup('variable', read));
-};
-
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
 wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], logEffect);
 wrap(fs.promises, ['writeFile', 'appendFile'], logEffect);
@@ -87,8 +81,11 @@ wrap(fs, ['access', 'accessSync', 'existsSync', 'lstat', 'lstatSync', 'open', 'o
 wrap(fs.promises, ['access', 'lstat', 'open', 'readlink', 'realpath', 'stat'], logLookup);
 Object.defineProperty(process, 'env', {
     value: new Proxy(process.env, {
-        get(target, name) {
-            [name].filter(Predicate.isString).filter(() => Trace.recording).forEach(logVariable);
+        get(target, name): unknown {
+            const { scriptName: reader = '' } = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url) ?? {};
+            (Trace.recording && !/^node:|\/node_modules\//v.test(reader) ? [name] : []).filter(Predicate.isString).forEach((read) => {
+                logLookup('variable', read);
+            });
             return Reflect.get(target, name);
         },
         set: (target, name, value: unknown) => Reflect.set(target, name, value),
@@ -99,7 +96,6 @@ Object.assign(workerThreads, {
         constructor(...args: ConstructorParameters<typeof workerThreads.Worker>) {
             logEffect('Worker', args[0]);
             super(...args);
-            workers.add(this);
         }
     },
 });
