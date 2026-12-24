@@ -516,7 +516,7 @@ const makePluginContext = <Options>(
                 target: { executor: `${NxWorkspace.library.name}:package`, cache: true, dependsOn: [...a.dependsOn], inputs: [inp, { dependentTasksOutputFiles: '**/*' }], outputs: [NxWorkspace.fileset(posix.join(folder, a.name))], options: { outputPath: folder, name: a.name }, metadata: a.metadata },
             };
         },
-        install: ({ dependsOn, ...row }: { readonly dependsOn: readonly string[]; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => ({
+        install: ({ dependsOn, ...row }: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => ({
             verb: 'install',
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
         }),
