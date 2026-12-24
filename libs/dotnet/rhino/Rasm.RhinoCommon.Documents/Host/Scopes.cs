@@ -80,7 +80,7 @@ public static class Scopes {
              select parent.Resources.Acquire(held, static owned => IO.lift(owned.Scope.DisposeResources)
                  .Ensuring(IO.lift(owned.Scope.DisposeNonResources))).Return(held)).BracketFail());
 
-    internal static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
+    public static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
 
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
         => IO.env.Bind(parent => Owned(Acquired(Transfer(
