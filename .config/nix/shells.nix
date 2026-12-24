@@ -73,9 +73,6 @@
             SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
             SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
-          }
-          // lib.optionalAttrs isDarwin {
-            AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
           };
           setup.assets = ''
             target=../Rasm-Assets
@@ -379,6 +376,7 @@
 
         ts = {
           requires = [ "base" ];
+          variables.AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
           packages = [
             pkgs.local.mq
             pkgs.local.docker-client

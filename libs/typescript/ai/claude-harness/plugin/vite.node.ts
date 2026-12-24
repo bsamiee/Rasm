@@ -7,6 +7,7 @@ import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
+import { exactRegex } from '@rolldown/pluginutils';
 import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, Schema } from 'effect';
 import { normalizePath, type UserConfig } from 'vite';
 import { Mod } from '#/plugin/mod';
@@ -114,7 +115,7 @@ const claudeCodePlugin = Object.assign(
                     },
                     resolveId: {
                         order: 'pre',
-                        filter: { id: new RegExp(`^(?:${Record.keys(SHELL).map(RegExp.escape).join('|')})$`, 'u') },
+                        filter: { id: Record.keys(SHELL).map((key) => exactRegex(key)) },
                         handler(source, importer) {
                             return Option.match(Record.get(SHELL, source), { onNone: () => null, onSome: ({ file, parser }) => this.resolve('sh-syntax/main.wasm', importer).then((wasm) => wasm && { id: join(dirname(wasm.id), file), meta: parser ? { [name]: wasm.id } : {} }) });
                         },

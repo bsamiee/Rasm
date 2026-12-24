@@ -54,6 +54,7 @@
     "dependencies": {
         "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rolldown/pluginutils": "catalog:",
         "lightningcss": "catalog:",
         "motion-dom": "catalog:",
         "postcss": "catalog:",

@@ -350,7 +350,6 @@ export default defineConfig({
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'taraz/no-reexport': 'off' } },
         { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
         { files: ['**/adobe/platform/uxp/host.ts'], rules: { 'typescript/no-implied-eval': 'off', 'typescript/no-unsafe-call': 'off' } },
-        { files: ['**/adobe/platform/extendscript/vite.ts'], rules: { 'oxc/no-this-in-exported-function': 'off' } },
         { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },
         { files: ['**/*.config.ts', '**/*.js', '**/*.test.ts', '**/*.spec.ts', '**/developer/**', '**/tests/**'], rules: { 'effecttsgo/process-env': 'off', 'effecttsgo/process-env-in-effect': 'off' } },
         {

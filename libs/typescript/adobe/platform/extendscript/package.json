@@ -27,12 +27,12 @@
         "@vscode/debugprotocol": "catalog:",
         "acorn": "catalog:",
         "acorn-loose": "catalog:",
-        "acorn-walk": "catalog:"
+        "acorn-walk": "catalog:",
+        "unplugin-macros": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "unplugin-macros": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {

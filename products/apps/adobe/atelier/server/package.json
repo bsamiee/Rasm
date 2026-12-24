@@ -32,9 +32,22 @@
         "@adobe/cc-ext-uxp-types": "catalog:",
         "@adobe/premierepro": "catalog:",
         "@rasm/vite": "workspace:*",
+        "@swc/wasm": "catalog:",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "indesign-uxp-types": "catalog:",
         "vite": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "build": {
+                "inputs": [
+                    "...",
+                    {
+                        "env": "AFTER_EFFECTS_REFERENCE"
+                    }
+                ]
+            }
+        }
     }
 }

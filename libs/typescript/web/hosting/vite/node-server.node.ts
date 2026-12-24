@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodePath';
+import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Effect, Formatter, Option, Predicate, Record } from 'effect';
 import { defaultClientConditions, defaultServerConditions, type EnvironmentOptions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { App } from '#/app';
@@ -10,7 +11,7 @@ import { stageAssetTree } from '#/deploy/stage-assets.node';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VIRTUAL_ENTRY_ID = `\0@rasm/web-hosting/vite/node-server.node/${App.bundle.entry}`;
-const VIRTUAL_ENTRY_FILTER = { id: new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY_ID)}$`, 'u') };
+const VIRTUAL_ENTRY_FILTER = { id: exactRegex(VIRTUAL_ENTRY_ID) };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

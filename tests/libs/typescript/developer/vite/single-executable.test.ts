@@ -4,8 +4,10 @@ import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { execPath } from 'node:process';
+import { pathToFileURL } from 'node:url';
+import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
-import { Effect, Stream } from 'effect';
+import { Effect, Glob, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { build } from 'vite';
 import { assert, expect, it } from 'vitest';
@@ -24,13 +26,13 @@ const test = it.extend('project', async ({}, { onCleanup }) => {
         writeFile(join(folder.path, 'assets', 'icon2.bin'), Uint8Array.of(1, 2)),
         writeFile(join(folder.path, 'assets', 'unreferenced.txt'), 'not packaged'),
     ]);
-    return folder.path;
+    return { root: folder.path, plugins: [singleExecutable('main.js', 'greeting'), emitFiles.plugin({ root: pathToFileURL(folder.path), include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')], consumer: 'server' })] };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test('archives the source map and the files the entry reads beside it, and no other', async ({ project }) => {
-    const built = await build({ configFile: false, root: project, logLevel: 'silent', plugins: [singleExecutable('main.js', 'greeting')], build: { write: false } });
+    const built = await build({ configFile: false, ...project, logLevel: 'silent', build: { write: false } });
     assert('output' in built);
     const archive = built.output.find(({ fileName }) => fileName === 'greeting.zip');
     assert(archive?.type === 'asset');
@@ -47,10 +49,10 @@ test('archives the source map and the files the entry reads beside it, and no ot
 
 test('builds an executable that reads its packaged files far from the project', { timeout: 90_000 }, async ({ project }) => {
     const executable = `greeting${extname(execPath)}`;
-    await build({ configFile: false, root: project, logLevel: 'silent', plugins: [singleExecutable('main.js', 'greeting')] });
+    await build({ configFile: false, ...project, logLevel: 'silent' });
     using elsewhere = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-single-executable-'));
-    await copyFile(join(project, 'dist', executable), join(elsewhere.path, executable));
-    await Promise.all([rm(join(project, 'assets'), { recursive: true }), rm(join(project, 'main.js'))]);
+    await copyFile(join(project.root, 'dist', executable), join(elsewhere.path, executable));
+    await Promise.all([rm(join(project.root, 'assets'), { recursive: true }), rm(join(project.root, 'main.js'))]);
 
     expect(execFileSync(join(elsewhere.path, executable), { cwd: elsewhere.path, encoding: 'utf-8', timeout: 15_000 }).trim()).toBe('a packaged message 0080ff');
 });

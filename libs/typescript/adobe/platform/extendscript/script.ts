@@ -76,8 +76,8 @@ const ExtendScript = {
         };
     }),
     program: (expression: string, around = 'function (_, body) { return body(); }') => `var body = ${expression};\nvar around = ${around};`,
-    wrap: (source: string, { host, shim, sham }: { readonly host: string; readonly shim: string; readonly sham: string }) =>
-        [...HEADER, source, "if (typeof Object.keys !== 'function') {", shim, sham, '}', host, 'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host.ExtendScriptHost); }));', '})(this)'].join('\n'),
+    wrap: (source: string, { host, polyfills }: { readonly host: string; readonly polyfills: string }) =>
+        [...HEADER, source, "if (typeof Object.keys !== 'function') {", polyfills, '}', host, 'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host.ExtendScriptHost); }));', '})(this)'].join('\n'),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

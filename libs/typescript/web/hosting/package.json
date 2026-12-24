@@ -42,6 +42,7 @@
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
+        "@rolldown/pluginutils": "catalog:",
         "@types/web-app-manifest": "catalog:"
     },
     "devDependencies": {

@@ -26,8 +26,7 @@ const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UxpManife
 const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UxpManifest.hosts.AI.product]: AlertSuppression };
 const HOST = await bundleScript('@rasm/extendscript/host.es5', 'host');
 const DIALOGS = await bundleScript('@rasm/acrobat/suppress-dialogs.es5', 'dialogs');
-const SHIM = await bundleScript('es5-shim');
-const SHAM = await bundleScript('es5-shim/es5-sham.js');
+const POLYFILLS = await bundleScript(['es5-shim', 'es5-shim/es5-sham.js']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -110,7 +109,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
             Unlinked: ({ _tag }) => Stream.succeed({ application: row.name, route: _tag }).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
             Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
             Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
-            Script: () => execute({ direct: ExtendScript.wrap(lowered, { host: HOST, shim: SHIM, sham: SHAM }) }),
+            Script: () => execute({ direct: ExtendScript.wrap(lowered, { host: HOST, polyfills: POLYFILLS }) }),
         });
         return yield* Effect.catchTag(
             sent,

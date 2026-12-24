@@ -22,6 +22,7 @@
     "dependencies": {
         "@rasm/http": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rolldown/pluginutils": "catalog:",
         "unplugin-macros": "catalog:"
     },
     "devDependencies": {

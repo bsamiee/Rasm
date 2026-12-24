@@ -1,4 +1,5 @@
 import manifest from '@rasm/web-ui/package.json' with { type: 'json' };
+import { exactRegex } from '@rolldown/pluginutils';
 import { Result } from 'effect';
 import { type Targets, transform } from 'lightningcss';
 import { parse } from 'postcss';
@@ -13,9 +14,9 @@ const MODULE = `virtual:${NAME}.css`;
 
 const RESOLVED = `\0${MODULE}`;
 
-const MODULE_FILTER = new RegExp(`^${RegExp.escape(MODULE)}$`, 'u');
+const MODULE_FILTER = exactRegex(MODULE);
 
-const RESOLVED_FILTER = new RegExp(`^${RegExp.escape(RESOLVED)}$`, 'u');
+const RESOLVED_FILTER = exactRegex(RESOLVED);
 
 const CSS_FILTER = /\.css(?:$|\?)/v;
 
