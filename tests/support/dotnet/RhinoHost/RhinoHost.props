@@ -2,10 +2,13 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
+    <PropertyGroup Label="Rhino Host">
+        <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
+    </PropertyGroup>
+
     <PropertyGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
         <RhinoInProcess>$([MSBuild]::ValueOrDefault('$(RhinoInProcess)', 'true'))</RhinoInProcess>
         <TestHost Condition="'$(IsTestApplication)' == 'true'">rhino</TestHost>
-        <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
@@ -47,7 +50,6 @@
         <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(_RhinoApplicationPath)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
         <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
         <_RhinoPropertyList>$([MSBuild]::NormalizePath('$(_RhinoApplicationPath)', 'Contents', 'Info.plist'))</_RhinoPropertyList>
-        <_RhinoApplicationBuild Condition="Exists('$(_RhinoPropertyList)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_RhinoPropertyList)')), `CFBundleVersion&lt;/key&gt;\s*&lt;string&gt;([^&lt;]+)`).Groups[1].Value)</_RhinoApplicationBuild>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(_RhinoApplicationPath)' != ''">
@@ -81,23 +83,6 @@
         <NxBenchSuite>$(RhinoMode)</NxBenchSuite>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Fingerprint">
-        <_RhinoFingerprint>
-            const { readdirSync, readFileSync, statSync } = require('node:fs');
-            const { hash } = require('node:crypto');
-            const fingerprint = input => {
-                const file = Buffer.from(input, 'base64').toString();
-                const entry = statSync(file, { throwIfNoEntry: false });
-                const content = entry?.isDirectory()
-                    ? readdirSync(file).filter(name => name.toLowerCase().endsWith('.dll')).toSorted()
-                    : entry ? hash('sha256', readFileSync(file)) : null;
-                return [input, content];
-            };
-            console.log(JSON.stringify(process.argv.slice(1).toSorted().map(fingerprint)));
-        </_RhinoFingerprint>
-        <_RhinoFingerprintCommand>$([MSBuild]::Escape('node -e &quot;$([System.Text.RegularExpressions.Regex]::Replace(`$(_RhinoFingerprint)`, `\s*\n\s*`, ` `))&quot; --'))</_RhinoFingerprintCommand>
-    </PropertyGroup>
-
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true' and ('$(Configuration)' == '$(RhinoMode)' or '$(Configuration)' == 'guard-malloc')">
@@ -119,31 +104,22 @@
         </AssemblyAttribute>
     </ItemGroup>
 
-    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoApplicationBuild)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_RhinoApplicationBuild)', '$(RhinoSdkBuild)'))">
-        <_RhinoMetadataName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
-        <_RhinoMetadataCandidate Include="@(_RhinoMetadataName->'$(_RhinoResources)%(Identity).dll')" />
-        <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)" Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
-        <Reference Include="@(_RhinoRuntimeAssembly)" Private="true" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino SDK Metadata" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike()) and '@(_RhinoRuntimeAssembly)' == ''">
-        <_RhinoSdkMetadata Include="$(PkgRhinoCommon)/lib/net48/*.dll" Condition="'$(PkgRhinoCommon)' != ''" />
-        <_RhinoMonoMetadata Include="$(MonoWindowsForms)" />
-        <Reference Include="@(_RhinoSdkMetadata);@(_RhinoMonoMetadata)" Private="true" />
-    </ItemGroup>
-
     <ItemGroup Label="Rhino Mac Assemblies" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
         <_RhinoMacAssembly Include="$(RhinoMacAssemblies)/System.Drawing.Common.dll" />
         <Reference Include="@(_RhinoMacAssembly)" ExternallyResolved="true" Private="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Fingerprint">
-        <_RhinoCacheFile Include="$(_RhinoPropertyList)" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPropertyList)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
-        <_RhinoCacheFile Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''" />
-        <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata);@(_RhinoMacAssembly)" />
-        <_RhinoCacheFile Update="@(_RhinoCacheFile)" EncodedPath="$([MSBuild]::ConvertToBase64('%(FullPath)'))" />
-        <_RhinoCacheArguments Include="Rhino" Paths="@(_RhinoCacheFile->Distinct()->'%(EncodedPath)', ' ')" Condition="'@(_RhinoCacheFile)' != ''" />
-        <NxRuntimeInput Include="@(_RhinoCacheArguments->'$(_RhinoFingerprintCommand) %(Paths)')" />
+    <ItemGroup Label="Rhino SDK Files" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike())">
+        <_RhinoMetadataName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
+        <_RhinoMetadataCandidate Include="@(_RhinoMetadataName->'$(_RhinoResources)%(Identity).dll')" Condition="'$(_RhinoResources)' != ''" />
+        <NxExternalPath Include="@(_RhinoMetadataCandidate);$(MonoWindowsForms)" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Installation">
+        <NxExternalPath Include="@(_RhinoMacAssembly)" />
+        <NxExternalPath Include="$(_RhinoPropertyList)" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' or '$(_IsHostTargetFramework)' == 'true'" />
+        <NxExternalPath Include="$(_RhinoUserApplication)/Contents/Info.plist" Condition="'$(_RhinoUserApplication)' != '' and '$(_RhinoUserApplication)' != '$(RhinoApplication)'" />
+        <NxExternalPath Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll;$(_RhinoRuntimeConfiguration);$(_RhinoRuntimesDirectory)" Condition="'$(_RhinoRuntimeFile)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">

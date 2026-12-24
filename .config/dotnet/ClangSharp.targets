@@ -4,7 +4,7 @@
 
     <PropertyGroup Label="Bindings">
         <_ClangSharpTargetsImported>true</_ClangSharpTargetsImported>
-        <_BindingOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
+        <_BindingOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
         <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest</_BindingGenerators>
     </PropertyGroup>
 
@@ -57,7 +57,7 @@
         <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
     </ItemGroup>
 
-    <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != ''">
+    <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
         <NxOutput Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs');@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs')" /> <!-- Design-time compiles read the sources a build generated -->
         <NxOutput Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs')" />
     </ItemGroup>
@@ -80,7 +80,7 @@
             <_BindingNamespaceSets>@(_BindingSet)</_BindingNamespaceSets>
         </PropertyGroup>
         <ItemGroup>
-            <_BindingHelper Include="$([System.Text.RegularExpressions.Regex]::Match('$(_BindingNamespaceSets)', '^[^;]+').Value)" />
+            <_BindingHelper Include="$(_BindingNamespaceSets.Split(';')[0])" />
         </ItemGroup>
     </Target>
 
@@ -194,7 +194,7 @@
         <Touch Files="$(_BindingFile).headers" />
     </Target>
 
-    <Target Name="WriteInterfaceDigest" DependsOnTargets="PrepareBindingSets" Condition="'@(_BindingLibrary)' != ''" Inputs="@(_InterfaceHeader);@(_InterfaceDigestScript);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');@(_BuiltDigestFile);@(_InterfaceDigestSource);$(MSBuildThisFileFullPath)" Outputs="@(_InterfaceDigestSource->'%(Identity).stamp')">
+    <Target Name="WriteInterfaceDigest" DependsOnTargets="PrepareBindingSets" Condition="'@(_BindingLibrary)' != ''" Inputs="@(_InterfaceHeader);@(_InterfaceDigestScript);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');@(_BuiltDigestFile);@(_InterfaceDigestSource);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest')">
         <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
         <Exec Command="$(_InterfaceDigestCommand)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
@@ -220,24 +220,29 @@
             <_DigestLine Include="}" />
         </ItemGroup>
         <WriteLinesToFile File="@(_InterfaceDigestSource)" Lines="@(_DigestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <Touch Files="@(_InterfaceDigestSource->'%(Identity).stamp')" AlwaysCreate="true" />
+        <WriteLinesToFile File="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest')" Lines="$(_InterfaceDigest)" Overwrite="true" />
     </Target>
 
     <!-- [COMPILATION] -->
 
-    <Target Name="IncludeGeneratedBindings" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListBindingSets;$(_BindingGenerators)" Condition="'@(BindingHeader)' != ''">
+    <Target Name="IncludeGeneratedBindings" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListBindingSets;$(_BindingGenerators)" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
         <ItemGroup>
-            <_CompiledBinding Include="@(_BindingSource->Exists());@(_InterfaceDigestSource->Exists())" />
+            <_ExpectedBinding Include="@(_BindingSource);@(_InterfaceDigestSource)" />
+            <_CompiledBinding Include="@(_ExpectedBinding->Exists())" />
+            <_MissingBinding Include="@(_ExpectedBinding)" Condition="'$(DesignTimeBuild)' != 'true'" />
+            <_MissingBinding Remove="@(_CompiledBinding)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_MissingBinding)' != '' and '@(_CompiledBinding)' != ''" />
             <Compile Include="@(_CompiledBinding)" />
-            <FileWrites Include="@(_BindingSource);@(_InterfaceDigestSource);@(_InterfaceDigestSource->'%(Identity).stamp');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
-            <_StaleBinding Include="$(_BindingOutputDir)*" Exclude="@(FileWrites)" Condition="'$(DesignTimeBuild)' != 'true'" />
+            <FileWrites Include="@(_ExpectedBinding);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
+            <_StaleBinding Include="$(_BindingOutputDir)*.g.cs;$(_BindingOutputDir)*.inputs;$(_BindingOutputDir)*.headers;$(_BindingOutputDir)*.digest" Condition="'$(DesignTimeBuild)' != 'true'" />
+            <_StaleBinding Remove="@(FileWrites)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_StaleBinding)' != ''" />
         </ItemGroup>
-        <Delete Files="@(_StaleBinding)" />
-        <GetFileHash Files="@(_CompiledBinding)" Condition="'$(DesignTimeBuild)' != 'true'">
+        <Error Condition="'@(_MissingBinding)' != ''" Text="$(MSBuildProjectName) lacks generated binding files: @(_MissingBinding, ', ')" />
+        <Delete Files="@(_StaleBinding)" Condition="'@(_StaleBinding)' != ''" />
+        <GetFileHash Files="@(_CompiledBinding)" Condition="'$(DesignTimeBuild)' != 'true' and '@(_CompiledBinding)' != ''">
             <Output TaskParameter="Items" ItemName="_HashedBinding" />
         </GetFileHash>
         <ItemGroup>
-            <CoreCompileCache Include="@(_HashedBinding->'%(FileHash)')" /> <!-- Task caches restore a source with the time it was generated, which can precede an assembly compiled from another one -->
+            <CoreCompileCache Include="@(_HashedBinding->'%(FileHash)')" />
         </ItemGroup>
     </Target>
 </Project>

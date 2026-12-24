@@ -13,7 +13,7 @@
         <TestingPlatformCommandLineArguments Condition="'$(RhinoMode)' == 'Headless'">$(TestingPlatformCommandLineArguments) --filter-not-trait RhinoMode=Interface</TestingPlatformCommandLineArguments>
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Selection" Condition="'$(IsTestApplication)' == 'true' and '$(_IsHostTargetFramework)' != 'true'">
+    <PropertyGroup Label="Test Selection" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(IsTestApplication)' == 'true' and '$(_IsHostTargetFramework)' != 'true'">
         <IsTestProject>false</IsTestProject>
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
     </PropertyGroup>
@@ -45,12 +45,12 @@
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Host">
+    <ItemGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(_RhinoApplicationPath)" Condition="'$(_RhinoApplicationPath)' != ''" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Installed" Condition="'$(RhinoInProcess)' != 'true'">
+    <ItemGroup Label="Rhino Installed" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(RhinoInProcess)' != 'true'">
         <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
     </ItemGroup>
 
@@ -78,7 +78,7 @@
             Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == ''">
+    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetPlatformIdentifier)' == ''">
         <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS'))" />
         <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs;$(MSBuildThisFileDirectory)../MacOSHost/MainRunLoop.cs"
@@ -103,6 +103,26 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
+    <Target Name="ResolveRhinoRuntimeAssets" BeforeTargets="ResolveAssemblyReferences" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike())">
+        <Exec Command="/usr/bin/plutil -extract CFBundleVersion raw -o - &quot;$(_RhinoPropertyList)&quot;" ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low"
+                Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and '$(_RhinoPropertyList)' != '' and Exists('$(_RhinoPropertyList)')">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_RhinoApplicationBuild" />
+            <Output TaskParameter="ExitCode" PropertyName="_RhinoApplicationBuildExitCode" />
+        </Exec>
+        <ItemGroup Condition="'$(_RhinoApplicationBuildExitCode)' == '0' and '$(_RhinoApplicationBuild)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_RhinoApplicationBuild)', '$(RhinoSdkBuild)'))">
+            <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)" Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
+        </ItemGroup>
+        <ItemGroup Condition="'@(_RhinoRuntimeAssembly)' == ''">
+            <_RhinoSdkMetadata Include="$(PkgRhinoCommon)/lib/net48/*.dll" Condition="'$(PkgRhinoCommon)' != ''" />
+            <_RhinoRuntimeAssembly Include="@(_RhinoSdkMetadata)" />
+            <_RhinoRuntimeAssembly Include="$(MonoWindowsForms)" Condition="'$(MonoWindowsForms)' != ''" />
+        </ItemGroup>
+        <ItemGroup Condition="'@(_RhinoRuntimeAssembly)' != ''">
+            <Reference Remove="@(_RhinoRuntimeAssembly)" MatchOnMetadata="Filename" MatchOnMetadataOptions="CaseInsensitive" />
+            <Reference Include="@(_RhinoRuntimeAssembly)" Private="true" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="EnableModelGenerators" BeforeTargets="CoreCompile" Condition="'$(RhinoInProcess)' == 'true' and @(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))">
         <PropertyGroup>
             <DefineConstants>$(DefineConstants);CSCHECK</DefineConstants>
@@ -125,7 +145,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles">
+    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
         <ItemGroup>
             <ReferenceCopyLocalPaths Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
             <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'$(_IsHostTargetFramework)' == 'false'" />
@@ -210,7 +230,7 @@
         <Error Condition="'@(_RhinoAddressSanitizerRuntime->Count())' != '1' or !$([System.IO.Path]::IsPathFullyQualified('$(_RhinoAddressSanitizerPath)')) or !Exists('$(_RhinoAddressSanitizerPath)')" Text="The AddressSanitizer runtime selected by '@(_RhinoAddressSanitizerSidecar)' is unavailable: '$(_RhinoAddressSanitizerPath)'." />
     </Target>
 
-    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true'">
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(_IsHostTargetFramework)' == 'true'">
         <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
         <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">

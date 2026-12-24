@@ -32,12 +32,12 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="CollectMemberRoles" BeforeTargets="CoreCompile" Condition="@(AdditionalFiles->AnyHaveMetadataValue('Filename', 'MemberRoles'))">
+    <Target Name="CollectMemberRoles" AfterTargets="IncludeTransitiveProjectReferences" BeforeTargets="BeforeCompile;CoreCompile" Condition="@(AdditionalFiles->AnyHaveMetadataValue('Filename', 'MemberRoles'))">
         <ItemGroup>
-            <_MemberRoles Include="$(MSBuildProjectDirectory)/buildTransitive/MemberRoles.$(MSBuildProjectName).txt" />
-            <_MemberRoles Include="@(ProjectReference->'%(RootDir)%(Directory)buildTransitive/MemberRoles.%(Filename).txt')" /> <!-- NuGet imports these tables with the packed library, and a project reference brings its own, transitive ones included -->
-            <_MemberRoles Remove="@(AdditionalFiles->'%(FullPath)')" />
-            <AdditionalFiles Include="@(_MemberRoles->Exists())" Visible="false" />
+            <_MemberRoles Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', 'buildTransitive', 'MemberRoles.$(MSBuildProjectName).txt'))" />
+            <_MemberRoles Include="@(ProjectReference->WithoutMetadataValue('ReferenceOutputAssembly', 'false')->'%(RootDir)%(Directory)buildTransitive/MemberRoles.%(Filename).txt')" />
+            <_MemberRoles Remove="@(AdditionalFiles)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+            <AdditionalFiles Include="@(_MemberRoles->Distinct()->Exists())" Visible="false" />
         </ItemGroup>
     </Target>
 </Project>

@@ -282,6 +282,7 @@ Graph evaluation:
 - Every other workspace, suite fixtures included, runs `msbuild/dist/`, the output of `MsbuildAnalyzer:build` that the package ships
 - `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from the first build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for that build and the evaluation
+- `NxExternalPath` items name installed files or directories. Nx hashes file contents and directory entry names, including missing files, and uses the evaluated selection for each project.
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
 Inference rules:
@@ -326,12 +327,12 @@ Inference rules:
 Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
-- `hk check` checks C# whitespace, and `dotnet build <file.cs>` compiles a file-based app
+- `hk fix` formats changed C# files. `hk check` reports whitespace differences without editing
 - `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style`
 - `dotnet format style` reports `IDE0001` and `IDE0002` (redundant qualifiers, inferred type arguments), which Roslyn never reports in a build
 - Both rules take most of that run, as they bind each call chain again without the name they test
 - `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
-- `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
+- `nx fix <project>` prepares references and applies repairs even when the project fails analysis. Only `check` gives full diagnostics
 - `nx bench <project>` -> compares benchmarks with the merge base
 - `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file

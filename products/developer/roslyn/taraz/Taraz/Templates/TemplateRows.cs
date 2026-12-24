@@ -29,10 +29,12 @@ internal static class TemplateRows {
         INamedTypeSymbol? ruleAttribute = rows.Compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
         INamedTypeSymbol? rowType = rows.Compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.Template");
         return from tree in rows.Compilation.SyntaxTrees
-               let model = rows.Model(tree)
                let unit = tree.GetCompilationUnitRoot(token)
+               let declarations = unit.DescendantNodes().OfType<MethodDeclarationSyntax>().ToImmutableArray()
+               where !declarations.IsEmpty
+               let model = rows.Model(tree)
                where unit.Usings.All(directive => directive.Name is { } name && model.GetSymbolInfo(name, token).Symbol is not (null or IErrorTypeSymbol))
-               from declaration in unit.DescendantNodes().OfType<MethodDeclarationSyntax>()
+               from declaration in declarations
                let method = model.GetDeclaredSymbol(declaration, token)
                let rule = FindAttribute(method, ruleAttribute)?.ConstructorArguments is [{ Value: string id }] ? host.Descriptor(id) : null
                where rule is not null

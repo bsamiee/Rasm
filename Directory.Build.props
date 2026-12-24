@@ -17,7 +17,7 @@
         <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
         <RhinoSdkLine>[9.4.26356.14001-daily, 9.5)</RhinoSdkLine>
         <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
-        <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
+        <RhinoSdkMajor>$([System.Version]::Parse('$(RhinoSdkBuild)').Major)</RhinoSdkMajor>
         <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier>
         <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
     </PropertyGroup>

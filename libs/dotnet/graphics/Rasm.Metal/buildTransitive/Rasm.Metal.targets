@@ -5,15 +5,16 @@
     <PropertyGroup Label="Metal">
         <_NativeIncludeRoot>$([MSBuild]::NormalizeDirectory($([MSBuild]::ValueOrDefault('$(NativeIncludeRoot)', '$(MSBuildThisFileDirectory)../include'))))</_NativeIncludeRoot>
         <MetalConfigFile Condition="'$(MetalConfigFile)' == ''">$(MSBuildThisFileDirectory)metal.cfg</MetalConfigFile>
+        <MetalRegions Condition="'$(MetalRegions)' == ''">true</MetalRegions>
         <_MetalDriver>xcrun --sdk macosx</_MetalDriver>
         <_MetalLinker>$(_MetalDriver) metal -mmacosx-version-min=$(SupportedOSPlatformVersion)</_MetalLinker>
         <_MetalLinker Condition="'$(DebugSymbols)' == 'true'">$(_MetalLinker) -frecord-sources -fmetal-enable-logging</_MetalLinker>
-        <_MetalCompiler>$(_MetalLinker) --config &quot;$(MetalConfigFile)&quot; -I &quot;$(_NativeIncludeRoot)&quot; -DIMAGING_REGIONS</_MetalCompiler>
+        <_MetalCompiler>$(_MetalLinker) --config &quot;$(MetalConfigFile)&quot; -I &quot;$(_NativeIncludeRoot)&quot;</_MetalCompiler>
         <_MetalDebugInfo Condition="'$(DebugSymbols)' == 'true'">-gline-tables-only</_MetalDebugInfo>
         <_MetalObjects>$(IntermediateOutputPath)metal/</_MetalObjects>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
         <_MetalVersion>$(_MetalDriver) --show-sdk-build-version &amp;&amp; $(_MetalDriver) metal --version | head -n 1</_MetalVersion>
-        <_MetalHost>$([MSBuild]::IsOSPlatform('OSX'))</_MetalHost> <!-- C# compiles on every host, as portable projects reference it under a platform guard, and shaders compile where Xcode runs -->
+        <_MetalHost>$([MSBuild]::IsOSPlatform('OSX'))</_MetalHost>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -24,7 +25,9 @@
         <Metal Remove="@(MetalSource)" />
         <MetalHeader Include="$(MSBuildThisFileDirectory)../include/**/*.h" Condition="'@(MetalSource)' != ''" />
         <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != '' and '$(EnableDefaultItems)' == 'true'" />
-        <UpToDateCheckInput Include="@(MetalSource);@(MetalHeader)" /> <!-- Header lists of each object exist during a build alone, so task caches read these -->
+        <_MetalDefine Include="IMAGING_REGIONS" Condition="'$(MetalRegions)' == 'true'" />
+        <_MetalDefine Include="$(MetalDefineConstants)" Condition="'$(MetalDefineConstants)' != ''" />
+        <UpToDateCheckInput Include="@(MetalSource);@(MetalHeader);$(MetalConfigFile)" Condition="'@(MetalSource)' != ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <FileWrites Include="$(_MetalLibrary);@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
@@ -47,30 +50,53 @@
         <Error Text="$(MSBuildProjectName) cannot pack on $(NETCoreSdkRuntimeIdentifier), as its @(MetalSource->Count()) Metal sources compile through xcrun on macOS alone" />
     </Target>
 
-    <Target Name="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="_PrepareMetalCompiler" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
         <Error Condition="'$(SupportedOSPlatformVersion)' == ''" Text="$(MSBuildProjectName) sets no SupportedOSPlatformVersion, which the Metal compiler takes as its minimum macOS version" />
+        <PropertyGroup>
+            <_MetalDefines>@(_MetalDefine->'-D%(Identity)'->Distinct(), ' ')</_MetalDefines>
+        </PropertyGroup>
+    </Target>
+
+    <Target Name="_ReadMetalHeaders" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Outputs="%(MetalSource.Air)">
+        <PropertyGroup>
+            <_MetalUnitSource>%(MetalSource.FullPath)</_MetalUnitSource>
+            <_MetalUnitAir>%(MetalSource.Air)</_MetalUnitAir>
+        </PropertyGroup>
+        <Delete Files="$(_MetalUnitAir)" Condition="!Exists('$(_MetalUnitAir).headers') and Exists('$(_MetalUnitAir)')" />
+        <ItemGroup>
+            <_MetalUnitHeader Remove="@(_MetalUnitHeader)" />
+        </ItemGroup>
+        <ReadLinesFromFile File="$(_MetalUnitAir).headers" Condition="Exists('$(_MetalUnitAir).headers')">
+            <Output TaskParameter="Lines" ItemName="_MetalUnitHeader" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_MetalInput Include="@(_MetalUnitHeader)" Source="$(_MetalUnitSource)" Air="$(_MetalUnitAir)" Condition="'@(_MetalUnitHeader)' != ''" />
+            <_MetalUnitHeader Remove="@(_MetalUnitHeader)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ListMetalInputs" DependsOnTargets="_PrepareMetalCompiler;_ReadMetalHeaders" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
         <Exec Command="$(_MetalVersion)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_MetalVersionLine" />
         </Exec>
         <MakeDir Directories="@(MetalSource->'%(Air)'->DirectoryName()->Distinct())" />
-        <WriteLinesToFile File="$(_MetalObjects)compile.inputs" Lines="$(_MetalCompiler);$(_MetalDebugInfo);@(_MetalVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <WriteLinesToFile File="$(_MetalObjects)link.inputs" Lines="$(_MetalLinker);@(MetalSource->'%(Air)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_MetalObjects)compile.inputs" Lines="$(_MetalCompiler);$(_MetalDefines);$(_MetalDebugInfo);@(_MetalVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_MetalObjects)link.inputs" Lines="$(_MetalLinker);@(_MetalVersionLine);@(MetalSource->'%(Air)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <_MetalInput Include="%(MetalSource.FullPath);$(_MetalObjects)compile.inputs;$(MetalConfigFile);$(MSBuildThisFileFullPath)" Source="%(MetalSource.FullPath)" Air="%(MetalSource.Air)" />
-            <_MetalInput Include="$([System.IO.File]::ReadAllText('%(MetalSource.Air).headers').Split($([System.Environment]::NewLine)))" Source="%(MetalSource.FullPath)" Air="%(MetalSource.Air)" Condition="Exists('%(MetalSource.Air).headers')" />
         </ItemGroup>
     </Target>
 
     <Target Name="CompileMetal" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_MetalInput)" Outputs="@(_MetalInput->'%(Air)')">
-        <Exec Command="printf '%s\0' @(_MetalInput->'&quot;%(Source)&quot; &quot;%(Air)&quot;'->Distinct(), ' ') | xargs -0 -n 2 -P $([System.Environment]::ProcessorCount) sh -c 'rm -f &quot;$1.headers&quot;; log=%24($(_MetalCompiler) $(_MetalDebugInfo) -Xclang -header-include-file -Xclang &quot;$1.headers&quot; -c &quot;$0&quot; -o &quot;$1&quot; 2&gt;&amp;1); status=$?; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
+        <Exec Command="printf '%s\0' @(_MetalInput->'&quot;%(Source)&quot; &quot;%(Air)&quot;'->Distinct(), ' ') | xargs -0 -n 2 -P $([System.Environment]::ProcessorCount) sh -c 'rm -f &quot;$1&quot; &quot;$1.headers&quot;; log=%24($(_MetalCompiler) $(_MetalDefines) $(_MetalDebugInfo) -Xclang -header-include-file -Xclang &quot;$1.headers&quot; -c &quot;$0&quot; -o &quot;$1&quot; 2&gt;&amp;1); status=$?; [ &quot;$status&quot; -eq 0 ] || rm -f &quot;$1&quot; &quot;$1.headers&quot;; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
     </Target>
 
     <Target Name="LinkMetal" BeforeTargets="CoreCompile" DependsOnTargets="CompileMetal" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource->'%(Air)');$(_MetalObjects)link.inputs" Outputs="$(_MetalLibrary)">
-        <Exec Command="$(_MetalLinker) @(MetalSource->'&quot;%(Air)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
+        <Exec Command="rm -f &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &amp;&amp; $(_MetalLinker) @(MetalSource->'&quot;%(Air)&quot;', ' ') -o &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &amp;&amp; mv -f &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="AnalyzeMetal" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
-        <Exec Command="$(_MetalCompiler) --analyze @(MetalSource->'&quot;%(FullPath)&quot;', ' ')" LogStandardErrorAsError="true" />
+    <Target Name="AnalyzeMetal" DependsOnTargets="_PrepareMetalCompiler" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
+        <Exec Command="printf '%s\0' @(MetalSource->'&quot;%(FullPath)&quot;', ' ') | xargs -0 -n 1 -P $([System.Environment]::ProcessorCount) sh -c 'log=%24($(_MetalCompiler) $(_MetalDefines) --analyze &quot;$0&quot; 2&gt;&amp;1); status=$?; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
     </Target>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

@@ -143,7 +143,7 @@ const createGraphMemory = (evaluations: Parameters<typeof MSBuild.evaluate>[0]['
 });
 
 const memory = () => activeGraph.getStore() ?? createGraphMemory();
-const hashFileMemo = (at: string): string | null => memory().hashes.getOrInsertComputed(at, () => hashFile(at));
+const hashFileMemo = (at: string): string | null => memory().hashes.getOrInsertComputed(at, () => (statSync(at, { throwIfNoEntry: false })?.isDirectory() === true ? hashArray(readdirSync(at).toSorted()) : hashFile(at)));
 const realpathMemo = (at: string): string => memory().realpaths.getOrInsertComputed(at, () => UndefinedOr.liftThrowable((f: string) => realpathSync(f))(at) ?? at);
 
 const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly StampTrackers[]) {
@@ -863,6 +863,7 @@ const Plugin = Object.assign(
     },
     {
         imports,
+        installedFileHash: hashFileMemo,
         executors,
         implementation,
         configInputs,

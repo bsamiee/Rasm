@@ -1,10 +1,11 @@
 import { join, resolve } from 'node:path';
+import { platform } from 'node:process';
 import { executor } from '@rasm/nx/executor';
 import { MsbuildAnalyzer } from '@rasm/nx/msbuild-analyzer';
 import { Runtime } from '@rasm/nx/runtime';
 import { spawn } from '@rasm/process/child/spawn';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Deferred, Effect, FileSystem, Formatter, Option, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Console, Deferred, Effect, FileSystem, Formatter, Option, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
@@ -89,7 +90,7 @@ const build = executor.batch(
                                 onNone: () => Effect.succeed([line]),
                                 onSome: ({ project, ...outcome }) =>
                                     Effect.forEach(
-                                        group.filter((task) => task.file === project && (outcome.success || String.isNonEmpty(outcome.terminalOutput))),
+                                        group.filter((task) => (platform === 'win32' ? task.file.toLowerCase() === project.toLowerCase() : task.file === project) && (outcome.success || String.isNonEmpty(outcome.terminalOutput))),
                                         ({ result }) => Deferred.succeed(result, outcome),
                                     ).pipe(Effect.as(Array.empty<string>())),
                             }),
@@ -101,13 +102,24 @@ const build = executor.batch(
                 { concurrency: 'unbounded' },
             );
             const succeeded = reason._tag === 'Exited' && reason.code === 0;
-            const terminalOutput = [stdout, ...stderr.flat()].filter(String.isNonEmpty).join('\n');
+            const unattributedStderr = stderr.flat().filter((line) => String.isNonEmpty(line.trim()));
+            const stderrOutput = unattributedStderr.join('\n');
+            const terminalOutput = [stdout, stderrOutput].filter(String.isNonEmpty).join('\n');
             yield* Effect.forEach(group, ({ result }) => Deferred.succeed(result, { success: succeeded && single, terminalOutput }), { discard: true });
             const outcomes = yield* Effect.forEach(group, ({ result }) => Deferred.await(result));
-            yield* succeeded || outcomes.some(({ success }) => !success) ? Effect.void : ExitError.of({ subject: command.join(' '), reason, stdout: terminalOutput, stderr: '', cwd: root });
+            const droppedStderr = !single && unattributedStderr.length > 0 && outcomes.every((outcome) => outcome.terminalOutput !== terminalOutput);
+            yield* succeeded && droppedStderr ? Console.error(stderrOutput) : Effect.void;
+            yield* succeeded || (reason._tag === 'Exited' && outcomes.some(({ success }) => !success) && !droppedStderr) ? Effect.void : ExitError.of({ subject: command.join(' '), reason, stdout, stderr: stderrOutput, cwd: root });
         }, Effect.scoped);
         return Stream.fromIterable(ready).pipe(
-            Stream.mapEffect(({ id, result }) => result.pipe(Deferred.await, Effect.map((outcome) => ({ task: id, result: outcome }))), { concurrency: 'unbounded', unordered: true }),
+            Stream.mapEffect(
+                ({ id, result }) =>
+                    result.pipe(
+                        Deferred.await,
+                        Effect.map((outcome) => ({ task: id, result: outcome })),
+                    ),
+                { concurrency: 'unbounded', unordered: true },
+            ),
             Stream.mergeEffect(Effect.forEach(Record.values(Array.groupBy(ready, ({ options }) => Formatter.formatJson(Struct.omit(options, ['project', 'outputs'])))), execute, { discard: true })),
         );
     },

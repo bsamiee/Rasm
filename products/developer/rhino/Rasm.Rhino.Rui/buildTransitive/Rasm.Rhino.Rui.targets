@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Toolbars">
-        <_HasRhinoToolbars Condition="'$(TargetExt)' == '.rhp' or '$(RhinoOutputKind)' == 'PlugIn'">true</_HasRhinoToolbars>
+        <_HasRhinoToolbars Condition="('$(TargetExt)' == '.rhp' or '$(RhinoOutputKind)' == 'PlugIn') and '$(IntermediateOutputPath)' != ''">true</_HasRhinoToolbars>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Toolbars" Condition="'$(_HasRhinoToolbars)' == 'true'">
@@ -22,7 +22,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ResolveRhinoToolbarBuild" DependsOnTargets="ResolvePackageAssets">
+    <Target Name="ResolveRhinoToolbarBuild" DependsOnTargets="ResolvePackageAssets;ResolveAssemblyReferences">
         <ItemGroup Condition="'$(RhinoToolbarSdkDirectory)' == ''">
             <_RhinoToolbarReference Include="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'RhinoCommon'))" />
             <_RhinoToolbarReference Include="@(ResolvedCompileFileDefinitions->WithMetadataValue('NuGetPackageId', 'RhinoCommon'))" />

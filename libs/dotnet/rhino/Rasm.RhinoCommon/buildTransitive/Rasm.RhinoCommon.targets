@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Icons">
+    <PropertyGroup Label="Rhino Icons" Condition="'$(IntermediateOutputPath)' != ''">
         <_IconDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'Icons'))</_IconDir>
     </PropertyGroup>
 
@@ -222,7 +222,7 @@
     <Target Name="RelocatePlugInSatellites" AfterTargets="ResolveAssemblyReferences" Condition="'$(_IsRhinoShellOutput)' == 'true' and '@(ReferenceSatellitePaths)' != ''">
         <ItemGroup>
             <_PlugInRefSatellite Include="@(ReferenceSatellitePaths)">
-                <_Culture>$([System.Text.RegularExpressions.Regex]::Replace('%(DestinationSubDirectory)', '[\\/]+$', ''))</_Culture>
+                <_Culture>$([System.String]::Copy('%(DestinationSubDirectory)').Replace('\', '/').TrimEnd('/'))</_Culture>
             </_PlugInRefSatellite>
         </ItemGroup>
         <JoinItems Left="@(_PlugInRefSatellite)" LeftKey="_Culture" LeftMetadata="*" Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata="" ItemSpecToUse="Left" Condition="'$(SatelliteResourceLanguages)' != ''">

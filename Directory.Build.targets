@@ -19,8 +19,9 @@
 
     <PropertyGroup Label="Apple Deployment">
         <NeedsMacOSDeploymentTarget Condition="'$(EmbedMetalLibrary)' == 'true' or '$(RhinoHost)' == 'true' or '$(RhinoRuntimeAssetsOnly)' == 'true'">true</NeedsMacOSDeploymentTarget>
-        <MacOSDeploymentTarget Condition="'$(NeedsMacOSDeploymentTarget)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
-        <SupportedOSPlatformVersion Condition="'$(EmbedMetalLibrary)' == 'true' or ('$(NeedsMacOSDeploymentTarget)' == 'true' and '$(TargetPlatformIdentifier)' == 'macOS')">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+        <_ReadsMacOSDeploymentTarget Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(TargetFramework)' != '' and ('$(TargetPlatformIdentifier)' == '' or '$(TargetPlatformIdentifier)' == 'macOS')">true</_ReadsMacOSDeploymentTarget>
+        <MacOSDeploymentTarget Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
+        <SupportedOSPlatformVersion Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true' and ('$(EmbedMetalLibrary)' == 'true' or '$(TargetPlatformIdentifier)' == 'macOS')">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 
     <PropertyGroup Label="Platform References">
@@ -80,7 +81,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">
-        <UpToDateCheckInput Include="$(XcodeConfigFile)" Condition="'$(NeedsMacOSDeploymentTarget)' == 'true'" />
+        <UpToDateCheckInput Include="$(XcodeConfigFile)" Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true'" />
         <UpToDateCheckInput Include="$(SixLaborsLicenseFile)" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'SixLabors.ImageSharp'))" />
     </ItemGroup>
 
@@ -97,7 +98,7 @@
         <Using Include="Rhino.Geometry" />
     </ItemGroup>
 
-    <ItemGroup Label="Platform Attributes" Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true' and '$(RhinoRuntimeAssetsOnly)' != 'true'">
+    <ItemGroup Label="Platform Attributes" Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true' and '$(RhinoRuntimeAssetsOnly)' != 'true'">
         <SupportedPlatform Update="@(SupportedPlatform)">
             <_Parameter1>$([System.String]::Copy('%(Identity)').ToLowerInvariant())</_Parameter1>
         </SupportedPlatform>
