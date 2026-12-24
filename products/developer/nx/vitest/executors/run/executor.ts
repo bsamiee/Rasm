@@ -173,7 +173,7 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const run = Object.assign(
-    (...call: Parameters<ReturnType<typeof executor.batch<typeof Options>>>) => {
+    (...call: ReturnType<typeof executor.batch<typeof Options>> extends (...call: infer Call extends readonly unknown[]) => unknown ? Call : never) => {
         const require: { (specifier: '@rasm/nx/executor'): { readonly executor: typeof executor }; (specifier: 'effect/process'): { readonly ChildProcessSpawner: typeof ChildProcessSpawner } } = createRequire(import.meta.url);
         const executorModule = require('@rasm/nx/executor');
         const processModule = require('effect/process');

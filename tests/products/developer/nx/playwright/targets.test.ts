@@ -286,23 +286,17 @@ test('tests a project inheriting the config outputDir test routes its results to
 });
 
 test.for([
-    { layout: 'no file matches the testMatch of the project under outputPath', files: Struct.omit(suites(), ['apps/e2e/store.media.js']), tile: [] },
-    { layout: 'every outputDir sits outside outputPath', files: suites('media'), tile: ['.artifacts/playwright/e2e/test-results'] },
-])('runs every project under test alone where $layout', async ({ files, tile }, { workspace }) => {
+    { layout: 'no file matches the testMatch of the project under outputPath', files: Struct.omit(suites(), ['apps/e2e/store.media.js']), target: 'test', tile: [] },
+    { layout: 'every outputDir sits outside outputPath', files: suites('media'), target: 'test', tile: ['.artifacts/playwright/e2e/test-results'] },
+    { layout: 'every project writes under outputPath', files: Struct.omit(suites(undefined, { projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: suiteOutput('media') }] }), ['apps/e2e/home.spec.js']), target: 'pack', tile: ['.artifacts/playwright/e2e/media'] },
+])('runs every project under $target alone where $layout', async ({ files, target, tile }, { workspace }) => {
     const graph = await workspace.write(files).graph(plugin, OUTPUT);
 
-    await expect(run(workspace, { graph, project: 'e2e', target: 'test' })).resolves.toMatchObject({ success: true });
+    await expect(run(workspace, { graph, project: 'e2e', target })).resolves.toMatchObject({ success: true });
     expect([
         Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)),
         pngs(workspace.files('node_modules', 'tmp'))
             .filter((file) => file.endsWith('tile.png'))
             .map((file) => file.split('/').slice(0, 4).join('/')),
-    ]).toStrictEqual([['test'], tile]);
-});
-
-test('packs alone, with no test target, where every project writes under outputPath', async ({ workspace }) => {
-    const graph = await workspace.write(Struct.omit(suites(undefined, { projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: suiteOutput('media') }] }), ['apps/e2e/home.spec.js'])).graph(plugin, OUTPUT);
-
-    await expect(run(workspace, { graph, project: 'e2e', target: 'pack' })).resolves.toMatchObject({ success: true });
-    expect([Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)), pngs(workspace.files('node_modules', 'tmp')).map((file) => file.split('/').slice(0, 4).join('/'))]).toStrictEqual([['pack'], ['.artifacts/playwright/e2e/media']]);
+    ]).toStrictEqual([[target], tile]);
 });

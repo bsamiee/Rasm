@@ -4,13 +4,16 @@ import plugin from '@rasm/nx-vitest';
 import { run } from '@rasm/nx-vitest/executors/run/executor';
 import { Formatter, Record } from 'effect';
 import { expect, vi } from 'vitest';
-import { test as it } from '#/vitest-workspace';
+import { test } from '#/vitest-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
 const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
-const PASSING = "import { expect, test } from 'vitest';\n\ntest('holds', () => expect(1 + 1).toBe(2));\n";
+const A = { ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}' };
+const suite = (body: string) => `import { expect, test } from 'vitest';\n\n${body}\n`;
+const PASSING = suite("test('holds', () => expect(1 + 1).toBe(2));");
+const MATH = { 'libs/a/math.ts': 'export const double = (value: number) => value * 2;\n', 'libs/a/math.test.ts': `import { double } from './math.ts';\n${suite("test('doubles', () => expect(double(2)).toBe(4));")}` };
 const RECORDED = {
     ...ROOT,
     'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
@@ -24,15 +27,14 @@ const RECORDED = {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.for([
+test.for([
     { case: 'Vitest configuration', options: undefined, directory: 'attachments' },
     { case: 'plugin outputPath', options: { outputPath: '.artifacts/vitest/{projectName}' }, directory: join('.artifacts', 'vitest', 'a', 'attachments') },
 ])('includes the attachment written under the $case in Nx outputs', async ({ options, directory }, { workspace }) => {
     const evidence = 'measurement: 17\n';
     const graph = await workspace
         .write({
-            ...ROOT,
-            'libs/a/package.json': '{"name":"a","type":"module"}',
+            ...A,
             'libs/a/vitest.config.ts': "export default { test: { attachmentsDir: '../../attachments' } };\n",
             'libs/a/evidence.txt': evidence,
             'libs/a/sum.test.ts': "import { test } from 'vitest';\n\ntest('records evidence', async ({ annotate }) => { await annotate('measurement', { path: 'evidence.txt' }); });\n",
@@ -48,7 +50,7 @@ it.for([
     expect([...workspace.cached(task)].map((file) => readFileSync(join(workspace.root, file), 'utf-8'))).toStrictEqual([evidence]);
 });
 
-it('runs only Vitest project of package its task names when other project gets target from same config', async ({ workspace }) => {
+test('runs only Vitest project of package its task names when other project gets target from same config', async ({ workspace }) => {
     const graph = await workspace.write(RECORDED).graph(plugin);
 
     const result = await workspace.execute(run, { graph, project: 'a', target: 'test' });
@@ -58,11 +60,10 @@ it('runs only Vitest project of package its task names when other project gets t
     expect(existsSync(join(workspace.root, 'b-ran'))).toBe(false);
 });
 
-it('keeps the package as the working directory when the suite lives outside it', async ({ workspace }) => {
+test('keeps the package as the working directory when the suite lives outside it', async ({ workspace }) => {
     const graph = await workspace
         .write({
-            ...ROOT,
-            'libs/a/package.json': '{"name":"a","type":"module"}',
+            ...A,
             'libs/a/vitest.config.ts': "export default { root: '../../suite' };\n",
             'suite/directory.test.ts': `import { resolve } from 'node:path';
 import { cwd, env } from 'node:process';
@@ -79,54 +80,31 @@ expect([cwd(), env.PWD]).toEqual([directory, directory]);
     await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success: true });
 });
 
-it('fails an empty task even when the configuration allows an empty run', async ({ workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default { test: { passWithNoTests: true } };\n' }).graph(plugin);
+test.for([
+    { outcome: 'fails an empty task even when the configuration allows an empty run', config: '{ passWithNoTests: true }', files: {}, words: [], output: '' },
+    { outcome: 'refuses a focused test under --allowOnly', config: '{}', files: { 'libs/a/sum.test.ts': suite("test.only('holds', () => expect(2 + 3).toBe(5));") }, words: ['--allowOnly'], output: 'Unexpected .only modifier' },
+    { outcome: 'writes no snapshot under --update', config: '{}', files: { 'libs/a/sum.test.ts': suite("test('holds', () => expect('value').toMatchSnapshot());") }, words: ['--update'], output: 'Snapshot `holds 1` mismatched' },
+    { outcome: 'fails where an import duration limit fails', config: '{ experimental: { importDurations: { failOnDanger: true, thresholds: { danger: 0 } } } }', files: MATH, words: [], output: '' },
+    { outcome: 'fails where a global teardown throws', config: "{ globalSetup: './global.ts' }", files: { ...MATH, 'libs/a/global.ts': "export const teardown = () => { throw new Error('torn'); };\n" }, words: [], output: '' },
+    { outcome: 'states the error a test file fails to load with', config: '{}', files: { 'libs/a/sum.test.ts': "throw new Error('absent fixture');\n" }, words: [], output: 'absent fixture' },
+    { outcome: 'fails a worker that emits passing results and exits unsuccessfully', config: "(process.once('beforeExit', () => { process.exitCode = 23; }), {})", files: { 'libs/a/sum.test.ts': PASSING }, words: [], output: 'Vitest runner did not exit successfully' },
+])('$outcome', async ({ config, files, words, output }, { workspace }) => {
+    const graph = await workspace.write({ ...A, 'libs/a/vitest.config.ts': `import process from 'node:process';\n\nexport default { test: ${config} };\n`, ...files }).graph(plugin);
 
-    await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success: false });
-});
+    const { 'a:test': outcome } = await workspace.batch(run, { graph, projects: ['a'], target: 'test' }, { __unparsed__: words });
 
-it.for([
-    { flag: '--allowOnly', source: "test.only('holds', () => expect(2 + 3).toBe(5));", diagnostic: 'Unexpected .only modifier' },
-    { flag: '--update', source: "test('holds', () => expect('value').toMatchSnapshot());", diagnostic: 'Snapshot `holds 1` mismatched' },
-])('enforces the Nx test policy with $flag', async ({ flag, source, diagnostic }, { workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': `import { expect, test } from 'vitest';\n\n${source}\n` }).graph(plugin);
-
-    const results = await workspace.batch(run, { graph, projects: ['a'], target: 'test' }, { __unparsed__: [flag] });
-
-    expect(results['a:test']?.success).toBe(false);
-    expect(results['a:test']?.terminalOutput).toContain(diagnostic);
+    expect([outcome?.success, outcome?.terminalOutput.includes(output)]).toStrictEqual([false, true]);
     expect(existsSync(join(workspace.root, 'libs/a/__snapshots__/sum.test.ts.snap'))).toBe(false);
 });
 
-it.for([
-    { case: 'fails where an import duration limit fails', success: false, stray: '', test: '{ experimental: { importDurations: { failOnDanger: true, thresholds: { danger: 0 } } } }' },
-    { case: 'fails where a global teardown throws', success: false, stray: '', test: "{ globalSetup: './global.ts' }" },
-    { case: 'passes where the configuration ignores the unhandled errors', success: true, stray: "void Promise.reject(new Error('stray')); ", test: '{ dangerouslyIgnoreUnhandledErrors: true }' },
-])('$case while every test passes, as vitest run exits', async ({ test, stray, success }, { workspace }) => {
-    const graph = await workspace
-        .write({
-            ...ROOT,
-            'libs/a/package.json': '{"name":"a","type":"module"}',
-            'libs/a/vitest.config.ts': `export default { test: ${test} };\n`,
-            'libs/a/global.ts': "export const teardown = () => { throw new Error('torn'); };\n",
-            'libs/a/math.ts': 'export const double = (value: number) => value * 2;\n',
-            'libs/a/math.test.ts': `import { expect, test } from 'vitest';\nimport { double } from './math.ts';\n\ntest('doubles', () => { ${stray}expect(double(2)).toBe(4); });\n`,
-        })
-        .graph(plugin);
+test('passes where the configuration ignores the unhandled errors of a passing test', async ({ workspace }) => {
+    const graph = await workspace.write({ ...A, 'libs/a/vitest.config.ts': 'export default { test: { dangerouslyIgnoreUnhandledErrors: true } };\n', 'libs/a/sum.test.ts': suite("test('holds', () => { void Promise.reject(new Error('stray')); expect(1 + 1).toBe(2); });") }).graph(plugin);
 
-    await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success });
+    await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success: true });
 });
 
-it('states the error a test file fails to load with', async ({ workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': "throw new Error('absent fixture');\n" }).graph(plugin);
-
-    const terminalOutput: unknown = expect.stringContaining('absent fixture');
-
-    await expect(workspace.batch(run, { graph, projects: ['a'], target: 'test' })).resolves.toMatchObject({ 'a:test': { success: false, terminalOutput } });
-});
-
-it('prints the reason Vitest refuses to start a task run outside a batch', async ({ workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': PASSING }).graph(plugin);
+test('prints the reason Vitest refuses to start a task run outside a batch', async ({ workspace }) => {
+    const graph = await workspace.write({ ...A, 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': PASSING }).graph(plugin);
     const log = vi.spyOn(console, 'log');
 
     const result = await workspace.execute(run, { graph, project: 'a', target: 'test' }, { __unparsed__: ['--browser'] });
@@ -135,17 +113,7 @@ it('prints the reason Vitest refuses to start a task run outside a batch', async
     expect(log).toHaveBeenCalledWith(expect.stringContaining(REFUSAL));
 });
 
-it('fails a worker that emits passing results and exits unsuccessfully', async ({ workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "import process from 'node:process';\n\nprocess.once('beforeExit', () => { process.exitCode = 23; });\nexport default {};\n", 'libs/a/sum.test.ts': PASSING }).graph(plugin);
-
-    const results = await workspace.batch(run, { graph, projects: ['a'], target: 'test' });
-
-    const outcome = results['a:test'];
-
-    expect([outcome?.success, outcome?.terminalOutput.includes('Vitest runner did not exit successfully')]).toStrictEqual([false, true]);
-});
-
-it('rejects a batch without project owners before either suite runs', async ({ workspace }) => {
+test('rejects a batch without project owners before either suite runs', async ({ workspace }) => {
     const graph = await workspace.write(RECORDED).graph(plugin);
 
     const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { projects: [] });
@@ -155,7 +123,7 @@ it('rejects a batch without project owners before either suite runs', async ({ w
     expect([existsSync(join(workspace.root, 'a-ran')), existsSync(join(workspace.root, 'b-ran'))]).toStrictEqual([false, false]);
 });
 
-it('isolates homes, errors and attachments across tasks sharing a configuration and replay seed', async ({ workspace }) => {
+test('isolates homes, errors and attachments across tasks sharing a configuration and replay seed', async ({ workspace }) => {
     const graph = await workspace
         .write({
             ...ROOT,
@@ -177,7 +145,7 @@ it('isolates homes, errors and attachments across tasks sharing a configuration 
     expect([...workspace.files()].flatMap((file) => (file.startsWith('.artifacts/') ? [dirname(file)] : []))).toStrictEqual(['.artifacts/vitest/a/attachments']);
 });
 
-it('reports the measured span of a test and the lifetime of a child with no tests', async ({ workspace }) => {
+test('reports the measured span of a test and the lifetime of a child with no tests', async ({ workspace }) => {
     const graph = await workspace
         .write({
             ...ROOT,
@@ -198,7 +166,7 @@ it('reports the measured span of a test and the lifetime of a child with no test
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:test': true, 'b:test': false });
 });
 
-it('fails every task of a run Vitest refuses to start, each with the reason Vitest gives', async ({ workspace }) => {
+test('fails every task of a run Vitest refuses to start, each with the reason Vitest gives', async ({ workspace }) => {
     const graph = await workspace
         .write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n", 'packages/a/package.json': '{"name":"a","type":"module"}', 'packages/a/a.test.ts': PASSING, 'packages/b/package.json': '{"name":"b","type":"module"}', 'packages/b/b.test.ts': PASSING })
         .graph(plugin);

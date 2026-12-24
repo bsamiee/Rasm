@@ -66,6 +66,7 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, 
         Array.fromNullishOr(
             Predicate.isString(key) &&
                 !environment.has(key) &&
+                !Record.has(variables, key) &&
                 getCallSites(200).some(({ scriptName }) => {
                     const at = scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName;
                     return isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at));
@@ -77,19 +78,14 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, 
         });
         return key;
     };
-    const stated = (key: string | symbol): Option.Option<string> => (Predicate.isString(key) ? Record.get(variables, key) : Option.none());
+    Object.assign(process.env, variables);
     const full = yield* Effect.scoped(
         Effect.acquireRelease(
             Effect.sync(() => {
                 const originalEnv = process.env;
                 Reflect.deleteProperty(process, '__pw_initiator__');
                 Object.assign(process, {
-                    env: new Proxy(originalEnv, {
-                        get: (held, key) => Option.getOrElse(stated(key), (): unknown => Reflect.get(held, track(key))),
-                        has: (held, key) => Option.isSome(stated(key)) || Reflect.has(held, track(key)),
-                        getOwnPropertyDescriptor: (held, key) => Option.match(stated(key), { onSome: (value) => ({ value, writable: true, enumerable: true, configurable: true }), onNone: () => Reflect.getOwnPropertyDescriptor(held, track(key)) }),
-                        set: (held, key, value) => Reflect.set(held, key, value),
-                    }),
+                    env: new Proxy(originalEnv, { get: (held, key): unknown => Reflect.get(held, track(key)), has: (held, key) => Reflect.has(held, track(key)), getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, track(key)), set: (held, key, value) => Reflect.set(held, key, value) }),
                 });
                 return originalEnv;
             }),

@@ -65,12 +65,11 @@ const plugin = Plugin({
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
                       const manifest = readJson(posix.join(root, 'package.json'), Manifest);
                       const projectSettings = readJson(posix.join(root, 'project.json'), ProjectSettings);
-                      const manifestPlatforms = NxWorkspace.platforms(Option.getOrUndefined(manifest)?.os ?? []);
                       const declaredPlatforms = Option.orElse(projectSettings, () => Option.flatMapNullishOr(manifest, Struct.get('nx'))).pipe(
                           Option.flatMapNullishOr(({ metadata }) => metadata?.platforms),
-                          Option.getOrUndefined,
+                          Option.getOrElse(() => NxWorkspace.Platform.literals),
                       );
-                      const platforms = declaredPlatforms === undefined ? manifestPlatforms : manifestPlatforms.filter((system) => declaredPlatforms.includes(system));
+                      const platforms = Array.intersection(NxWorkspace.platforms(Option.getOrUndefined(manifest)?.os ?? []), declaredPlatforms);
                       const bundled = manifest.pipe(Option.match({ onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held, ['dependencies', 'optionalDependencies']) }));
                       const build = targetName('build');
                       const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite', ...bundled], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
