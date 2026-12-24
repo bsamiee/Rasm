@@ -63,6 +63,8 @@
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
+        "flake": ["{workspaceRoot}/flake.nix", "{projectRoot}/**/*.nix", { "json": "{workspaceRoot}/flake.lock", "excludeFields": ["nodes.aftereffects-reference", "nodes.arbitre-recipe", "nodes.openpbr-bsdf"] }],
+        "rustWasm": ["flake", "{workspaceRoot}/rust-toolchain.toml"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }],
         "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }, { "runtime": "node -p \"process.platform === 'linux' || os.release()\"" }],

@@ -79,7 +79,10 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
     workspace.commands({ nix: NIX });
 
     const results = await generated(
-        { ada: { module: "export default { dist: { source: { package: 'tables' } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'glyphs', system: 'x86_64-linux' } }, copy: { source: { package: 'tables' } } };\n", outputs: ['dist', 'copy'] } },
+        {
+            ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] },
+            bo: { module: "export default { dist: { source: { package: 'glyphs', inputs: ['flake'], system: 'x86_64-linux' } }, copy: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist', 'copy'] },
+        },
         { 'store/tables/dist/a.txt': 'tables', 'store/tables/copy/a.txt': 'copied', 'store/packages.x86_64-linux.glyphs/dist/a.txt': 'glyphs' },
     );
 
@@ -91,7 +94,7 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
 test('fails the tasks of a broken package alone, with the message of its build', async ({ workspace, generated }) => {
     workspace.commands({ nix: NIX });
 
-    const results = await generated({ ada: { module: "export default { dist: { source: { package: 'tables' } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken' } } };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
+    const results = await generated({ ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken', inputs: ['flake'] } } };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
 
     const reported: unknown = expect.stringContaining('recipe of broken failed');
 

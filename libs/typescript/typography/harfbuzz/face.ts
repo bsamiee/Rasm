@@ -2,42 +2,13 @@ import { Array, Number, Option } from 'effect';
 import { exports, hb_untag, language_from_string, language_to_string } from '#/engine/helpers';
 import { type Blob, Face as EngineFace } from '#/engine/index';
 import { Memory } from '#/memory';
+import { FACE } from '#/symbols';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NONE = 0xff_ff;
 
-const wasm = Memory.calls(exports, [
-    'hb_aat_layout_feature_selector_get_feature_tags',
-    'hb_aat_layout_feature_type_get_name_id',
-    'hb_aat_layout_feature_type_get_selector_infos',
-    'hb_aat_layout_get_feature_types',
-    'hb_face_collect_unicodes',
-    'hb_face_count',
-    'hb_face_get_glyph_count',
-    'hb_face_get_table_tags',
-    'hb_face_reference_table',
-    'hb_ot_color_glyph_reference_svg',
-    'hb_ot_color_has_svg',
-    'hb_ot_layout_feature_get_characters',
-    'hb_ot_layout_get_extender_glyphs',
-    'hb_ot_layout_lookup_collect_glyphs',
-    'hb_ot_layout_lookup_get_glyph_alternates',
-    'hb_ot_layout_table_select_script',
-    'hb_ot_math_has_data',
-    'hb_ot_math_is_glyph_extended_shape',
-    'hb_ot_meta_get_entry_tags',
-    'hb_ot_meta_reference_entry',
-    'hb_ot_name_get_record_language',
-    'hb_ot_var_get_axis_count',
-    'hb_ot_var_get_named_instance_count',
-    'hb_ot_var_named_instance_get_design_coords',
-    'hb_ot_var_named_instance_get_postscript_name_id',
-    'hb_ot_var_named_instance_get_subfamily_name_id',
-    'hb_script_from_iso15924_tag',
-    'hb_set_create',
-    'hb_set_destroy',
-]);
+const wasm = Memory.calls(exports, FACE);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -15,7 +15,7 @@ implicitDependencies = ["Derang.Fixture"] # The .NET fixture, whose sources hash
 dependsOn = [{ projects = ["Derang.Fixture"], target = "build" }] # The suite reads the fixture's TargetPath and launches the built assembly
 inputs    = [
     "...",
-    "{workspaceRoot}/flake.nix",
+    "{workspaceRoot}/.config/nix/shells.nix",
     "{workspaceRoot}/flake.lock",
     "xcode",
 ]

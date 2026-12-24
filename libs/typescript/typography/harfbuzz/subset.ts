@@ -1,5 +1,6 @@
 import { Array, Option, Predicate, Struct } from 'effect';
 import { Memory } from '#/memory';
+import { SUBSET } from '#/symbols';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,7 +14,7 @@ class Owned {
     readonly ptr: number;
     readonly #release: () => void;
 
-    constructor(wasm: Exports, ptr: number, release: 'hb_face_destroy' | 'hb_subset_input_destroy' | 'hb_subset_plan_destroy') {
+    constructor(wasm: Exports, ptr: number, release: Extract<(typeof SUBSET)[number], `${string}_destroy`>) {
         this.wasm = wasm;
         this.ptr = ptr;
         this.#release = () => {
@@ -197,37 +198,7 @@ class Subsetter {
 
 const member = (value: number | string): number => (Predicate.isString(value) ? Memory.tag(value) : value);
 
-const decode = (exports: WebAssembly.Exports) =>
-    Memory.calls(exports, [
-        '_initialize',
-        'hb_blob_create',
-        'hb_face_create',
-        'hb_face_destroy',
-        'hb_face_reference_blob',
-        'hb_map_next',
-        'hb_set_add',
-        'hb_set_clear',
-        'hb_set_del',
-        'hb_set_invert',
-        'hb_set_is_inverted',
-        'hb_subset_input_create_or_fail',
-        'hb_subset_input_destroy',
-        'hb_subset_input_get_flags',
-        'hb_subset_input_keep_everything',
-        'hb_subset_input_pin_all_axes_to_default',
-        'hb_subset_input_pin_axis_location',
-        'hb_subset_input_pin_axis_to_default',
-        'hb_subset_input_set',
-        'hb_subset_input_set_axis_range',
-        'hb_subset_input_set_flags',
-        'hb_subset_or_fail',
-        'hb_subset_plan_create_or_fail',
-        'hb_subset_plan_destroy',
-        'hb_subset_plan_execute_or_fail',
-        'hb_subset_plan_new_to_old_glyph_mapping',
-        'hb_subset_plan_old_to_new_glyph_mapping',
-        'hb_subset_plan_unicode_to_old_glyph_mapping',
-    ]);
+const decode = (exports: WebAssembly.Exports) => Memory.calls(exports, SUBSET);
 
 const file = (wasm: Exports, face: number): Uint8Array | undefined => {
     const data = face === 0 ? undefined : Memory.bytes(wasm, wasm.hb_face_reference_blob(face));

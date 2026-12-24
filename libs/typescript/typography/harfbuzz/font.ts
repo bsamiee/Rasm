@@ -3,28 +3,11 @@ import { exports, language_from_string } from '#/engine/helpers';
 import { type Direction, type Face as EngineFace, Font as EngineFont } from '#/engine/index';
 import { Face } from '#/face';
 import { Memory } from '#/memory';
+import { FONT } from '#/symbols';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const wasm = Memory.calls(exports, [
-    'hb_font_create_sub_font',
-    'hb_font_destroy',
-    'hb_font_set_ptem',
-    'hb_font_set_synthetic_bold',
-    'hb_font_set_synthetic_slant',
-    'hb_ot_layout_get_baseline2',
-    'hb_ot_layout_get_baseline_with_fallback2',
-    'hb_ot_math_get_constant',
-    'hb_ot_math_get_glyph_assembly',
-    'hb_ot_math_get_glyph_italics_correction',
-    'hb_ot_math_get_glyph_kerning',
-    'hb_ot_math_get_glyph_kernings',
-    'hb_ot_math_get_glyph_top_accent_attachment',
-    'hb_ot_math_get_glyph_variants',
-    'hb_ot_math_get_min_connector_overlap',
-    'hb_script_from_iso15924_tag',
-    'hb_style_get_value',
-]);
+const wasm = Memory.calls(exports, FONT);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

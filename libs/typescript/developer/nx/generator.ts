@@ -9,7 +9,7 @@ import type { Runtime } from '#/runtime';
 
 const Maker = Schema.declare((held): held is (sources: Record.ReadonlyRecord<string, string>, stage: string) => Effect.Effect<string | Uint8Array | Record.ReadonlyRecord<string, string | Uint8Array> | void, Error, Runtime['Services']> => Predicate.isFunction(held));
 const Source = Schema.Union([
-    Schema.Struct({ package: Schema.NonEmptyString, system: Schema.optionalKey(Schema.NonEmptyString) }),
+    Schema.Struct({ package: Schema.NonEmptyString, inputs: Schema.NonEmptyArray(Schema.NonEmptyString), system: Schema.optionalKey(Schema.NonEmptyString) }),
     Schema.Struct({ file: Schema.NonEmptyString }),
     Schema.Struct({ project: Schema.NonEmptyString, target: Schema.NonEmptyString, output: Schema.optionalKey(Schema.NonEmptyString) }),
     Schema.Struct({ project: Schema.NonEmptyString }),

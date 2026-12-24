@@ -1,8 +1,5 @@
 import { Array, Predicate, Schema, Struct } from 'effect';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SHARED = ['free', 'hb_blob_destroy', 'hb_blob_get_data', 'hb_blob_get_length', 'hb_set_get_population', 'hb_set_next_many', 'malloc'] as const;
+import { SHARED } from '#/symbols';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

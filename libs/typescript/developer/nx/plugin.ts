@@ -68,9 +68,7 @@ import { NxWorkspace, WorkspaceDependencies } from '#/workspace';
 const activeGraph = new AsyncLocalStorage<ReturnType<typeof createGraphMemory>>();
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
-const FLAKE = ['flake.nix', 'flake.lock'] as const;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
-const NIX_PATH = /(?<![\w.\/~])\.{1,2}\/(?:[\w+\-.\/]+|(?=\$\{))/gv;
 const NX_RUN = 'nx:run-commands';
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
@@ -141,7 +139,6 @@ const createGraphMemory = (evaluations: Parameters<typeof MSBuild.evaluate>[0]['
     bins: new Map<string, string | null>(),
     workspaceMatcher: new Map<string, (file: string) => boolean>(),
     closures: new Map<string, ReturnType<typeof implementation>>(),
-    flakes: new Map<string, readonly string[]>(),
     imports: { scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(), targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(), manifests: new Map<string, Map<string, string | undefined>>(), walks: new Map<string, ImportResult>() },
 });
 
@@ -456,22 +453,9 @@ const makePluginContext = <Options>(
             const packages = sources.filter((source) => 'package' in source);
             const tasks = sources.filter((source) => 'target' in source);
             const { os, declared } = limitsOf(home);
-            const isFolder = (at: string) => statSync(join(workspaceRoot, at), { throwIfNoEntry: false })?.isDirectory() === true;
-            const glob = (at: string) => (isFolder(at) ? posix.join(escapeGlob(at), '**/*') : escapeGlob(at));
-            const flake =
-                packages.length === 0
-                    ? []
-                    : memory().flakes.getOrInsertComputed(workspaceRoot, () =>
-                          Reach.from<string>(FLAKE, (at) =>
-                              (isFolder(at) ? readdirSync(join(workspaceRoot, at), { recursive: true, encoding: 'utf-8' }).map((name) => posix.join(at, normalizePath(name))) : [at])
-                                  .filter((file) => file.endsWith('.nix'))
-                                  .flatMap((recipe) => Array.fromIterable(readFileSync(join(workspaceRoot, recipe), 'utf-8').matchAll(NIX_PATH)).map(([literal]) => NxWorkspace.normalizeRoot(posix.join(posix.dirname(recipe), literal))))
-                                  .filter((to) => NxWorkspace.isWorkspacePath(to) && existsSync(join(workspaceRoot, to))),
-                          ).map(glob),
-                      );
             const [folders, modules] = Array.partition(
                 sources.flatMap((source) => ('file' in source ? [posix.join(home, source.file)] : [])),
-                Filter.fromPredicate(isFolder),
+                Filter.fromPredicate((at) => statSync(join(workspaceRoot, at), { throwIfNoEntry: false })?.isDirectory() === true),
             );
             const links = folders.flatMap((at) => readdirSync(join(workspaceRoot, at), { recursive: true, withFileTypes: true }).flatMap((entry) => (entry.isSymbolicLink() ? [escapeGlob(NxWorkspace.relativize(realRoot, realpathMemo(join(entry.parentPath, entry.name))))] : [])));
             const read = imports({ workspaceRoot, files: modules, follow: true });
@@ -491,7 +475,7 @@ const makePluginContext = <Options>(
             const required = new Set(tools.flatMap(({ name, peers }) => [name, ...peers]));
             const opaque = binaries.some((bin) => !tools.some(({ commands }) => commands.includes(bin)));
             const toolInputs = installed.map(Struct.get('name')).filter((name) => opaque || required.has(name) || name.startsWith('@types/'));
-            const tracked = [...flake, ...folders.map(glob), ...links, ...read.files.map((at) => NxWorkspace.relativize(workspaceRoot, at))];
+            const tracked = [...folders.map((at) => posix.join(escapeGlob(at), '**/*')), ...links, ...read.files.map((at) => NxWorkspace.relativize(workspaceRoot, at))];
             return {
                 row: {
                     name: codegen,
@@ -503,6 +487,7 @@ const makePluginContext = <Options>(
                         dependsOn: [`^${codegen}`, ...Array.dedupe(tasks.map(({ project, target }) => ({ projects: [project], target })))],
                         inputs: joinInputs([
                             ...inputs,
+                            ...packages.flatMap(Struct.get('inputs')),
                             ...tracked.map((at) => posix.join('{workspaceRoot}', at)),
                             ...(os.length > 0 || packages.some(({ system }) => system === undefined) ? [platformInput] : []),
                             ...sources.flatMap((source) => ('project' in source && !('target' in source) ? [{ input: 'default', projects: [source.project] }] : [])),

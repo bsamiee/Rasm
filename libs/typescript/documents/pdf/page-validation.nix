@@ -31,7 +31,6 @@ stdenv.mkDerivation (final: {
   buildPhase = ''
     runHook preBuild
     crate=crates/page_wasm
-    bindgen=$(jq -er '.scripts["build:wasm"] | capture("(?<target>--target \\S+).*(?<folder>--out-dir \\S+).*(?<name>--out-name \\S+)") | "\(.target) \(.folder) \(.name)"' "$crate/package.json")
     cargo build \
       --locked \
       --release \
@@ -40,8 +39,8 @@ stdenv.mkDerivation (final: {
       --target wasm32-unknown-unknown \
       --message-format json-render-diagnostics \
       -Zbuild-std=std,panic_abort >messages.json
-    module=$(jq -r 'select(.reason == "compiler-artifact" and (.target.kind | index("cdylib"))) | .filenames[] | select(endswith(".wasm"))' messages.json)
-    env -C "$crate" wasm-bindgen $bindgen "$module"
+    module=$(jq -er 'select(.reason == "compiler-artifact" and (.target.kind | index("cdylib"))) | .filenames[] | select(endswith(".wasm"))' messages.json)
+    env -C "$crate" wasm-bindgen --target bundler --out-dir dist --out-name page_validation "$module"
     runHook postBuild
   '';
 

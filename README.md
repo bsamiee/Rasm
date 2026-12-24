@@ -101,7 +101,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 
 ## [03]-[DEVELOPMENT_ENVIRONMENTS]
 
-[Flake](flake.nix) composes locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
+[Development shells](.config/nix/shells.nix) compose locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
 From the checkout root, prepare workspace dependencies, then enter the default environment. Shell activation links the editor tools at `.cache/editor-tools`.
 
@@ -111,7 +111,7 @@ nix develop
 ```
 
 - Machines with `flakenv` enter the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
-- `flakenv exec -- <command>` runs one command in a directory's environment without changing the current shell, `nix develop -c <command>` without `flakenv`
+- Run `flakenv exec -- <command>` in the directory’s environment without changing your shell. Without `flakenv`, use `nix develop -c <command>`
 - Machines supply `flakenv` and `sccache`. Without them builds run uncached, and `nix develop` enters every shell
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
@@ -125,7 +125,7 @@ Projects inherit versions and settings from their ecosystem root:
 
 | [INDEX] | [ECOSYSTEM] | [VERSIONS]                                                 | [SETTINGS]                                               |
 | :-----: | :---------- | :--------------------------------------------------------- | :------------------------------------------------------- |
-|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `.config/typescript/base.json`, `.config/typescript/<runtime>.json`  |
+|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `.config/typescript/` base and runtime programs          |
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root |
 |  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, name sets kind  |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`       |
@@ -206,7 +206,7 @@ Run `nx install <project>` to install a local build or start local services.
 
 Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
 
-Tagged distribution takes two commands on any system, which the [Release workflow](docs/Workflows.md#02-release) runs for everything Linux packs. Mac apps, packages holding native Apple code and Unreal plugins release from [a machine with their toolchain](docs/Workflows.md#022-other_systems).
+[Release workflow](docs/Workflows.md#02-release) jobs tag and publish everything Linux packs. Mac apps, packages holding native Apple code and Unreal plugins release from [a machine with their toolchain](docs/Workflows.md#022-other_systems).
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
 - First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand

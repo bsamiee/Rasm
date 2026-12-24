@@ -494,16 +494,11 @@ describe('codegen target', () => {
         'package.json': '{ "name": "repo", "private": true, "type": "module", "workspaces": ["libs/*"] }',
         'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
         'flake.lock': '{}',
-        'flake.nix': '{ inputs.glyphs.url = "path:./glyphs"; outputs = { self, glyphs }: { tables = import ./nix/tables.nix { source = ./data; site = "https://example.org/x"; }; pinned = name: ./pins/${name}.json; }; }\n',
-        'glyphs/flake.nix': '{ }\n',
-        'nix/tables.nix': '{ source, site }: { patch = ../patches/tables.patch; recipes = ./recipes; }\n',
-        'nix/recipes/letters/default.nix': '{ }: ../../../letters/latin.txt\n',
+        'flake.nix': '{ outputs = _: { tables = import ./libs/lib/tables.nix; other = import ./nix/unread.nix; }; }\n',
+        'libs/lib/tables.nix': '{ patch = ../../patches/tables.patch; }\n',
         'nix/unread.nix': '{ }\n',
-        'letters/latin.txt': 'a\n',
         'patches/tables.patch': '--- a\n',
-        'pins/tables.json': '{}',
-        'data/list.txt': 'a\n',
-        'libs/lib/package.json': '{ "name": "lib" }',
+        'libs/lib/package.json': '{ "name": "lib", "type": "module" }',
         'libs/lib/names.ts': 'export const names = 1;\n',
         'libs/lib/config.ts': "export { names } from './names.ts';\n",
         'libs/lib/format.ts': 'export const format = String;\n',
@@ -513,7 +508,7 @@ describe('codegen target', () => {
 
     it.for([
         { source: 'a module and what it imports', sources: "{ config: { file: 'config.ts' } }", read: ['libs/lib/config.ts', 'libs/lib/names.ts'] },
-        { source: 'every file a flake reaches', sources: "{ tables: { package: 'tables' } }", read: ['data/list.txt', 'flake.lock', 'flake.nix', 'glyphs/flake.nix', 'letters/latin.txt', 'nix/recipes/letters/default.nix', 'nix/tables.nix', 'patches/tables.patch', 'pins/tables.json'] },
+        { source: 'the inputs of one flake package', sources: "{ tables: { package: 'tables', inputs: ['{workspaceRoot}/flake.*', '{projectRoot}/*.nix', '{workspaceRoot}/patches/tables.patch'] } }", read: ['flake.lock', 'flake.nix', 'libs/lib/tables.nix', 'patches/tables.patch'] },
         { source: 'the files of another project', sources: "{ other: { project: 'other' } }", read: ['libs/other/notes.md', 'libs/other/package.json'] },
     ])('hashes its module closure and $source, and no file neither reads', async ({ sources, read }, { workspace }) => {
         const graph = await workspace
@@ -573,9 +568,9 @@ describe('codegen target', () => {
                 'libs/near/project.json': '{ "name": "near", "implicitDependencies": ["lib"] }',
                 'libs/near/package.json': '{ "name": "near" }',
                 'libs/lib/project.json': '{ "name": "lib", "implicitDependencies": ["far"] }',
-                'libs/lib/package.json': Formatter.formatJson({ name: 'lib', os }),
+                'libs/lib/package.json': Formatter.formatJson({ name: 'lib', type: 'module', os }),
                 'libs/lib/codegen.ts': writing('a.txt'),
-                'libs/far/package.json': '{ "name": "far" }',
+                'libs/far/package.json': '{ "name": "far", "type": "module" }',
                 'libs/far/codegen.ts': writing('b.txt'),
             })
             .graph(generating);

@@ -32,7 +32,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [22]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                             |
 |  [23]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                          |
 |  [24]   | `nx.json` `@rasm/nx-cpp` options               | Output path of reports and archives, host packages                         |
-|  [25]   | `flake.nix` C++ environments and `sysroot`     | Tools, environment variables, LLVM major                                   |
+|  [25]   | `.config/nix/shells.nix` C++ and `sysroot`     | Tools, environment variables, LLVM major                                   |
 |  [26]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                     |
 
 Generated paths, which Git ignores:
@@ -401,7 +401,7 @@ Add a configuration:
 
 Upgrade:
 1. Run `nx upgrade rasm`, which moves `builtin-baseline` and `flake.lock`, and with it Forge's CMake, LLVM, vcpkg, and Rhino C++ SDK
-2. Move a new LLVM major through the `sysroot` row of `flake.nix`
+2. Move a new LLVM major through the `sysroot` row of `.config/nix/shells.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Update `oidn` through its `version` and `SHA512`, and rebase its patches
 5. Refresh `_StockOidnSha256` in `Rasm.Metal.Tests.csproj` for the stock macOS archive of the new `oidn` version

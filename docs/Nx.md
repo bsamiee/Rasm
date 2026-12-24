@@ -104,9 +104,9 @@ Workspace configuration and operations for Nx plugins.
 
 ```ts
 export default {
-    dist: { source: { package: 'icu4x', system: 'x86_64-linux' } },
+    dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/bindings.yml'], system: 'x86_64-linux' } },
     types: { source: { file: 'schema' }, commands: [['tsc', '--project', 'types']] },
-    tables: { sources: { data: { package: 'typography-data' } }, make: ({ data }) => render(data) },
+    tables: { sources: { data: { package: 'typography-data', inputs: ['flake'] } }, make: ({ data }) => render(data) },
 };
 ```
 
@@ -118,8 +118,8 @@ export default {
 
 | [INDEX] | [SOURCE]                      | [NAMES]                                                             |
 | :-----: | :---------------------------- | :------------------------------------------------------------------ |
-|  [01]   | `{ package }`                 | Flake package of the running system                                 |
-|  [02]   | `{ package, system }`         | Flake package one system builds for every host                      |
+|  [01]   | `{ package, inputs }`         | Flake package of the running system                                 |
+|  [02]   | `{ package, inputs, system }` | Flake package one system builds for every host                      |
 |  [03]   | `{ file }`                    | File or folder of the project                                       |
 |  [04]   | `{ project, target, output }` | Output of another task, `output` its file name where it writes more |
 |  [05]   | `{ project }`                 | Files of another project                                            |
@@ -130,7 +130,9 @@ export default {
 - Tasks publish all outputs together, or none once one fails
 - Batches build their flake packages in one evaluation, and each alone once one of them fails
 - Keys hold the imports and sources of a generator, and with `commands` the npm packages the project declares
-- Every flake package currently hashes every local recipe path that Nx finds in the flake
+- Each flake package names its Nx inputs. The graph needs no Nix installation
+- `flake` covers the root flake, package recipes and lock entries outside the development shell. `rustWasm` adds the Rust toolchain
+- Add patches and data beside the named input in `codegen.ts` so editing one recipe leaves other packages cached
 - Nix decides reuse of the flake package itself
 - Packages with an `os` field have a `codegen` target on those systems alone
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK

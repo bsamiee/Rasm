@@ -1,0 +1,534 @@
+{ inputs, lib, ... }:
+{
+  perSystem =
+    { config, pkgs, ... }:
+    let
+      # --- [PLATFORM]
+
+      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
+      linuxX64 = isLinux && isx86_64;
+
+      # --- [TOOLCHAINS]
+
+      inherit (config.devShells.default) versions;
+
+      sysroot = pkgs.local.llvm-sysroot;
+      inherit (sysroot) llvmPackages;
+
+      # --- [PYTHON]
+
+      pythonBuild = {
+        nativeLibs = [
+          pkgs.hdf5_2
+          llvmPackages.openmp
+        ];
+        variables.HDF5_DIR = "@native@";
+      }
+      // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
+
+    in
+    {
+      # --- [FORMATTER]
+
+      formatter = pkgs.nixfmt-tree;
+      treefmt.flakeFormatter = false;
+
+      # --- [ENVIRONMENTS]
+
+      devEnvs = {
+
+        # --- [WORKSPACE]
+
+        base = {
+          node = { };
+          packages = [
+            pkgs.ast-grep
+            pkgs.local.hk
+            pkgs.local.uv
+            pkgs.bash
+            pkgs.jq
+            pkgs.ripgrep
+            pkgs.fd
+            pkgs.gh
+            pkgs.openssh
+            pkgs.rsync
+          ];
+          variables = {
+            ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
+            BUILDX_EXPERIMENTAL = "1";
+            CACHE_DIR = "$PRJ_ROOT/.cache/.build";
+            CF_QUIET = "1";
+            CLOUDFLARE_DEV_REGISTRY_PATH = "$PRJ_ROOT/.cache/.build/cloudflare/registry";
+            DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
+            DOPPLER_CONFIG = "dev";
+            DOPPLER_PROJECT = "rasm";
+            DPRINT_NODE_MODULES_CACHE = "0";
+            FOUNDRY_CACHE_DIR = "$PRJ_ROOT/.cache/.build/foundry";
+            FOUNDRY_OUTPUT_DIR = "$PRJ_ROOT/.artifacts/foundry";
+            HK_CACHE_DIR = "$PRJ_ROOT/.cache/.build/hk";
+            HYPOTHESIS_STORAGE_DIRECTORY = "$PRJ_ROOT/.cache/.build/hypothesis";
+            NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
+            NX_ISOLATE_PLUGINS = "false";
+            NX_PARALLEL = "50%";
+            SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
+            SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
+            TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
+          }
+          // lib.optionalAttrs isDarwin {
+            AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
+          };
+          setup.assets = ''
+            target=../Rasm-Assets
+            [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../$target"
+            [[ -e assets || -L assets || ! -d $target ]] || ln -s -- "$target" assets
+          '';
+        };
+
+        interactive = {
+          packages = [
+            pkgs.yq-go
+            pkgs.sd
+            pkgs.git-lfs
+            pkgs.gh-token
+          ]
+          ++ lib.optional isDarwin pkgs.local.metal-analyzer;
+          variables = lib.optionalAttrs isDarwin {
+            METAL_ANALYZER_CACHE_DIR = "$PRJ_ROOT/.cache/.build/metal-analyzer";
+          };
+        };
+
+        lint = {
+          requires = [ "base" ];
+          packages = [
+            pkgs.local.jscpd
+            pkgs.local.pkl
+            (pkgs.callPackage inputs.arbitre-recipe.outPath { })
+            pkgs.gh-actions-lock
+            pkgs.nixfmt
+            pkgs.shellcheck
+            pkgs.shfmt
+            pkgs.local.ruff
+            pkgs.local.tombi
+          ];
+        };
+
+        # --- [TEXT]
+
+        fonts.variables.FONTCONFIG_FILE =
+          let
+            portable = inputs.nixpkgs.legacyPackages.x86_64-linux;
+            fontDirectories = lib.attrValues {
+              inherit (portable)
+                dejavu_fonts
+                freefont_ttf
+                gyre-fonts
+                liberation_ttf
+                noto-fonts-cjk-sans
+                noto-fonts-color-emoji
+                unifont
+                ;
+            };
+            fonts = pkgs.runCommandLocal "fonts" { nativeBuildInputs = [ pkgs.xmlstarlet ]; } ''
+              root=${portable.fontconfig.out}/etc/fonts
+              mkdir -p "$out/conf.d"
+              ln -s "$root"/conf.d/*.conf "$out/conf.d/"
+              rm "$out"/conf.d/{50-user,51-local}.conf
+              xmlstarlet ed -d /fontconfig/dir -u /fontconfig/include -v "$out/conf.d" \
+                ${
+                  lib.concatMapStringsSep " " (path: "-s /fontconfig -t elem -n dir -v ${path}") fontDirectories
+                } \
+                "$root/fonts.conf" >"$out/fonts.conf"
+            '';
+          in
+          "${fonts}/fonts.conf";
+
+        # --- [JAVA]
+
+        java = {
+          requires = [ "base" ];
+          java = {
+            jdk = pkgs.jdk25;
+            tools = [
+              pkgs.pmd
+              pkgs.google-java-format
+            ];
+          };
+          packages = [
+            pkgs.local.ghidra
+            pkgs.local.javac-plugins
+          ];
+          variables = {
+            GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
+            GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=$PRJ_ROOT/.cache/.build/ghidra/cache -Dapplication.tempdir=$PRJ_ROOT/.cache/.build/ghidra/tmp";
+            JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
+          };
+        };
+
+        # --- [NATIVE]
+
+        native-build =
+          let
+            openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
+              Name: OpenPBR BSDF
+              Description: Adobe OpenPBR reference shading headers
+              Version: ${inputs.openpbr-bsdf.shortRev}
+              Cflags: -I${inputs.openpbr-bsdf}
+            '';
+          in
+          {
+            requires = [ "base" ];
+            cpp.vcpkg = false;
+            variables = {
+              PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
+                [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
+              );
+              TOOLCHAIN_LTO_CACHE_DIR = "$XDG_CACHE_HOME/llvm/lto";
+            }
+            // lib.optionalAttrs isDarwin {
+              XCODE_XCCONFIG_FILE = "$PRJ_ROOT/.config/xcode/xcode.xcconfig";
+            };
+          };
+
+        cpp-format = {
+          packages = [ pkgs.gersemi ];
+          variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
+        };
+
+        cpp-llvm = {
+          requires = [ "native-build" ];
+          cpp = {
+            vcpkg = false;
+            environmentPackages = [
+              sysroot
+              (lib.getBin llvmPackages.llvm)
+              pkgs.sqlite
+            ];
+          };
+          packages = [ pkgs.local.ctcache ];
+          variables.CTCACHE_DIR = "$XDG_CACHE_HOME/ctcache/$CMAKE_SYSTEM_ENVIRONMENT_ID";
+        };
+
+        cpp = {
+          requires = [ "cpp-llvm" ] ++ lib.optional isDarwin "swift" ++ lib.optional isLinux "cpp-format";
+          cpp.environmentIdentity = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+          variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
+        };
+
+        rust = {
+          requires = [ "native-build" ];
+          rust = { };
+          packages = [
+            pkgs.cargo-edit
+            pkgs.cargo-insta
+            pkgs.cargo-mutants
+            pkgs.cargo-shear
+            pkgs.local.cargo-nextest
+            pkgs.local.cargo-dylint
+            pkgs.sqlite
+          ]
+          ++ lib.optional isLinux pkgs.valgrind;
+          variables = {
+            CLANG_PATH = lib.getExe' sysroot "clang";
+            DYLINT_HOME = "$XDG_CACHE_HOME/dylint";
+            LIBCLANG_PATH = "${sysroot}/lib";
+          };
+        };
+
+        unreal = {
+          requires = [ "native-build" ];
+          cpp = { };
+        };
+
+        # --- [DOTNET]
+
+        dotnet = {
+          requires = [ "fonts" ];
+          dotnet = { };
+          packages = [
+            pkgs.local.yak
+            pkgs.local.svg_to_ico
+            pkgs.local.clangsharp
+            pkgs.resvg
+          ];
+          variables = rec {
+            MonoWindowsForms = "${config.packages.mono-windows-forms}/System.Windows.Forms.dll";
+            NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
+            NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
+            RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
+          };
+          setup = lib.optionalAttrs isDarwin {
+            workloads = ''
+              TMPDIR=$(mktemp -d)
+              export TMPDIR
+              trap 'rm -rf -- "$TMPDIR"' EXIT
+              dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
+                --source https://api.nuget.org/v3/index.json \
+                --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
+            '';
+          };
+        };
+
+        dotnet-diagnostics = {
+          setup.dumps = ''mkdir -p "$PRJ_ROOT/.artifacts/dotnet"'';
+          packages = [
+            pkgs.local.dotnet-dump
+            pkgs.local.dotnet-counters
+            pkgs.local.dotnet-stack
+            pkgs.local.dotnet-trace
+            pkgs.local.ilspycmd
+          ];
+          variables = {
+            DOTNET_DbgEnableMiniDump = "1";
+            DOTNET_DbgMiniDumpName = "$PRJ_ROOT/.artifacts/dotnet/%e.dmp";
+            DOTNET_DbgMiniDumpType = "1";
+            DOTNET_EnableCrashReport = "1";
+          };
+        };
+
+        # --- [APPLE]
+
+        swift = {
+          requires = [ "base" ];
+          swift = { };
+          variables = lib.optionalAttrs isDarwin {
+            NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
+          };
+        };
+
+        apple = {
+          requires = [
+            "ts"
+            "cpp-llvm"
+            "swift"
+          ];
+          packages = lib.optionals isDarwin [
+            pkgs.local.swiftlint
+            pkgs.local.app-store-connect
+            pkgs.local.rclone
+            pkgs.local.sparkle-tools
+          ];
+        };
+
+        # --- [PYTHON]
+
+        python-tools = {
+          requires = [ "native-build" ];
+          packages = [
+            pkgs.local.ruff
+            pkgs.local.ty
+          ];
+        };
+
+        python = {
+          requires = [
+            "python-tools"
+            "fonts"
+          ];
+          python = pythonBuild // {
+            nativeLibs =
+              pythonBuild.nativeLibs
+              ++ [
+                pkgs.fontconfig
+                pkgs.icu78
+                pkgs.glib
+                pkgs.harfbuzz
+                pkgs.pango
+                pkgs.file
+                pkgs.pdal
+              ]
+              ++ lib.optionals isLinux [
+                pkgs.openblas
+                pkgs.openssl
+              ];
+          };
+          packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
+        };
+
+        blender-ext.packages = [ pkgs.local.blender-ext ];
+
+        blender = {
+          requires = [
+            "interactive"
+            "python-tools"
+            "blender-ext"
+          ];
+          python = pythonBuild // {
+            project = "libs/python/blender";
+          };
+          packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
+          variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
+        };
+
+        # --- [WEB]
+
+        browser = {
+          requires = [
+            "base"
+            "fonts"
+          ];
+          variables = {
+            PLAYWRIGHT_BROWSERS_PATH =
+              if isDarwin then "$HOME/Library/Caches/ms-playwright" else "$XDG_CACHE_HOME/ms-playwright";
+            PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
+          };
+          setup.browsers = {
+            needs = [ "pnpm" ];
+            run = "playwright install chromium firefox";
+          };
+        };
+
+        ts = {
+          requires = [ "base" ];
+          packages = [
+            pkgs.local.mq
+            pkgs.local.docker-client
+            pkgs.regctl
+            pkgs.dash
+            pkgs.zsh
+          ];
+        };
+
+        # --- [DELIVERY]
+
+        pulumi.packages = [ pkgs.local.pulumi ];
+
+        deploy = {
+          requires = [
+            "base"
+            "pulumi"
+          ];
+          packages = [
+            pkgs._1password-cli
+            pkgs.doppler
+          ];
+        };
+
+        release.requires = [
+          "python"
+          "blender-ext"
+          "dotnet"
+          "cpp"
+        ];
+
+        # --- [DEBUGGING]
+
+        debugging.variables.DERANG_DEV_SHELL = "debug";
+
+        derang = {
+          requires = [
+            "rust"
+            "dotnet"
+            "python"
+          ];
+          packages = [
+            pkgs.local.lldb
+            pkgs.local.codelldb
+            pkgs.local.dncdbg
+            pkgs.local.extendscript-debug
+            pkgs.vscode-js-debug
+          ];
+          variables = {
+            DERANG_DEV_SHELL = null;
+            EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
+          };
+        };
+
+        # --- [SHELLS]
+
+        default = {
+          requires = [
+            "interactive"
+            "lint"
+            "java"
+            "rust"
+            "dotnet"
+            "dotnet-diagnostics"
+            "python"
+            "blender-ext"
+            "cpp"
+            "cpp-format"
+            "ts"
+            "pulumi"
+            "browser"
+            "debugging"
+          ]
+          ++ lib.optional isDarwin "apple";
+          links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
+        };
+        debug.requires = [
+          "default"
+          "derang"
+        ];
+        metal.requires = [
+          "dotnet"
+          "dotnet-diagnostics"
+          "cpp"
+          "apple"
+        ];
+        rhino.requires = [
+          "cpp-llvm"
+          "dotnet"
+          "dotnet-diagnostics"
+        ]
+        ++ lib.optional isDarwin "cpp";
+      };
+
+      # --- [PACKAGES]
+
+      packages = {
+        nuget-local = pkgs.symlinkJoin {
+          name = "nuget-local";
+          paths = [
+            pkgs.local.clangsharp.feed
+            pkgs.local.language-ext
+            pkgs.local.rhino-sdk-dotnet
+          ];
+        };
+        mono-windows-forms = pkgs.runCommand "mono-windows-forms-${pkgs.mono.version}" { } ''
+          install -D -m 444 -t "$out" ${pkgs.mono}/lib/mono/gac/System.Windows.Forms/*/System.Windows.Forms.dll
+        '';
+        rustc-source =
+          let
+            date = lib.removePrefix "nightly-" (lib.importTOML ../../rust-toolchain.toml).toolchain.channel;
+          in
+          pkgs.runCommand "rustc-nightly-${date}-src"
+            {
+              src = pkgs.fetchurl {
+                url = "https://static.rust-lang.org/dist/${date}/rustc-nightly-src.tar.xz";
+                hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
+              };
+            }
+            ''
+              mkdir -p "$out"
+              tar -xf "$src" -C "$out" --strip-components=1 --exclude='*/src/llvm-project'
+            '';
+      };
+
+      # --- [WINDOWS_TOOLCHAIN]
+
+      legacyPackages.windows-toolchain = {
+        exact = {
+          clangsharp = versions.ClangSharpPInvokeGenerator;
+          inherit (versions)
+            dotnet
+            node
+            pnpm
+            resvg
+            svg_to_ico
+            uv
+            ;
+        };
+        channels = [
+          "cmake"
+          "llvm"
+        ];
+        folders = pkgs.linkFarm "windows-toolchain-folders" {
+          inherit (config.devEnvs.dotnet.variables)
+            NUGET_FALLBACK_PACKAGES
+            NUGET_LOCAL_SOURCE
+            RhinoMacAssemblies
+            ;
+        };
+      };
+    };
+}
