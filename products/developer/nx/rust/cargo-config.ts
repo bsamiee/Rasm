@@ -11,7 +11,7 @@ const BASE_ENVIRONMENT = ['CARGO_BUILD_*', 'CARGO_ENCODED_*', 'CARGO_HOME', 'CAR
 const CONFIG_FILES = ['config', 'config.toml'] as const;
 const LAUNCHERS: ReadonlySet<string> = new Set(['sccache']);
 const OVERRIDES = /^(?:CARGO_(?:BUILD|ENCODED|PROFILE|RESOLVER|UNSTABLE)_\w+|CARGO_INCREMENTAL|CARGO_TARGET_.+_(?:LINKER|RUNNER|RUSTDOCFLAGS|RUSTFLAGS)|RUSTC|RUSTC_BOOTSTRAP|RUSTDOC|RUSTDOCFLAGS|RUSTFLAGS)$/v;
-const PLACEMENT = /^(?:CARGO_BUILD_)?RUSTC_(?:WORKSPACE_)?WRAPPER$|_(?:DIR|JOBS|PATH)$/v;
+const PLACEMENT = /^(?:CARGO_BUILD_)?RUSTC_(?:WORKSPACE_)?WRAPPER$|^CARGO_BUILD_PIPELINING$|_(?:DIR|JOBS|PATH)$/v;
 const TOOL_ENV = /^(?:CLIPPY|DYLINT|INSTA|NEXTEST|PROPTEST)_/v;
 const READERS = { rustdoc: /RUSTDOC/v, run: /_RUNNER$/v } as const;
 const WRAPPER_SLOTS = [
@@ -37,7 +37,7 @@ const ConfigLayer = Schema.Struct({
 const isTransparentLauncher = (value: string) => value === '' || LAUNCHERS.has(parse(value).name.toLowerCase());
 
 const CargoConfig = {
-    load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, readEnv: (name: string) => Option.Option<string> = (name) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty)) {
+    load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, readEnv: (name: string) => Option.Option<string> = (name) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty), startDir: string = cwd) {
         const directory = resolve(workspaceRoot, cwd);
         const rel = (at: string) => NxWorkspace.relativize(workspaceRoot, at);
         const probe = (abs: string) => {
@@ -46,7 +46,7 @@ const CargoConfig = {
             return { abs, contained, files: CONFIG_FILES.map((name) => (contained ? posix.join(relativeFolder, name) : join(abs, name))) };
         };
         const cargoHome = Option.match(readEnv('CARGO_HOME'), { onNone: () => join(homedir(), '.cargo'), onSome: (at) => resolve(directory, at) });
-        const folders = Array.dedupeWith([...NxWorkspace.ancestorsOrSelf(cwd).map((at) => probe(resolve(workspaceRoot, at, '.cargo'))), ...[...NxWorkspace.ancestors(workspaceRoot).map((at) => join(at, '.cargo')), cargoHome].map((at) => probe(resolve(at)))], (left, right) => left.abs === right.abs);
+        const folders = Array.dedupeWith([...NxWorkspace.ancestorsOrSelf(startDir).map((at) => probe(resolve(workspaceRoot, at, '.cargo'))), ...[...NxWorkspace.ancestors(workspaceRoot).map((at) => join(at, '.cargo')), cargoHome].map((at) => probe(resolve(at)))], (left, right) => left.abs === right.abs);
         const readFolder = Effect.fnUntraced(function* ({ abs, contained, files }: (typeof folders)[number]) {
             const found = Array.head(Array.getSomes(yield* Effect.forEach(files, (file) => read(file).pipe(Effect.map(Option.map((text) => ({ file, text })))), { concurrency: 'unbounded' })));
             const origin = basename(abs) === '.cargo' ? dirname(abs) : abs;

@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
+import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
@@ -72,26 +73,51 @@ const runCargo = executor.batch(
                         const moduleEnv = command.args[0] === 'dylint' && moduleFilesEnvPrefixes !== undefined ? Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const)) : {};
                         const pkgArgs = Record.collect(folders, (name, folder) => `--package=${pathToFileURL(folder).href}#${name}`);
                         const passArgs = Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') });
-                        const handle = yield* ChildProcess.make('cargo', [...command.args, ...pkgArgs, ...passArgs, ...__unparsed__], { cwd: resolve(root, cwd), env: { ...moduleEnv, ...command.env }, extendEnv: true, detached: false, stdin: 'inherit', stderr: 'inherit' }).pipe(
+                        const handle = yield* ChildProcess.make('cargo', [...command.args, ...pkgArgs, ...passArgs, ...__unparsed__], { cwd: resolve(root, cwd), env: { ...moduleEnv, ...command.env }, extendEnv: true, detached: false, stdin: 'ignore', stderr: 'pipe' }).pipe(
                             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
                         );
-                        const [lines, code] = yield* handle.stdout.pipe(
-                            Stream.decodeText,
-                            Stream.splitLines,
-                            Stream.map((line) => ({ line, at: clock.currentTimeMillisUnsafe(), message: Option.getOrUndefined(decodeMessage(line)) })),
-                            Stream.tap(({ line, message }) => (message === undefined ? Console.log(line) : Effect.void)),
-                            Stream.runCollect,
-                            Effect.zip(handle.exitCode, { concurrent: true }),
+                        const [lines, stderr, code] = yield* Effect.all(
+                            [
+                                handle.stdout.pipe(
+                                    Stream.decodeText,
+                                    Stream.splitLines,
+                                    Stream.map((line) => ({ line, at: clock.currentTimeMillisUnsafe(), message: Option.getOrUndefined(decodeMessage(line)) })),
+                                    Stream.tap(({ line, message }) => (message === undefined ? Console.log(line) : Effect.void)),
+                                    Stream.runCollect,
+                                ),
+                                handle.stderr.pipe(
+                                    Stream.decodeText,
+                                    Stream.tap((chunk) => Effect.sync(() => process.stderr.write(chunk))),
+                                    Stream.mkString,
+                                ),
+                                handle.exitCode,
+                            ],
+                            { concurrency: 'unbounded' },
                         );
                         const ended = clock.currentTimeMillisUnsafe();
                         const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, linted: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
                         const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
-                        yield* Effect.forEach(Array.dedupe(Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said')))), (line) => Console.log(line), { discard: true });
-                        const failing = new Set(events.flatMap((event) => (event.compileFailed ? [folders[event.owner] ?? event.owner] : [])));
+                        const groupFolders = new Set(group.map(Struct.get('at')));
+                        const warningsDenied = group.some((task) => task.warnings === 'deny');
+                        yield* Effect.forEach(
+                            Array.dedupe(
+                                Record.keys(owned)
+                                    .filter((folder) => !groupFolders.has(folder))
+                                    .flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said'))),
+                            ),
+                            (line) => Console.log(line),
+                            { discard: true },
+                        );
+                        const failing = new Set(
+                            events.flatMap((event) => {
+                                const owner = folders[event.owner] ?? event.owner;
+                                return event.compileFailed || (warningsDenied && event.linted && !groupFolders.has(owner)) ? [owner] : [];
+                            }),
+                        );
                         const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
                         const results = group.map((task) => {
                             const own = owned[task.at] ?? [];
-                            const proven = command.expectTestSuites === true ? own.some(Struct.get('tested')) : code === 0 || (events.some(Struct.get('halted')) && own.some(Struct.get('built')));
+                            const proven = command.expectTestSuites === true ? own.some(Struct.get('tested')) : code === 0 || (group.length > 1 && events.some(Struct.get('halted')) && own.some(Struct.get('built')));
                             const empty = code === 0 && !proven;
                             const failed = empty || own.some((event) => event.failed || (event.linted && task.warnings === 'deny'));
                             const passed = proven && (broken.size === 0 || broken.isDisjointFrom(new Set(Reach.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
@@ -100,11 +126,12 @@ const runCargo = executor.batch(
                         });
                         const attributed = results.some(Struct.get('failed'));
                         const keepGoing = launch.channels !== undefined || command.expectTestSuites === true || command.args[0] === 'test' || (!command.args.includes('--fix') && (command.passthroughArgs ?? command.args).includes('--keep-going'));
+                        const fallbackOutput = `${stderr}${stderr === '' || stderr.endsWith('\n') ? '' : '\n'}${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`;
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
                             const rejected = task.rejected || failed;
                             const success = passed && !rejected;
                             const next = Array.tailNonEmpty(task.commands);
-                            const out = (failed || passed ? task.said : [...task.said, `${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`]).join('');
+                            const out = (failed || passed ? task.said : [...task.said, fallbackOutput]).join('');
                             const result = attributed && !rejected && !passed ? { success, status: 'skipped' as const, terminalOutput: task.said.join('') } : { success, terminalOutput: out, startTime: task.startTime, endTime };
                             return (failed ? keepGoing : passed) && Array.isReadonlyArrayNonEmpty(next) ? Result.succeed({ ...task, rejected, commands: next }) : Result.fail<BatchExecutorTaskResult>({ task: task.id, result });
                         });

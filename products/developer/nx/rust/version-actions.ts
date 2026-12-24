@@ -5,13 +5,15 @@ import { NxError } from '@rasm/nx/errors';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, String, Struct, UndefinedOr, flow } from 'effect';
+import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SemVer, String, Struct, UndefinedOr, flow } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { CargoConfig } from '#/cargo-config';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const COLLECTIONS = { dependencies: 'dependencies', 'dev-dependencies': 'devDependencies', 'build-dependencies': 'dependencies' } satisfies Record.ReadonlyRecord<string, versionActions['DependencyCollection']>;
+const CARGO_COMPARATOR = /^(?<op>>=|<=|[<=>^~])?\s*(?<major>[1-9]\d*|[*0Xx])(?:\.(?<minor>[1-9]\d*|[*0Xx])(?:\.(?<patch>[1-9]\d*|[*0Xx])(?:-(?<pre>[\-0-9A-Za-z]+(?:\.[\-0-9A-Za-z]+)*))?(?:\+[\-0-9A-Za-z]+(?:\.[\-0-9A-Za-z]+)*)?)?)?$/v;
+const LEADING_OPERATOR = /^(?:>=|<=|[<=>^~])\s*/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,6 +44,10 @@ const documentOf = Effect.fnUntraced(function* (file: string, text: string) {
     const manifest = yield* NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(raw);
     return { document, manifest, raw };
 });
+
+const CargoOp = Schema.Literals(['=', '>', '>=', '<', '<=', '~', '^']);
+const decodeCargoOp = Schema.decodeUnknownOption(CargoOp);
+const isWildcard = (part: string | undefined) => part === '*' || part === 'x' || part === 'X';
 
 const setField = (value: unknown, path: readonly string[], next: string): unknown =>
     Array.matchLeft(path, {
@@ -127,14 +133,78 @@ const RustVersionActions: versionActions['Class'] = versionActions({
         );
         return manifest.patch(
             yield* Effect.filter(updates, (row) => {
-                const rangeText = row.current
-                    .split(',')
-                    .map((c) => c.trim().replace(/^(?=[\d*])/v, '^'))
-                    .join(' ');
-                const parsed = Result.getSuccess(Result.all([SemVerRange.parse(rangeText), SemVer.parse(row.value.replace(/^[=^~]\s*/v, ''))]));
-                const checked = Option.filter(parsed, ([range]) => preserve.has(row.kind) && range.pipe(SemVerRange.format, SemVer.parse, Result.isFailure));
+                const clauses = row.current.split(',').map((clause) =>
+                    Option.fromNullishOr(CARGO_COMPARATOR.exec(clause.trim())?.groups).pipe(
+                        Option.flatMap(({ op, major, minor, patch, pre }) => {
+                            const wildMajor = isWildcard(major);
+                            const wildMinor = isWildcard(minor);
+                            const wildPatch = isWildcard(patch);
+                            const wildcard = wildMajor || wildMinor || wildPatch;
+                            const validWildcard = !wildcard || (op === undefined && pre === undefined && (!wildMajor || minor === undefined) && (!wildMinor || patch === undefined || wildPatch));
+                            const numeric = (part: string | undefined) => (part === undefined || isWildcard(part) ? undefined : Number(part));
+                            const resolvedOp: Option.Option<typeof CargoOp.Type | '*'> = wildcard ? Option.some('*') : UndefinedOr.match(op, { onUndefined: () => Option.some('^'), onDefined: decodeCargoOp });
+                            const parsedMajor = numeric(major);
+                            const parsedMinor = numeric(minor);
+                            const parsedPatch = numeric(patch);
+                            const prerelease = UndefinedOr.match(pre, {
+                                onUndefined: () => Option.some<SemVer.SemVer['prerelease']>([]),
+                                onDefined: (label) => (parsedMajor !== undefined && parsedMinor !== undefined && parsedPatch !== undefined ? Result.getSuccess(SemVer.parse(`${parsedMajor}.${parsedMinor}.${parsedPatch}-${label}`)).pipe(Option.map(Struct.get('prerelease'))) : Option.none()),
+                            });
+                            return validWildcard ? Option.map(Option.all([resolvedOp, prerelease]), ([operator, held]) => ({ op: operator, major: parsedMajor, minor: parsedMinor, patch: parsedPatch, prerelease: held })) : Option.none();
+                        }),
+                    ),
+                );
+                const parsed = Option.all([Option.all(clauses).pipe(Option.filter((items) => Array.isReadonlyArrayNonEmpty(items))), Result.getSuccess(SemVer.parse(row.value.replace(LEADING_OPERATOR, '')))]);
+                const checked = Option.filter(parsed, ([comparators]) => preserve.has(row.kind) && (comparators.length !== 1 || comparators[0].op !== '=' || comparators[0].minor === undefined || comparators[0].patch === undefined));
                 const mismatch = new Cause.UnknownError(row, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${row.value}" is outside the current range "${row.current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`);
-                return Option.match(checked, { onNone: () => Effect.succeed(true), onSome: ([range, version]) => (SemVerRange.matches(range, version) ? Effect.succeed(false) : Effect.fail(mismatch)) });
+                return Option.match(checked, {
+                    onNone: () => Effect.succeed(true),
+                    onSome: ([comparators, version]) => {
+                        const matched =
+                            comparators.every((cmp) => {
+                                const floor = SemVer.make({ major: cmp.major ?? 0, minor: cmp.minor ?? 0, patch: cmp.patch ?? 0, prerelease: cmp.prerelease });
+                                const exact = () =>
+                                    cmp.major !== undefined &&
+                                    version.major === cmp.major &&
+                                    (cmp.minor === undefined || version.minor === cmp.minor) &&
+                                    (cmp.patch === undefined || (version.patch === cmp.patch && SemVer.Order(SemVer.make({ major: 0, minor: 0, patch: 0, prerelease: version.prerelease }), SemVer.make({ major: 0, minor: 0, patch: 0, prerelease: cmp.prerelease })) === 0));
+                                const greater = () =>
+                                    UndefinedOr.match(cmp.major, {
+                                        onUndefined: Function.constFalse,
+                                        onDefined: (major) => UndefinedOr.match(cmp.minor, { onUndefined: () => version.major > major, onDefined: (minor) => (cmp.patch === undefined ? version.major > major || (version.major === major && version.minor > minor) : SemVer.Order(version, floor) > 0) }),
+                                    });
+                                const less = () =>
+                                    UndefinedOr.match(cmp.major, {
+                                        onUndefined: Function.constFalse,
+                                        onDefined: (major) => UndefinedOr.match(cmp.minor, { onUndefined: () => version.major < major, onDefined: (minor) => (cmp.patch === undefined ? version.major < major || (version.major === major && version.minor < minor) : SemVer.Order(version, floor) < 0) }),
+                                    });
+                                return Match.value(cmp.op).pipe(
+                                    Match.when('=', exact),
+                                    Match.when('>', greater),
+                                    Match.when('>=', () => exact() || greater()),
+                                    Match.when('<', less),
+                                    Match.when('<=', () => exact() || less()),
+                                    Match.when('~', () => cmp.major !== undefined && version.major === cmp.major && (cmp.minor === undefined || version.minor === cmp.minor) && (cmp.patch === undefined || SemVer.Order(version, floor) >= 0)),
+                                    Match.when('^', () =>
+                                        UndefinedOr.match(cmp.major, {
+                                            onUndefined: Function.constFalse,
+                                            onDefined: (major) =>
+                                                version.major === major &&
+                                                UndefinedOr.match(cmp.minor, {
+                                                    onUndefined: Function.constTrue,
+                                                    onDefined: (minor) =>
+                                                        UndefinedOr.match(cmp.patch, { onUndefined: () => (major > 0 ? version.minor >= minor : version.minor === minor), onDefined: (patch) => SemVer.Order(version, floor) >= 0 && (major > 0 || (version.minor === minor && (minor > 0 || version.patch === patch))) }),
+                                                }),
+                                        }),
+                                    ),
+                                    Match.when('*', () => cmp.major === undefined || (version.major === cmp.major && (cmp.minor === undefined || version.minor === cmp.minor))),
+                                    Match.exhaustive,
+                                );
+                            }) &&
+                            (version.prerelease.length === 0 || comparators.some((cmp) => cmp.prerelease.length > 0 && cmp.major === version.major && cmp.minor === version.minor && cmp.patch === version.patch));
+                        return matched ? Effect.succeed(false) : Effect.fail(mismatch);
+                    },
+                });
             }),
         );
     }),

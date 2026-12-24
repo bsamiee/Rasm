@@ -1,19 +1,23 @@
-import { join, posix, resolve } from 'node:path';
+import { basename, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashArray } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { CargoConfig } from '#/cargo-config';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PKG_ID = /^(?<kind>[^#+]+)\+(?<location>[^#]+)#(?:(?<name>[^@]+)@)?(?<version>[^@]+)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Lock = Schema.Struct({ package: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'version'], Schema.String), ...Struct.Record(['source', 'checksum'], Schema.optionalKey(Schema.String)) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
-const Metadata = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ ...Struct.Record(['id', 'name', 'version'], Schema.String), source: Schema.NullOr(Schema.String) })) }));
 const Manifest = Schema.Struct({ profile: Schema.optionalKey(Schema.Unknown), workspace: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 const Unit = Schema.Struct({
     pkg_id: Schema.String,
@@ -22,15 +26,13 @@ const Unit = Schema.Struct({
     platform: Schema.NullOr(Schema.String),
     mode: Schema.String,
     features: Schema.Array(Schema.String),
-    dependencies: Schema.Array(Schema.Struct({ index: Schema.Int, extern_crate_name: Schema.String, ...Struct.Record(['public', 'noprelude'], Schema.optionalKey(Schema.Boolean)) })),
+    dependencies: Schema.Array(Schema.Struct({ index: Schema.Int, extern_crate_name: Schema.String, ...Struct.Record(['public', 'noprelude', 'nounused'], Schema.optionalKey(Schema.Boolean)) })),
 });
 const UnitGraph = Schema.fromJsonString(Schema.Struct({ roots: Schema.Array(Schema.Int), units: Schema.Array(Unit) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lockKey = (name: string, version: string, source: string | null | undefined) => `${name}\0${version}\0${source ?? ''}`;
-
-const packageFolder = (root: string, id: string) => (id.startsWith('path+file://') ? Option.some(NxWorkspace.relativize(root, fileURLToPath(Array.headNonEmpty(String.split(id, '#')).slice('path+'.length)))) : Option.none<string>());
+const lockKey = (name: string, version: string, source: string | undefined) => `${name}\0${version}\0${source === undefined ? '' : Array.headNonEmpty(String.split(source, '#'))}`;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -41,25 +43,86 @@ const resolveUnits = executor(
     function* ({ cwd, outputDir }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const directory = resolve(root, cwd);
+        const output = resolve(root, outputDir);
         const config = yield* CargoConfig.load(root, cwd, (at) => NxWorkspace.read(resolve(root, at)));
-        const read = <S extends Schema.Top & { readonly Encoded: string }>(schema: S, args: readonly [command: string, ...flags: readonly string[]]) =>
-            run(['cargo', ...args, '--all-features', '--locked'], { cwd: directory, stderr: 'inherit' }).pipe(Effect.flatMap(({ stdout, subject }) => NxWorkspace.decode(schema, subject)(stdout)));
-        const [{ packages }, lock, { profile, workspace = {} }] = yield* Effect.all(
-            [read(Metadata, ['metadata', '--format-version', '1']), fs.readFileString(resolve(root, config.lockfile)).pipe(Effect.flatMap(NxWorkspace.decode(Lock, config.lockfile, { parse: Toml.parse }))), NxWorkspace.decodeFile(Manifest, posix.join(cwd, 'Cargo.toml'), { root, parse: Toml.parse })],
+        const [lock, { profile, workspace = {} }, graphs] = yield* Effect.all(
+            [
+                fs.readFileString(resolve(root, config.lockfile)).pipe(Effect.flatMap(NxWorkspace.decode(Lock, config.lockfile, { parse: Toml.parse }))),
+                NxWorkspace.decodeFile(Manifest, posix.join(cwd, 'Cargo.toml'), { root, parse: Toml.parse }),
+                Effect.forEach(
+                    Record.toEntries({ product: [], development: ['--all-targets'] }),
+                    ([features, targets]) =>
+                        run(['cargo', 'build', '--unit-graph', '-Zunstable-options', '--workspace', ...targets, '--all-features', '--locked'], { cwd: directory }).pipe(
+                            Effect.flatMap(({ stdout, subject }) => NxWorkspace.decode(UnitGraph, subject)(stdout)),
+                            Effect.map((graph) => [features, graph] as const),
+                        ),
+                    { concurrency: 'unbounded' },
+                ),
+                fs.makeDirectory(output, { recursive: true }),
+            ],
             { concurrency: 'unbounded' },
         );
         const shared = hashObject({ profile, workspace: Struct.omit(workspace, ['default-members', 'dependencies', 'exclude', 'members', 'metadata']) });
-        const checksums = new Map(lock.package.flatMap(({ name, version, source, checksum }) => (checksum === undefined ? [] : [[lockKey(name, version, source), checksum] as const])));
-        const packagesById = new Map(packages.map(({ id, name, version, source }) => [id, { name, version, source, checksum: checksums.get(lockKey(name, version, source)) }] as const));
-        const output = resolve(root, outputDir);
-        yield* fs.makeDirectory(output, { recursive: true });
-        const digest = Effect.fnUntraced(function* ([features, targets]: readonly [string, readonly string[]]) {
-            const { roots, units } = yield* read(UnitGraph, ['build', '--unit-graph', '-Zunstable-options', '--workspace', ...targets]);
-            const unitKeys = units.map((unit) => hashObject({ ...Struct.omit(unit, ['dependencies']), pkg_id: Option.match(packageFolder(root, unit.pkg_id), { onNone: () => unit.pkg_id, onSome: (folder) => `path+${folder}${new URL(unit.pkg_id.slice('path+'.length)).hash}` }), package: packagesById.get(unit.pkg_id) }));
+        const locked = new Map(
+            Array.map(
+                [...Map.groupBy(lock.package, ({ name, version, source }) => lockKey(name, version, source))],
+                ([key, group]) =>
+                    [
+                        key,
+                        Array.sortWith(
+                            group.map(({ source, checksum }) => ({ source: source ?? null, checksum })),
+                            ({ source, checksum }) => `${source ?? ''}\0${checksum ?? ''}`,
+                            Order.String,
+                        ),
+                    ] as const,
+            ),
+        );
+        const digest = Effect.fnUntraced(function* ([features, { roots, units }]: readonly [string, typeof UnitGraph.Type]) {
+            const parsedUnits = yield* Effect.forEach(units, ({ pkg_id: id }) => {
+                const groups = PKG_ID.exec(id)?.groups;
+                const kind = groups?.['kind'] ?? '';
+                const location = groups?.['location'] ?? '';
+                const version = groups?.['version'] ?? '';
+                const url = location === '' ? null : URL.parse(location);
+                const filePath = kind === 'path' && url?.protocol === 'file:' ? UndefinedOr.liftThrowable(fileURLToPath)(url) : undefined;
+                const urlBasename = Option.fromNullishOr(url).pipe(
+                    Option.flatMap((parsed) => Option.fromUndefinedOr(UndefinedOr.liftThrowable(decodeURIComponent)(posix.basename(parsed.pathname).replace(/\.git$/v, '')))),
+                    Option.getOrUndefined,
+                );
+                const name = groups?.['name'] ?? (kind === 'path' ? UndefinedOr.map(filePath, basename) : urlBasename);
+                const folder = UndefinedOr.map(filePath, (atPath) => NxWorkspace.relativize(root, atPath));
+                const fragment = groups?.['name'] === undefined ? version : `${groups['name']}@${version}`;
+                return kind !== '' && url !== null && name !== undefined && String.isNonEmpty(name) && String.isNonEmpty(version) && (kind !== 'path' || folder !== undefined)
+                    ? Effect.succeed({ kind, name, version, folder, sourceBase: `${kind}+${location}`, pkgId: folder === undefined ? id : `path+${folder}#${fragment}` })
+                    : Effect.fail(NxError.of({ _tag: 'Undecodable', files: [id] }, id));
+            });
+            const unitKeys = yield* Effect.forEach(Array.zip(units, parsedUnits), ([unit, parsed]) =>
+                Effect.gen(function* () {
+                    const held = yield* parsed.kind === 'path'
+                        ? Effect.succeed<unknown>({ name: parsed.name, version: parsed.version, source: null, checksum: undefined })
+                        : Effect.fromNullishOr(locked.get(lockKey(parsed.name, parsed.version, parsed.sourceBase))).pipe(
+                              Effect.mapBoth({
+                                  onFailure: () => NxError.of({ _tag: 'Missing', expected: `Cargo.lock package for ${unit.pkg_id}` }, config.lockfile),
+                                  onSuccess: (rows): unknown => (rows.length === 1 ? { name: parsed.name, version: parsed.version, ...rows[0] } : { name: parsed.name, version: parsed.version, entries: rows }),
+                              }),
+                          );
+                    return hashObject({ ...Struct.omit(unit, ['dependencies']), pkg_id: parsed.pkgId, package: held });
+                }),
+            );
             const unitDigests = units.map((unit, index) => hashObject({ unit: Array.getUnsafe(unitKeys, index), dependencies: unit.dependencies.map(({ index: target, ...edge }) => hashObject({ ...edge, unit: Array.getUnsafe(unitKeys, target) })).toSorted() }));
             const edges = units.flatMap(({ dependencies }, source) => dependencies.map(({ index }) => [source, index] as const));
             const graph = Reach([...units.keys()], edges);
-            const crates = Array.groupBy(Array.getSomes(roots.map((index) => Option.map(packageFolder(root, Array.getUnsafe(units, index).pkg_id), (crate) => ({ crate, index })))), Struct.get('crate'));
+            const crates = Array.groupBy(
+                Array.getSomes(
+                    roots.map((index) =>
+                        Option.fromUndefinedOr(Array.getUnsafe(parsedUnits, index).folder).pipe(
+                            Option.filter(NxWorkspace.isContained),
+                            Option.map((crate) => ({ crate, index })),
+                        ),
+                    ),
+                ),
+                Struct.get('crate'),
+            );
             return yield* Effect.forEach(
                 Record.toEntries(crates),
                 Effect.fnUntraced(function* ([crate, own]) {
@@ -73,7 +136,7 @@ const resolveUnits = executor(
                 { concurrency: 'unbounded' },
             );
         });
-        const products = yield* Effect.forEach(Record.toEntries({ product: [], development: ['--all-targets'] }), digest, { concurrency: 'unbounded' });
+        const products = yield* Effect.forEach(graphs, digest, { concurrency: 'unbounded' });
         const retired = Array.difference(
             (yield* fs.glob('**/{product,development}', { root: output })).map((at) => join(output, at)),
             products.flat(),

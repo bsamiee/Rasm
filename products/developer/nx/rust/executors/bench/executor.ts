@@ -84,8 +84,15 @@ const bench = Object.assign(
             const modes: readonly (typeof Harness.Type)[] = UndefinedOr.match(profile, { onUndefined: () => ['timing', ...Array.fromNullishOr(INSTRUCTION_PROFILES[process.platform])], onDefined: Array.of });
             const selected = targets.filter((target) => modes.includes(target.profile));
             yield* Array.isReadonlyArrayNonEmpty(selected) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `${modes.join(', ')} benchmark targets` }, project.name));
-            const toolchain = yield* Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim());
-            const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-rust-' });
+            const [toolchain, scratch, { build_directory }, { base: prior, head }] = yield* Effect.all(
+                [
+                    Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim()),
+                    fs.makeTempDirectoryScoped({ prefix: 'bench-rust-' }),
+                    run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout))),
+                    checkouts(context, { base }),
+                ],
+                { concurrency: 'unbounded' },
+            );
             const suites = yield* Effect.forEach(
                 selected,
                 Effect.fnUntraced(function* ({ name, profile: targetProfile }) {
@@ -93,35 +100,38 @@ const bench = Object.assign(
                     return { name, targetProfile, suite, folder: join(scratch, name), gate: yield* BenchGate.open({ ecosystem: 'rust', suite, toolchain, artifact: join(reports, `${name}.json`), ...gating }) };
                 }),
             );
-            const { build_directory } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout)));
-            const { base: prior, head } = yield* checkouts(context, { base });
             const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory } }, head };
+            const buildTarget = <S extends (typeof sides)['head']>(side: S, targetName: string) =>
+                run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', targetName, '--no-run', '--message-format=json'], { cwd: resolve(side.root, cwd), stderr: 'inherit', env: side.environment }).pipe(
+                    Effect.flatMap(({ stdout }) =>
+                        Effect.fromOption(
+                            Array.findFirst(stdout.split('\n'), (line) =>
+                                decodeArtifact(line).pipe(
+                                    Option.filter(({ target }) => target.kind.includes('bench')),
+                                    Option.map(Struct.get('executable')),
+                                ),
+                            ),
+                            () => BenchmarkError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, side.root),
+                        ),
+                    ),
+                    Effect.map((binary) => ({ ...side, binary })),
+                );
+            const compiled = yield* Effect.all(Record.fromIterableWith(targets, ({ name }) => [name, Effect.all({ base: Effect.cached(buildTarget(sides.base, name)), head: Effect.cached(buildTarget(sides.head, name)) })]));
+            const binariesFor = (targetName: string) =>
+                Effect.fromNullishOr(compiled[targetName]).pipe(
+                    Effect.mapError(() => BenchmarkError.of({ _tag: 'Missing', expected: `${targetName} benchmark target` }, project.name)),
+                    Effect.flatMap(({ base: baseBinary, head: headBinary }) => Effect.all({ base: baseBinary, head: headBinary })),
+                );
             yield* fs.remove(reports, { recursive: true, force: true });
 
             const runSuite = Effect.fnUntraced(function* ({ name, targetProfile, suite, folder, gate }: (typeof suites)[number]) {
                 const command = ['cargo', 'bench', '--locked', '--package', pkg, '--bench', name] as const;
                 const measured = (benchmarks: Suite['benchmarks']) => BenchmarkError.decode(Suite, folder)({ ecosystem: 'rust', suite, benchmarks, host: { platform: process.platform, arch: process.arch } });
-                const built = <S extends (typeof sides)['head']>(side: S) =>
-                    run([...command, '--no-run', '--message-format=json'], { cwd: resolve(side.root, cwd), stderr: 'inherit', env: side.environment }).pipe(
-                        Effect.flatMap(({ stdout }) =>
-                            Effect.fromOption(
-                                Array.findFirst(stdout.split('\n'), (line) =>
-                                    decodeArtifact(line).pipe(
-                                        Option.filter(({ target }) => target.kind.includes('bench')),
-                                        Option.map(Struct.get('executable')),
-                                    ),
-                                ),
-                                () => BenchmarkError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, side.root),
-                            ),
-                        ),
-                        Effect.map((binary) => ({ ...side, binary })),
-                    );
-                const binaries = Effect.all({ base: built(sides.base), head: built(sides.head) });
                 yield* fs.makeDirectory(folder, { recursive: true });
 
                 const runCriterion = Effect.fnUntraced(function* () {
                     yield* gate.paired({
-                        ...(yield* binaries),
+                        ...(yield* binariesFor(name)),
                         measure: ({ root: at, environment, binary }, label) => {
                             const home = join(folder, label);
                             return run([binary, '--bench', ...__unparsed__], { cwd: resolve(at, cwd), env: { ...environment, CRITERION_HOME: home }, stdout: 'inherit', stderr: 'inherit' }).pipe(
@@ -146,27 +156,44 @@ const bench = Object.assign(
                         Array.findFirst(targets, (target) => target.profile === 'timing'),
                         () => BenchmarkError.of({ _tag: 'Missing', expected: 'timing benchmark target listing the cases' }, project.name),
                     );
-                    const measure = Effect.fnUntraced(function* ({ root: tree, environment }: (typeof sides)['head'], label: string) {
-                        const at = resolve(tree, cwd);
-                        const home = join(folder, label);
-                        const [{ stdout: locked }, { stdout: compiler }, { stdout: sysroot }] = yield* Effect.all(
-                            [run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at, env: environment }), run(['rustc', '-vV'], { cwd: at, env: environment }), run(['rustc', '--print', 'sysroot'], { cwd: at, env: environment })],
+                    const { base: baseTiming, head: headTiming } = yield* binariesFor(timing);
+                    const cacheRoot = Option.getOrElse(Option.liftPredicate(process.env['XDG_CACHE_HOME'] ?? '', String.isNonEmpty), () => join(homedir(), '.cache'));
+                    const prepare = Effect.fnUntraced(function* <S extends (typeof sides)['head'] & { readonly binary: string }>(side: S) {
+                        const at = resolve(side.root, cwd);
+                        const [{ stdout }, { stdout: compiler }, { stdout: sysroot }, { stdout: listed }] = yield* Effect.all(
+                            [
+                                run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at, env: side.environment }),
+                                run(['rustc', '-vV'], { cwd: at, env: side.environment }),
+                                run(['rustc', '--print', 'sysroot'], { cwd: at, env: side.environment }),
+                                run([side.binary, '--bench', '--list'], { cwd: at, stderr: 'inherit', env: side.environment }),
+                            ],
                             { concurrency: 'unbounded' },
                         );
-                        const pkgid = locked.trim();
-                        const cacheRoot = Option.getOrElse(Option.liftPredicate(process.env['XDG_CACHE_HOME'] ?? '', String.isNonEmpty), () => join(homedir(), '.cache'));
+                        const pkgid = stdout.trim();
                         const runner = join(cacheRoot, 'gungraun', hashArray([pkgid, compiler.trim(), sysroot.trim()]));
                         const runnerBin = join(runner, 'bin', process.platform === 'win32' ? 'gungraun-runner.exe' : 'gungraun-runner');
                         yield* Effect.scoped(
                             Effect.gen(function* () {
                                 yield* Runtime.hold(`${runner}.lock`);
                                 const installed = yield* fs.exists(runnerBin);
-                                yield* installed ? Effect.void : run(['cargo', 'install', '--locked', '--root', runner, pkgid.replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit', env: environment });
+                                yield* installed
+                                    ? Effect.void
+                                    : Effect.gen(function* () {
+                                          yield* fs.makeDirectory(dirname(runner), { recursive: true });
+                                          const staged = yield* fs.makeTempDirectoryScoped({ directory: dirname(runner), prefix: '.install-' });
+                                          yield* run(['cargo', 'install', '--locked', '--root', staged, pkgid.replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit', env: side.environment });
+                                          yield* fs.remove(runner, { recursive: true, force: true });
+                                          yield* fs.rename(staged, runner);
+                                      });
                             }),
                         );
-                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', timing, '--', '--list'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
-                            Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))),
-                        );
+                        const ids = Array.filterMap(listed.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined));
+                        return { ...side, runnerBin, ids };
+                    });
+                    const prepared = yield* Effect.all({ base: prepare(baseTiming), head: prepare(headTiming) });
+                    const measure = Effect.fnUntraced(function* ({ root: tree, environment, runnerBin, ids }: (typeof prepared)['head'], label: string) {
+                        const at = resolve(tree, cwd);
+                        const home = join(folder, label);
                         yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...environment, GUNGRAUN_RUNNER: runnerBin, GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
                         const decodeSummary = Effect.fnUntraced(function* (file: string) {
                             const { id, profiles } = yield* readJson(CallgrindSummary, file);
@@ -179,12 +206,12 @@ const bench = Object.assign(
                         });
                         return yield* measured(yield* Effect.forEach(yield* globFiles('**/summary.json', home), decodeSummary));
                     });
-                    yield* gate.paired({ ...sides, measure });
+                    yield* gate.paired({ ...prepared, measure });
                 });
 
                 const runCounters = Effect.fnUntraced(function* () {
                     yield* gate.paired({
-                        ...(yield* binaries),
+                        ...(yield* binariesFor(name)),
                         measure: Effect.fnUntraced(function* ({ root: at, environment, binary }, label) {
                             const json = join(folder, `${label}.json`);
                             yield* run([binary, '--output', json, ...__unparsed__], { cwd: resolve(at, cwd), env: environment, stdout: 'inherit', stderr: 'inherit' });
