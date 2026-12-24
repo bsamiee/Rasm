@@ -82,16 +82,15 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 |  [01]   | `tsconfig.json`                        | References to every runtime config with `files: []`                      |
 |  [02]   | `.config/typescript/base.json`         | Options every runtime extends, with those of the Effect service          |
 |  [03]   | `.config/typescript/universal.json`    | Shared library code with Web Worker globals                              |
-|  [04]   | `.config/typescript/browser.json`      | Library code for web pages                                               |
-|  [05]   | `.config/typescript/vite.json`         | Web apps, browser tests and benchmarks Vite compiles                     |
-|  [06]   | `.config/typescript/extension.json`    | Chrome extensions                                                        |
-|  [07]   | `.config/typescript/workerd.json`      | Cloudflare Workers and their tests                                       |
-|  [08]   | `.config/typescript/node.json`         | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
-|  [09]   | `.config/typescript/page.json`         | Node code reading page or extension types (Playwright, DOM replacements) |
-|  [10]   | `.config/typescript/extendscript.json` | `*.es5.ts` for ExtendScript                                              |
-|  [11]   | `.config/typescript/uxp.json`          | UXP plugins and each shared library they load                            |
-|  [12]   | `.config/typescript/mod.json`          | Claude Code Mods, their generated host declarations and tests            |
-|  [13]   | `@rasm/uxp/tsconfig.base.json`         | Published UXP options, extending nothing outside the tarball             |
+|  [04]   | `.config/typescript/browser.json`      | Web page libraries and apps, browser tests and benchmarks                |
+|  [05]   | `.config/typescript/extension.json`    | Chrome extensions                                                        |
+|  [06]   | `.config/typescript/workerd.json`      | Cloudflare Workers and their tests                                       |
+|  [07]   | `.config/typescript/node.json`         | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
+|  [08]   | `.config/typescript/page.json`         | Node code reading page or extension types (Playwright, DOM replacements) |
+|  [09]   | `.config/typescript/extendscript.json` | `*.es5.ts` for ExtendScript                                              |
+|  [10]   | `.config/typescript/uxp.json`          | UXP plugins and each shared library they load                            |
+|  [11]   | `.config/typescript/mod.json`          | Claude Code Mods, their generated host declarations and tests            |
+|  [12]   | `@rasm/uxp/tsconfig.base.json`         | Published UXP options, extending nothing outside the tarball             |
 
 Each check compiles the files one project owns under each runtime listing them:
 - Files take their runtime from their folder or suffix. Each runtime that lists a file checks it. Only the first runtime in dependency order emits the file
