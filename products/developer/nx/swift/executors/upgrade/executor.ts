@@ -1,6 +1,7 @@
 import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { Release } from '@rasm/nx/release';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -13,9 +14,8 @@ const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String,
 
 const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
 const Bound = Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString });
-const listOf = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const SourceControl = Schema.Struct({ identity: Schema.String, location: Schema.Struct({ remote: listOf(Schema.Struct({ urlString: Schema.String })) }), requirement: Schema.Struct({ range: listOf(Bound), exact: listOf(Schema.SemVerFromString) }) });
-const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: listOf(SourceControl) })) })));
+const SourceControl = Schema.Struct({ identity: Schema.String, location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }), requirement: Schema.Struct({ range: NxWorkspace.listOf(Bound), exact: NxWorkspace.listOf(Schema.SemVerFromString) }) });
+const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(SourceControl) })) })));
 
 interface Node {
     readonly identity: string;

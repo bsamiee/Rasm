@@ -2,6 +2,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Runtime } from '@rasm/nx/runtime';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { SwiftPackage } from '#/swift-package';
@@ -19,9 +20,9 @@ const line: Xml.Text = { _tag: 'Text', text: '\n' };
 const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
 const decodeBuildableReferences = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })));
 const decodeTestPlanReference = Schema.decodeUnknownResult(Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) }));
-const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: NxWorkspace.listOf(Schema.Record(Schema.String, Schema.Unknown)) }));
 const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) }));
-const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: NxWorkspace.listOf(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

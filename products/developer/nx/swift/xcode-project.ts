@@ -30,8 +30,7 @@ interface Reference {
     readonly path?: string | undefined;
 }
 
-const listOf = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const ScriptInputs = Schema.Struct({ files: listOf(Schema.String), lists: listOf(Schema.String), script: Schema.optionalKey(Schema.String) });
+const ScriptInputs = Schema.Struct({ files: NxWorkspace.listOf(Schema.String), lists: NxWorkspace.listOf(Schema.String), script: Schema.optionalKey(Schema.String) });
 const BuildSettings = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const FileReference = Schema.Union([Schema.String, Schema.Struct({ anchor: Schema.String, 'relative-path': Schema.optionalKey(Schema.String) })]);
 const Configuration = Schema.Union([Schema.String, Schema.Struct({ name: Schema.NonEmptyString, file: Schema.optionalKey(FileReference) })]);
@@ -40,10 +39,10 @@ const decodeProject = Schema.decodeUnknownEffect(
     Schema.Struct({
         'default-configuration': Schema.NonEmptyString,
         configurations: Schema.Array(Configuration),
-        packages: listOf(Schema.Struct({ kind: Schema.String, path: Schema.optionalKey(Schema.String) })),
-        files: listOf(FileNode),
-        'imported-products': listOf(Schema.Struct({ project: FileReference })),
-        targets: listOf(
+        packages: NxWorkspace.listOf(Schema.Struct({ kind: Schema.String, path: Schema.optionalKey(Schema.String) })),
+        files: NxWorkspace.listOf(FileNode),
+        'imported-products': NxWorkspace.listOf(Schema.Struct({ project: FileReference })),
+        targets: NxWorkspace.listOf(
             Schema.Struct({
                 name: Schema.NonEmptyString,
                 id: Schema.NonEmptyString,
@@ -51,10 +50,10 @@ const decodeProject = Schema.decodeUnknownEffect(
                 configurations: Configuration.pipe(Schema.Array, Schema.optionalKey),
                 'specialized-configurations': Configuration.pipe(Schema.Array, Schema.optionalKey),
                 'build-settings': BuildSettings,
-                'build-phases': listOf(Schema.Union([Schema.String, ScriptInputs.pipe(Schema.encodeKeys({ files: 'input-paths', lists: 'input-file-list-paths' }))])),
-                'build-rules': listOf(ScriptInputs.pipe(Schema.encodeKeys({ files: 'input-files', lists: 'input-file-lists' }))),
-                'package-product-members': listOf(Schema.Struct({ package: Schema.optionalKey(Schema.String), 'product-name': Schema.NonEmptyString })),
-                dependencies: listOf(Schema.Union([Schema.String, Schema.Struct({ project: Schema.optionalKey(FileReference), package: Schema.optionalKey(Schema.String), 'product-name': Schema.optionalKey(Schema.NonEmptyString) })])),
+                'build-phases': NxWorkspace.listOf(Schema.Union([Schema.String, ScriptInputs.pipe(Schema.encodeKeys({ files: 'input-paths', lists: 'input-file-list-paths' }))])),
+                'build-rules': NxWorkspace.listOf(ScriptInputs.pipe(Schema.encodeKeys({ files: 'input-files', lists: 'input-file-lists' }))),
+                'package-product-members': NxWorkspace.listOf(Schema.Struct({ package: Schema.optionalKey(Schema.String), 'product-name': Schema.NonEmptyString })),
+                dependencies: NxWorkspace.listOf(Schema.Union([Schema.String, Schema.Struct({ project: Schema.optionalKey(FileReference), package: Schema.optionalKey(Schema.String), 'product-name': Schema.optionalKey(Schema.NonEmptyString) })])),
             }),
         ),
         'build-settings': BuildSettings,
@@ -62,7 +61,7 @@ const decodeProject = Schema.decodeUnknownEffect(
 );
 const Coverage = Schema.Struct({ codeCoverage: Schema.optionalKey(Schema.Boolean) }).pipe(Schema.optionalKey);
 const decodeTestPlan = Schema.decodeUnknownEffect(
-    Schema.Struct({ defaultOptions: Coverage, configurations: listOf(Schema.Struct({ options: Coverage })), testTargets: listOf(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean) })) }),
+    Schema.Struct({ defaultOptions: Coverage, configurations: NxWorkspace.listOf(Schema.Struct({ options: Coverage })), testTargets: NxWorkspace.listOf(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean) })) }),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

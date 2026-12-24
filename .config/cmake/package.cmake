@@ -126,6 +126,12 @@ function(package_member)
         get_property(stated TARGET ${target} PROPERTY LINK_OPTIONS)
         set_property(TARGET ${target} PROPERTY LINK_OPTIONS "$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>" ${stated})
         get_property(type TARGET ${target} PROPERTY TYPE)
+        if(type MATCHES "^(OBJECT|SHARED)_LIBRARY$")
+            set_target_properties(
+                ${target}
+                PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default
+            )
+        endif()
         get_property(exported TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
         if(PROJECT_VERSION AND HEADERS IN_LIST exported AND type MATCHES "^(INTERFACE|STATIC|SHARED)_LIBRARY$")
             list(APPEND packaged ${target})

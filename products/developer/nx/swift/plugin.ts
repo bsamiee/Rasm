@@ -398,7 +398,7 @@ const plugin = Plugin({
                 const shared = [file, built.file, lock, ...container.inputs.filter((at) => extname(at) !== '.xctestplan'), ...Array.fromNullishOr(seed)];
                 const filesets = (files: readonly string[]) => files.filter(NxWorkspace.isContained).map((at) => NxWorkspace.fileset(at));
                 const inputsFor = ({ projects, files, members }: ReturnType<typeof scopeOf>, tested = false): NonNullable<TargetConfiguration['inputs']> => [
-                    ...projects.flatMap(({ root: at }) => [NxWorkspace.fileset(at, '**/*'), `!${NxWorkspace.fileset(at, '**/*.md')}`, ...(tested ? [] : [`!${NxWorkspace.fileset(at, '**/*.xctestplan')}`])]),
+                    ...projects.flatMap(({ root: at }) => [...NxWorkspace.filesIn(at), ...(tested ? [] : [`!${NxWorkspace.fileset(at, '**/*.xctestplan')}`])]),
                     ...filesets([...shared, ...projects.flatMap(Struct.get('inputs')).filter((at) => extname(at) !== '.xctestplan'), ...files]),
                     ...inputsOf(members),
                     ...projects
@@ -742,15 +742,7 @@ const plugin = Plugin({
                     metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: PLATFORMS, ...(buildFiles.length > 0 && { buildFiles }), ...(owner.host !== undefined && { host: owner.host }) },
                     ...(release !== undefined && { release: { version: { versionActionsOptions: { ...release } } } }),
                     targets: rows.map((row) => ({ ...row, target: { ...row.target, ...UndefinedOr.match(inputs[rowName(row)], { onUndefined: () => ({}), onDefined: (joined) => ({ inputs: joined }) }) } })),
-                    ...(Array.isReadonlyArrayNonEmpty(cleans) && {
-                        clean: {
-                            ...(cleans.some(({ parallelism }) => parallelism === false) && { parallelism: false }),
-                            ...Struct.pick(Array.lastNonEmpty(cleans), ['metadata']),
-                            commands: cleans.flatMap(({ commands = [] }) => commands),
-                            patterns: cleans.flatMap(({ patterns = [] }) => patterns),
-                            cachePatterns: cleans.flatMap(({ cachePatterns = [] }) => cachePatterns),
-                        },
-                    }),
+                    clean: cleans,
                 },
             ] as const;
         });

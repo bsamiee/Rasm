@@ -113,7 +113,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     );
     const found = Array.groupBy(
         Array.zip(outside, Array.chunksOf(yield* glob(outside.flatMap(([, at]) => [escapeGlob(at), `${escapeGlob(at)}/**/*`])), 2)).flatMap(([[root, at], [stating, inside = []]]) =>
-            stating.length + inside.length === 0 ? [] : [{ root, filesets: stating.length > 0 ? [NxWorkspace.fileset(at)] : [NxWorkspace.fileset(at, '**/*'), `!${NxWorkspace.fileset(at, '**/*.md')}`] }],
+            stating.length + inside.length === 0 ? [] : [{ root, filesets: stating.length > 0 ? [NxWorkspace.fileset(at)] : NxWorkspace.filesIn(at) }],
         ),
         Struct.get('root'),
     );

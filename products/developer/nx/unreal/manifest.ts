@@ -11,13 +11,13 @@ const PackageRoot = NxWorkspace.Root.check(Schema.makeFilter(NxWorkspace.isWorks
 class Manifest extends Schema.Opaque<Manifest>()(
     Schema.Struct({
         EngineAssociation: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))),
-        AdditionalPluginDirectories: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        AdditionalPluginDirectories: NxWorkspace.listOf(Schema.String),
         SupportedTargetPlatforms: Strings,
         Version: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
         ...Struct.Record(['VersionName', 'EngineVersion', 'FabURL'], Schema.optionalKey(Schema.String)),
         Installed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        Plugins: Schema.Struct({ name: Schema.String, enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }).pipe(Schema.encodeKeys({ name: 'Name', enabled: 'Enabled' }), Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        Modules: Schema.Struct({ Name: Schema.String, Type: Schema.optionalKey(Schema.String), ...Struct.Record(['PlatformAllowList', 'PlatformDenyList'], Strings) }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        Plugins: NxWorkspace.listOf(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }).pipe(Schema.encodeKeys({ name: 'Name', enabled: 'Enabled' }))),
+        Modules: NxWorkspace.listOf(Schema.Struct({ Name: Schema.String, Type: Schema.optionalKey(Schema.String), ...Struct.Record(['PlatformAllowList', 'PlatformDenyList'], Strings) })),
         nx: Schema.Struct({ packages: Schema.Record(PackageFolder, Schema.Struct({ root: PackageRoot, configuration: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('unreal'))) })) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ packages: {} }))),
     }),
 ) {
