@@ -198,7 +198,8 @@ Catalog rules (`Directory.Packages.props`):
 - NuGet matches each package ID to an exact name, then the longest matching prefix, then `*`. The fallback source is nuget.org
 - Source `local` maps RhinoCommon, Grasshopper, Grasshopper2, and LanguageExt.Core to `NUGET_LOCAL_SOURCE`
 - Flake output `nuget-local` joins both feeds
-- Shells and the Windows guest set `NUGET_FALLBACK_PACKAGES` to the `nuget-local` tree, so NuGet reads expanded packages in place
+- Shells link that tree at `.cache/nuget-local`, and `RestoreFallbackFolders` reads its expanded packages in place, inside a shell or out
+- Checkouts without the link (the Windows guest, test workspaces) read the tree `NUGET_FALLBACK_PACKAGES` names
 - Rhino SDK versions end in `-daily`. The Rhino host skill's `scripts/NuGet.config` selects nuget.org for the public releases in its own lock file
 
 `Workspace.slnx` groups projects by field and host.
