@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { execPath } from 'node:process';
@@ -42,15 +43,15 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
         writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     });
     const [file, args, { env, ...placed }] = workspace.spawned(execPath, [...NODE, folder]);
-    const { stderr } = spawn(file, args, {
+    const inference = spawn(file, args, {
         ...placed,
         stdio: ['ignore', 'ignore', 'pipe'],
         env: { ...TRACED, ...NxWorkspace.isolatedDirectories(join(folder, 'nx')), CACHE_DIR: join(workspace.root, '.cache'), GRAPH_TRACE: join(folder, 'trace.jsonl'), HOME: join(folder, 'home'), PATH: [bin, env.PATH].join(delimiter), TMPDIR: folder, XDG_CONFIG_HOME: join(folder, 'home/.config'), ...variables },
     });
-    const refusal = await text(stderr);
+    const [refusal] = await Promise.all([text(inference.stderr), once(inference, 'close')]);
     return Option.liftThrowable(() => readFileSync(join(folder, 'report.json'), 'utf-8'))().pipe(
         Option.flatMap(decodeReport),
-        Option.getOrThrowWith(() => new Cause.UnknownError(plugin, refusal)),
+        Option.getOrThrowWith(() => new Cause.UnknownError(plugin, `inference ended with ${Formatter.format(inference.signalCode ?? inference.exitCode)} and wrote no report\n${refusal}`)),
     );
 });
 
