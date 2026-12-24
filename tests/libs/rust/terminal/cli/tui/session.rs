@@ -163,7 +163,7 @@ impl Pty {
 
         let mut regained = tcgetattr(&self.slave)?;
         regained.local_flags.remove(LocalFlags::PENDIN);
-        assert_eq!(regained, self.cooked, "terminal must regain its original cooked attributes, beside the pending input macOS marks on its own");
+        assert_eq!(nix::libc::termios::from(regained), self.cooked.clone().into(), "terminal must regain its original cooked attributes, beside the pending input macOS marks on its own");
         let transcript = String::from_utf8_lossy(&self.transcript);
         assert_eq!(
             ["\x1b[?1049h", "\x1b[?2004h", "\x1b[?1004h", "\x1b[?1000h", "\x1b[?1000l", "\x1b[?1004l", "\x1b[?2004l", "\x1b[?1049l"].map(|sequence| transcript.matches(sequence).count()),
