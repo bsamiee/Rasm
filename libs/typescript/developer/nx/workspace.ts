@@ -52,7 +52,8 @@ const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
 const dependencyFields = Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))));
 const Platform = Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]);
-const Placement = Schema.Struct({ platforms: Schema.Array(Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), local: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) });
+const Systems = Schema.Array(Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Placement = Schema.Struct({ platforms: Systems, local: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), configurations: Schema.Record(Schema.String, Schema.Struct({ platforms: Systems })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const UNPLACED = Schema.decodeSync(Placement)({});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -168,10 +169,15 @@ const NxWorkspace = {
             };
         }),
     receiver: (root: string) => Option.filter(NxWorkspace.caller(root), (caller) => caller.platform === platform),
-    runs: (metadata: unknown) => {
-        const { platforms, local } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
+    runs: (metadata: unknown, configuration?: string) => {
+        const { platforms, local, configurations } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
         const caller = Option.toArray(calling()).map(Struct.get('system'));
-        const stated = Array.match(platforms, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
+        const selected = Option.fromUndefinedOr(configuration).pipe(
+            Option.flatMap((name) => Record.get(configurations, name)),
+            Option.map(Struct.get('platforms')),
+            Option.getOrElse(() => platforms),
+        );
+        const stated = Array.match(selected, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
         const systems = local && caller.length > 0 ? Array.intersection(stated, caller) : stated;
         const taking = Record.findFirst({ own: [platform], caller }, (held) => held.some((system) => systems.some((taken) => taken === system)));
         return { local, systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };

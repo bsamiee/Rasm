@@ -1,8 +1,9 @@
+import process from 'node:process';
 import uxp from '@rasm/nx-uxp';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -39,7 +40,8 @@ it('refuses a UXP manifest missing its id and version, naming the file', async (
     await expect(workspace.write({ 'panel/manifest.json': '{ "manifestVersion": 5, "host": {} }' }).graph(uxp)).rejects.toSatisfy(matchError(/^panel\/manifest\.json: undecodable/v));
 });
 
-it('packs, installs, and serves the plugin after the target building it', async ({ workspace }) => {
+it('packs, installs, and serves the plugin after the target building it, on a system with Adobe hosts', async ({ workspace }) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     const ordinary = await workspace.write(FILES).graph(uxp);
     const custom = await workspace.graph(uxp, { buildTargetName: 'compile' }, ordinary);
 

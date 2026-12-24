@@ -99,14 +99,16 @@ describe('platforms', () => {
     const elsewhere = platform === 'win32' ? 'linux' : 'win32';
 
     test.for([
-        { condition: `${FLAGS[platform]}`, platforms: [platform], targets: ['build', 'clean'] },
-        { condition: `${FLAGS[elsewhere]} AND NOT EXAMPLES`, platforms: [elsewhere], targets: [] },
-        { condition: `NOT ${FLAGS[platform]}`, platforms: Record.keys(FLAGS).filter((name) => name !== platform), targets: [] },
-        { condition: `${FLAGS[elsewhere]} OR EXAMPLES`, platforms: undefined, targets: ['build', 'clean'] },
-    ])('gives a project listed under if($condition) the targets $targets here', async ({ condition, platforms, targets }, { graphed }) => {
+        { condition: `${FLAGS[platform]}`, platforms: [platform], kept: false },
+        { condition: `${FLAGS[elsewhere]} AND NOT EXAMPLES`, platforms: [elsewhere], kept: true },
+        { condition: `NOT ${FLAGS[platform]}`, platforms: Record.keys(FLAGS).filter((name) => name !== platform), kept: true },
+        { condition: `${FLAGS[elsewhere]} OR EXAMPLES`, platforms: undefined, kept: false },
+    ])('holds the build of a project listed under if($condition) as a row this system ends: $kept', async ({ condition, platforms, kept }, { graphed }) => {
         const { nodes } = await graphed({ ...TREE, 'CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nif(${condition})\n    add_subdirectory(libs/core)\nendif()\n` });
 
-        expect([nodes['core']?.data.metadata?.['platforms'], Record.keys(nodes['core']?.data.targets ?? {})]).toStrictEqual([platforms, targets]);
+        const build = nodes['core']?.data.targets?.['build'];
+
+        expect([nodes['core']?.data.metadata?.['platforms'], build?.cache === false && build.inputs?.length === 0]).toStrictEqual([platforms, kept]);
     });
 });
 
@@ -192,7 +194,7 @@ describe('vcpkg overlay ports', () => {
         { stated: platform === 'darwin' ? 'osx & arm64' : '!osx', built: true },
         { stated: platform === 'win32' ? 'osx & arm64' : 'windows & arm64', built: false },
         { stated: 'xbox | (windows & !uwp)', built: true },
-    ])('build under platform $stated: $built', async ({ stated, built }, { graphed }) => {
+    ])('runs the build of a port under platform $stated here: $built', async ({ stated, built }, { graphed }) => {
         const { nodes } = await graphed(
             {
                 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n',
@@ -203,7 +205,9 @@ describe('vcpkg overlay ports', () => {
             { stated: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake' }] } },
         );
 
-        expect(Record.has(nodes['one-port']?.data.targets ?? {}, 'build')).toBe(built);
+        const build = nodes['one-port']?.data.targets?.['build'];
+
+        expect(build !== undefined && build.cache !== false).toBe(built);
     });
 });
 

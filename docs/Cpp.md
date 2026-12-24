@@ -95,7 +95,8 @@ Environment variables the flake sets:
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
-- Windows port builds start from a cleared environment, and triplet `llvm` passes the caller's compiler launchers and `SCCACHE_*` variables through untracked
+- Windows port builds start from a cleared environment
+- Triplet `llvm` passes the caller's compiler launchers and `SCCACHE_*` variables through untracked
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
 - Machines set the launchers with `sccache`. Hosts without it, CI runners included, compile uncached into the same build folders
@@ -122,9 +123,11 @@ Family toolchains:
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
-- `package.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
+- `package.cmake` prunes ThinLTO caches past 1 day during links
+- It also prunes them past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
-- `unreal.cmake` builds both macOS architectures with Apple's `clang++`, `ar` and `ranlib` at the lower deployment target of the engine's `Mac_SDK.json`
+- `unreal.cmake` builds both macOS architectures with Apple's `clang++`, `ar` and `ranlib`
+- Its deployment target is the lower one of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
 
 ## [03]-[MANIFESTS]
@@ -260,10 +263,12 @@ Clang tooling:
 - Projects are `project()` folders and overlay ports named by port, and root `rasm` owns tree-wide targets
 - Projects depend on the owner of each target, port and function their list file names
 - Calls a member reaches decide its targets: `add_test` and `*_discover_tests` a suite, `install` and `include(CPack)` with a `VERSION` its delivery
-- Each visible configure preset is one Nx configuration of every project, and each visible workflow preset adds one running its own steps
+- Each configure preset some system shows is one Nx configuration of every project, and each such workflow preset adds one running its own steps
+- Configurations whose preset the running system hides end without running and name the systems that show it
 - Default configuration is the first preset of the file the running system shows, for `check` and `fix` too
 - `APPLE`, `LINUX`, `UNIX` or `WIN32` in the `if` around an `add_subdirectory`, and `platform` in `vcpkg.json`, limit a project to those systems
-- Project `metadata.platforms` lists the systems left that some preset runs on, and a project has no target on any other
+- Project `metadata.platforms` lists the systems left that some preset runs on, and every other system keeps its targets as rows it ends
+- Calls inside an `if` naming a system decide targets for that system alone, and other systems keep such a target as a row they end
 - Task hashes cover presets, list files and modules outside any project, toolchains, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
 - Toolchain files and triplets of every preset enter each hash, so configuring another preset keeps it
 - `check` hashes headers alone of the projects its own depends on
@@ -273,7 +278,8 @@ Clang tooling:
 Tasks configure what they need, with no step before them:
 - Tasks configure their one preset, then read its File API reply for the targets, fixes and benchmarks of their project
 - Members a preset leaves out by any other condition end as `skipped`, naming the preset, and enter no cache
-- Each configure of a `Ninja` tree ends with `ninja -t cleandead` to remove outputs missing from the new build rules. `Ninja Multi-Config` trees skip it, as it deletes the objects of other configurations
+- Each configure of a `Ninja` tree ends with `ninja -t cleandead` to remove outputs missing from the new build rules
+- `Ninja Multi-Config` trees skip it, as it deletes the objects of other configurations
 - Configures drop the trees of deleted presets
 - Nx groups compatible tasks by tree, preset and arguments. Each group locks its binary directory through configure, build and follow-up steps
 - Builds without follow-up steps report each project once its last Ninja step ends, and Nx caches it then

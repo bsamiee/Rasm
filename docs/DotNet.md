@@ -273,7 +273,7 @@ Facts the files cannot show:
 |  [03]   | `fix`                | C# and Visual Basic projects               | `dotnet format` applies formatting, style, and analyzer fixes |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                         |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                            |
-|  [06]   | `bench`              | Optimized host `Exe` with BenchmarkDotNet  | BenchmarkDotNet compared with the merge base                  |
+|  [06]   | `bench`              | Optimized `Exe` with BenchmarkDotNet       | BenchmarkDotNet compared with the merge base                  |
 |  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | MSBuild `Pack` to a `.nupkg`, or a Yak archive                |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
@@ -327,7 +327,10 @@ Inference rules:
 - `NxCheckTarget` targets run in `check--msbuild`, which hashes the sources below the project
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
-- Projects foreign to this OS keep `build`, keep their suites as rows the executor ends, and lose `bench`
+- Projects foreign to this OS keep `build`, and keep their suites and `bench` as rows the executor ends
+- `bench` states the systems of its frameworks, and frameworks other systems run keep their configurations beside the running system's
+- Projects stating `TestHost` or `BenchHost` keep that row where their SDK cannot target the host's framework
+- `MacOSHost.props` builds such a project as a library off macOS, so its row there holds the SDK's own framework
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
 - `nx clean rasm -c cache` removes the compiler cache `ROSLYN_CACHE_PATH` names inside its checkout
 - `upgrade` removes that cache, as a moved compiler or analyzer changes every key, restores updated versions and rewrites their lock files
