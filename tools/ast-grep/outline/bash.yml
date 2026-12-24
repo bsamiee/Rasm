@@ -15,46 +15,19 @@ rule:
     inside: { kind: program }
     all:
         - has: { field: name, regex: '^(?:source|\.)$' }
-        - has: { nthChild: { position: 1, reverse: true }, kind: 'word, string, raw_string, concatenation, simple_expansion, expansion', pattern: $NAME }
+        - has: { nthChild: { position: 1, reverse: true }, pattern: $NAME }
 name: $NAME
 signature: source $NAME
 isImport: true
 isExported: false
 ---
-id: bash-constant
-language: bash
-role: item
-symbolType: constant
-utils:
-    exported: { inside: { has: { kind: word, regex: '^-[A-Za-z]*x' } } }
-rule:
-    kind: variable_assignment, variable_name
-    any: [{ has: { field: name, pattern: $NAME } }, { pattern: $NAME }]
-    inside:
-        kind: declaration_command
-        inside: { kind: program }
-        any:
-            - regex: '^readonly'
-            - all: [{ regex: '^(?:declare|typeset)' }, { has: { kind: word, regex: '^-[A-Za-z]*r' } }]
-name: $NAME
-isExported: { matches: exported }
----
 id: bash-variable
 language: bash
 role: item
 symbolType: variable
-utils:
-    exported: { inside: { kind: declaration_command, any: [{ regex: '^export' }, { has: { kind: word, regex: '^-[A-Za-z]*x' } }] } }
 rule:
-    kind: variable_assignment, variable_name
-    any: [{ has: { field: name, pattern: $NAME } }, { pattern: $NAME }]
-    inside:
-        kind: program, variable_assignments, declaration_command
-        any:
-            - kind: program
-            - { kind: variable_assignments, inside: { kind: program } }
-            - inside: { kind: program }
-              regex: '^(?:declare|typeset|export)'
-              not: { has: { kind: word, regex: '^-[A-Za-z]*r' } }
+    kind: 'variable_assignment, variable_assignments, declaration_command'
+    inside: { kind: program }
+    has: { stopBy: { kind: command_substitution }, kind: variable_name, pattern: $NAME }
 name: $NAME
-isExported: { matches: exported }
+isExported: { regex: '^(?:export|(?:declare|typeset)[\t ]+-[A-Za-z]*x)' }

@@ -7,13 +7,13 @@ name: $NAME
 isImport: true
 isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
-id: swift-extension
+id: swift-class
 language: swift
 role: item
 symbolType: object
 rule: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { field: name, pattern: $NAME } }] }
 name: $NAME
-isExported: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { has: { field: body, has: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } } } }] }
+isExported: { has: { field: body, has: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } } } }
 ---
 id: swift-typealias
 language: swift
@@ -21,7 +21,7 @@ role: item
 symbolType: struct
 rule: { kind: typealias_declaration, has: { field: name, pattern: $NAME } }
 name: $NAME
-isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }
+isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
 id: swift-constant
 language: swift
@@ -29,21 +29,18 @@ role: item
 symbolType: constant
 rule:
     kind: property_declaration
-    any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }]
-    all: [{ has: { kind: value_binding_pattern, has: { field: mutability, regex: '^let$' } } }, { not: { inside: { stopBy: end, kind: 'function_body, computed_property, lambda_literal, statements' } } }]
+    has: { field: name, stopBy: { kind: 'type_annotation, computed_property' }, kind: simple_identifier, pattern: $NAME }
+    all: [{ has: { kind: value_binding_pattern, has: { field: mutability, regex: '^let$' } } }, { inside: { kind: source_file } }]
 name: $NAME
-isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }
+isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
 id: swift-variable
 language: swift
 role: item
 symbolType: variable
-rule:
-    kind: property_declaration
-    any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }]
-    all: [{ not: { has: { kind: value_binding_pattern, has: { field: mutability, regex: '^let$' } } } }, { not: { inside: { stopBy: end, kind: 'function_body, computed_property, lambda_literal, statements' } } }]
+rule: { kind: property_declaration, has: { field: name, stopBy: { kind: 'type_annotation, computed_property' }, kind: simple_identifier, pattern: $NAME }, inside: { kind: source_file } }
 name: $NAME
-isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }
+isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
 id: swift-macro
 language: swift
@@ -51,7 +48,7 @@ role: item
 symbolType: event
 rule: { kind: macro_declaration, has: { kind: simple_identifier, pattern: $NAME } }
 name: $NAME
-isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }
+isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
 id: swift-operator
 language: swift
@@ -60,129 +57,48 @@ symbolType: operator
 rule: { kind: operator_declaration, has: { kind: custom_operator, pattern: $NAME } }
 name: $NAME
 ---
-id: swift-member-class
+id: swift-member-type
 language: swift
 role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
+parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor]
 symbolType: class
-rule: { kind: type_identifier, pattern: $NAME, inside: { kind: class_declaration, field: name, pattern: $DECLARATION, all: [{ has: { field: declaration_kind, regex: '^class$' } }, { inside: { kind: 'class_body, enum_class_body, protocol_body' } }] } }
+rule: { kind: type_identifier, pattern: $NAME, inside: { kind: 'class_declaration, protocol_declaration', field: name, pattern: $DECLARATION, inside: { kind: 'class_body, enum_class_body' } } }
 transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
 name: $NAME
 signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] } }
+isPublic: { inside: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } } }
 ---
-id: swift-member-struct
+id: swift-member-initializer
 language: swift
 role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
-symbolType: struct
-rule: { kind: type_identifier, pattern: $NAME, inside: { kind: class_declaration, field: name, pattern: $DECLARATION, all: [{ has: { field: declaration_kind, regex: '^struct$' } }, { inside: { kind: 'class_body, enum_class_body, protocol_body' } }] } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] } }
----
-id: swift-member-enum
-language: swift
-role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
-symbolType: enum
-rule: { kind: type_identifier, pattern: $NAME, inside: { kind: class_declaration, field: name, pattern: $DECLARATION, all: [{ has: { field: declaration_kind, regex: '^enum$' } }, { inside: { kind: 'class_body, enum_class_body, protocol_body' } }] } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] } }
----
-id: swift-member-actor
-language: swift
-role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
-symbolType: object
-rule: { kind: type_identifier, pattern: $NAME, inside: { kind: class_declaration, field: name, pattern: $DECLARATION, all: [{ has: { field: declaration_kind, regex: '^actor$' } }, { inside: { kind: 'class_body, enum_class_body, protocol_body' } }] } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] } }
----
-id: swift-member-protocol
-language: swift
-role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
-symbolType: interface
-rule: { kind: type_identifier, pattern: $NAME, inside: { kind: protocol_declaration, field: name, pattern: $DECLARATION, inside: { kind: 'class_body, enum_class_body, protocol_body' } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] } }
----
-id: swift-member-constructor
-language: swift
-role: member
-parentRuleIds: [swift-extension, swift-protocol]
+parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol]
 symbolType: constructor
-rule: { kind: init_declaration }
-name: init
-isPublic: { any: [{ inside: { kind: protocol_body } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] }
----
-id: swift-member-deinit
-language: swift
-role: member
-parentRuleIds: [swift-class, swift-actor, swift-extension]
-symbolType: constructor
-rule: { kind: deinit_declaration }
-name: deinit
-isPublic: false
----
-id: swift-member-extension-method
-language: swift
-role: member
-parentRuleIds: [swift-extension]
-symbolType: method
-rule: { kind: function_declaration, has: { kind: simple_identifier, pattern: $NAME } }
+rule: { kind: 'init_declaration, deinit_declaration', has: { regex: '^(?:init|deinit)$', pattern: $$NAME } }
 name: $NAME
-isPublic: { any: [{ has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] }
----
-id: swift-member-subscript
-language: swift
-role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
-symbolType: property
-rule: { kind: subscript_declaration }
-name: subscript
-isPublic: { any: [{ inside: { kind: protocol_body } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] }
+isPublic: { inside: { kind: protocol_body } }
 ---
 id: swift-member-property
 language: swift
 role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
+parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol]
 symbolType: property
-rule:
-    kind: 'property_declaration, protocol_property_declaration'
-    any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }]
+rule: { any: [{ kind: 'property_declaration, protocol_property_declaration', has: { field: name, stopBy: { kind: 'type_annotation, computed_property' }, kind: simple_identifier, pattern: $NAME } }, { kind: subscript_declaration, has: { regex: '^subscript$', pattern: $$NAME } }] }
 name: $NAME
-isPublic: { any: [{ kind: protocol_property_declaration }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] }
+isPublic: { any: [{ inside: { kind: protocol_body } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] }
 ---
 id: swift-member-case
 language: swift
 role: member
-parentRuleIds: [swift-enum, swift-class, swift-struct, swift-actor, swift-extension]
+parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor]
 symbolType: enumMember
 rule: { kind: enum_entry, has: { field: name, pattern: $NAME } }
-name: $NAME
----
-id: swift-member-associatedtype
-language: swift
-role: member
-parentRuleIds: [swift-protocol]
-symbolType: typeParameter
-rule: { kind: associatedtype_declaration, has: { field: name, pattern: $NAME } }
 name: $NAME
 ---
 id: swift-member-typealias
 language: swift
 role: member
-parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol, swift-extension]
+parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol]
 symbolType: struct
-rule: { kind: typealias_declaration, has: { field: name, pattern: $NAME } }
+rule: { kind: 'typealias_declaration, associatedtype_declaration', has: { field: name, pattern: $NAME } }
 name: $NAME
-isPublic: { any: [{ inside: { kind: protocol_body } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }, { inside: { kind: class_body, inside: { kind: class_declaration, all: [{ has: { field: declaration_kind, regex: '^extension$' } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] } }, not: { has: { kind: modifiers, has: { kind: visibility_modifier } } } }] }
+isPublic: { any: [{ inside: { kind: protocol_body } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] }
