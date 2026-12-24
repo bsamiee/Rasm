@@ -1,5 +1,5 @@
 import { basename, dirname, join, resolve } from 'node:path';
-import process from 'node:process';
+import process, { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
@@ -8,7 +8,7 @@ import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CALLER_SETTINGS = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
+const CALLER_SETTINGS = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT', ...(platform === 'darwin' ? ['SDKROOT'] : [])]);
 const LOCKED_FLAGS = ['-derivedDataPath', '-clonedSourcePackagesDirPath', '-testProductsPath'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
