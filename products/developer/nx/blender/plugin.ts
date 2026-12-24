@@ -107,7 +107,7 @@ const plugin = Plugin({
                                       verb: SUITES[group].verb,
                                       platforms,
                                       sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
-                                      target: { ...target, options: { ...sharedOptions, sessions }, weight: sessions * THREADS.session, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
+                                      target: { ...target, options: { ...sharedOptions, sessionThreads: THREADS.session }, weight: sessions * THREADS.session, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
                                   };
                         });
                 });
