@@ -39,9 +39,9 @@ public sealed class BrepTopologyTests {
     }
 
     [Theory]
-    [InlineData(BrepTrimType.Singular, typeof(BrepVertex))]
-    [InlineData(BrepTrimType.Boundary, typeof(BrepEdge))]
-    public async Task AnAbsentTrimReferenceReportsTheOwningFace(BrepTrimType kind, Type table) {
+    [InlineData(BrepTrimType.Singular, ComponentIndexType.BrepVertex)]
+    [InlineData(BrepTrimType.Boundary, ComponentIndexType.BrepEdge)]
+    public async Task AnAbsentTrimReferenceReportsTheOwningFace(BrepTrimType kind, ComponentIndexType component) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 8, 6).ToPolyline());
         using LineCurve curve = new(Point3d.Origin, new Point3d(8, 0, 0));
@@ -54,7 +54,7 @@ public sealed class BrepTopologyTests {
         ]);
         Fault<RhinoReason> fault = (await input.ToBrep().RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
-        Assert.Equal((table, 5, 0), Assert.IsType<(Type, int, int)>(fault.Subject));
+        Assert.Equal((component, 5, 0), Assert.IsType<(ComponentIndexType, int, int)>(fault.Subject));
     }
 
     [Fact]
