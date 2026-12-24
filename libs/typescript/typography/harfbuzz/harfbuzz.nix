@@ -23,15 +23,15 @@ stdenvNoCC.mkDerivation {
   preBuild = ''
     node --input-type=module <<'EOF'
     import { readFileSync, writeFileSync } from 'node:fs';
-    import { FACE, FONT, SHARED, SUBSET } from '${./symbols.ts}';
+    import { Symbols } from '${./symbols.ts}';
 
     const expose = (file, names) => {
-        const required = [...SHARED, ...names].filter(name => name.startsWith('hb_')).map(name => '_' + name);
+        const required = [...Symbols.common, ...names].map(name => '_' + name);
         const symbols = new Set([...readFileSync(file, 'utf8').trimEnd().split('\n'), ...required]);
         writeFileSync(file, [...symbols].join('\n') + '\n');
     };
-    expose('harfbuzz.symbols', [...FACE, ...FONT]);
-    expose('harfbuzz-subset.symbols', SUBSET);
+    expose('harfbuzz.symbols', [...Symbols.face, ...Symbols.font]);
+    expose('harfbuzz-subset.symbols', Symbols.subset);
     EOF
     makeFlagsArray+=("HARFBUZZ_SUBSET_LDFLAGS=--no-entry -s EXPORTED_FUNCTIONS=@harfbuzz-subset.symbols -s ALLOW_MEMORY_GROWTH -s PURE_WASI")
     export EM_CACHE=$NIX_BUILD_TOP/emscripten

@@ -3,11 +3,11 @@ import { exports, language_from_string } from '#/engine/helpers';
 import { type Direction, type Face as EngineFace, Font as EngineFont } from '#/engine/index';
 import { Face } from '#/face';
 import { Memory } from '#/memory';
-import { FONT } from '#/symbols';
+import { Symbols } from '#/symbols';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const wasm = Memory.calls(exports, FONT);
+const wasm = Memory.calls(exports, Symbols.font);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

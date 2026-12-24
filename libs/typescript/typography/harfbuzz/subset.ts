@@ -1,6 +1,6 @@
 import { Array, Option, Predicate, Struct } from 'effect';
 import { Memory } from '#/memory';
-import { SUBSET } from '#/symbols';
+import { Symbols } from '#/symbols';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ class Owned {
     readonly ptr: number;
     readonly #release: () => void;
 
-    constructor(wasm: Exports, ptr: number, release: Extract<(typeof SUBSET)[number], `${string}_destroy`>) {
+    constructor(wasm: Exports, ptr: number, release: Extract<(typeof Symbols.reactor)[number], `${string}_destroy`>) {
         this.wasm = wasm;
         this.ptr = ptr;
         this.#release = () => {
@@ -198,7 +198,7 @@ class Subsetter {
 
 const member = (value: number | string): number => (Predicate.isString(value) ? Memory.tag(value) : value);
 
-const decode = (exports: WebAssembly.Exports) => Memory.calls(exports, SUBSET);
+const decode = (exports: WebAssembly.Exports) => Memory.calls(exports, Symbols.reactor);
 
 const file = (wasm: Exports, face: number): Uint8Array | undefined => {
     const data = face === 0 ? undefined : Memory.bytes(wasm, wasm.hb_face_reference_blob(face));

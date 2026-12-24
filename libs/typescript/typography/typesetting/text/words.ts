@@ -1,14 +1,11 @@
 import { Array, Data, Effect, Equal, Option, Order, Struct } from 'effect';
-import { CodePointMapData8, type DataProvider, LineBreak, Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from 'icu';
-import overrides from 'icu/dist/word-overrides.json' with { type: 'json' };
+import { CodePointMapData8, type DataProvider, LineBreak, Locale, WordSegmenter } from 'icu';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SIGNIFICANT = { Letter: /[\p{Alphabetic}--\p{M}]/v, Number: /\p{Nd}/v } as const satisfies Record<Word['_tag'], RegExp>;
 const COMPLEX = new Set(CodePointMapData8.createLineBreak().iterRangesForValue(LineBreak.ComplexContext.toIntegerValue()));
-const OVERRIDDEN = new Set<string>(overrides);
-const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,8 +17,7 @@ class Words extends Data.Class<{ readonly text: string; readonly words: readonly
     static readonly Word = Word;
     static readonly dictionaries = (text: string): Effect.Effect<Option.Option<DataProvider>> => (Iterator.from(text).some((character) => COMPLEX.has(character.codePointAt(0) ?? 0)) ? Effect.asSome(Effect.promise(() => import('icu/dictionaries')).pipe(Effect.map(Struct.get('dictionaries')))) : Effect.succeedNone);
     static readonly of = (text: string, languages: readonly { readonly span: Span; readonly language: Option.Option<string> }[], dictionaries: Option.Option<DataProvider>): Words => {
-        const owned = languages.map(({ span, language }) => ({ span, language: Option.filter(language, (tag) => Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(tag))).some((locale) => OVERRIDDEN.has(locale.toString()))) }));
-        const ends = Array.dedupe([Option.none<string>(), ...owned.map(Struct.get('language'))])
+        const ends = Array.dedupe([Option.none<string>(), ...languages.map(Struct.get('language'))])
             .flatMap((language) => {
                 const locale = Option.match(language, { onNone: Locale.unknown, onSome: Locale.fromString });
                 return [
@@ -32,7 +28,7 @@ class Words extends Data.Class<{ readonly text: string; readonly words: readonly
                     ),
                 ]
                     .flatMap((segmenter) => Array.fromIterable(segmenter.segment(text)))
-                    .filter((end) => Equal.equals(Array.findFirst(owned, ({ span }) => span.contains(end - 1)).pipe(Option.flatMap(Struct.get('language'))), language));
+                    .filter((end) => Equal.equals(Array.findFirst(languages, ({ span }) => span.contains(end - 1)).pipe(Option.flatMap(Struct.get('language'))), language));
             })
             .toSorted(Order.Number);
         return new Words({

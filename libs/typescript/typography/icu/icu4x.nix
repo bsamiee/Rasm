@@ -3,10 +3,11 @@
   binaryen,
   cacert,
   fd,
-  icu4x-datagen,
   fetchurl,
+  icu4x-datagen,
   jq,
-  ripgrep,
+  lib,
+  nodejs-slim,
   runCommand,
   rust,
   rustPlatform,
@@ -18,6 +19,13 @@ let
   # --- [SOURCES] ------------------------------------------------------------------------
 
   inherit (icu4x-datagen) version;
+  components = lib.concatStringsSep "," [
+    "casemap"
+    "locale"
+    "locale_fallback"
+    "properties"
+    "segmenter"
+  ];
   crate = {
     pname = "icu_capi";
     inherit version;
@@ -31,7 +39,7 @@ let
 
   # --- [LOCALE_DATA] --------------------------------------------------------------------
 
-  markers = "$(basename -s .rs.data ${rustPlatform.fetchCargoVendor crate}/source-registry-0/icu_{casemap,locale,properties,segmenter}*_data-*/data/*.rs.data | sed -E 's/(^|_)(.)/\\U\\2/g')";
+  markers = "$(basename -s .rs.data ${rustPlatform.fetchCargoVendor crate}/source-registry-0/icu_{${components}}_data-*/data/*.rs.data | sed -E 's/(^|_)(.)/\\U\\2/g')";
   sources =
     runCommand "icu4x-sources-${version}"
       {
@@ -46,10 +54,7 @@ let
   data =
     runCommand "icu4x-data-${version}"
       {
-        nativeBuildInputs = [
-          icu4x-datagen
-          jq
-        ];
+        nativeBuildInputs = [ icu4x-datagen ];
         ICU4X_SOURCE_CACHE = sources;
       }
       ''
@@ -58,9 +63,6 @@ let
         icu4x-datagen --format blob --locales full --segmenter-models burmesedict khmerdict laodict thaidict \
           --markers SegmenterBreak{GraphemeCluster,Word,WordOverride}V1 SegmenterBreakLineV3 SegmenterDictionary{Auto,Extended}V2 \
           --out "$out/dictionaries.postcard"
-        icu4x-datagen --format fs --locales full --markers SegmenterBreakWordOverrideV1 --out overrides
-        find overrides -mindepth 2 -name '*.json' -printf '%f\n' |
-          jq -cnR '[inputs | rtrimstr(".json")] | sort' >"$out/word-overrides.json"
       '';
 in
 
@@ -76,7 +78,7 @@ stdenv.mkDerivation {
     binaryen
     fd
     jq
-    ripgrep
+    nodejs-slim
     rust
     rustPlatform.cargoSetupHook
   ];
@@ -86,17 +88,7 @@ stdenv.mkDerivation {
   };
 
   postPatch = ''
-    booleans=$(rg --no-config -oI '^bool (\w+)\(' -r '$1' bindings/c | paste -sd '|' -)
-    ast-grep scan --update-all --inline-rules "$(<${./bindings.yml})
-    ---
-    id: booleans
-    language: JavaScript
-    rule:
-        pattern: return result
-        inside: { stopBy: end, kind: statement_block, has: { pattern: 'const result = wasm.\$SYMBOL(\$\$\$)' } }
-    constraints:
-        SYMBOL: { regex: '^($booleans)\$' }
-    fix: return result === 1;" src bindings/js
+    ast-grep scan --update-all --inline-rules "$(<${./bindings.yml})" src
   '';
 
   buildPhase = ''
@@ -106,7 +98,7 @@ stdenv.mkDerivation {
       --locked \
       --crate-type=cdylib \
       --no-default-features \
-      --features=std,compiled_data,buffer_provider,properties,segmenter,locale,casemap,icu_segmenter/unstable \
+      --features=std,compiled_data,buffer_provider,${components},icu_segmenter/unstable \
       --release \
       --config profile.release.codegen-units=1 \
       --config profile.release.lto=true \
@@ -125,7 +117,7 @@ stdenv.mkDerivation {
 
     dist=$out/dist
     mkdir -p "$dist"
-    cp icu_capi.wasm ${data}/{dictionaries.postcard,word-overrides.json} "$dist"
+    cp icu_capi.wasm ${data}/dictionaries.postcard "$dist"
     printf '%s\n' "export default { wasm_path: new URL('icu_capi.wasm', import.meta.url) };" >"$dist/diplomat.config.mjs"
     printf '%s\n' "import { DataProvider } from './lib/index.mjs';
     const blob = new URL('dictionaries.postcard', import.meta.url);
@@ -134,33 +126,36 @@ stdenv.mkDerivation {
     export declare const dictionaries: DataProvider;" >"$dist/dictionaries.d.mts"
 
     cd bindings/js
-    fd -e d.ts -x mv -- '{}' '{.}.mts'
-    wasm-dis "$dist/icu_capi.wasm" | rg --no-config -o '^\s*\(export "(\w+)"' -r '$1' >../exports
-    rg --no-config -o -r '$1' 'wasm\.(icu4x_\w+)' -g '*.mjs' . >../calls
-    rg --no-config -o -r '$1' "from [\"']\./([\w-]+)\.mjs[\"']" -g '!index.*' . >../imports
-    rg --no-config --files -g '*.mjs' -g '!index.mjs' . |
-      jq -nrR --rawfile exports ../exports --rawfile calls ../calls --rawfile imports ../imports '
-        def edges: split("\n") | map(capture("^\\./(?<from>[^.]+)[^:]*:(?<to>.+)$"));
-        def grow($graph): [.[], (.[] | $graph[.][]?)] | unique;
-        ($exports | split("\n") | INDEX(.)) as $exported
-        | ($imports | edges | group_by(.from) | INDEX(.[0].from) | map_values(map(.to))) as $graph
-        | [$calls | edges[] | select($exported[.to]) | .from]
-        | unique
-        | until(grow($graph) == .; grow($graph)) as $kept
-        | [inputs | ltrimstr("./") | rtrimstr(".mjs")] - $kept
-        | .[]' >../dead
-    mapfile -t dead <../dead
-    rm -f -- "''${dead[@]/%/.mjs}" "''${dead[@]/%/.d.mts}"
-    dead_statement="{ any: [{ kind: import_statement }, { kind: export_statement }], has: { field: source, regex: '^.\./($(IFS='|' && printf %s "''${dead[*]}"))\.mjs.\$' } }"
-    ast-grep scan --update-all --inline-rules "id: dead-modules
-    language: JavaScript
-    rule: $dead_statement
-    fix: '''
+    exports=$(node -e 'console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(process.getBuiltinModule("node:fs").readFileSync(process.argv[1]))).filter(({ kind, name }) => kind === "function" && name.startsWith("icu4x_")).map(({ name }) => name)))' "$dist/icu_capi.wasm")
+    plan=$(
+      ast-grep scan --inline-rules '
+    { id: call, language: JavaScript, rule: { pattern: "wasm.$SYMBOL($$$)" } }
     ---
-    id: dead-declarations
-    language: TypeScript
-    rule: $dead_statement
-    fix: '''" index.mjs index.d.mts
+    { id: import, language: JavaScript, rule: { kind: import_statement, has: { field: source, has: { kind: string_fragment, pattern: $SOURCE } } } }
+    ---
+    { id: ts-import, language: TypeScript, rule: { kind: import_statement, has: { field: source, has: { kind: string_fragment, pattern: $SOURCE } } } }
+    ---
+    { id: bool, language: TypeScript, rule: { kind: method_signature, all: [{ has: { field: name, pattern: $METHOD } }, { has: { field: return_type, has: { kind: predefined_type, regex: "^boolean$" } } }], inside: { stopBy: end, kind: class_declaration, has: { field: name, pattern: $CLASS } } } }' --json=stream . |
+        jq -n --argjson exports "$exports" --rawfile base ${./bindings.yml} --args '
+          def stem: ltrimstr("./") | rtrimstr(".d.ts") | rtrimstr(".d.mts") | rtrimstr(".mjs");
+          def reach(next): [[], unique] | until(last == []; [add, ([last[] | next] | unique) - add]) | first;
+          ($exports | INDEX(.)) as $exported | [inputs | .file |= stem | select(.file != "index")] as $hits
+          | ($hits | map(select(.ruleId | IN("import", "ts-import")) | { from: .file, to: (.metaVariables.single.SOURCE.text | select(startswith("./")) | stem) }) | INDEX(group_by(.from)[]; .[0].from) | map_values(map(.to) | unique)) as $graph
+          | [$hits[] | select(.ruleId == "call" and $exported[.metaVariables.single.SYMBOL.text]) | .file] | reach($graph[.][]?) as $kept
+          | ($kept | INDEX(.)) as $live | (($ARGS.positional | map(stem)) - $kept - ["index"]) as $dead
+          | ($hits | map(select(.ruleId == "bool" and $live[.file]) | { class: .metaVariables.single.CLASS.text, method: .metaVariables.single.METHOD.text }) | group_by(.class) | map({ has: { field: "name", regex: "^(\(map(.method) | unique | join("|")))$" }, inside: { stopBy: "end", kind: "class_declaration", has: { field: "name", regex: "^\(.[0].class)$" } } })) as $bools
+          | [
+              (select($dead | length > 0) | { any: [{ kind: "import_statement" }, { kind: "export_statement" }], has: { field: "source", has: { kind: "string_fragment", regex: "^\\./(\($dead | join("|")))(\\.d\\.ts|\\.mjs)?$" } } } as $s | ("JavaScript", "TypeScript") | { id: "dead-\(.)", language: ., rule: $s, fix: "" }),
+              (select($bools | length > 0) | { id: "booleans", language: "JavaScript", rule: { pattern: "return result", inside: { stopBy: "end", kind: "method_definition", has: { stopBy: "end", pattern: "const result = wasm.$_($$$)" }, any: $bools } }, fix: "return result === 1;" })
+            ]
+          | { dead: $dead, rules: ([$base, (.[] | tojson)] | join("\n---\n")) }' ./*.mjs
+    )
+    mapfile -t dead < <(jq -r '.dead[]' <<<"$plan") && wait $!
+    (( ''${#dead[@]} == 0 )) || rm -f -- "''${dead[@]/%/.mjs}" "''${dead[@]/%/.d.ts}"
+    fd -e d.ts -x mv -- '{}' '{.}.mts'
+    rules=$(jq -r .rules <<<"$plan")
+    ast-grep scan --update-all --inline-rules "$rules" .
+    sed -i '/^[[:space:]]*$/d' index.mjs index.d.mts
     cp -r . "$dist/lib"
 
     runHook postInstall

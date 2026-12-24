@@ -19,7 +19,6 @@
             "types": "./dist/dictionaries.d.mts",
             "default": "./dist/dictionaries.mjs"
         },
-        "./dist/*.json": "./dist/*.json",
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"
     }

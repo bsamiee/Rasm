@@ -2,13 +2,13 @@ import { Array, Number, Option } from 'effect';
 import { exports, hb_untag, language_from_string, language_to_string } from '#/engine/helpers';
 import { type Blob, Face as EngineFace } from '#/engine/index';
 import { Memory } from '#/memory';
-import { FACE } from '#/symbols';
+import { Symbols } from '#/symbols';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NONE = 0xff_ff;
 
-const wasm = Memory.calls(exports, FACE);
+const wasm = Memory.calls(exports, Symbols.face);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

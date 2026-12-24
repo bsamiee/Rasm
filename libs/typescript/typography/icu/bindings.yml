@@ -131,6 +131,10 @@ fix: |-
 ---
 id: declaration-modules
 language: TypeScript
-rule: { kind: string, pattern: $SOURCE, regex: '^.\./' }
-transform: { MODULE: { replace: { source: $SOURCE, replace: '^.(.+?)(\.d\.ts|\.mjs)?.$', by: $1.mjs } } }
-fix: "'$MODULE'"
+rule:
+    kind: string_fragment
+    pattern: $SOURCE
+    regex: '^\./'
+    inside: { kind: string, inside: { any: [{ kind: import_statement }, { kind: export_statement }], field: source } }
+transform: { MODULE: { replace: { source: $SOURCE, replace: '^(.+?)(\.d\.ts|\.mjs)?$', by: $1.mjs } } }
+fix: $MODULE

@@ -1,11 +1,11 @@
 import { Array, Predicate, Schema, Struct } from 'effect';
-import { SHARED } from '#/symbols';
+import { Symbols } from '#/symbols';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Call = Schema.declare((value): value is (...args: readonly number[]) => number => Predicate.isFunction(value));
 
-type Exports = { readonly memory: WebAssembly.Memory } & Readonly<Record<(typeof SHARED)[number], typeof Call.Type>>;
+type Exports = { readonly memory: WebAssembly.Memory } & Readonly<Record<(typeof Symbols.memory)[number], typeof Call.Type>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const Memory = {
         const [held = ''] = text.slice(0, 4).split('\0', 1);
         return held === '' ? 0 : new DataView(Uint8Array.from(held.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
     },
-    calls: <const Name extends string>(exports: object, names: readonly Name[]) => ({ ...decodeMemory(exports), ...Schema.decodeUnknownSync(Schema.Struct(Struct.Record([...SHARED, ...names], Call)))(exports) }),
+    calls: <const Name extends string>(exports: object, names: readonly Name[]) => ({ ...decodeMemory(exports), ...Schema.decodeUnknownSync(Schema.Struct(Struct.Record([...Symbols.memory, ...names], Call)))(exports) }),
     words: <A>(wasm: Exports, count: number, use: (pointer: number, view: () => DataView) => A): A => {
         const pointer = wasm.malloc(count * 4);
         const result = use(pointer, () => new DataView(wasm.memory.buffer, pointer, count * 4));

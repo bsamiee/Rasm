@@ -1,8 +1,9 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SHARED = ['free', 'hb_blob_destroy', 'hb_blob_get_data', 'hb_blob_get_length', 'hb_set_get_population', 'hb_set_next_many', 'malloc'] as const;
+const common = ['hb_blob_destroy', 'hb_blob_get_data', 'hb_blob_get_length', 'hb_set_get_population', 'hb_set_next_many'] as const;
+const script = ['hb_script_from_iso15924_tag'] as const;
 
-const FACE = [
+const face = [
     'hb_aat_layout_feature_selector_get_feature_tags',
     'hb_aat_layout_feature_type_get_name_id',
     'hb_aat_layout_feature_type_get_selector_infos',
@@ -29,12 +30,12 @@ const FACE = [
     'hb_ot_var_named_instance_get_design_coords',
     'hb_ot_var_named_instance_get_postscript_name_id',
     'hb_ot_var_named_instance_get_subfamily_name_id',
-    'hb_script_from_iso15924_tag',
+    ...script,
     'hb_set_create',
     'hb_set_destroy',
 ] as const;
 
-const FONT = [
+const font = [
     'hb_font_create_sub_font',
     'hb_font_destroy',
     'hb_font_set_ptem',
@@ -50,12 +51,11 @@ const FONT = [
     'hb_ot_math_get_glyph_top_accent_attachment',
     'hb_ot_math_get_glyph_variants',
     'hb_ot_math_get_min_connector_overlap',
-    'hb_script_from_iso15924_tag',
+    ...script,
     'hb_style_get_value',
 ] as const;
 
-const SUBSET = [
-    '_initialize',
+const subset = [
     'hb_blob_create',
     'hb_face_create',
     'hb_face_destroy',
@@ -87,4 +87,6 @@ const SUBSET = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FACE, FONT, SHARED, SUBSET };
+const Symbols = { common, memory: ['free', 'malloc', ...common], face, font, subset, reactor: ['_initialize', ...subset] } as const;
+
+export { Symbols };
