@@ -3,20 +3,10 @@
   perSystem =
     { config, pkgs, ... }:
     let
-      # --- [PLATFORM]
-
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
-      linuxX64 = isLinux && isx86_64;
-
-      # --- [TOOLCHAINS]
-
       inherit (config.devShells.default) versions;
-
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
-
-      # --- [PYTHON]
-
       pythonBuild = {
         nativeLibs = [
           pkgs.hdf5_2
@@ -25,7 +15,6 @@
         variables.HDF5_DIR = "@native@";
       }
       // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
-
     in
     {
       # --- [FORMATTER]
@@ -39,48 +28,28 @@
 
         # --- [WORKSPACE]
 
-        workspace = {
-          packages = [
-            pkgs.bash
-            pkgs.jq
-            pkgs.rsync
-          ]
-          ++ lib.optionals isLinux [
-            pkgs.coreutils
-            pkgs.curl
-            pkgs.findutils
-            pkgs.gawk
-            pkgs.gitMinimal
-            pkgs.gnugrep
-            pkgs.gnused
-            pkgs.gnutar
-            pkgs.gzip
-            pkgs.xz
-            pkgs.zstd
-          ];
-          variables = {
-            ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
-            CACHE_DIR = "$PRJ_ROOT/.cache/.build";
-          }
-          // lib.optionalAttrs isLinux {
-            SSL_CERT_FILE = "\${SSL_CERT_FILE:-${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt}";
-          };
-        };
-
         base = {
-          requires = [ "workspace" ];
           node = { };
           packages = [
             pkgs.ast-grep
-            pkgs.local.hk
-            pkgs.local.uv
-            pkgs.ripgrep
+            pkgs.bash
             pkgs.fd
             pkgs.gh
+            pkgs.gh-token
+            pkgs.git-lfs
+            pkgs.jq
+            pkgs.local.hk
+            pkgs.local.uv
             pkgs.openssh
+            pkgs.ripgrep
+            pkgs.rsync
+            pkgs.sd
+            pkgs.yq-go
           ];
           variables = {
+            ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
             BUILDX_EXPERIMENTAL = "1";
+            CACHE_DIR = "$PRJ_ROOT/.cache/.build";
             CF_QUIET = "1";
             CLOUDFLARE_DEV_REGISTRY_PATH = "$PRJ_ROOT/.cache/.build/cloudflare/registry";
             DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
@@ -103,34 +72,6 @@
             [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../$target"
             [[ -e assets || -L assets || ! -d $target ]] || ln -s -- "$target" assets
           '';
-        };
-
-        interactive = {
-          packages = [
-            pkgs.yq-go
-            pkgs.sd
-            pkgs.git-lfs
-            pkgs.gh-token
-          ]
-          ++ lib.optional isDarwin pkgs.local.metal-analyzer;
-          variables = lib.optionalAttrs isDarwin {
-            METAL_ANALYZER_CACHE_DIR = "$PRJ_ROOT/.cache/.build/metal-analyzer";
-          };
-        };
-
-        lint = {
-          requires = [ "base" ];
-          packages = [
-            pkgs.local.jscpd
-            pkgs.local.pkl
-            (pkgs.callPackage inputs.arbitre-recipe.outPath { })
-            pkgs.gh-actions-lock
-            pkgs.nixfmt
-            pkgs.shellcheck
-            pkgs.shfmt
-            pkgs.local.ruff
-            pkgs.local.tombi
-          ];
         };
 
         # --- [TEXT]
@@ -180,14 +121,6 @@
           ];
           variables = {
             GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
-            GHIDRA_CLASSPATH = toString (
-              pkgs.runCommandLocal "ghidra-classpath" { } ''
-                shopt -s globstar
-                jars=(${pkgs.local.ghidra.installDir}/Ghidra/**/lib/*.jar)
-                IFS=:
-                printf %s "''${jars[*]}" > "$out"
-              ''
-            );
             GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=$PRJ_ROOT/.cache/.build/ghidra/cache -Dapplication.tempdir=$PRJ_ROOT/.cache/.build/ghidra/tmp";
             JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
           };
@@ -218,32 +151,22 @@
             };
           };
 
-        cpp-format = {
-          packages = [ pkgs.gersemi ];
-          variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
-        };
-
-        cpp-llvm = {
-          requires = [ "native-build" ];
+        cpp = {
+          requires = [ "native-build" ] ++ lib.optional isDarwin "swift";
           cpp = {
-            vcpkg = false;
             environmentPackages = [
               sysroot
               (lib.getBin llvmPackages.llvm)
               pkgs.sqlite
             ];
+            environmentIdentity = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
           };
           packages = [ pkgs.local.ctcache ];
-        };
-
-        cpp = {
-          requires = [ "cpp-llvm" ] ++ lib.optional isDarwin "swift" ++ lib.optional isLinux "cpp-format";
-          cpp.environmentIdentity = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
           variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
         };
 
         rust-build = {
-          requires = [ "workspace" ];
+          requires = [ "base" ];
           rust.components = [ ];
         };
 
@@ -278,7 +201,7 @@
 
         dotnet = {
           requires = [
-            "workspace"
+            "base"
             "fonts"
           ];
           dotnet = { };
@@ -336,30 +259,26 @@
         apple = {
           requires = [
             "ts"
-            "cpp-llvm"
+            "cpp"
             "swift"
           ];
           packages = lib.optionals isDarwin [
-            pkgs.local.swiftlint
             pkgs.local.app-store-connect
+            pkgs.local.metal-analyzer
             pkgs.local.rclone
             pkgs.local.sparkle-tools
+            pkgs.local.swiftlint
           ];
+          variables = lib.optionalAttrs isDarwin {
+            METAL_ANALYZER_CACHE_DIR = "$PRJ_ROOT/.cache/.build/metal-analyzer";
+          };
         };
 
         # --- [PYTHON]
 
-        python-tools = {
-          requires = [ "native-build" ];
-          packages = [
-            pkgs.local.ruff
-            pkgs.local.ty
-          ];
-        };
-
         python = {
           requires = [
-            "python-tools"
+            "native-build"
             "fonts"
           ];
           python = pythonBuild // {
@@ -379,21 +298,25 @@
                 pkgs.openssl
               ];
           };
-          packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
+          packages = [
+            pkgs.local.blender-ext
+            pkgs.local.ruff
+            pkgs.local.ty
+          ]
+          ++ lib.optional (isDarwin || isx86_64) pkgs.local.fontspector;
         };
 
-        blender-ext.packages = [ pkgs.local.blender-ext ];
-
         blender = {
-          requires = [
-            "interactive"
-            "python-tools"
-            "blender-ext"
-          ];
+          requires = [ "native-build" ];
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
+          packages = [
+            pkgs.local.blender-ext
+            pkgs.local.ruff
+            pkgs.local.ty
+          ]
+          ++ lib.optional (isLinux && isx86_64) pkgs.local.blender-daily-linux;
           variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
         };
 
@@ -429,22 +352,17 @@
 
         # --- [DELIVERY]
 
-        pulumi.packages = [ pkgs.local.pulumi ];
-
         deploy = {
-          requires = [
-            "base"
-            "pulumi"
-          ];
+          requires = [ "base" ];
           packages = [
             pkgs._1password-cli
             pkgs.doppler
+            pkgs.local.pulumi
           ];
         };
 
         release.requires = [
           "python"
-          "blender-ext"
           "dotnet"
           "cpp"
           "rust-build"
@@ -452,8 +370,6 @@
         ++ lib.optional isDarwin "apple";
 
         # --- [DEBUGGING]
-
-        debugging.variables.DERANG_DEV_SHELL = "debug";
 
         derang = {
           requires = [
@@ -478,22 +394,32 @@
 
         default = {
           requires = [
-            "interactive"
-            "lint"
             "java"
             "rust"
             "dotnet"
             "dotnet-diagnostics"
             "python"
-            "blender-ext"
             "cpp"
-            "cpp-format"
             "ts"
-            "pulumi"
             "browser"
-            "debugging"
           ]
           ++ lib.optional isDarwin "apple";
+          packages = [
+            (pkgs.callPackage inputs.arbitre-recipe.outPath { })
+            pkgs.gersemi
+            pkgs.gh-actions-lock
+            pkgs.local.jscpd
+            pkgs.local.pkl
+            pkgs.local.pulumi
+            pkgs.local.tombi
+            pkgs.nixfmt
+            pkgs.shellcheck
+            pkgs.shfmt
+          ];
+          variables = {
+            CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
+            DERANG_DEV_SHELL = "debug";
+          };
           links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
         };
         debug.requires = [
@@ -503,15 +429,13 @@
         metal.requires = [
           "dotnet"
           "dotnet-diagnostics"
-          "cpp"
           "apple"
         ];
         rhino.requires = [
-          "cpp-llvm"
           "dotnet"
           "dotnet-diagnostics"
-        ]
-        ++ lib.optional isDarwin "cpp";
+          "cpp"
+        ];
       };
 
       # --- [PACKAGES]

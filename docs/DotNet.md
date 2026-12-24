@@ -76,7 +76,7 @@ Sources of each tool and variable:
 |  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                           |
 |  [03]   | Environment `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-{dump,counters,stack,trace}`, `ilspycmd` |
 |  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, and MSBuild node reuse on Darwin                        |
-|  [05]   | Environment `cpp-llvm`           | `clang++` binding targets probe                                                         |
+|  [05]   | Environment `cpp`                | `clang++` binding targets probe                                                         |
 |  [06]   | Environment `base`               | `CACHE_DIR`, `ARTIFACTS_DIR`                                                            |
 |  [07]   | Forge Home Manager               | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                               |
 |  [08]   | Forge system environment         | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell |
@@ -89,7 +89,7 @@ Shells and workloads:
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
 - Shell `default` requires every environment above, and shell `release` requires `dotnet`
 - `libSkiaSharp.so` links fontconfig, which the Linux `dotnet` host finds on its library path and app hosts on the path of the NixOS loader
-- Shell `rhino` adds to `dotnet` `dotnet-diagnostics`, `cpp-llvm`, and `cpp` on macOS
+- Shell `rhino` adds `dotnet-diagnostics` and `cpp` to `dotnet`
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
 - `dev-setup workloads` installs the selected macOS workload, and Forge maintenance removes older packs
 - Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`

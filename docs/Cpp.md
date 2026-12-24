@@ -70,16 +70,16 @@ Sources of each tool and variable:
 |  [01]   | Selected Xcode (`xcode-select`) | Metal compiler, macOS SDK, Swift's C-family compiler                                |
 |  [02]   | Environment `base`              | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
 |  [03]   | Environment `native-build`      | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`                                |
-|  [04]   | Environment `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
+|  [04]   | Environment `cpp`               | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
 |  [05]   | Environment `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
-|  [06]   | Environment `cpp-format`        | `gersemi`, `CATCH2_CMAKE`                                                           |
-|  [07]   | Environment `derang`            | `lldb`, CodeLLDB                                                                    |
-|  [08]   | Environment `unreal`            | CMake, Ninja and vcpkg of Unreal plug-in builds                                     |
+|  [06]   | Environment `derang`            | `lldb`, CodeLLDB                                                                    |
+|  [07]   | Environment `unreal`            | CMake, Ninja and vcpkg of Unreal plug-in builds                                     |
+|  [08]   | Shell `default`                 | `gersemi`, `CATCH2_CMAKE`                                                           |
 |  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
 
 Shells and setup steps:
 - Shell `default` requires every C++ environment except `unreal`, which Unreal builds enter, and `derang`, which `derang` enters itself
-- Shell `cpp` requires `native-build` and `cpp-llvm`, adding `cpp-format` on Linux
+- Shell `cpp` requires `native-build`, adding `swift` on macOS
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
 - Shell `default` links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
 

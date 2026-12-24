@@ -59,25 +59,16 @@ Sources of each tool and variable:
 
 | [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                   |
 | :-----: | :------------------------- | :------------------------------------------------------------------------------------------- |
-|  [01]   | Environment `base`         | Nix `uv` in every shell                                                                      |
-|  [02]   | Environment `python-tools` | Nix `ruff` and `ty`                                                                          |
-|  [03]   | Environment `python`       | Root interpreter, native uv, root `.venv`, `fontspector`                                     |
-|  [04]   | Environment `blender`      | Blender on Linux x64, both interpreters, native uv, Blender `.venv`, `BLENDER_BUILD_HASH`    |
-|  [05]   | Environment `blender-ext`  | `blender_ext.py`, which Nx reads to infer, check, and pack extensions without Blender        |
-|  [06]   | Environment `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                |
-|  [07]   | Environment `fonts`        | `FONTCONFIG_FILE`                                                                            |
-|  [08]   | Environment `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`             |
-|  [09]   | Forge `python` row         | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`                                        |
-|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files |
+|  [01]   | Environment `base`         | Nix `uv`, `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`   |
+|  [02]   | Environment `python`       | Root interpreter, native uv, root `.venv`, Nix `ruff` and `ty`, `fontspector`                |
+|  [03]   | Environment `blender`      | Blender on Linux x64, both interpreters, native uv, Blender `.venv`, `BLENDER_BUILD_HASH`    |
+|  [04]   | `blender_ext.py` of both   | Nx infers, checks and packs extensions through it without Blender                            |
+|  [05]   | Environment `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                |
+|  [06]   | Environment `fonts`        | `FONTCONFIG_FILE`                                                                            |
+|  [07]   | Forge `python` row         | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`                                        |
+|  [08]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files |
 
-Python environments each shell requires, `native-build` beside them:
-
-| [INDEX] | [SHELL]   | [REQUIRES]                              |
-| :-----: | :-------- | :-------------------------------------- |
-|  [01]   | `default` | `python-tools`, `python`, `blender-ext` |
-|  [02]   | `blender` | `python-tools`, `blender-ext`           |
-|  [03]   | `python`  | `python-tools`                          |
-|  [04]   | `release` | `python-tools`, `python`, `blender-ext` |
+Shells `default` and `release` require environment `python`, and shell `blender` replaces it with the Blender root's interpreters.
 
 Nix and uv ownership:
 - Forge pins uv, Ruff, ty, Blender’s CLI and both daily builds in `modules/packages/pins.json`. Its nixpkgs input supplies CPython

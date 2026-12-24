@@ -128,14 +128,15 @@ local configured: Mapping<String, Step> = new {
         #"""
         classes=$(mktemp -d)
         trap 'rm -rf -- "$classes"' EXIT
-        classpath=$(<"${GHIDRA_CLASSPATH:?}")
+        shopt -s globstar
+        printf -v classpath '%s:' "${GHIDRA_INSTALL_DIR:?}"/Ghidra/**/lib/*.jar
         javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
           -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (nix develop)}" \
           "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
-          -Xlint:all,-path -d "$classes" -cp "$classpath:$JAVAC_PLUGINS" \
+          -Xlint:all,-path -d "$classes" -cp "$classpath$JAVAC_PLUGINS" \
           -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}} |& tee "$classes/output"
         pmd check --rulesets .config/pmd.xml --no-cache --no-progress \
-          --aux-classpath "$classes:${JAVA_HOME:?}/lib/jrt-fs.jar:$classpath" {{files}} | sd '^([^\t]+:\d+:)\t(\w+):\t(.*)$' '$1 error: $3 [$2]'
+          --aux-classpath "$classpath$classes:${JAVA_HOME:?}/lib/jrt-fs.jar" {{files}} | sd '^([^\t]+:\d+:)\t(\w+):\t(.*)$' '$1 error: $3 [$2]'
         [[ ! -s $classes/output ]]
         """#,
       )
