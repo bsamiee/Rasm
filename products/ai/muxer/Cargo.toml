@@ -48,7 +48,7 @@ tracing-subscriber                 = { workspace = true }
 clap                               = { workspace = true }
 rasm-cli                           = { workspace = true, features = ["command", "process"] }
 rasm-telemetry                     = { workspace = true, features = ["metrics", "process"] }
-rasm-mcp                           = { workspace = true, features = ["http"] }
+rasm-mcp                           = { workspace = true, features = ["client", "http"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
