@@ -1,9 +1,8 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { join, posix, relative } from 'node:path';
+import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Filter, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { PulumiProject } from '#/project';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,12 +16,7 @@ const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(PulumiProject.Package.mapFields((fields) => ({ ...fields, name: Schema.optionalKey(Schema.String), main: Schema.optionalKey(Schema.NonEmptyString), ...NxWorkspace.dependencyFields })));
-const decodeLink = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['link:', Schema.String]));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const real = (at: string) => UndefinedOr.liftThrowable((path: string) => realpathSync(path))(at) ?? at;
+const Manifest = Schema.fromJsonString(PulumiProject.Package.mapFields(Struct.assign({ main: Schema.optionalKey(Schema.NonEmptyString) })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -33,7 +27,6 @@ const plugin = Plugin({
     options: Schema.Struct({}),
     nodes: (_missed, context) => {
         const { workspaceRoot, isProject, input, targetName, readProjectName, glob, unregistered } = context;
-        const jsonCache: NonNullable<Parameters<typeof Plugin.configInputs>[0]['jsonCache']> = new Map();
         const build = targetName('build');
         const codegen = targetName('codegen');
         const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']> }) =>
@@ -41,62 +34,68 @@ const plugin = Plugin({
                 verb,
                 target: { executor: context.executor('stack'), options: { ...spec.options, ...options }, cache: false, dependsOn: [...spec.before, ...(applies ? spec.after(verb) : [])], inputs: spec.inputs, ...configured, metadata: { description: describe(spec.stacks) } } satisfies TargetConfiguration,
             }));
-        const inspect = Effect.fnUntraced(function* (root: string, entry: string, { sdksRoot, generated = [] }: { readonly sdksRoot?: string; readonly generated?: readonly string[] } = {}) {
-            const realSdks = UndefinedOr.map(sdksRoot, real);
-            const inSdks = (at: string) => realSdks !== undefined && NxWorkspace.isContained(relative(realSdks, at));
-            const traced = existsSync(join(workspaceRoot, entry))
-                ? Plugin.imports({
-                      workspaceRoot,
-                      file: entry,
-                      follow: (at) => {
-                          const resolved = real(at);
-                          return !inSdks(at) && !inSdks(resolved) && (NxWorkspace.isWorkspacePath(NxWorkspace.relativize(workspaceRoot, at)) || NxWorkspace.isWorkspacePath(NxWorkspace.relativize(workspaceRoot, resolved)));
-                      },
-                      ...(generated.length > 0 && { generated: { root: join(workspaceRoot, root), names: generated } }),
-                  })
-                : undefined;
-            const [fallbacks, concrete] = Array.partition(
-                (traced?.files ?? []).map((at) => NxWorkspace.relativize(workspaceRoot, at)),
-                (rel) => (rel.endsWith('/**/*') ? Result.succeed(NxWorkspace.normalizeRoot(rel.slice(0, -5))) : Result.fail(rel)),
-            );
-            const loaded = Array.dedupe(concrete.filter(NxWorkspace.isWorkspacePath));
-            const tracked = new Set((yield* glob(loaded.map(escapeGlob))).flat());
-            const builders = Array.dedupe([...(traced === undefined ? [root] : []), ...fallbacks, ...loaded.filter((at) => !tracked.has(at)).flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find(isProject)))]);
-            const config = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded, packages: traced?.packages ?? [], jsonCache });
-            return { builders, loaded, config, installed: traced?.installed ?? [] };
-        });
-        const buildsOf = (roots: readonly string[]) => Array.match(Array.dedupe(roots), { onEmpty: () => [], onNonEmpty: (owners) => [{ projects: owners.map((owner) => readProjectName(owner)), target: build }] });
         const buildNode = Effect.fnUntraced(function* (file: string, root: string) {
             const manifestFile = posix.join(root, 'package.json');
             const [manifest, { packages }] = yield* Effect.all([NxWorkspace.decodeOptionalFile(Manifest, manifestFile, { root: workspaceRoot }), NxWorkspace.decodeFile(PulumiProject.Document, file, { root: workspaceRoot })], { concurrency: 'unbounded' });
             return yield* Option.match(
-                Option.flatMapNullishOr(manifest, (stated) => UndefinedOr.map(stated.main, (main) => ({ stated, main }))),
+                Option.flatMapNullishOr(manifest, ({ main, nx }) => UndefinedOr.map(main, (stated) => ({ main: stated, ...nx.metadata.pulumi }))),
                 {
                     onNone: () => Effect.succeed({ sources: [file, manifestFile].map(escapeGlob) }),
-                    onSome: Effect.fnUntraced(function* ({ stated: { nx, ...pkg }, main }) {
-                        const entry = posix.join(root, main);
-                        const { appConfig, assets } = nx.metadata.pulumi;
+                    onSome: Effect.fnUntraced(function* ({ main, appConfig, assets }) {
                         const projectName = readProjectName(root);
-                        const compiler = Array.findFirst(['@typescript/native', 'typescript'] as const, (name) => Option.map(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))), (installed) => ({ name, installed })));
-                        const sdkPaths = new Set(Record.keys(packages).map((name) => posix.join(PulumiProject.sdks, name, PulumiProject.language)));
-                        const generated = Array.dedupe(Struct.keys(NxWorkspace.dependencyFields).flatMap((section) => Record.keys(Record.filter(pkg[section], (range) => Option.exists(decodeLink(range), ([, path]) => sdkPaths.has(NxWorkspace.normalizeRoot(path)))))));
-                        const inspected = yield* inspect(root, entry, { sdksRoot: join(workspaceRoot, root, PulumiProject.sdks), generated });
-                        const needsSelfBuild = inspected.builders.includes(root);
-                        const hosted = yield* Effect.forEach(
-                            (appConfig === undefined ? Array.empty<string>() : (yield* glob([`**/${escapeGlob(appConfig)}`])).flat().toSorted(Order.String))
-                                .map((configFile) => ({ configFile, root: NxWorkspace.normalizeRoot(posix.dirname(configFile)) }))
-                                .filter(({ root: hostRoot }) => hostRoot !== root && isProject(hostRoot)),
-                            (host) => Effect.map(inspect(host.root, host.configFile), (read) => ({ ...host, file: posix.join(host.root, 'package.json'), ...read })),
-                        );
                         const programInput = input(root);
                         const hasPackages = !Record.isEmptyRecord(packages);
-                        const generation = hasPackages
-                            ? [yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }] })]
+                        const sdks = posix.join(root, PulumiProject.sdks);
+                        const inspect = Effect.fnUntraced(function* (home: string, entry: string) {
+                            const {
+                                files,
+                                packages: external,
+                                installed,
+                            } = Plugin.imports({
+                                workspaceRoot,
+                                file: entry,
+                                follow: (at) => {
+                                    const path = NxWorkspace.relativize(workspaceRoot, at);
+                                    return NxWorkspace.isWorkspacePath(path) && !NxWorkspace.isContained(posix.relative(sdks, path));
+                                },
+                            });
+                            const reached = files.map((at) => NxWorkspace.relativize(workspaceRoot, at));
+                            const loaded = (yield* glob(reached.map(escapeGlob))).flat();
+                            return {
+                                root: home,
+                                entry,
+                                loaded,
+                                installed,
+                                builders: Array.difference(reached, loaded).flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find(isProject))),
+                                inputs: [...[posix.join(home, 'package.json'), ...loaded].map((at) => NxWorkspace.fileset(at)), { externalDependencies: [...external] }],
+                            };
+                        });
+                        const buildsOf = (inspections: readonly { readonly builders: readonly string[] }[]) => Array.match(Array.dedupe(inspections.flatMap(Struct.get('builders'))), { onEmpty: () => [], onNonEmpty: (owners) => [{ projects: owners.map((owner) => readProjectName(owner)), target: build }] });
+                        const listings = Array.fromNullishOr(appConfig).map((name) => `**/${escapeGlob(name)}`);
+                        const [configs, unowned] = Array.partition(
+                            (yield* glob(listings))
+                                .flat()
+                                .toSorted(Order.String)
+                                .filter((at) => posix.dirname(at) !== root),
+                            Filter.fromPredicate((at) => isProject(posix.dirname(at))),
+                        );
+                        const program = yield* inspect(root, posix.join(root, main));
+                        const hosted = yield* Effect.forEach(configs, (at) => inspect(posix.dirname(at), at));
+                        const compilers = hasPackages
+                            ? Array.take(
+                                  ['@typescript/native', 'typescript'].flatMap((name) => Array.fromNullishOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))).map((installed) => ({ name, installed }))),
+                                  1,
+                              )
                             : [];
-                        const programFiles = [manifestFile, file, ...inspected.loaded].map((at) => NxWorkspace.fileset(at));
+                        const programInputs = [NxWorkspace.fileset(file), ...program.inputs];
                         const programProject: Plugin['ProjectDefinition'] = {
                             targets: [
-                                ...generation.flatMap(({ row }) => [row, ...(needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : [])]),
+                                ...(hasPackages
+                                    ? [
+                                          (yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers.map(Struct.get('name'))] }] })).row,
+                                          ...(program.builders.includes(root) ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
+                                      ]
+                                    : []),
                                 ...(hasPackages || !Record.isEmptyRecord(assets)
                                     ? [
                                           context.upgrade({
@@ -104,19 +103,14 @@ const plugin = Plugin({
                                               parallelism: false,
                                               inputs: [PACKAGES_INPUT, { json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.assets'] }],
                                               description: `Upgrades Pulumi package and Terraform provider versions in ${PulumiProject.file}, and GitHub release asset digests in package.json`,
-                                              help: `${context.exec()} nx run --help`,
                                           }),
                                       ]
                                     : []),
                                 ...runs({
-                                    options: { cwd: root, hosted: hosted.map(Struct.get('configFile')) },
+                                    options: { cwd: root, hosted: hosted.map(Struct.get('entry')) },
                                     stacks: `the ${projectName} Pulumi stacks`,
-                                    inputs: Plugin.joinInputs([
-                                        ...programFiles,
-                                        ...inspected.config.inputs,
-                                        ...hosted.flatMap((host) => [...[host.file, host.configFile, ...host.loaded, ...host.config.tsconfigs].map((at) => NxWorkspace.fileset(at)), ...host.config.inputs.filter((item) => typeof item !== 'string' || !item.includes('{projectRoot}'))]),
-                                    ]),
-                                    before: [...(hasPackages ? [codegen] : []), ...(needsSelfBuild ? [build] : []), ...(inspected.builders.some((owner) => owner !== root) ? [`^${build}`] : []), ...buildsOf(hosted.flatMap(Struct.get('builders')))],
+                                    inputs: [...programInputs, `^${programInput}`, ...hosted.flatMap(Struct.get('inputs'))],
+                                    before: [...(hasPackages ? [codegen] : []), ...buildsOf([program, ...hosted])],
                                     after: (verb) => [`^${targetName(verb)}`],
                                 }),
                             ],
@@ -125,33 +119,26 @@ const plugin = Plugin({
                             host.root,
                             {
                                 targets: runs({
-                                    options: { cwd: root, app: { config: host.configFile, build } },
+                                    options: { cwd: root, app: { config: host.entry, build } },
                                     stacks: `the ${readProjectName(host.root)} hosting stack of ${projectName}`,
-                                    inputs: Plugin.joinInputs([
-                                        ...[host.file, host.configFile, ...host.loaded].map((at) => NxWorkspace.fileset(at)),
-                                        ...host.config.inputs,
-                                        ...programFiles,
-                                        { input: programInput, projects: [projectName], dependencies: true },
-                                        ...inspected.config.inputs.filter((item) => item !== `^${programInput}`),
-                                        { dependentTasksOutputFiles: '**/*', transitive: true },
-                                    ]),
-                                    before: [...(hasPackages ? [{ projects: [projectName], target: codegen }] : []), build, ...buildsOf([...inspected.builders, ...host.builders])],
+                                    inputs: [...host.inputs, `^${input(host.root)}`, ...programInputs, { input: programInput, projects: [projectName], dependencies: true }, { dependentTasksOutputFiles: '**/*', transitive: true }],
+                                    before: [...(hasPackages ? [{ projects: [projectName], target: codegen }] : []), build, ...buildsOf([program, host])],
                                     after: (verb) => [`^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
                                 }),
                             },
                         ]);
                         return {
                             projects: { [root]: programProject, ...hostedProjects },
-                            sources: Array.dedupe([file, manifestFile, posix.join(root, 'project.json'), entry, ...inspected.loaded, ...inspected.config.tsconfigs, ...hosted.flatMap((host) => [host.file, host.configFile, ...host.loaded, ...host.config.tsconfigs])].map(escapeGlob)),
-                            listings: appConfig === undefined ? [] : [`**/${escapeGlob(appConfig)}`],
-                            installed: Array.dedupe([...inspected.installed, ...compiler.pipe(Option.map(Struct.get('installed')), Option.toArray), ...hosted.flatMap(Struct.get('installed'))]),
+                            sources: [...[file, program.entry, ...[program, ...hosted].flatMap(Struct.get('loaded'))].map(escapeGlob), ...unowned.flatMap((at) => unregistered(posix.dirname(at)).sources ?? [])],
+                            listings,
+                            installed: [...compilers, program, ...hosted].flatMap(({ installed }) => installed),
                         };
                     }),
                 },
             );
         });
         return (file: string) => {
-            const root = NxWorkspace.normalizeRoot(posix.dirname(file));
+            const root = posix.dirname(file);
             return isProject(root) ? buildNode(file, root) : unregistered(root, [escapeGlob(file)]);
         };
     },
