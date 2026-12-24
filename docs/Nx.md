@@ -142,6 +142,10 @@ export default {
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
+- Every machine reads and writes every cached result, debug and release builds alike
+- Runs outside CI end once results are in the local cache. A process they start uploads the results beside and after them, pinned against eviction
+- CI jobs wait for their uploads, as a runner stops every process its job leaves behind
+- Nx packs an upload with gzip on one thread, so a build costs its size in CPU.
 - Vitest, Playwright, Cargo and pytest hash the platform. Mypy and refurb hash it when their settings omit it
 - Browser keys include font configuration, patched Playwright and the OS release outside Linux
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
