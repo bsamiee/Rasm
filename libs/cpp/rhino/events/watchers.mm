@@ -50,16 +50,15 @@ constexpr auto origin_of(bool headless_application, bool headless_document) noex
 
 class Continuous_loop {
 public:
-    static auto acquire() -> std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error> {
+    static auto acquire() -> std::shared_ptr<Continuous_loop> {
         const auto start = [] static {
-            return values::require(::RhinoEnableContinuousMainLoop(), values::Rhino_error::failed).transform([] static {
-                std::shared_ptr<Continuous_loop> loop{&lease, [](const Continuous_loop*) static noexcept { values::contain(&::RhinoDisableContinuousMainLoop); }};
-                current = loop;
-                return loop;
-            });
+            static_cast<void>(::RhinoEnableContinuousMainLoop());
+            std::shared_ptr<Continuous_loop> loop{&lease, [](const Continuous_loop*) static noexcept { values::contain(&::RhinoDisableContinuousMainLoop); }};
+            current = loop;
+            return loop;
         };
-        auto held = current.lock();
-        return held ? std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error>{std::move(held)} : start();
+        const auto held = current.lock();
+        return held ? held : start();
     }
 
 private:
@@ -441,7 +440,7 @@ Watchers::Binding::~Binding() noexcept {
 
 auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error> {
     return values::all(values::require_main_thread(), values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
-        .and_then(Continuous_loop::acquire)
+        .transform(Continuous_loop::acquire)
         .and_then([this](std::shared_ptr<Continuous_loop> loop) {
             return commit_.run([&] { return values::require(open_->load(std::memory_order_relaxed), values::Rhino_error::missing).and_then([&] { return loops_.emplace(std::move(loop)); }); });
         });
