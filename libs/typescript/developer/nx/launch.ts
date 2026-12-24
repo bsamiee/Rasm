@@ -11,7 +11,7 @@ import { NxWorkspace } from '#/workspace';
 
 const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
 const PRIVATE =
-    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_|onepassword_|op_|otel_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
+    /^(?:appdata$|bash_env$|boatparty_hand_back$|browser$|caller_platform$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_|onepassword_|op_|otel_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
 const SEED_BITS = 31;
 
 // --- [TYPES] ---------------------------------------------------------------------------

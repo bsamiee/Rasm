@@ -192,8 +192,9 @@ const isolated = async (changes: readonly Change[]): Promise<readonly Change[]> 
     return !still && changes.length === 1 ? changes : split;
 };
 
+const inferred = new Set((readNxJsonFromDisk(workspaceRoot).plugins ?? []).map((entry) => `${NxWorkspace.slug(Predicate.isString(entry) ? entry : entry.plugin)}.hash`));
 const entries = caches(held)
-    .filter((name) => !name.endsWith('-digest.hash'))
+    .filter((name) => inferred.has(name))
     .flatMap((name) => Record.values(decodeCache(readFileSync(join(held, name), 'utf-8')).entries))
     .flatMap(({ groups }) => groups.flatMap(({ environment, nodes }) => nodes.map((node) => ({ ...node, environment }))));
 const isTracked = (matches: (entry: (typeof entries)[number]) => boolean) => entries.length > 0 && entries.every(matches);

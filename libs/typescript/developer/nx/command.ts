@@ -18,13 +18,17 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
         const line = CommandLine.display(argv);
         const { planned, allowed } = UndefinedOr.match(stated.when, {
             onUndefined: () => ({ planned: line, allowed: Effect.succeed(true) }),
-            onDefined: (probe) => ({
-                planned: `${line} when ${CommandLine.display(probe)} succeeds`,
-                allowed: run(probe, spawned).pipe(
-                    Effect.as(true),
-                    Effect.catchTag('ExitError', ({ message }) => Effect.as(Console.log(`skipped: ${line}, ${message}`), false)),
-                ),
-            }),
+            onDefined: (probe) => {
+                const skip = ({ message }: Error) => Effect.as(Console.log(`skipped: ${line}, ${message}`), false);
+                return {
+                    planned: `${line} when ${CommandLine.display(probe)} succeeds`,
+                    allowed: run(probe, spawned).pipe(
+                        Effect.as(true),
+                        Effect.catchTag('ExitError', skip),
+                        Effect.catchReason('PlatformError', 'NotFound', (_, absent) => skip(absent)),
+                    ),
+                };
+            },
         });
         return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(allowed), Effect.asVoid);
     };

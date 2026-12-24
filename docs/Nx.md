@@ -4,31 +4,40 @@ Workspace configuration and operations for Nx plugins.
 
 ## [01]-[PLUGINS]
 
-- Register a workspace plugin in `.config/nx.json`. Its `createNodes` glob matches project markers, and its inferred targets read the tool’s own configuration
+- Register a workspace plugin in `.config/nx.json`, with a `createNodes` glob matching project markers
+- Inferred targets read the tool’s own configuration
 - `@rasm/nx/plugin` assembles inferred targets. `@rasm/nx/workspace` provides paths and file operations for executors
 - Rows stating `merge: true` keep their own executor, inputs, weight and prerequisites under a target of their own, which the operation's target runs
 - Operation targets are uncached `nx:noop` joins. `nx check <project>` runs each changed row once
 - `variant` separates rows of one tool on different systems or programs
 - `@rasm/nx:run` rows holding one plain command become `nx:run-commands`, which Nx runs in its own process with no module of ours in the key
+- Rows stating `platforms` keep `@rasm/nx:run`, as one executor runs or ends them on every system
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them, as a join writes nothing
 - Vite builds wait for `implicitDependencies` and for packages whose `exports` name files neither the checkout nor `codegen` holds
 - Suites, benchmarks and rows with `channels` use `@rasm/nx/launch` for a private home, channels and seed. The host's `OTEL_*` stays outside
 - Run `hk check` once to repair and format edited files. Nx runs compilers and project checkers
 - TypeScript batches compile projects in dependency order. A consumer reads the declarations its dependencies emit
-- Consumers reading the outputs of a dependency in their batch run with it and take their hash once it ends. They wait and look up first where the outputs on disk give a cached key, or are absent while other members of the batch hit
+- Consumers reading the outputs of a dependency in their batch run with it and take their hash once it ends
+- Such consumers wait and look up first where outputs on disk give a cached key, or are absent while other batch members hit
 - Tests take their seed from the task hash or an explicit `--seed`. The `explore` target draws and prints a fresh seed
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
 - Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `.config/nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
-- Rows only some systems can run state them in `platforms`, and other systems leave them out of the graph
+- Rows only some systems can run state them in `platforms`, and every system keeps them in its graph
+- Other systems hold such rows uncached and without inputs, and their executor ends each without running it
+- Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
+- Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
+- Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
+- `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers
-- Projects made of several parts state a list under `clean`, one contribution per part with its own `cwd`, and the plugin joins them into one target
+- Projects made of parts state a list under `clean`, one contribution per part with its own `cwd`, and the plugin joins them into one target
 - Publish rows state the variables they read in `credentials`
 - Publish rows wait on the publishing of their dependencies
-- Track what a plugin reads while inferring targets, tools it looked for in vain included. Use glob listings when the target depends on which paths exist
+- Track what a plugin reads while inferring targets, tools it looked for in vain included
+- Use glob listings when the target depends on which paths exist
 - `Plugin` tracks each matched file, the matches and manifests beside it, and whether its folder is a workspace project
 - Name other folders an entry depends on in `folders`, and `Plugin` tracks their manifests and whether each is a workspace project
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
@@ -55,7 +64,7 @@ Workspace configuration and operations for Nx plugins.
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - Patched TypeScript tools hash provider and tool release on every system, and file bytes where an installed file differs from its provider's copy
-- A new linter alone leaves the compiler key intact
+- New linters alone leave the compiler key intact
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
@@ -63,7 +72,8 @@ Workspace configuration and operations for Nx plugins.
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - Consumers of generated files run after `codegen` and `^codegen`. Each generator also depends on `^codegen`
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
-- `{ fileset, includeIgnored: true }` hashes tracked, gitignored and symlinked paths on disk, and `nx affected` selects its tasks by changes to tracked ones
+- `{ fileset, includeIgnored: true }` hashes tracked, gitignored and symlinked paths on disk
+- `nx affected` selects tasks of such filesets by changes to tracked paths
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
 - Cargo tasks hash the digest `resolve` writes for their crate in place of `Cargo.lock` and the root manifest
 - Python editable builds hash declared import links and typing markers, and wheel builds hash packaged sources
@@ -74,10 +84,13 @@ Workspace configuration and operations for Nx plugins.
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
-- `pnpm-lock.yaml` alone decides what an edited override moved. Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
+- `pnpm-lock.yaml` alone decides what an edited override moved
+- Dependencies moved between installed versions or peer variants select their readers
+- Importers dropping a dependency select the readers of that package
 - Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Markdown is outside the default task inputs. `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
+- Markdown is outside the default task inputs
+- `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
 
 ## [04]-[EXECUTION]

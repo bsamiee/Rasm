@@ -326,7 +326,7 @@ Inference rules:
 - `NxCheckTarget` targets run in `check--msbuild`, which hashes the sources below the project
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
-- Projects foreign to this OS keep `build` and lose `test` and `bench`
+- Projects foreign to this OS keep `build`, keep their suites as rows the executor ends, and lose `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
 - `upgrade` restores updated versions and rewrites their lock files
 

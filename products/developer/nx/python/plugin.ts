@@ -514,6 +514,7 @@ const plugin = Plugin({
                         ? [
                               {
                                   verb: 'install',
+                                  local: true,
                                   target: {
                                       executor: context.nxExecutor('run'),
                                       weight: reached.some((id) => manifests[id]?.compiles === true) ? context.cores : Number.clamp(built.length, { minimum: 1, maximum: context.cores }),

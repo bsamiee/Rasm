@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-rhino';
 import { packYak } from '@rasm/nx-rhino/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Schema } from 'effect';
+import { Array, Formatter, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -14,6 +14,7 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
+const decodeSystems = Schema.decodeUnknownSync(Schema.Struct({ platforms: Schema.Array(Schema.String) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -40,23 +41,28 @@ describe('pack', () => {
     it.for([
         { supported: 'macOS', system: 'darwin' },
         { supported: 'Windows', system: 'win32' },
-    ])('registers pack, install, dev, and release publish for a plug-in supporting $supported alone on that system only', async ({ supported, system }, { workspace }) => {
+    ])('registers pack, install, dev, and release publish for a plug-in supporting $supported alone, uncached and without inputs on every other system', async ({ supported, system }, { workspace }) => {
         const { nodes } = await workspace.write({ 'Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0', Configurations: 'Debug;Release' }, `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${supported}" />\n  </ItemGroup>\n`) }).graph(plugin);
         const targets = nodes['Arches']?.data.targets ?? {};
-        const expected = process.platform === system;
+        const kept = process.platform !== system;
 
-        expect(['pack', 'install', 'dev', 'nx-release-publish'].map((name) => Record.has(targets, name))).toStrictEqual([expected, expected, expected, expected]);
+        expect(['pack', 'install', 'dev', 'nx-release-publish'].map((name) => [decodeSystems(targets[name]?.metadata).platforms, targets[name]?.cache === false && targets[name].inputs?.length === 0])).toStrictEqual(Array.replicate([[system], kept], 4));
     });
 
-    it('declares MSBuild configurations on pack, omits Rhino install and dev on Linux, and selects pack when a build source changes', async ({ workspace }) => {
+    it('declares MSBuild configurations on pack, states the Rhino hosts of install and dev, and selects pack when a build source changes', async ({ workspace }) => {
         const graph = await workspace
             .write({ 'Arches/Arches.csproj': rhinoPlugIn({ Configurations: 'Debug;Release' }), 'Arches/Command.cs': 'class Command;\n', 'Arches/project.json': Formatter.formatJson({ name: 'Arches', targets: { build: { executor: 'nx:noop', inputs: ['default'], outputs: ['{workspaceRoot}/out/publish'] } } }) })
             .graph(plugin, { outputPath: 'out/package' });
         const targets = graph.nodes['Arches']?.data.targets ?? {};
-        const rhinoHost = process.platform === 'darwin' || process.platform === 'win32';
+        const rhinoHosts = ['darwin', 'win32'];
         const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson: readNxJson(workspace.root), targets: ['pack'], touchedFiles: calculateFileChanges(['Arches/Command.cs']) });
 
-        expect({ configurations: Record.keys(targets['pack']?.configurations ?? {}).toSorted(), install: Record.has(targets, 'install'), dev: Record.has(targets, 'dev'), affected: affectedTaskIds.has('Arches:pack') }).toStrictEqual({ configurations: ['release'], install: rhinoHost, dev: rhinoHost, affected: true });
+        expect({ configurations: Record.keys(targets['pack']?.configurations ?? {}).toSorted(), install: decodeSystems(targets['install']?.metadata).platforms, dev: decodeSystems(targets['dev']?.metadata).platforms, affected: affectedTaskIds.has('Arches:pack') }).toStrictEqual({
+            configurations: ['release'],
+            install: rhinoHosts,
+            dev: rhinoHosts,
+            affected: true,
+        });
     });
 
     it.for([
