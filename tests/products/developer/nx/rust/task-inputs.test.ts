@@ -52,14 +52,15 @@ describe('Dylint libraries', () => {
         { library: 'a workspace of its own', folder: 'dylint/lints', preamble: '[workspace]\n\n' },
     ])('hashes sources of a Dylint library that is $library only on platforms running Dylint', async ({ folder, preamble }, { workspace, crates, hashed }) => {
         crates(PACKAGES);
-        const before = await hashed('kit', 'check', {
+        const target = platform === 'win32' ? 'check--clippy' : 'check--dylint';
+        const before = await hashed('kit', target, {
             'Cargo.toml': `${readFileSync(join(workspace.root, 'Cargo.toml'), 'utf-8')}\n[workspace.metadata.dylint]\nlibraries = [{ path = "${folder}" }]\n`,
             [`${folder}/Cargo.toml`]: `${preamble}[package]\nname = "lints"\nedition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n`,
             [`${folder}/src/lib.rs`]: '',
         });
 
-        const unread = await hashed('kit', 'check', { [`${folder}/rules/rule.md`]: '# Rule\n' });
-        const edited = await hashed('kit', 'check', { [`${folder}/src/lib.rs`]: 'pub fn register() {}\n' });
+        const unread = await hashed('kit', target, { [`${folder}/rules/rule.md`]: '# Rule\n' });
+        const edited = await hashed('kit', target, { [`${folder}/src/lib.rs`]: 'pub fn register() {}\n' });
 
         expect([unread === before, edited === before]).toStrictEqual([true, platform === 'win32']);
     });
@@ -74,7 +75,7 @@ describe('Clippy configuration', () => {
         vi.stubEnv('CLIPPY_CONF_DIR', variable);
         const folders = ['other/clippy.toml', 'nested/other/clippy.toml', 'nested/.config/clippy.toml', 'nested/crates/kit/other/clippy.toml'];
         const limited = (files: readonly string[], limit: number) => Record.fromIterableWith(files, (file) => [file, `too-many-arguments-threshold = ${limit}\n`]);
-        const before = await hashed('kit', 'check', {
+        const before = await hashed('kit', 'check--clippy', {
             'nested/Cargo.toml': readFileSync(join(workspace.root, 'Cargo.toml'), 'utf-8'),
             'nested/.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`,
             'nested/crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\n',
@@ -84,13 +85,13 @@ describe('Clippy configuration', () => {
 
         const unread = await hashed(
             'kit',
-            'check',
+            'check--clippy',
             limited(
                 folders.filter((file) => file !== read),
                 1,
             ),
         );
-        const edited = await hashed('kit', 'check', limited([read], 1));
+        const edited = await hashed('kit', 'check--clippy', limited([read], 1));
 
         expect([unread === before, edited === before]).toStrictEqual([true, false]);
     });
@@ -109,10 +110,10 @@ describe('feature unification', () => {
         });
         const compiles = () => cargo('check', '--package', 'selected', '--quiet').status === 0;
         const compiled = compiles();
-        const before = await hashed('selected', 'check', {});
+        const before = await hashed('selected', 'check--clippy', {});
 
         crates({ unrelated: reading('') });
-        const after = await hashed('selected', 'check', {});
+        const after = await hashed('selected', 'check--clippy', {});
 
         expect([compiled !== compiles(), before !== after]).toStrictEqual([unified, unified]);
     });

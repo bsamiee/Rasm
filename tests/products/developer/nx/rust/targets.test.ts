@@ -77,7 +77,7 @@ describe('check', () => {
         const graph = await crates(PACKAGES).write(files).graph(rust);
         cargo('generate-lockfile');
 
-        await expect(workspace.execute(runCargo, { graph, project, target: 'check' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(runCargo, { graph, project, target: 'check--clippy' })).resolves.toMatchObject({ success: true });
     });
 
     test.for([
@@ -90,10 +90,15 @@ describe('check', () => {
             .graph(rust);
         cargo('generate-lockfile');
 
-        const { 'kit:check': checked } = await workspace.batch(runCargo, { graph, projects: ['kit'], target: 'check' });
+        const checked = await Promise.all(
+            ['check--clippy', 'check--rustdoc'].map(async (target) => {
+                const batch = await workspace.batch(runCargo, { graph, projects: ['kit'], target });
+                return batch[`kit:${target}`];
+            }),
+        );
 
-        expect(checked?.success).toBe(false);
-        expect([checked?.terminalOutput.includes('identity_op'), checked?.terminalOutput.includes('unresolved link')]).toStrictEqual([!clippy, !rustdoc]);
+        expect(checked.map((result) => result?.success)).toStrictEqual([clippy, rustdoc]);
+        expect([checked[0]?.terminalOutput.includes('identity_op'), checked[1]?.terminalOutput.includes('unresolved link')]).toStrictEqual([!clippy, !rustdoc]);
     });
 
     test.for([
@@ -105,9 +110,9 @@ describe('check', () => {
             .write({ 'Cargo.toml': LINTED })
             .graph(rust);
 
-        const [checked, fixed] = await Promise.all(['check', 'fix'].map((target) => workspace.targetOptions(runCargo.options, { graph, project: 'kit', target })));
+        const [fixed, ...checked] = await Promise.all(['fix', ...check.map((tool) => `check--${tool === 'doc' ? 'rustdoc' : tool}`)].map((target) => workspace.targetOptions(runCargo.options, { graph, project: 'kit', target })));
 
-        expect([checked?.commands.map(({ args }) => args[0]), fixed?.commands.map(({ args }) => args[0])]).toStrictEqual([check, fix]);
+        expect([checked.flatMap(({ commands }) => commands.map(({ args }) => args[0])), fixed?.commands.map(({ args }) => args[0])]).toStrictEqual([check, fix]);
     });
 });
 
@@ -242,8 +247,8 @@ describe('nx-release-publish', () => {
 
 describe('upgrade', () => {
     test.for([
-        { case: 'the Dylint libraries and the toolchain they pin first', files: { 'Cargo.toml': LINTED }, commands: ['dylint', 'upgrade', 'update', 'clean'] },
-        { case: 'no Dylint library where the workspace names none', files: {}, commands: ['upgrade', 'update', 'clean'] },
+        { case: 'the Dylint libraries and the toolchain they pin first', files: { 'Cargo.toml': LINTED }, commands: ['dylint', 'upgrade', 'update'] },
+        { case: 'no Dylint library where the workspace names none', files: {}, commands: ['upgrade', 'update'] },
     ])('moves $case', async ({ files, commands }, { workspace, crates }) => {
         const graph = await crates({ ...PACKAGES, ...LINTS })
             .write({ 'package.json': '{ "name": "repo", "private": true, "nx": {} }', ...files })
