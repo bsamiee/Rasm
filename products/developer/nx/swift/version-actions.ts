@@ -21,8 +21,6 @@ const decodeFeedMetadata = Schema.decodeUnknownOption(Schema.Struct({ feed: Sche
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const describeCause = (cause: unknown): string => (Error.isError(cause) ? cause.message : Formatter.format(cause));
-
 const xmlPlistVersion = Effect.fnUntraced(function* (text: string, version?: string) {
     const [found, ...others] = yield* XcodeProject.plistValues(text, VERSION_KEY);
     const { text: stated, line = 1, column = 1 } = yield* found?.name === 'string' && others.length === 0 ? Effect.succeed(found) : Effect.fail(new Cause.UnknownError(VERSION_KEY, `states no single ${VERSION_KEY} string`));
@@ -39,7 +37,7 @@ const SwiftVersionActions = versionActions({
     options: Options,
     manifests: (_, { manifest }) => Array.fromNullishOr(manifest),
     decode: ({ text, file }) => {
-        const fail = (cause: unknown) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${describeCause(cause)}`);
+        const fail = (cause: unknown) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`);
         return extname(file) === '.plist' ? plistVersion(text).pipe(Effect.mapBoth({ onSuccess: String.trim, onFailure: fail })) : XcodeProject.readVersion(text).pipe(Effect.mapError(fail));
     },
 })({

@@ -87,7 +87,13 @@ const plugin = Plugin({
                           const tree = NxWorkspace.ancestorsOrSelf(root).find((at) => existsSync(join(workspaceRoot, at, 'CMakePresets.json'))) ?? root;
                           const lists = yield* NxWorkspace.read(join(workspaceRoot, root, CMakeLists.filename));
                           const declared = Option.map(lists, (text) => new CMakeLists({ text, file: posix.join(root, CMakeLists.filename) }).commands.find((command) => command.name === 'project')?.words[0]?.value);
-                          const name = readProjectName(root, Option.getOrUndefined(Option.filter(declared, (word) => word?.includes('$') === false)));
+                          const name = readProjectName(
+                              root,
+                              declared.pipe(
+                                  Option.filter((word) => word?.includes('$') === false),
+                                  Option.getOrUndefined,
+                              ),
+                          );
                           const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
                           const read = Record.keys(presets.read);
                           const sources = [...presets.tracked, ...['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file))];
@@ -113,7 +119,7 @@ const plugin = Plugin({
                       { concurrency: 'unbounded' },
                   );
               });
-        const prefixes = prepared.flat(2);
+        const prefixes = prepared.flat().flat();
         const installs = Record.map(Array.groupBy(prefixes, Struct.get('root')), (rows) => ({
             sources: rows.flatMap(Struct.get('sources')),
             installed: rows.flatMap(Struct.get('installed')),
@@ -162,8 +168,6 @@ const plugin = Plugin({
             const roots = unique(Record.values(manifest.nx.packages).map(Struct.get('root')));
             const native = Struct.pick(installs, roots);
 
-            // --- [COMPILES]
-
             const staged = prefixes.filter(({ owner, loader }) => (isProjectFile ? contained.has(owner) : owner === descriptor || transitive.includes(owner)) && loaders.includes(loader));
             const producers = Array.dedupeWith(staged, (one, other) => one.root === other.root && one.target === other.target).map((prefix): TargetDependencyConfig => ({ projects: [NxWorkspace.projectAt(prefix.root)], target: prefix.target }));
             const prerequisites = [...(isProjectFile ? dep(Array.difference(transitive, [...contained]), install) : dep(transitive, build)), ...producers];
@@ -171,8 +175,6 @@ const plugin = Plugin({
             const step = { cache: true, weight: cores, inputs: [...inputs, ...(producers.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])], ...(prerequisites.length > 0 && { dependsOn: prerequisites }) };
             const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
             const compiling = { ...editor, ...(staged.length > 0 && { packages: Record.fromIterableWith(staged, ({ destination, folder }) => [destination, folder]) }) };
-
-            // --- [PROJECT_TARGETS]
 
             const pluginDirs = folders(manifest);
             const located = pluginDirs.map((folder) => ({ folder, at: posix.join(root, folder) })).filter(({ at }) => NxWorkspace.isContained(at));
@@ -185,8 +187,6 @@ const plugin = Plugin({
                 }),
                 row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...step, options: { ...compiling, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
             ];
-
-            // --- [PLUGIN_TARGETS]
 
             const [hosts, users] = Array.partition(
                 loaders,

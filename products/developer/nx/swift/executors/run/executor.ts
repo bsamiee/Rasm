@@ -10,7 +10,7 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const COMPILER_INVOCATION = /swiftc .* -module-name .*@(?<list>(?:\\.|\S)+\.SwiftFileList)/v;
+const COMPILER_INVOCATION = /swiftc(?= ).* -module-name .* @(?<list>(?:\\.|[^\s\\])+\.SwiftFileList)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const readInvocations = Effect.fnUntraced(function* (...logs: readonly string[])
             .split('\n')
             .toReversed(),
     );
-    const newest = new Map(lines.toReversed().flatMap((line) => Array.fromNullishOr(COMPILER_INVOCATION.exec(line)?.groups?.['list']).map((list) => [list.replaceAll(/\\(.)/gv, '$1'), line] as const)));
+    const newest = new Map(lines.toReversed().flatMap((line) => Array.fromNullishOr(COMPILER_INVOCATION.exec(line)?.groups?.['list']).map((list) => [list.replaceAll(/\\(?=.)/gv, ''), line] as const)));
     const records = yield* Effect.forEach(
         newest,
         ([list, line]) =>
@@ -80,7 +80,7 @@ const run = executor(
         );
         const requested = [...sources.values()];
         const folders = (record?.folders ?? []).map((held) => resolve(root, held));
-        const modified = (at: string) => Effect.map(Effect.option(fs.stat(at)), (found) => Option.flatMap(found, Struct.get('mtime')));
+        const modified = (at: string) => fs.stat(at).pipe(Effect.option, Effect.map(Option.flatMap(Struct.get('mtime'))));
         const readCurrent = Effect.fnUntraced(function* (at: string) {
             const written = yield* modified(at);
             const compiled = Option.isNone(written) ? [] : (yield* readInvocations(at)).flatMap(Struct.get('sources'));
@@ -90,11 +90,12 @@ const run = executor(
                 { concurrency: 'unbounded' },
             );
             const current = Array.difference(requested, compiled).length === 0 && edits.every((edited) => Option.isSome(edited) && Option.exists(written, (date) => edited.value <= date));
-            return Option.liftPredicate(compiled, () => current);
+            return current ? Option.some(compiled) : Option.none();
         });
         const writeLog = Effect.fnUntraced(function* (at: string, round: readonly Array.NonEmptyReadonlyArray<string>[]) {
             const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(at) });
-            const [printed, merged] = [join(staging, 'printed'), join(staging, 'merged')];
+            const printed = join(staging, 'printed');
+            const merged = join(staging, 'merged');
             const teed = fs.sink(printed, { flag: 'a' }).pipe(
                 Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
                 Sink.as(new Uint8Array()),

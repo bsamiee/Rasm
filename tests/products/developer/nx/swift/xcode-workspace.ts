@@ -5,7 +5,8 @@ import { Xml } from 'effect/encoding';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const plistNode = (value: unknown): Xml.Element => (Predicate.isReadonlyObject(value) ? { name: 'dict', attributes: {}, children: Record.toEntries(value).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) } : { name: 'string', attributes: {}, children: [`${value}`] });
+const plistNode = (value: unknown): Xml.Element =>
+    Predicate.isReadonlyObject(value) ? { name: 'dict', attributes: {}, children: Record.toEntries(value).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) } : { name: 'string', attributes: {}, children: [Predicate.isString(value) ? value : Formatter.formatJson(value)] };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

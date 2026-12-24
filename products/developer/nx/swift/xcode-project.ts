@@ -30,10 +30,8 @@ interface Reference {
     readonly path?: string | undefined;
 }
 
-type Installed = Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>>;
-
 const listOf = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const scriptInputs = (files: string, lists: string) => Schema.Struct({ files: listOf(Schema.String), lists: listOf(Schema.String), script: Schema.optionalKey(Schema.String) }).pipe(Schema.encodeKeys({ files, lists }));
+const ScriptInputs = Schema.Struct({ files: listOf(Schema.String), lists: listOf(Schema.String), script: Schema.optionalKey(Schema.String) });
 const BuildSettings = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const FileReference = Schema.Union([Schema.String, Schema.Struct({ anchor: Schema.String, 'relative-path': Schema.optionalKey(Schema.String) })]);
 const Configuration = Schema.Union([Schema.String, Schema.Struct({ name: Schema.NonEmptyString, file: Schema.optionalKey(FileReference) })]);
@@ -53,8 +51,8 @@ const decodeProject = Schema.decodeUnknownEffect(
                 configurations: Configuration.pipe(Schema.Array, Schema.optionalKey),
                 'specialized-configurations': Configuration.pipe(Schema.Array, Schema.optionalKey),
                 'build-settings': BuildSettings,
-                'build-phases': listOf(Schema.Union([Schema.String, scriptInputs('input-paths', 'input-file-list-paths')])),
-                'build-rules': listOf(scriptInputs('input-files', 'input-file-lists')),
+                'build-phases': listOf(Schema.Union([Schema.String, ScriptInputs.pipe(Schema.encodeKeys({ files: 'input-paths', lists: 'input-file-list-paths' }))])),
+                'build-rules': listOf(ScriptInputs.pipe(Schema.encodeKeys({ files: 'input-files', lists: 'input-file-lists' }))),
                 'package-product-members': listOf(Schema.Struct({ package: Schema.optionalKey(Schema.String), 'product-name': Schema.NonEmptyString })),
                 dependencies: listOf(Schema.Union([Schema.String, Schema.Struct({ project: Schema.optionalKey(FileReference), package: Schema.optionalKey(Schema.String), 'product-name': Schema.optionalKey(Schema.NonEmptyString) })])),
             }),
@@ -95,7 +93,7 @@ const plistValues = Effect.fnUntraced(function* (text: string, key: string) {
 
 // --- [CONTAINERS]
 
-const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Installed }>) {
+const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
     const entries = (yield* NxWorkspace.list(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));
@@ -169,7 +167,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, file: 
     const path = posix.dirname(file);
     const root = posix.dirname(path);
     const element = yield* readRoot(workspaceRoot, file, 'Workspace');
-    const projects = Array.dedupe(UndefinedOr.match(element, { onUndefined: () => [], onDefined: (held) => workspaceMembers(held, root, root) })).toSorted();
+    const projects = Array.dedupe(element === undefined ? [] : workspaceMembers(element, root, root)).toSorted();
     return {
         path,
         file,
@@ -261,7 +259,12 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     const installable = APPLICATION_TYPES.has(target['product-type']) && expanded('SKIP_INSTALL') !== 'YES';
                     const plist = references.find(({ setting }) => setting === 'INFOPLIST_FILE')?.path;
                     const plistText = installable && plist !== undefined ? yield* NxWorkspace.read(resolve(workspaceRoot, plist)).pipe(Effect.mapError(failWith(plist, 'unreadable'))) : Option.none();
-                    const stated = (yield* Effect.forEach(Option.toArray(plistText), (text) => plistValues(text, 'SUFeedURL').pipe(Effect.mapError(failWith(plist ?? path, 'undecodable'))))).flat().find(({ name, text }) => name === 'string' && text.length > 0)?.text;
+                    const values = yield* plistText.pipe(
+                        Option.toArray,
+                        Effect.forEach((text) => plistValues(text, 'SUFeedURL')),
+                        Effect.mapError(failWith(plist ?? path, 'undecodable')),
+                    );
+                    const stated = values.flat().find(({ name, text }) => name === 'string' && text.length > 0)?.text;
                     const raw = stated ?? settings.get('INFOPLIST_KEY_SUFeedURL');
                     const feed = UndefinedOr.map(raw, expand);
                     yield* installable && raw !== undefined && (feed === undefined || (feed === '' && stated !== undefined)) ? Effect.fail(new Cause.UnknownError(raw, `${plist ?? path} unresolved SUFeedURL`)) : Effect.void;
