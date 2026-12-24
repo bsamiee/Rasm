@@ -8,9 +8,6 @@
     ],
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
         "./checks": "./checks.ts",
         "./emit-files": "./emit-files.ts",
