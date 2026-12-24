@@ -33,34 +33,24 @@ const decodeProducers = Schema.decodeUnknownEffect(
     { onExcessProperty: 'error' },
 );
 
-const Generator = {
-    file: 'codegen.ts',
-    Module,
-    Source,
-    Description,
-    resolve: (workspaceRoot: string, module: string) => createRequire(join(workspaceRoot, 'package.json')).resolve(module),
-    load: Effect.fnUntraced(function* (workspaceRoot: string, generators: readonly (typeof Module.Type)[]) {
-        const loaded = yield* Effect.forEach(generators, ({ module, options = {} }) =>
-            Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(Generator.resolve(workspaceRoot, module)).href), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : `${module} does not load`) }).pipe(
-                Effect.flatMap(decodeModule),
-                Effect.flatMap(({ default: stated }) => decodeProducers(Predicate.isFunction(stated) ? stated(options) : stated)),
-            ),
-        );
-        return Record.fromEntries(loaded.flatMap(Record.toEntries));
-    }),
-    sources: (producers: Record.ReadonlyRecord<string, typeof Producer.Type>) => Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? [producer.source] : Record.values(producer.sources)))),
-    template: (output: string) => (output.startsWith('{') ? output : `{projectRoot}/${output}`),
-} as const;
+const resolve = (workspaceRoot: string, module: string) => createRequire(join(workspaceRoot, 'package.json')).resolve(module);
+const load = Effect.fnUntraced(function* (workspaceRoot: string, generators: readonly (typeof Module.Type)[]) {
+    const loaded = yield* Effect.forEach(generators, ({ module, options = {} }) =>
+        Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(resolve(workspaceRoot, module)).href), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : `${module} does not load`) }).pipe(
+            Effect.flatMap(decodeModule),
+            Effect.flatMap(({ default: stated }) => decodeProducers(Predicate.isFunction(stated) ? stated(options) : stated)),
+        ),
+    );
+    return Record.fromEntries(loaded.flatMap(Record.toEntries));
+});
+const sources = (producers: Record.ReadonlyRecord<string, typeof Producer.Type>) => Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? [producer.source] : Record.values(producer.sources))));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-const handle = ({ workspaceRoot, generators }: { readonly workspaceRoot: string; readonly generators: readonly (typeof Module.Type)[] }) =>
-    Effect.map(Generator.load(workspaceRoot, generators), (producers): typeof Description.Type => ({
-        outputs: Record.keys(producers),
-        sources: Generator.sources(producers),
-        binaries: Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? producer.commands.map(([binary]) => binary) : []))),
-    }));
+const Generator = Object.assign(
+    ({ workspaceRoot, generators }: { readonly workspaceRoot: string; readonly generators: readonly (typeof Module.Type)[] }) =>
+        Effect.map(load(workspaceRoot, generators), (producers): typeof Description.Type => ({ outputs: Record.keys(producers), sources: sources(producers), binaries: Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? producer.commands.map(([binary]) => binary) : []))) })),
+    { file: 'codegen.ts', Module, Source, Description, resolve, load, sources, template: (output: string) => (output.startsWith('{') ? output : `{projectRoot}/${output}`) } as const,
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Generator, handle };
+export { Generator };

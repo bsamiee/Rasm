@@ -6,7 +6,7 @@ import { join, relative, sep, win32 } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { Array, Cause, Context, Effect, Exit, Formatter, Function, Layer, ManagedRuntime, Number, Option, Pool, Predicate, Record, Result, Schema, Semaphore, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Effect, Exit, Formatter, Function, Layer, ManagedRuntime, Number, Option, Pool, Predicate, Record, Result, Schema, Semaphore, Struct } from 'effect';
 import { isContainedRelativePath, normalizePath } from 'nx/src/utils/path';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -47,16 +47,17 @@ const send = (pool: Pool.Pool<Worker>, request: typeof WorkerRequest.Type, subje
     Pool.use(pool, (worker) =>
         worker.threadId === -1
             ? Effect.as(Pool.invalidate(pool, worker), Option.none<typeof WorkerReply.Type>())
-            : Effect.sync(() => {
-                  worker.ref();
-                  worker.postMessage(request, []);
-              }).pipe(
+            : Effect.raceAllFirst([
+                  received(worker, subject, 'message'),
+                  Effect.flatMap(received(worker, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
                   Effect.andThen(
-                      Effect.raceFirst(
-                          received(worker, subject, 'message'),
-                          Effect.flatMap(received(worker, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
-                      ),
+                      Effect.sync(() => {
+                          worker.ref();
+                          worker.postMessage(request, []);
+                      }),
+                      Effect.never,
                   ),
+              ]).pipe(
                   Effect.flatMap(([raw]) => Effect.fromOption(decodeReply(raw), () => new Cause.UnknownError(raw, subject))),
                   Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.sync(() => worker.unref()) : Pool.invalidate(pool, worker))),
                   Effect.asSome,
@@ -110,8 +111,11 @@ Option.filter(Option.fromNullishOr(parentPort), () => import.meta.main).pipe(
             });
             const run = Effect.fnUntraced(function* ({ worker, env, source, task }: typeof WorkerRequest.Type) {
                 type Reply = Record.ReadonlyRecord<string, unknown>;
-                const loadedModule = yield* Effect.tryPromise({ try: (): Promise<{ readonly handle?: (input: Reply) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> }> => import(worker), catch: toEvaluateError });
-                const handle = yield* UndefinedOr.match(loadedModule.handle, { onUndefined: () => Effect.fail({ message: `${worker} exports no handle function` }), onDefined: Effect.succeed });
+                const loadedModule = yield* Effect.tryPromise({ try: (): Promise<Reply> => import(worker), catch: toEvaluateError });
+                const handle = yield* Effect.fromOption(
+                    Array.findFirst(Record.values(loadedModule), (held): held is (input: Reply) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> => Predicate.isFunction(held)),
+                    () => ({ message: `${worker} exports no function` }),
+                );
                 Record.keys<string, unknown>(process.env).forEach((key) => {
                     Reflect.deleteProperty(process.env, key);
                 });

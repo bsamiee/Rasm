@@ -1,8 +1,10 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,6 +51,18 @@ describe('NxWorkspace.normalizeRoot', () => {
         { root: './', normalized: '.' },
     ])('normalizes $root to $normalized', ({ root, normalized }) => {
         expect(NxWorkspace.normalizeRoot(root)).toBe(normalized);
+    });
+});
+
+describe('NxWorkspace.userCache', () => {
+    it.for([
+        { stated: '/caches', cache: '/caches' },
+        { stated: '', cache: join(homedir(), '.cache') },
+        { stated: undefined, cache: join(homedir(), '.cache') },
+    ])('reads $cache where XDG_CACHE_HOME is $stated', async ({ stated, cache }) => {
+        vi.stubEnv('XDG_CACHE_HOME', stated);
+
+        await expect(Runtime(NxWorkspace.userCache)).resolves.toBe(cache);
     });
 });
 

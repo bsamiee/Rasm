@@ -5,7 +5,7 @@
     "properties": {
         "commands": {
             "type": "array",
-            "description": "Commands and executor steps run in order or concurrently as parallel states, past a failure as keepGoing states, a command holding {args.file} running once per dependency output the task hashes, as its absolute path",
+            "description": "Commands run in order or concurrently as parallel states, past a failure as keepGoing states, a command holding {args.file} running once per dependency output the task hashes, as its absolute path",
             "default": [],
             "items": {
                 "anyOf": [
@@ -21,12 +21,10 @@
                         },
                         "required": ["command"],
                         "additionalProperties": true
-                    },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
+                    }
                 ]
             }
         },
-        "directories": { "type": "array", "description": "Directories created recursively before running commands, relative to the workspace root", "default": [], "items": { "type": "string" } },
         "cwd": { "type": "string", "description": "Default working directory relative to the workspace root", "default": "." },
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Default environment variables applied to every command" },
         "parallel": { "type": "boolean", "description": "Runs entries concurrently when true, or in order when false", "default": false },
@@ -34,5 +32,5 @@
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,
-    "description": "Runs lists of commands and executor steps with per-command cwd and env"
+    "description": "Runs lists of commands with per-command cwd and env"
 }

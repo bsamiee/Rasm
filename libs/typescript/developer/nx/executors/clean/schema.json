@@ -25,7 +25,6 @@
                 ]
             }
         },
-        "cwd": { "type": "string", "description": "Default folder commands run in, relative to the workspace root", "default": "." },
         "patterns": { "type": "array", "description": "Globs removed beside declared target outputs, relative to the workspace root, each led by ! keeping its matches from every other glob", "default": [], "items": { "type": "string" } },
         "cache": { "type": "boolean", "description": "Includes cacheCommands and cachePatterns when true", "default": false },
         "cacheCommands": {

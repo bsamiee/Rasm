@@ -80,6 +80,16 @@ describe('package executor', () => {
     });
 
     test.for([
+        { options: { source: 'app/dist' }, entries: ['.hidden/a.js', 'main.js', 'notes.md'] },
+        { options: { source: 'app/dist/main.js' }, entries: ['main.js'] },
+        { options: { source: 'app/dist', exclude: ['**/*.md', '.hidden/**'] }, entries: ['main.js', 'main.js.map'] },
+    ])('writes $entries given $options', async ({ options, entries }, { workspace, packed }) => {
+        await packed({ 'app/dist/main.js': '', 'app/dist/main.js.map': '{}', 'app/dist/notes.md': '', 'app/dist/.hidden/a.js': '', 'app/dist/earlier.zip': '' }, { outputPath: 'out/app.zip', ...options }, {});
+
+        await expect(unpacked(join(workspace.root, 'out/app.zip')).then((held) => held.map(([name]) => name))).resolves.toStrictEqual(entries);
+    });
+
+    test.for([
         { options: { outputPath: 'out' }, archive: 'scope-app.zip' },
         { options: { outputPath: 'out/given.zip' }, archive: 'given.zip' },
         { options: { outputPath: 'out', name: 'bundle' }, archive: 'bundle.zip' },

@@ -1,7 +1,6 @@
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import process, { platform } from 'node:process';
-import { parseArgs } from 'node:util';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
 import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -92,7 +91,7 @@ const Launch = {
     Channel,
     Sampling,
     Toolchain,
-    prepare: Effect.fnUntraced(function* ({ id, target, project, context, words, seed: override }: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly words: readonly string[]; readonly seed: unknown }) {
+    prepare: Effect.fnUntraced(function* ({ id, target, project, context, seed: stated }: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly seed: unknown }) {
         const declared = project.data.targets?.[target];
         const policy = yield* decodePolicy(declared?.metadata?.['launch']);
         const host: unknown = project.data.metadata?.['host'];
@@ -103,21 +102,13 @@ const Launch = {
         const groups = [project.data.metadata, declared?.options, configuration, { channels: inherited }].flatMap((settings: unknown) => (Predicate.hasProperty(settings, 'channels') && settings.channels !== undefined ? [settings.channels] : []));
         const channels = Array.dedupe((yield* decodeChannels(groups)).flat());
         return yield* UndefinedOr.match(policy.sampling, {
-            onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, words })),
+            onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, sampled: Array.empty<string>() })),
             onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
-                const { seedArg, forwarded } = Array.match(words, {
-                    onEmpty: () => ({ seedArg: undefined, forwarded: words }),
-                    onNonEmpty: (args) => {
-                        const { tokens, values } = parseArgs({ args: [...args], options: { seed: { type: 'string' } }, strict: false, tokens: true });
-                        const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'seed' ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
-                        return { seedArg: values.seed, forwarded: args.filter((_, index) => !stated.has(index)) };
-                    },
-                });
                 const seed = yield* policy.fresh === true
                     ? SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)))
-                    : UndefinedOr.match(override ?? seedArg, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
+                    : UndefinedOr.match(stated, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                 const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: `${seed}` }) });
-                return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, words: [...flags.map((flag) => `${flag}=${seed}`), ...forwarded] };
+                return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, sampled: flags.map((flag) => `${flag}=${seed}`) };
             }),
         });
     }),

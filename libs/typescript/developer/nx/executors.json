@@ -13,9 +13,9 @@
             "schema": "./executors/codegen/schema.json",
             "description": "Produces every output of the generator modules in private folders, building the flake packages of a batch in one evaluation, and publishes the outputs of a task together"
         },
-        "package": { "implementation": "./dist/executors/package/executor#packageArchive", "schema": "./executors/package/schema.json", "description": "Writes a deterministic ZIP archive preserving Unix modes from a source path or dependency outputs, replacing earlier archives" },
+        "package": { "implementation": "./dist/executors/package/executor#packageArchive", "schema": "./executors/package/schema.json", "description": "Writes a deterministic ZIP archive of a source path or dependency outputs, preserving Unix modes and replacing earlier archives" },
         "release-publish": { "implementation": "./dist/executors/release-publish/executor#releasePublish", "schema": "./executors/release-publish/schema.json", "description": "Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens", "hidden": true },
-        "run": { "implementation": "./dist/executors/run/executor#runCommands", "schema": "./executors/run/schema.json", "description": "Runs lists of commands and executor steps with per-command cwd and env" },
-        "upgrade": { "implementation": "./dist/executors/upgrade/executor#upgrade", "schema": "./executors/upgrade/schema.json", "description": "Runs the upgrade commands and executor steps of every tool of a project, then removes what they left stale" }
+        "run": { "implementation": "./dist/executors/run/executor#runCommands", "schema": "./executors/run/schema.json", "description": "Runs lists of commands with per-command cwd and env" },
+        "upgrade": { "implementation": "./dist/executors/upgrade/executor#upgrade", "schema": "./executors/upgrade/schema.json", "description": "Runs the upgrade commands and executor steps of every tool of a project" }
     }
 }

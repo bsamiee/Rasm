@@ -333,6 +333,40 @@ describe('inferred projects', () => {
         expect(project?.targets?.['clean']).toStrictEqual(clean === undefined ? undefined : expect.objectContaining(clean));
     });
 
+    it('hold one clean target of every contribution they state, each command in the folder of its own', async ({ workspace }) => {
+        const app: Plugin['ProjectDefinition'] = {
+            clean: [
+                { cwd: 'app', commands: [['first', 'clean']], patterns: ['app/*.first'], dependsOn: ['stop'], metadata: { description: 'Clears first' } },
+                { cwd: 'tools', cacheCommands: [['second', 'prune']], cachePatterns: ['app/*.second'], dependsOn: ['halt'], parallelism: false, metadata: { description: 'Clears second' } },
+                { cachePatterns: ['app/*.third'] },
+            ],
+        };
+
+        const project = await inferred(inferring(app), workspace.write(provider).root, 'app/package.json');
+
+        expect(project?.targets?.['clean']).toStrictEqual({
+            executor: `${manifest.name}:clean`,
+            dependsOn: ['...', 'stop', 'halt'],
+            inputs: [],
+            parallelism: false,
+            options: { commands: ['...', { cwd: 'app', command: ['first', 'clean'] }], patterns: ['...', 'app/*.first'], cacheCommands: ['...', { cwd: 'tools', command: ['second', 'prune'] }], cachePatterns: ['...', 'app/*.second', 'app/*.third'] },
+            configurations: { cache: { cache: true } },
+            metadata: { description: 'Clears first. Clears second' },
+        });
+    });
+
+    it('share with other plugins what only a later upgrade row of theirs states', async ({ workspace }) => {
+        const row = (tool: string, target: object): Plugin['TargetRow'] => ({ verb: 'upgrade', target: { executor: `${manifest.name}:upgrade`, options: { commands: [{ apply: [tool] }] }, ...target } });
+
+        const project = await inferred(inferring({ targets: [row('first', {}), row('second', { dependsOn: ['stop'] })] }), workspace.write(provider).root, 'app/package.json');
+
+        expect(project?.targets?.['upgrade']).toMatchObject({ dependsOn: ['...', 'stop'], options: { commands: ['...', { apply: ['first'] }, { apply: ['second'] }] } });
+    });
+
+    it('state no clean target where they contribute an empty list of removals', async ({ workspace }) => {
+        await expect(inferred(inferring({ clean: [] }), workspace.write(provider).root, 'app/package.json')).resolves.toStrictEqual({});
+    });
+
     it('share the clean and upgrade commands every plugin contributes to a project, and give each check its own row under one join selecting every file any row reads', ({ workspace }) => {
         workspace
             .install(import.meta.resolve('nx/package.json'))

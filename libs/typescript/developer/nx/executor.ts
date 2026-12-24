@@ -1,4 +1,4 @@
-import { parseArgs } from 'node:util';
+import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
 import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, Pull, Record, Schema, SchemaAST, Stream, String, Struct } from 'effect';
@@ -12,13 +12,15 @@ type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.Readon
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined };
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
 
-const Run = Schema.Struct({ __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
+
+const Run = Schema.Struct({ __unparsed__: defaulted(Schema.Array(Schema.String), []) });
 type RunState = typeof Run.Type;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRun = Schema.decodeUnknownEffect(Run);
-const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString }));
+const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString, sampling: Schema.optionalKey(Schema.Unknown) }));
 
 const isBooleanAst = (ast: SchemaAST.AST): boolean =>
     SchemaAST.isBoolean(ast) ||
@@ -34,24 +36,17 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const flags = Record.fromEntries(Record.toEntries(options.fields).flatMap(([k, s]) => [k, String.kebabCase(k)].map((name) => [name, { type: isBooleanAst(SchemaAST.toEncoded(s.ast)) ? ('boolean' as const) : ('string' as const) }] as const)));
     return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: { readonly id: string; readonly name: string; readonly target: string }) {
         const [stated, base, project, spawner] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromNullishOr(context.projectGraph.nodes[name]), ChildProcessSpawner.ChildProcessSpawner]);
-        const inherited = { spawner, seed: undefined, channels: undefined, ...context.launch, words: base.__unparsed__ };
-        const { words, ...launch } = yield* Option.match(context.launch === undefined ? decodePolicy(project.data.targets?.[target]?.metadata?.['launch']) : Option.none(), {
-            onNone: () => Effect.succeed(inherited),
-            onSome: ({ module }) => Effect.promise((): Promise<{ readonly Launch: typeof Launch }> => import(module)).pipe(Effect.flatMap((loaded) => loaded.Launch.prepare({ id, target, project, context, words: base.__unparsed__, seed: Predicate.hasProperty(raw, 'seed') ? raw.seed : undefined }))),
+        const policy = Option.filter(decodePolicy(project.data.targets?.[target]?.metadata?.['launch']), () => context.launch === undefined);
+        const own: ParseArgsOptionsConfig = { ...flags, ...(Option.exists(policy, ({ sampling }) => sampling !== undefined) && { seed: { type: 'string' } }) };
+        const { tokens, values } = parseArgs({ args: [...base.__unparsed__], options: own, strict: false, allowNegative: true, tokens: true });
+        const taken = new Set(tokens.flatMap((token) => (token.kind === 'option' && Object.hasOwn(own, token.name) ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
+        const { sampled, ...launch } = yield* Option.match(policy, {
+            onNone: () => Effect.succeed({ spawner, seed: undefined, channels: undefined, ...context.launch, sampled: Array.empty<string>() }),
+            onSome: ({ module }) => Effect.promise((): Promise<{ readonly Launch: typeof Launch }> => import(module)).pipe(Effect.flatMap((loaded) => loaded.Launch.prepare({ id, target, project, context, seed: (Predicate.hasProperty(raw, 'seed') ? raw.seed : undefined) ?? values['seed'] }))),
         });
-        const unparsed = Array.match(words, {
-            onEmpty: () => words,
-            onNonEmpty: (args) => {
-                const { tokens } = parseArgs({ args: [...args], options: flags, strict: false, allowNegative: true, tokens: true });
-                const consumed = new Set(tokens.flatMap((t) => (t.kind === 'option' && Object.hasOwn(flags, t.name) ? Array.range(t.index, t.index + Number(t.inlineValue === false)) : [])));
-                return args.filter((_, index) => !consumed.has(index));
-            },
-        });
-        return { project, launch, options: { ...stated, __unparsed__: unparsed } };
+        return { project, launch, options: { ...stated, __unparsed__: [...sampled, ...base.__unparsed__.filter((_, index) => !taken.has(index))] } };
     });
 };
-
-const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
 const executor = Object.assign(
     <S extends ExecutorOptions>(

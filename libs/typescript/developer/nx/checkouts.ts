@@ -1,13 +1,13 @@
-import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { detectPackageManager, type ExecutorContext, getPackageManagerCommand } from '@nx/devkit';
 import { createTaskId } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
 import { cacheDirectoryForWorkspace, resolveSharedDataLocation } from 'nx/src/utils/cache-directory';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { Runtime } from '#/runtime';
+import { NxWorkspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,8 +21,7 @@ const checkouts = Object.assign(
         { base = getBaseRef(nxJsonConfiguration) }: { readonly base?: string | undefined } = {},
     ) {
         const location = resolveSharedDataLocation(root);
-        const cacheHome = Option.getOrElse(Option.liftPredicate(process.env['XDG_CACHE_HOME'] ?? '', String.isNonEmpty), () => join(homedir(), '.cache'));
-        const tree = location.share === 'user' ? join(cacheHome, 'merge-base', location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
+        const tree = location.share === 'user' ? join(yield* NxWorkspace.userCache, 'merge-base', location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
         const environment = Record.filterMap(process.env, (value = '') => {
             const mapped = value
                 .split(delimiter)

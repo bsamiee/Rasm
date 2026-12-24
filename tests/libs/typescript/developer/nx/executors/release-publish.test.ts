@@ -51,6 +51,7 @@ const test = Workspace.it
 describe('release-publish executor', () => {
     test.for([
         { case: 'HEAD holds a release tag', stated: { options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0|lib@1.0.0|latest'] },
+        { case: 'its commands state a folder and variables', stated: { options: { commands: [String.raw`printf '%s\n' "$CHANNEL" >> ../published.txt`], cwd: 'lib', env: { CHANNEL: 'stable' } } }, published: ['stable'] },
         { case: 'HEAD holds no tag of the project', stated: { tags: ['other@1.0.0'], options: { commands: [pushed] } }, published: [] },
         { case: 'a dry run lacks a tag and credentials', stated: { tags: [], options: { commands: [pushed], preview: [String.raw`printf '%s|%s\n' preview {args.file} >> published.txt`], credentials: ['UNSET_TOKEN'], dryRun: true } }, published: ['preview|.artifacts/lib/lib-1.0.0.tgz'] },
         { case: 'a prerelease tag', stated: { tags: ['lib@1.0.0-beta.2'], release: { ...independent, releaseTag: { strictPreid: false } }, options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0-beta.2|lib@1.0.0-beta.2|beta'] },
