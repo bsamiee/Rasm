@@ -352,7 +352,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Shared libraries generate `interface_digest.h`, declaring constant `<library>_interface_digest`, and a `.digest` sidecar
 - Digests are the first 64 bits of a SHA-256 over sorted header paths and declarations, so comments and spacing keep it
 - Changed digests rebuild only units including `interface_digest.h`
-- Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
+- Shared libraries take Mach-O versions from `PROJECT_VERSION` and publish their C standard
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
 - `package.cmake` gives each project a folder of its own under the output directories a preset states, dSYMs and digests included
