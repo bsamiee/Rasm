@@ -121,7 +121,7 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
     const variables = { CI_RUNNERS: jsonStringify(inventory.ciRunners) };
     const unrestricted = { environments: {}, variables: {} };
     const repositories = {
-        [inventory.flakeRepository]: createRepository(inventory.flakeRepository, { environments: { cache: { policy: main, secrets: [] }, pins }, variables: {} }),
+        [inventory.flakeRepository]: createRepository(inventory.flakeRepository, { environments: { cache: { policy: main, secrets: [] }, pins }, variables }),
         [`${name}-Assets`]: createRepository(`${name}-Assets`, { ...unrestricted, visibility: 'private', hasIssues: false, description: `Binary assets ${name} reads from its ignored assets folder` }),
         zirbana: createRepository('zirbana', { environments: { pins, registry: { policy: main, secrets: [] }, release: { policy: { tagPattern: 'v*' }, secrets: [] } }, variables }),
         'mazan-group': createRepository('mazan-group', { ...unrestricted, visibility: 'private' }),
