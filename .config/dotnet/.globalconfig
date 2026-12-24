@@ -62,7 +62,9 @@ dotnet_code_quality.CA2241.try_determine_additional_string_formatting_methods_au
 
 dotnet_diagnostic.IDE0001.severity = error # Owns qualified and `global::` names, and type arguments inference supplies
 dotnet_diagnostic.IDE0002.severity = error # Owns qualified member access
+dotnet_diagnostic.IDE0007.severity = none # No `var` preference is set, and `IDE0008` owns declared types
 dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string arguments
+dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `TNET0201` and `TNET0202` own discard arms of enum switches, and the rule asks for every member such an arm covers
 dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals
@@ -311,6 +313,7 @@ dotnet_diagnostic.TTRESG1000.severity = none # Generic shape readers use `IMetad
 
 # --- [VISUAL_STUDIO_THREADING_ANALYZERS] ------------------------------------------------
 
+dotnet_diagnostic.VSTHRD010.severity = none # No member list names a main-thread member, and `TRH0105` owns host dispatch
 dotnet_diagnostic.VSTHRD012.severity = none # Reads the value constructor of `Lazy<JoinableTaskContext>` as an overload taking a context
 dotnet_diagnostic.VSTHRD100.severity = none # `MA0155` owns async void methods
 dotnet_diagnostic.VSTHRD101.severity = none # `MA0147` owns async void delegates
