@@ -48,7 +48,7 @@ public static class Commits {
                     (body, policy) => Drawn(doc, policy, body))
                 .Map(value => new Committed<T>(value, new Recording.Joined(savepoint))),
             (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
-        }).Bind(committed => when(echo && committed.Recording is not Recording.Empty, IO.lift(() => RhinoApp.WriteLine(name))).As().Map(_ => committed)).OnMainThread;
+        }).Bind(committed => when(echo && committed.Recording is Recording.Own, IO.lift(() => RhinoApp.WriteLine(name))).As().Map(_ => committed)).OnMainThread;
 
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit) {
         return IO.env.Bind(Run);
