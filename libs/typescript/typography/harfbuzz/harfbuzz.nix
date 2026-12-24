@@ -33,10 +33,17 @@ stdenvNoCC.mkDerivation {
     expose('harfbuzz.symbols', [...Symbols.face, ...Symbols.font]);
     expose('harfbuzz-subset.symbols', Symbols.subset);
     EOF
-    makeFlagsArray+=("HARFBUZZ_SUBSET_LDFLAGS=--no-entry -s EXPORTED_FUNCTIONS=@harfbuzz-subset.symbols -s ALLOW_MEMORY_GROWTH -s PURE_WASI")
     export EM_CACHE=$NIX_BUILD_TOP/emscripten
     cp -r --no-preserve=mode ${emscripten}/share/emscripten/cache "$EM_CACHE"
   '';
+  makeFlags = [
+    "-f"
+    "Makefile"
+    "-f"
+    (builtins.toFile "subset.mk" ''
+      HARFBUZZ_SUBSET_LDFLAGS := $(patsubst INITIAL_MEMORY=%,ALLOW_MEMORY_GROWTH,$(HARFBUZZ_SUBSET_LDFLAGS)) -s PURE_WASI
+    '')
+  ];
   buildFlags = [
     "harfbuzz"
     "harfbuzz-subset"
