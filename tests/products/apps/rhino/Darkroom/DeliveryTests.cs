@@ -73,6 +73,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, bright], hasStudioFolder: false).ThrowIfFail();
         QueuedRender shot = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Light"), Look = Some(bright.Id) };
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
+        Rectangle window = new(12, 8, 96, 64);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float32, Alpha: true)],
             new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Study")), Overwrite: false);
@@ -81,11 +82,14 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from moved in IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from found in KeptFrames.Find(doc, shot.Id, 0, KeptSize.Print)
             from frame in use(IO.lift(found.ToFin(Error.New("Missing negative"))))
-            from pixels in frame.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(new Rectangle(12, 8, 96, 64)))
+            from pixels in frame.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(window))
             select pixels).OnMainThread);
 
-        (QueuedRender _, Fin<Seq<FilePath>> written) =
-            Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, library, None, EffectChain.Empty, [shot]).OnMainThread));
+        (QueuedRender _, Fin<Seq<FilePath>> written) = Assert.Single(await RhinoHost.RunAsync((
+            from settings in DarkroomSettings.Stored.Read
+            from undenoised in DarkroomSettings.Stored.Held(settings with { DenoiseCompleted = false })
+            from delivered in capture.Delivered(doc, library, None, EffectChain.Empty, [shot])
+            select delivered).OnMainThread));
         FilePath file = Assert.Single(written.ThrowIfFail());
         Assert.Equal(ExrResult.Success, Exr.LoadEXR(file.To(), out float[] rgba, out int width, out int height));
         Assert.Equal((96, 64), (width, height));
@@ -99,7 +103,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         ReaderResult<TinyEXR.Image> loaded = await ExrFile.LoadFromFileAsync(file.To(), cancellationToken: TestContext.Current.CancellationToken);
         Header header = Assert.Single(Assert.IsType<TinyEXR.Image>(loaded.Value).Parts).Header;
         HeaderAttribute pose = Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal));
-        Assert.Equal(camera, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
+        CameraView printed = camera.Cropped(window).ThrowIfFail();
+        Assert.Equal(printed, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
 
         CameraView custom = camera.In(LengthUnit.FromCustomUnitSystem("Brick module", 0.25d));
         byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(custom, DictionaryCodec.Info<CameraView>());
@@ -107,7 +112,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
 
         JsonObject legacy = Assert.IsType<JsonObject>(JsonNode.Parse(pose.Data));
         legacy[nameof(CameraView.Unit)] = new JsonObject();
-        Assert.Equal(camera with { Unit = default }, legacy.Deserialize(DictionaryCodec.Info<CameraView>()));
+        Assert.Equal(printed with { Unit = default }, legacy.Deserialize(DictionaryCodec.Info<CameraView>()));
     }
 
     [Fact]
@@ -192,9 +197,11 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             let origin = viewport.CameraLocation
             let state = DarkroomState.Of(doc)
             from before in state.Read
-            from inspected in OutputProof.Open(Assert.Single(before), file)
-            from during in state.Read
-            let opened = Assert.IsType<OutputProof.Read>(Assert.Single(Assert.Single(during).View.OutputProof.ToSeq()))
+            let views = DarkroomState.ViewOf(doc)
+            from read in atomIO(Option<OutputProof.Read>.None)
+            from watching in HostEvent.Of(views.Changed).Within(_ => views.Read.Bind(held => read.SwapIO(_ =>
+                held.Head.Bind(static view => view.OutputProof).Bind(static proof => proof is OutputProof.Read done ? Some(done) : None))).Map(unit))
+            from opened in RhinoHost.Observed(HostEvent.Of(read).Choose(identity), OutputProof.Open(Assert.Single(before), file))
             from proof in IO.lift(opened.Result)
             let stillAway = viewport.CameraLocation
             from restored in ViewRows.Stand(doc, Assert.Single(proof.Camera.ToSeq()))
