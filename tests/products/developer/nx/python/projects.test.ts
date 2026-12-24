@@ -83,7 +83,7 @@ test('links a dependency by its Nx project name and reinstalls it by its distrib
 
     expect(graph.dependencies['application']?.map(Struct.get('target'))).toStrictEqual(['renamed']);
 
-    const { commands } = await workspace.targetOptions(runCommands.options, { graph, project: 'application', target: 'install' });
+    const { commands = [] } = await workspace.targetOptions(runCommands.options, { graph, project: 'application', target: 'install' });
     const words = commands.flat().filter((word) => typeof word === 'string');
 
     expect(words.filter((_, index) => words[index - 1] === '--reinstall-package')).toStrictEqual(['application', 'library']);
