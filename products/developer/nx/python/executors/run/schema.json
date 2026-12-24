@@ -6,6 +6,7 @@
         "project": { "type": "string", "minLength": 1, "description": "Folder of the uv workspace, relative to the Nx workspace root" },
         "selection": { "type": "array", "description": "uv run options naming the packages and groups to install", "items": { "type": "string" } },
         "environment": { "type": "string", "minLength": 1, "description": "Folder keeping this selection installed for each toolchain, relative to the Nx workspace root. Without it each run installs its own" },
+        "compiled": { "type": "array", "description": "Platforms where installing this selection builds a source distribution and reads compiler variables", "default": [], "items": { "type": "string", "enum": ["darwin", "linux", "win32"] } },
         "locked": { "type": "boolean", "description": "Fails the run where uv.lock no longer matches the manifests", "default": false },
         "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
         "command": { "type": "array", "minItems": 1, "description": "Program and arguments. Tasks of a batch that differ in source alone share one process", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } },

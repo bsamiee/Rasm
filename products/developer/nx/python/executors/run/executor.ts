@@ -1,12 +1,18 @@
-import { availableParallelism } from 'node:os';
-import { delimiter, posix, resolve } from 'node:path';
+import { availableParallelism, devNull } from 'node:os';
+import { delimiter, join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { stripVTControlCharacters } from 'node:util';
+import { normalizePath } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
+import { Runtime } from '@rasm/nx/runtime';
 import { run as start } from '@rasm/process/child/run';
-import { Array, Clock, Effect, Formatter, Option, Schema, Stream, String, Struct } from 'effect';
+import { Array, Clock, Effect, Formatter, Number, Option, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Environment } from '#/environment';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeMypyDiagnostic = Schema.decodeUnknownOption(Schema.Struct({ file: Schema.String, line: Schema.Finite, column: Schema.Finite, message: Schema.String, hint: Schema.NullOr(Schema.String), code: Schema.NullOr(Schema.String), severity: Schema.String }).pipe(Schema.fromJsonString));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -19,48 +25,161 @@ const run = executor.batch(
         base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder other projects import source from, relative to cwd, added to MYPYPATH' }),
         env: executor.env,
     }).annotate({ description: 'Runs a program in an environment uv installs from the lock, checking the projects of a batch in one process and giving each its own findings' }),
-    (tasks, { root, projectName }) =>
-        Stream.fromIterable(Map.groupBy(tasks, ({ options }) => Formatter.formatJson(Struct.omit(options, ['source', 'base']))).values()).pipe(
-            Stream.mapEffect(
-                Effect.fnUntraced(function* (group) {
-                    const { cwd, command, env, __unparsed__: words, ...selected } = (yield* Effect.fromOption(Array.head(group))).options;
-                    const uv = Environment.run(selected, cwd);
-                    const bases = group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((at) => resolve(root, cwd, at));
-                    const stdio = projectName === undefined ? 'pipe' : 'inherit';
-                    const startTime = yield* Clock.currentTimeMillis;
-                    const { stdout, stderr, reason, message } = yield* start([...uv.command, ...command, ...group.flatMap(({ options }) => Array.fromNullishOr(options.source)), ...words], {
-                        cwd: resolve(root, cwd),
-                        env: { ...env, ...uv.env, ...(bases.length > 0 && { MYPYPATH: [...bases, process.env['MYPYPATH'] ?? ''].filter(String.isNonEmpty).join(delimiter) }) },
-                        extendEnv: true,
-                        stdout: stdio,
-                        stderr: stdio,
-                    }).pipe(
-                        Effect.map((ended) => ({ ...ended, reason: undefined, message: '' })),
-                        Effect.catchTag('ExitError', Effect.succeed),
-                    );
-                    const endTime = yield* Clock.currentTimeMillis;
-                    const said = stripVTControlCharacters(`${stdout}${stderr}`);
-                    const [, lines] = Array.mapAccum(said.split('\n'), Option.none<string>(), (held, line) => {
-                        const owner = Array.findFirst(group, ({ options: { source } }) => group.length === 1 || (source !== undefined && line.startsWith(`${source}/`))).pipe(Option.map(Struct.get('id')));
-                        const reached = /^\s/v.test(line) ? held : owner;
-                        return [reached, { line, owner: Option.getOrElse(reached, () => '') }] as const;
+    (tasks, { root, projectName, taskGraph }) => {
+        const stdio = projectName === undefined ? 'pipe' : 'inherit';
+        const cores = availableParallelism();
+        const workers = Semaphore.makeUnsafe(cores);
+        const [persistent, isolated] = Array.partition(tasks, (task) => UndefinedOr.match(Environment.location(task.options, { ...process.env, ...task.options.env }), { onUndefined: () => Result.fail(task), onDefined: (folder) => Result.succeed({ task, folder }) }));
+        const syncGroups = [...Map.groupBy(persistent, ({ task: { options }, folder }) => Formatter.formatJson({ project: options.project, selection: options.selection, folder })).values()];
+        return Stream.unwrap(
+            Effect.forEach(
+                syncGroups,
+                Effect.fnUntraced(function* (entries) {
+                    const head = yield* Effect.fromOption(Array.head(entries));
+                    const selected = Struct.pick(head.task.options, ['project', 'selection', 'environment', 'compiled']);
+                    const sync = Effect.fnUntraced(function* (locked: boolean) {
+                        const startTime = yield* Clock.currentTimeMillis;
+                        const failure = yield* Environment.sync({ ...selected, locked }, { root, stdio, env: head.task.options.env }).pipe(
+                            Effect.as(Option.none<string>()),
+                            Effect.catchTag('ExitError', ({ stdout, stderr, message }) => {
+                                const said = stripVTControlCharacters(`${stdout}${stderr}`);
+                                return Effect.succeedSome(String.isEmpty(said.trim()) ? `${message}\n` : said);
+                            }),
+                        );
+                        const endTime = yield* Clock.currentTimeMillis;
+                        return { failure, startTime, endTime };
                     });
-                    const owned = Map.groupBy(lines, Struct.get('owner'));
-                    const named = group.some(({ id }) => owned.has(id));
-                    const halted = Array.headNonEmpty(command) === 'refurb' && lines.some(({ line }) => /:\d+: error: /v.test(line));
-                    const finished = reason?._tag === 'Exited' && reason.code === 1 && !halted;
-                    return group.map(({ id, project, options: { source } }): BatchExecutorTaskResult => {
-                        const at = posix.relative(cwd, project.data.root);
-                        const own = (owned.get(id) ?? []).map(({ line }) => (source !== undefined && line.startsWith(`${source}/`) ? line.replace(source, () => at) : line)).join('\n');
-                        const failed = reason !== undefined && (!named || owned.has(id));
-                        const success = reason === undefined || (finished && !failed);
-                        return { task: id, result: { success, ...(!success && !failed && { status: 'skipped' }), terminalOutput: failed && String.isEmpty(own.trim()) ? `${said}${message}\n` : own, startTime, endTime } };
-                    });
+                    const fail = (group: readonly (typeof entries)[number][], terminalOutput: string, startTime: number, endTime: number): readonly BatchExecutorTaskResult[] => group.map(({ task: { id } }) => ({ task: id, result: { success: false, terminalOutput, startTime, endTime } }));
+                    const [lockedEntries, frozenEntries] = Array.partition(entries, (entry) => (entry.task.options.locked ? Result.succeed(entry) : Result.fail(entry)));
+                    return yield* Array.isReadonlyArrayNonEmpty(lockedEntries)
+                        ? sync(true).pipe(
+                              Effect.flatMap(({ failure, startTime, endTime }) =>
+                                  Option.match(failure, {
+                                      onNone: () => Effect.succeed({ ready: entries.map(Struct.get('task')), failures: Array.empty<BatchExecutorTaskResult>() }),
+                                      onSome: (output) => {
+                                          const lockedFailures = fail(lockedEntries, output, startTime, endTime);
+                                          return Array.isReadonlyArrayNonEmpty(frozenEntries)
+                                              ? sync(false).pipe(
+                                                    Effect.map((fallback) =>
+                                                        Option.match(fallback.failure, {
+                                                            onNone: () => ({ ready: frozenEntries.map(Struct.get('task')), failures: lockedFailures }),
+                                                            onSome: (frozenOutput) => ({ ready: Array.empty<(typeof tasks)[number]>(), failures: [...lockedFailures, ...fail(frozenEntries, frozenOutput, fallback.startTime, fallback.endTime)] }),
+                                                        }),
+                                                    ),
+                                                )
+                                              : Effect.succeed({ ready: Array.empty<(typeof tasks)[number]>(), failures: lockedFailures });
+                                      },
+                                  }),
+                              ),
+                          )
+                        : sync(false).pipe(
+                              Effect.map(({ failure, startTime, endTime }) =>
+                                  Option.match(failure, { onNone: () => ({ ready: frozenEntries.map(Struct.get('task')), failures: Array.empty<BatchExecutorTaskResult>() }), onSome: (output) => ({ ready: Array.empty<(typeof tasks)[number]>(), failures: fail(frozenEntries, output, startTime, endTime) }) }),
+                              ),
+                          );
                 }),
-                { concurrency: availableParallelism(), unordered: true },
+                { concurrency: 'unbounded' },
+            ).pipe(
+                Effect.map((synced) => {
+                    const ready = [...isolated, ...synced.flatMap(Struct.get('ready'))];
+                    const groups = [...Map.groupBy(ready, ({ options }) => Formatter.formatJson(Struct.omit(options, ['source', 'base']))).values()];
+                    return Stream.concat(
+                        Stream.fromIterable(synced.flatMap(Struct.get('failures'))),
+                        Stream.fromIterable(groups).pipe(
+                            Stream.mapEffect(
+                                Effect.fnUntraced(function* (group) {
+                                    const head = yield* Effect.fromOption(Array.head(group));
+                                    const { cwd, command, env, __unparsed__: words, ...selected } = head.options;
+                                    const uv = Environment.run(selected, cwd, { ...process.env, ...env });
+                                    const program = Array.headNonEmpty(command);
+                                    const cwdPath = resolve(root, cwd);
+                                    const bases = group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((at) => resolve(cwdPath, at));
+                                    const passed = [...command, ...words];
+                                    const cacheLock =
+                                        program === 'mypy'
+                                            ? Array.findLast(passed, (word, index) => (word.startsWith('--cache-dir=') ? Option.some(word.slice('--cache-dir='.length)) : Option.liftPredicate(word, () => passed[index - 1] === '--cache-dir'))).pipe(
+                                                  Option.filter((dir) => dir !== devNull && String.isNonEmpty(dir)),
+                                                  Option.map((dir) => join(resolve(cwdPath, dir), '.lock')),
+                                                  Option.getOrUndefined,
+                                              )
+                                            : undefined;
+                                    const jsonMypy = group.length > 1 && program === 'mypy' && !words.some((word) => word === '--output' || word.startsWith('--output=') || word.startsWith('-O'));
+                                    const permits = Number.clamp(Math.round(taskGraph?.tasks[head.id]?.weight ?? head.project.data.targets?.[head.target]?.weight ?? 1), { minimum: 1, maximum: cores });
+                                    const runProcess = Effect.gen(function* () {
+                                        const startTime = yield* Clock.currentTimeMillis;
+                                        const outcome = yield* start([...uv.command, ...command, ...(jsonMypy ? ['-O', 'json'] : []), ...group.flatMap(({ options }) => Array.fromNullishOr(options.source)), ...words], {
+                                            cwd: cwdPath,
+                                            env: { ...env, ...uv.env, ...(bases.length > 0 && { MYPYPATH: [...bases, process.env['MYPYPATH'] ?? ''].filter(String.isNonEmpty).join(delimiter) }) },
+                                            extendEnv: true,
+                                            stdout: stdio,
+                                            stderr: stdio,
+                                        }).pipe(
+                                            Effect.map((ended) => ({ ...ended, reason: undefined, message: '' })),
+                                            Effect.catchTag('ExitError', Effect.succeed),
+                                        );
+                                        const endTime = yield* Clock.currentTimeMillis;
+                                        return { ...outcome, startTime, endTime };
+                                    }).pipe(workers.withPermits(permits));
+                                    const { stdout, stderr, reason, message, startTime, endTime } = yield* cacheLock === undefined ? runProcess : Effect.scoped(Runtime.hold(cacheLock).pipe(Effect.andThen(runProcess)));
+                                    const said = stripVTControlCharacters(`${stdout}${stderr}`);
+                                    const textLines = jsonMypy
+                                        ? Array.empty<{ readonly line: string; readonly owner: string }>()
+                                        : Array.mapAccum(said.split('\n'), Option.none<string>(), (held, line) => {
+                                              const owner = Array.findFirst(group, ({ options: { source } }) => group.length === 1 || (source !== undefined && (line.startsWith(`${source}/`) || line.startsWith(`${source}:`)))).pipe(Option.map(Struct.get('id')));
+                                              const reached = /^\s/v.test(line) ? held : owner;
+                                              return [reached, { line, owner: Option.getOrElse(reached, () => '') }] as const;
+                                          })[1];
+                                    const byId = new Map(group.map((task) => [task.id, task] as const));
+                                    const records = jsonMypy
+                                        ? said
+                                              .split('\n')
+                                              .filter(String.isNonEmpty)
+                                              .map((line) =>
+                                                  Option.match(decodeMypyDiagnostic(line), {
+                                                      onNone: () => ({ owner: '', text: line, error: true, unownedError: true }),
+                                                      onSome: (diagnostic) => {
+                                                          const file = normalizePath(diagnostic.file);
+                                                          const matched = Array.findFirst(group, ({ options: { source } }) => source !== undefined && (file === source || file.startsWith(`${source}/`)));
+                                                          return Option.match(matched, {
+                                                              onNone: () => ({ owner: '', text: line, error: diagnostic.severity === 'error', unownedError: diagnostic.severity === 'error' }),
+                                                              onSome: ({ id, project, options: { source } }) => {
+                                                                  const at = posix.normalize(posix.relative(cwd, project.data.root));
+                                                                  const path = source !== undefined && (file === source || file.startsWith(`${source}/`)) ? file.replace(source, () => at) : file;
+                                                                  const location = [path, ...Array.takeWhile([diagnostic.line, diagnostic.column], (position) => position > 0)].join(':');
+                                                                  const header = `${location}: ${diagnostic.severity}: ${diagnostic.message}${diagnostic.code === null ? '' : ` [${diagnostic.code}]`}`;
+                                                                  return { owner: id, text: diagnostic.hint === null ? header : `${header}\n${diagnostic.hint}`, error: diagnostic.severity === 'error', unownedError: false };
+                                                              },
+                                                          });
+                                                      },
+                                                  }),
+                                              )
+                                        : textLines.map(({ line, owner }) => {
+                                              const task = byId.get(owner);
+                                              const source = task?.options.source;
+                                              const at = task === undefined ? '' : posix.normalize(posix.relative(cwd, task.project.data.root));
+                                              return { owner, text: source !== undefined && line.startsWith(`${source}/`) ? line.replace(source, () => at) : line, error: owner !== '', unownedError: false };
+                                          });
+                                    const halted = !jsonMypy && program === 'refurb' && textLines.some(({ line }) => /:\d+: error: /v.test(line));
+                                    const owned = Map.groupBy(records, Struct.get('owner'));
+                                    const failedIds = new Set(records.filter(({ owner, error }) => owner !== '' && error).map(Struct.get('owner')));
+                                    const named = !records.some(Struct.get('unownedError')) && failedIds.size > 0;
+                                    const finished = reason?._tag === 'Exited' && reason.code === 1 && !halted;
+                                    return group.map(({ id }): BatchExecutorTaskResult => {
+                                        const own = (owned.get(id) ?? []).map(Struct.get('text')).join('\n');
+                                        const failed = reason !== undefined && (!named || failedIds.has(id));
+                                        const success = reason === undefined || (finished && !failed);
+                                        return { task: id, result: { success, ...(!success && !failed && { status: 'skipped' }), terminalOutput: failed && String.isEmpty(own.trim()) ? `${said}${message}\n` : own, startTime, endTime } };
+                                    });
+                                }),
+                                { concurrency: 'unbounded', unordered: true },
+                            ),
+                            Stream.flattenIterable,
+                        ),
+                    );
+                }),
             ),
-            Stream.flattenIterable,
-        ),
+        );
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

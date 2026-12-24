@@ -1,12 +1,13 @@
 import { lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
+import process from 'node:process';
 import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Function, Glob, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, Glob, Number, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
 import { Environment } from '#/environment';
 import { UvWorkspace } from '#/workspace';
@@ -14,7 +15,6 @@ import { UvWorkspace } from '#/workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
-const SEPARATORS = /[\-._]+/gv;
 const SETTINGS = {
     mypy: { 'mypy.ini': ['mypy'], '.mypy.ini': ['mypy'], [MANIFEST]: ['tool', 'mypy'], 'setup.cfg': ['mypy'] },
     pytest: { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], [MANIFEST]: ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] },
@@ -26,6 +26,8 @@ const STUBS = '*.pyi';
 const PYTHON: readonly string[] = ['*.py', STUBS];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
 const IMPORTABLE = /^[\p{ID_Start}_]\p{ID_Continue}*(?:-stubs)?$/v;
+const MAX_AUTO_WORKERS = 8;
+const MYPY_WORKERS = 'MYPY_NUM_WORKERS';
 const RESOLUTION = ['UV_CONFIG_FILE', 'UV_DEFAULT_INDEX', 'UV_EXCLUDE_NEWER', 'UV_INDEX', 'UV_NO_CONFIG', 'UV_PRERELEASE', 'UV_PREVIEW_FEATURES', 'UV_RESOLUTION'];
 const PURE_BACKENDS = /^(?:flit_core|hatchling|uv_build)(?:\.|$)/v;
 
@@ -53,11 +55,13 @@ const UvTool = Schema.Struct({
 const Hooked = Schema.Struct({ hooks: Schema.optionalKey(Schema.Unknown) });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Record(Schema.String, Hooked).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });
-const MypySettings = Schema.Struct({ platform: Schema.optionalKey(Schema.String), disable_error_code: Schema.Union([strings, Schema.String]).pipe(Schema.optionalKey) });
+const MypyWorkers = Schema.Union([Schema.Literal('auto'), Schema.Int, Schema.FiniteFromString.check(Schema.isInt())]);
+const MypySettings = Schema.Struct({ platform: Schema.optionalKey(Schema.String), disable_error_code: Schema.Union([strings, Schema.String]).pipe(Schema.optionalKey), num_workers: Schema.optionalKey(MypyWorkers) });
 
 const decodePyproject = Schema.decodeUnknownOption(Pyproject);
 const decodePytest = Schema.decodeUnknownOption(PytestSettings);
 const decodeMypy = Schema.decodeUnknownOption(MypySettings);
+const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
 
 // --- [OPTIONS]
 
@@ -113,6 +117,7 @@ const plugin = Plugin({
         const fs = yield* FileSystem.FileSystem;
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => NxWorkspace.ancestors(at).length, Order.Number);
+        const workerOverride = context.env(MYPY_WORKERS).pipe(Option.flatMap(decodeMypyWorkers));
         const missedSet = new Set(missed);
         const hostedFiles = new Set(context.options.hostedManifests);
         const editableCache = new Map<string, ReturnType<typeof resolveEditableTargets>>();
@@ -146,7 +151,16 @@ const plugin = Plugin({
             const rootParsed = Option.getOrUndefined(decodePyproject(rootEntries[0]?.[1]));
             const { members: memberGlobs = [], exclude = [] } = rootParsed?.tool?.uv?.workspace ?? {};
             const { environments = [], conflicts, index = [] } = rootParsed?.tool?.uv ?? {};
-            const platforms = Array.dedupe(Array.getSomes(environments.map(NxWorkspace.platform)));
+            const targets = Array.dedupeWith(
+                Array.filterMap(environments, (entry) =>
+                    NxWorkspace.platform(entry).pipe(
+                        Option.map((platform) => ({ platform, arch: Option.getOrUndefined(NxWorkspace.architecture(entry)) })),
+                        Result.fromOption(Function.constVoid),
+                    ),
+                ),
+                (a, b) => a.platform === b.platform && a.arch === b.arch,
+            );
+            const platforms = Array.dedupe(targets.map(Struct.get('platform')));
             const memberPatterns = memberGlobs.map((p) => posix.normalize(posix.join(root, p, MANIFEST)));
             const memberExcludes = exclude.flatMap((p) => {
                 const norm = posix.normalize(posix.join(root, p));
@@ -175,16 +189,21 @@ const plugin = Plugin({
             );
             const gone = Array.difference(locked.members.map(Struct.get('root')), discoveredDirs);
             const stale = locked.stale ?? (gone.length > 0 ? `${gone.join(', ')} left the workspace, run uv lock` : undefined);
-            const members = stale === undefined ? locked.members : discoveredDirs.map((at) => ({ id: at, name: pyprojects.get(posix.join(at, MANIFEST))?.project?.name?.toLowerCase().replaceAll(SEPARATORS, '-') ?? dirName(at), root: at }));
+            const members = stale === undefined ? locked.members : discoveredDirs.map((at) => ({ id: at, name: UndefinedOr.map(pyprojects.get(posix.join(at, MANIFEST))?.project?.name, UvWorkspace.normalize) ?? dirName(at), root: at }));
             const projects = Array.dedupeWith([...members.map((member) => ({ ...member, named: true })), { name: dirName(root), id: stale === undefined ? locked.id : root, root, named: !files.has(posix.join(root, 'project.json')) && !files.has(posix.join(root, 'package.json')) }], (a, b) => a.root === b.root);
             const rootName = context.readProjectName(root, projects.find((project) => project.root === root)?.name);
             const rootEnvironments = UndefinedOr.map(context.options.environmentPath, (at) => context.resolveOutput(at, root, rootName));
-            const manifests = Record.map(locals, (at) => {
+            const manifests = Record.map(locals, (at, id) => {
                 const doc = pyprojects.get(posix.join(at, MANIFEST));
                 const hatch = doc?.tool?.hatch?.build;
                 const hooked = [hatch, ...Record.values(hatch?.targets ?? {})].some((each) => each?.hooks !== undefined);
-                return { project: doc?.project, compiles: hooked || !PURE_BACKENDS.test(doc?.['build-system']?.['build-backend'] ?? ''), editables: (hatch?.['dev-mode-dirs'] ?? []).map((d) => context.relativize(resolve(context.workspaceRoot, at, d))).filter(NxWorkspace.isWorkspacePath) };
+                return {
+                    project: doc?.project,
+                    compiles: locked.resolution[id]?.source?.virtual === undefined && (hooked || !PURE_BACKENDS.test(doc?.['build-system']?.['build-backend'] ?? '')),
+                    editables: (hatch?.['dev-mode-dirs'] ?? []).map((d) => context.relativize(resolve(context.workspaceRoot, at, d))).filter(NxWorkspace.isWorkspacePath),
+                };
             });
+            const anyLocalCompiles = Record.values(manifests).some(Struct.get('compiles'));
             const allEditables = Array.dedupe(Record.values(manifests).flatMap(Struct.get('editables')));
             const providers = Map.groupBy(
                 Record.toEntries(locked.resolution).flatMap(([id, { name }]) => (name === undefined || id in locals ? [] : [{ id, name }])),
@@ -199,6 +218,7 @@ const plugin = Plugin({
             const parents = new Set(Array.dedupe([...memberRoots, root]).flatMap(NxWorkspace.ancestors));
             const publishIndex = flag('--index', index.find((r) => r['publish-url'] !== undefined)?.name);
             const rootRange = rootParsed?.project?.['requires-python'];
+            const installations = yield* locked.installations(join(context.workspaceRoot, root), targets, UvWorkspace.python(rootRange));
             const interpreter = ['uv', 'python', 'find', '--project', root, '--system', ...Option.toArray(context.env('UV_PYTHON'))].map(quoteShellArg).join(' ');
             const interpreterInputs = [...['.python-version', '.python-versions', 'uv.toml'].map((f) => NxWorkspace.fileset(root, f)), { runtime: `${interpreter} --show-version` }];
             const frozenInputs = [NxWorkspace.fileset(lock), ...interpreterInputs];
@@ -208,7 +228,7 @@ const plugin = Plugin({
             return {
                 sources,
                 listings: [`**/${posix.basename(lock)}`, ...memberPatterns, ...allEditables.map((d) => posix.join(escapeGlob(d), '**'))],
-                environment: ['UV_PYTHON'],
+                environment: ['UV_PYTHON', MYPY_WORKERS],
                 executables: ['uv'],
                 warnings: Array.fromNullishOr(stale).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
                 members: projects.map((member) => {
@@ -245,19 +265,24 @@ const plugin = Plugin({
                     const otherRoots = new Set(others.map(Struct.get('root')));
                     const namedInput = context.input(member.root);
                     const targetsOf = (dir: string) => editableCache.getOrInsertComputed(dir, () => resolveEditableTargets(context.workspaceRoot, dir));
-                    const environment = (tool: string, { matches = PYTHON, groupName, pooled = false }: { readonly matches?: readonly string[]; readonly groupName?: string; readonly pooled?: boolean } = {}) =>
+                    const environment = (tool: string, { matches = PYTHON, groupName, pooled = false, alone = false }: { readonly matches?: readonly string[]; readonly groupName?: string; readonly pooled?: boolean; readonly alone?: boolean } = {}) =>
                         Option.gen(function* () {
                             const toolPackages = new Set((yield* Option.fromUndefinedOr(providers.get(tool))).map(Struct.get('id')));
                             const included = !declaredClosure.isDisjointFrom(toolPackages);
                             const eligible = [...own, ...shared].filter((c) => (groupName === undefined ? c.name !== 'bench' : c.name === groupName));
                             const group = eligible.find(({ id }) => locked.dependencies(id).some((d) => toolPackages.has(d))) ?? (included && groupName === undefined ? undefined : eligible.find(({ id }) => !groupClosures.getOrInsertComputed(id, () => locked.declared([id])).isDisjointFrom(toolPackages)));
                             yield* (groupName === undefined && included) || group !== undefined ? Option.some(true) : Option.none();
+                            const solitary = alone && group !== undefined;
                             const alike = group === undefined ? [] : workspaceGroups.filter(({ name }) => name === group.name).map(Struct.get('id'));
-                            const spanning = owner || own.some((r) => r.name === group?.name && r.id !== group.id);
-                            const everyone = spanning || (pooled && conflicts === undefined && group !== undefined && shared.includes(group));
+                            const spanning = !solitary && (owner || own.some((r) => r.name === group?.name && r.id !== group.id));
+                            const everyone = !solitary && (spanning || (pooled && conflicts === undefined && group !== undefined && shared.includes(group)));
+                            const rootScoped = everyone || (solitary && shared.includes(group));
                             const groups = spanning ? alike : Array.fromNullishOr(group?.id);
-                            const { names, compiled } = locked.installed(everyone ? [...projects.flatMap(({ id }) => locked.extras(id)), ...alike] : [...entryIds, ...groups]);
-                            const editables = Array.dedupe([...locked.reach([...entryIds, ...groups])].flatMap((id) => manifests[id]?.editables ?? [])).toSorted();
+                            const selected = everyone ? [...projects.flatMap(({ id }) => locked.extras(id)), ...alike] : [...(solitary ? [] : entryIds), ...groups];
+                            const installed = installations(selected);
+                            const localCompiles = anyLocalCompiles && [...locked.reach(selected)].some((id) => manifests[id]?.compiles === true);
+                            const compiled = localCompiles ? Array.match(platforms, { onEmpty: () => [...NxWorkspace.Platform.literals], onNonEmpty: (systems) => systems.toSorted() }) : installed.compiled;
+                            const editables = solitary ? [] : Array.dedupe([...locked.reach([...entryIds, ...groups])].flatMap((id) => manifests[id]?.editables ?? [])).toSorted();
                             const resolvedTargets = editables.flatMap(targetsOf);
                             const dirInputs = Array.dedupe([...editables, ...resolvedTargets.filter((t) => t.isDir).map(Struct.get('rel'))])
                                 .toSorted()
@@ -272,15 +297,18 @@ const plugin = Plugin({
                                     const d = manifests[id]?.project;
                                     return (matches.includes(STUBS) || !(d?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(d?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                                 });
+                            const envFolder = rootScoped ? rootEnvironments : environmentPath;
                             return {
                                 options: {
                                     project: root,
-                                    selection: [...(everyone ? ['--all-packages'] : ['--package', member.name]), '--all-extras', '--no-default-groups', ...flag('--group', group?.name)],
-                                    ...((everyone ? rootEnvironments : environmentPath) !== undefined && { environment: posix.join((everyone ? rootEnvironments : environmentPath) ?? '', hashArray([root, ...names])) }),
+                                    selection: solitary ? [...(shared.includes(group) ? [] : ['--package', member.name]), '--only-group', group.name] : [...(everyone ? ['--all-packages'] : ['--package', member.name]), '--all-extras', '--no-default-groups', ...flag('--group', group?.name)],
+                                    ...(envFolder !== undefined && { environment: posix.join(envFolder, hashArray([root, ...installed.names])) }),
+                                    ...(compiled.length > 0 && { compiled }),
                                 },
-                                kept: owner || !everyone,
+                                kept: owner || !rootScoped,
+                                sharedEnvironment: rootScoped,
                                 compiled,
-                                includes: (name: string) => names.includes(name),
+                                includes: (name: string) => installed.names.includes(name),
                                 importInputs: [...dirInputs, ...fileInputs],
                                 plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName),
                             };
@@ -307,12 +335,12 @@ const plugin = Plugin({
                             resolves = true,
                             strict = false,
                             scoped = false,
-                            select = (globs: readonly string[]) => environment(Array.headNonEmpty(command), { matches: globs, pooled: true }),
+                            select = (globs: readonly string[]) => environment(Array.headNonEmpty(command), { matches: globs, pooled: true, alone: !resolves }),
                         } = {},
                     ) =>
                         Option.gen(function* () {
                             yield* Array.isReadonlyArrayNonEmpty(folders) ? Option.some(folders) : Option.none();
-                            const { options, kept, compiled, includes, importInputs, plugins } = yield* select(matches);
+                            const { options, kept, sharedEnvironment, compiled, includes, importInputs, plugins } = yield* select(matches);
                             const globs = [...extraFiles.map(escapeGlob), ...Array.cartesianWith(folders, matches, (at, f) => posix.join(escapeGlob(at), '**', f))];
                             const ignored = Array.cartesianWith(folders, ignore, (at, f) => posix.join(escapeGlob(at), '**', f));
                             const dirs = scoped ? [cwd] : folders;
@@ -324,7 +352,7 @@ const plugin = Plugin({
                                 ...exclusions,
                                 ...(scoped ? outermostRoots([...otherRoots].filter((at) => NxWorkspace.isContained(posix.relative(member.root, at)))).map(excluding) : []),
                                 ...Array.cartesianWith(configDirs, configs, NxWorkspace.fileset),
-                                ...[...variables, ...(strict && !scoped && compiled ? Environment.compiler : [])].map((name) => ({ env: name })),
+                                ...[...variables, ...(strict && !scoped && compiled.some((system) => system === process.platform) ? Environment.compiler : [])].map((name) => ({ env: name })),
                                 ...(portable ? [] : [context.platformInput]),
                                 ...(strict ? lockedInputs : frozenInputs),
                                 ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((o) => context.readProjectName(o.root, o.name))).toSorted() }] : []),
@@ -349,6 +377,7 @@ const plugin = Plugin({
                                               includes,
                                               environment: options,
                                               held: [...(kept ? Array.fromNullishOr(options.environment) : []), ...caches],
+                                              sharedEnvs: sharedEnvironment ? Array.fromNullishOr(options.environment) : [],
                                               row: {
                                                   technology,
                                                   target: {
@@ -380,6 +409,10 @@ const plugin = Plugin({
                     const startOf = (tool: keyof typeof SETTINGS) => Option.match(settings(tool), { onNone: () => (NxWorkspace.isContained(posix.relative(root, member.root)) ? root : member.root), onSome: Struct.get('at') });
                     const mypyRoot = startOf('mypy');
                     const mypySettings = settings('mypy').pipe(Option.flatMap(({ table }) => decodeMypy(table)));
+                    const mypyWorkers = workerOverride.pipe(
+                        Option.orElse(() => Option.flatMapNullishOr(mypySettings, Struct.get('num_workers'))),
+                        Option.match({ onNone: () => 1, onSome: (n) => (n === 'auto' ? Number.min(context.cores, MAX_AUTO_WORKERS) : Number.max(1, n)) }),
+                    );
                     const silenced = mypySettings.pipe(
                         Option.flatMapNullishOr(Struct.get('disable_error_code')),
                         Option.exists((codes) => (Predicate.isString(codes) ? codes.split(/[\s,]+/v) : codes).some((code) => code === 'import' || code === 'import-not-found')),
@@ -399,7 +432,6 @@ const plugin = Plugin({
                     const steps = Array.getSomes([
                         ...Array.match(platforms, { onEmpty: () => [{ technology: 'ty', targeted: Array.empty<string>() }], onNonEmpty: Array.map((platform) => ({ technology: `ty-${platform}`, targeted: ['--python-platform', platform] })) }).map(({ technology, targeted }) =>
                             check(['ty', 'check', ...targeted], {
-                                executor: 'run',
                                 technology,
                                 weight: 5,
                                 folders: tyFolders,
@@ -412,7 +444,7 @@ const plugin = Plugin({
                                 scoped: true,
                             }),
                         ),
-                        check(['mypy', ...(Option.isSome(placement) ? ['--explicit-package-bases'] : []), ...python, '--cache-dir', NxWorkspace.relativize(typed.cwd, cachePath('mypy', rootName))], { ...typed, select: (matches) => environment('mypy', { matches, pooled: silenced }) }),
+                        check(['mypy', ...(Option.isSome(placement) ? ['--explicit-package-bases'] : []), ...python, '--cache-dir', NxWorkspace.relativize(typed.cwd, cachePath('mypy', rootName))], { ...typed, weight: mypyWorkers, select: (matches) => environment('mypy', { matches, pooled: silenced }) }),
                         check(
                             [
                                 'refurb',
@@ -422,7 +454,7 @@ const plugin = Plugin({
                                 ),
                                 ...python,
                             ],
-                            { ...typed, env: { MYPY_CACHE_DIR: devNull, MYPY_NUM_WORKERS: '0' } },
+                            { ...typed, env: { MYPY_CACHE_DIR: devNull, [MYPY_WORKERS]: '0' } },
                         ),
                         check(['vulture'], { cwd: startOf('vulture'), matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], portable: true, resolves: false }),
                     ]);
@@ -501,7 +533,7 @@ const plugin = Plugin({
                                           executor: 'nx:run-commands',
                                           cache: true,
                                           options: { command: buildCmd, cwd: root },
-                                          inputs: [...projectFiles, NxWorkspace.fileset(root, MANIFEST), ...(manifests[member.id]?.compiles === false ? [] : [...interpreterInputs, context.platformInput, ...Environment.compiler.map((name) => ({ env: name }))])],
+                                          inputs: [...projectFiles, ...(owner ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(manifests[member.id]?.compiles === false ? [] : [...interpreterInputs, context.platformInput, ...Environment.compiler.map((name) => ({ env: name }))])],
                                           outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
                                           metadata: { help: Plugin.help('uv build --help', '--wheel') },
                                       } satisfies TargetConfiguration,
@@ -544,11 +576,15 @@ const plugin = Plugin({
                                 Option.getOrUndefined,
                             );
                             return {
-                                ...(member.named && { name: member.name }),
-                                ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
-                                ...(linked.length > 0 && { implicitDependencies: linked }),
-                                ...(Struct.keys(clean).length > 0 && { clean }),
-                                targets: [...checkTargets, ...[upgradeTarget, buildTarget, installTarget, publishTarget, testTarget, benchTarget].filter(Predicate.isNotUndefined)],
+                                owner,
+                                sharedEnvs: [...checked, ...suites].flatMap(Struct.get('sharedEnvs')),
+                                project: {
+                                    ...(member.named && { name: member.name }),
+                                    ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
+                                    ...(linked.length > 0 && { implicitDependencies: linked }),
+                                    ...(Struct.keys(clean).length > 0 && { clean }),
+                                    targets: [...checkTargets, ...[upgradeTarget, buildTarget, installTarget, publishTarget, testTarget, benchTarget].filter(Predicate.isNotUndefined)],
+                                },
                             };
                         },
                     };
@@ -565,7 +601,20 @@ const plugin = Plugin({
         return (lock: string) =>
             UndefinedOr.map(byLock.get(lock), (result) =>
                 result.pipe(
-                    Result.map(({ members, listings, ...stamp }) => ({ ...stamp, projects: Record.fromIterableWith(members, ({ root, define }) => [root, define(everyone, hits)]), listings: [...listings, ...members.flatMap(Struct.get('globs'))] })),
+                    Result.map(({ members, listings, ...stamp }) => {
+                        const defined = members.map((member) => ({ root: member.root, ...member.define(everyone, hits) }));
+                        const sharedPatterns = Array.dedupe(defined.flatMap(Struct.get('sharedEnvs'))).map((at) => Glob.escape(at));
+                        return {
+                            ...stamp,
+                            projects: Record.fromIterableWith(defined, ({ root, owner, project }) => {
+                                const extra = owner && root !== shallowest ? sharedPatterns : [];
+                                const cachePatterns = Array.dedupe([...(project.clean?.cachePatterns ?? []), ...extra]);
+                                const clean = { ...project.clean, ...(cachePatterns.length > 0 && { cachePatterns }) };
+                                return [root, { ...project, ...(Struct.keys(clean).length > 0 && { clean }) }] as const;
+                            }),
+                            listings: [...listings, ...members.flatMap(Struct.get('globs'))],
+                        };
+                    }),
                     Effect.fromResult,
                 ),
             );

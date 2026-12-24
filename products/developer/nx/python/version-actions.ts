@@ -4,16 +4,15 @@ import { joinPathFragments } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
-import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
+import { clean, eq, explain, satisfies } from '@renovatebot/pep440';
 import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
+import { UvWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
-const SEPARATORS = /[\-._]+/gv;
 const REQUIREMENT = /^\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?/iv;
-const CLAUSE = new RegExp(RANGE_PATTERN, 'iu');
 const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));
 const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'beta', rc: 'rc' };
@@ -29,7 +28,6 @@ const decodeManifest = Schema.decodeUnknownEffect(Manifest);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const normalize = (name: string) => name.toLowerCase().replaceAll(SEPARATORS, '-');
 const toSemver = (version: string) =>
     Option.fromNullishOr(explain(version)).pipe(
         Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
@@ -49,8 +47,7 @@ const parseRequirement = (row: string) => {
     const specifier = head === '' ? '' : row.slice(head.length, Option.getOrUndefined(separator));
     const marker = head === '' ? '' : Option.match(separator, { onNone: () => '', onSome: (at) => row.slice(at) });
     const clauses = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
-    const pinned = clauses.length === 1 && Option.exists(Option.fromNullishOr(CLAUSE.exec(clauses.join(''))?.groups), ({ operator = '', prefix, version = '' }) => EXACT_OPERATORS.has(operator) && prefix === undefined && !version.includes('*'));
-    return { head, name: normalize(parsed?.groups?.['name'] ?? ''), specifier, marker, bounded: clauses.length > 0, pinned };
+    return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker, bounded: clauses.length > 0, pinned: UvWorkspace.isExactPin(specifier) };
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -65,7 +62,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
             Effect.map((document) => {
                 const groups = { dependencies: document.project.dependencies ?? [], ...Record.mapKeys(document.project['optional-dependencies'] ?? {}, (e) => `optional-dependencies.${e}`), ...Record.mapKeys(document['dependency-groups'] ?? {}, (g) => `dependency-groups.${g}`) };
                 const requirements = Record.toEntries<string, readonly unknown[]>(groups).flatMap(([collection, rows]) => rows.filter(Predicate.isString).map((row) => ({ collection, ...parseRequirement(row) })));
-                return { document, name: normalize(document.project.name), version: document.project.version, requirements };
+                return { document, name: UvWorkspace.normalize(document.project.name), version: document.project.version, requirements };
             }),
         ),
 })({
@@ -126,7 +123,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
                                           const moved = specifier
                                               .split(',')
                                               .map((clause) => {
-                                                  const groups = CLAUSE.exec(clause)?.groups ?? {};
+                                                  const groups = UvWorkspace.clauses(clause)[0] ?? {};
                                                   const bound = groups['version'] ?? version;
                                                   const { length } = explain(bound)?.release ?? release;
                                                   const truncated = groups['prefix'] !== undefined || (!EXACT_OPERATORS.has(groups['operator'] ?? '') && parsed?.is_prerelease !== true && length < release.length);

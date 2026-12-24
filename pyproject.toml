@@ -456,6 +456,7 @@ disallow_any_unimported  = true
 strict                   = true
 strict_equality_for_none = true
 warn_unreachable         = true
+warn_unused_configs      = true
 
 # --- [ERROR_CODES]
 
@@ -504,7 +505,7 @@ enable_error_code  = ["redundant-self", "truthy-bool", "unused-awaitable"] # ty 
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [[tool.mypy.overrides]]
-module                 = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
+module                 = ["flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
@@ -932,8 +933,8 @@ exclude         = [
 exclude-scripts = true                        # PEP 723 scripts check through their own inline environments
 
 [tool.ty.analysis]
-allowed-unresolved-imports   = ["icu.**", "uharfbuzz.**"] # icu and uharfbuzz re-export compiled extensions without stubs
-respect-type-ignore-comments = false                      # ty reads `ty: ignore` alone
+allowed-unresolved-imports   = ["uharfbuzz.**"] # uharfbuzz re-exports compiled extensions without stubs
+respect-type-ignore-comments = false            # ty reads `ty: ignore` alone
 strict-equality-semantics    = true
 strict-generic-narrowing     = true
 

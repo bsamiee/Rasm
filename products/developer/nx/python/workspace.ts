@@ -1,21 +1,27 @@
 import { join, posix } from 'node:path';
-import { arch, platform } from 'node:process';
 import type { CreateNodesContext } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Effect, Function, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { inc, major, minor, minSatisfying, RANGE_PATTERN, validRange } from '@renovatebot/pep440';
+import { Array, Effect, Formatter, Function, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LOCK = 'uv.lock';
 const METADATA = ['uv', '--color', 'never', 'workspace', 'metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet'] as const;
+const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
+const MOBILE_TAG = /[\-.](?:ios|tvos)_/iv;
+const SYSTEMS = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' };
+const ARCHITECTURES = { arm64: 'aarch64', x64: 'x86_64' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Target = { readonly platform: typeof NxWorkspace.Platform.Type; readonly arch?: keyof typeof ARCHITECTURES | undefined };
+const Edge = Schema.Struct({ id: Schema.String });
+const Tree = Schema.fromJsonString(Schema.Struct({ resolution: Schema.Record(Schema.String, Schema.Struct({ dependencies: Schema.Array(Edge) })) }));
 const Variants = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])));
 const Metadata = Schema.Struct({
     members: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, id: Schema.String })),
@@ -27,7 +33,7 @@ const Metadata = Schema.Struct({
             name: Schema.optionalKey(Schema.String),
             version: Schema.optionalKey(Schema.String),
             source: Schema.optionalKey(Schema.Struct(Struct.Record(['editable', 'virtual', 'directory'] as const, Schema.optionalKey(Schema.String)))),
-            dependencies: Schema.Array(Schema.Struct({ id: Schema.String })),
+            dependencies: Schema.Array(Edge),
             optional_dependencies: Variants,
             dependency_groups: Variants,
             sdist: Schema.optionalKey(Schema.Unknown),
@@ -84,20 +90,68 @@ class UvWorkspace {
         return Array.dedupe(reached.flatMap((id) => (this.resolution[id]?.source?.virtual === undefined ? Array.fromNullishOr(this.locals[id]) : [])).filter((at) => at !== root)).toSorted();
     }
 
-    installed(ids: Iterable<string>): { readonly names: readonly string[]; readonly compiled: boolean } {
-        const found = [...this.reach(ids)].flatMap((id) => Array.fromNullishOr(this.resolution[id])).filter(({ source }) => source?.virtual === undefined);
-        return {
-            names: Array.dedupe(found.flatMap(({ name }) => Array.fromNullishOr(name))).toSorted(),
-            compiled: found.some(({ sdist, wheels }) => sdist !== undefined && !wheels.map(({ filename }) => filename.slice(filename.lastIndexOf('-'))).some((tag) => tag === '-any.whl' || (Option.contains(NxWorkspace.platform(tag), platform) && Option.getOrElse(NxWorkspace.architecture(tag), () => arch) === arch))),
-        };
+    installations(folder: string, targets: readonly Target[], python?: string) {
+        const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
+        const compiled = Effect.forEach(
+            this.stale === undefined ? selected : [],
+            ({ platform, arch }) => {
+                const triple = arch === undefined ? { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform] : `${ARCHITECTURES[arch]}-${SYSTEMS[platform]}`;
+                return run(['uv', 'tree', '--quiet', '--frozen', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder }).pipe(
+                    Effect.flatMap(({ stdout }) => NxWorkspace.decode(Tree, folder)(stdout)),
+                    Effect.map(({ resolution }) => {
+                        const needsBuild = new Set(
+                            Record.keys(this.resolution).filter((id) => {
+                                const entry = this.resolution[id];
+                                return (
+                                    entry?.sdist !== undefined &&
+                                    !entry.wheels.some(({ filename }) => {
+                                        const tag = filename.slice(filename.lastIndexOf('-'));
+                                        return tag === '-any.whl' || (!MOBILE_TAG.test(tag) && Option.contains(NxWorkspace.platform(tag), platform) && (arch === undefined || Option.getOrElse(NxWorkspace.architecture(tag), () => arch) === arch));
+                                    })
+                                );
+                            }),
+                        );
+                        const { reach } = Reach(
+                            Record.keys(this.resolution),
+                            Record.toEntries(this.resolution).flatMap(([source, entry]) => (resolution[source] ?? entry).dependencies.map(({ id }) => [source, id] as const)),
+                        );
+                        return { platform, needsBuild, reach };
+                    }),
+                );
+            },
+            { concurrency: 'unbounded' },
+        );
+        return Effect.map(compiled, (systems) => {
+            const cache = new Map<string, { readonly names: readonly string[]; readonly compiled: readonly (typeof NxWorkspace.Platform.Type)[] }>();
+            return (ids: readonly string[]) =>
+                cache.getOrInsertComputed(Formatter.formatJson(ids.toSorted()), () => ({
+                    names: Array.dedupe(
+                        [...this.reach(ids)].flatMap((id) => {
+                            const entry = this.resolution[id];
+                            return entry?.source?.virtual === undefined ? Array.fromNullishOr(entry?.name) : [];
+                        }),
+                    ).toSorted(),
+                    compiled: Array.dedupe(systems.filter(({ needsBuild, reach }) => !needsBuild.isDisjointFrom(new Set([...ids, ...reach(ids)]))).map(Struct.get('platform'))).toSorted(),
+                }));
+        });
     }
 
+    // --- [SPECIFIERS]
+
+    static readonly normalize = (name: string) => name.toLowerCase().replaceAll(SEPARATORS, '-');
+    static readonly clauses = (spec: string) => [...spec.matchAll(CLAUSES)].flatMap(({ groups }) => Array.fromNullishOr(groups));
+    static readonly isExactPin = (specifier: string) => {
+        const parts = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
+        return parts.length === 1 && validRange(specifier) && Option.exists(Array.head(UvWorkspace.clauses(parts.join(''))), ({ operator = '', prefix, version = '' }) => (operator === '==' || operator === '===') && prefix === undefined && !version.includes('*'));
+    };
     // --- [INTERPRETERS]
 
     static readonly python = (range: string | undefined): string | undefined =>
         Option.fromUndefinedOr(range).pipe(
             Option.flatMapNullishOr((spec) => {
-                const bounds = [...spec.matchAll(CLAUSES)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['version'])).flatMap((bound) => [bound, ...Array.fromNullishOr(inc(bound, 'patch')), ...Array.fromNullishOr(inc(bound, 'minor'))]);
+                const bounds = UvWorkspace.clauses(spec)
+                    .flatMap((groups) => Array.fromNullishOr(groups['version']))
+                    .flatMap((bound) => [bound, ...Array.fromNullishOr(inc(bound, 'patch')), ...Array.fromNullishOr(inc(bound, 'minor'))]);
                 return minSatisfying(bounds, spec);
             }),
             Option.map((lowest) => `${major(lowest)}.${minor(lowest)}`),

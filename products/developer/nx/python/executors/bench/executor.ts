@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path';
+import process from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Pytest } from '@rasm/benchmark/pytest';
@@ -27,17 +28,21 @@ const bench = executor(
         ...checkouts.options,
         ...BenchGate.options({ alpha: 0.002, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically' }),
-    function* ({ project: cwd, selection, environment: kept, locked, targets, cacheDir, timeoutPlugin, env, outputDir, suite, base, __unparsed__: words, ...thresholds }, context) {
+    function* ({ project: cwd, selection, environment: kept, compiled, locked, targets, cacheDir, timeoutPlugin, env, outputDir, suite, base, __unparsed__: words, ...thresholds }, context) {
         const { root, project } = context;
         const fs = yield* FileSystem.FileSystem;
         const suiteName = suite ?? project.name;
-        const uv = Environment.run({ project: cwd, selection, environment: kept, locked }, cwd);
+        const selected = { project: cwd, selection, environment: kept, compiled, locked };
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'pytest-benchmark-' });
         const gate = yield* BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds });
+        const trees = yield* checkouts(context, { base });
+        yield* Effect.forEach([trees.base, trees.head], ({ root: tree, environment }) => Environment.sync(selected, { root: tree, env: { ...environment, ...BENCHMARK_ENVIRONMENT, ...env }, stdio: 'inherit' }), { discard: true });
         yield* gate.paired({
-            ...(yield* checkouts(context, { base })),
+            ...trees,
             measure: ({ root: tree, environment }, label) => {
                 const json = join(rounds, `${label}.json`);
+                const treeEnv = { ...environment, ...BENCHMARK_ENVIRONMENT, ...env };
+                const uv = Environment.run(selected, cwd, { ...process.env, ...treeEnv });
                 return ExecutorCommand.run(
                     {
                         command: Array.appendAll(uv.command, [
@@ -59,7 +64,7 @@ const bench = executor(
                         ]),
                         cwd,
                     },
-                    { root: tree, cwd, __unparsed__: words, env: { ...environment, ...BENCHMARK_ENVIRONMENT, ...env, ...uv.env } },
+                    { root: tree, cwd, __unparsed__: words, env: { ...treeEnv, ...uv.env } },
                 ).pipe(
                     Effect.andThen(fs.readFileString(json).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: json }, suiteName, cause))))),
                     Effect.flatMap((text) => Pytest.decode(text, suiteName, json)),
