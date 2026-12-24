@@ -29,7 +29,7 @@ role: item
 symbolType: constant
 rule:
     kind: property_declaration
-    has: { field: name, stopBy: { kind: 'type_annotation, computed_property' }, kind: simple_identifier, pattern: $NAME }
+    any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }]
     all: [{ has: { kind: value_binding_pattern, has: { field: mutability, regex: '^let$' } } }, { inside: { kind: source_file } }]
 name: $NAME
 isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
@@ -38,7 +38,7 @@ id: swift-variable
 language: swift
 role: item
 symbolType: variable
-rule: { kind: property_declaration, has: { field: name, stopBy: { kind: 'type_annotation, computed_property' }, kind: simple_identifier, pattern: $NAME }, inside: { kind: source_file } }
+rule: { kind: property_declaration, any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }], inside: { kind: source_file } }
 name: $NAME
 isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
@@ -82,7 +82,7 @@ language: swift
 role: member
 parentRuleIds: [swift-class, swift-struct, swift-enum, swift-actor, swift-protocol]
 symbolType: property
-rule: { any: [{ kind: 'property_declaration, protocol_property_declaration', has: { field: name, stopBy: { kind: 'type_annotation, computed_property' }, kind: simple_identifier, pattern: $NAME } }, { kind: subscript_declaration, has: { regex: '^subscript$', pattern: $$NAME } }] }
+rule: { any: [{ kind: 'property_declaration, protocol_property_declaration', any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }] }, { kind: subscript_declaration, has: { regex: '^subscript$', pattern: $$NAME } }] }
 name: $NAME
 isPublic: { any: [{ inside: { kind: protocol_body } }, { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(?:public|open)$' } } }] }
 ---

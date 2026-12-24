@@ -4,7 +4,7 @@ rule:
     kind: &pair block_mapping_pair, flow_pair
     all:
         - has: { field: key, regex: '^["'']?stopBy["'']?$' }
-        - not: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?stopBy["'']?$' }, value: { has: { regex: '^["'']?(?:end|neighbor)["'']?$' } } } } }
+        - has: { field: value, not: { regex: '^["'']?(?:end|neighbor)["'']?$' } }
         - inside: { stopBy: end, matches: yaml-rule-body }
         - inside:
               kind: block_mapping, flow_mapping
