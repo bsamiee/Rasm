@@ -141,6 +141,79 @@ index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..25b911a73136764d0a75c93de3c58219
                  continue;
              // Replacing the whole `overrides` map with something non-mappy
              // (null, scalar, array) is a shape we don't understand - fall back.
+diff --git a/dist/src/plugins/package-json/create-nodes.js b/dist/src/plugins/package-json/create-nodes.js
+index 10a82166d9cfb06ef37831dab5dac4d37b8ca300..ac90fb005a91acf637f4e355215dbd0c16f8d7cc 100644
+--- a/dist/src/plugins/package-json/create-nodes.js
++++ b/dist/src/plugins/package-json/create-nodes.js
+@@ -37,7 +37,10 @@ exports.createNodes = [
+         const isNextToProjectJson = (packageJsonPath) => {
+             return projectJsonRoots.has((0, node_path_1.dirname)(packageJsonPath));
+         };
+-        const packageManagerCommand = (0, package_manager_1.getPackageManagerCommand)((0, package_manager_1.detectPackageManager)(context.workspaceRoot), context.workspaceRoot);
++        let commands;
++        const packageManagerCommand = {
++            run: (script) => (commands ??= (0, package_manager_1.getPackageManagerCommand)((0, package_manager_1.detectPackageManager)(context.workspaceRoot), context.workspaceRoot)).run(script),
++        };
+         return (0, plugins_1.createNodesFromFiles)((packageJsonPath, options, context) => {
+             const isInPackageManagerWorkspaces = isInPackageJsonWorkspaces(packageJsonPath);
+             if (!isInPackageManagerWorkspaces &&
+diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
+index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..644d59366febb0307fc4538af0c9184d61c1f5de 100644
+--- a/dist/src/tasks-runner/cache.js
++++ b/dist/src/tasks-runner/cache.js
+@@ -11,6 +11,8 @@ exports.isFatalRemoteCacheError = isFatalRemoteCacheError;
+ exports.resolveMaxCacheSize = resolveMaxCacheSize;
+ exports.parseMaxCacheSize = parseMaxCacheSize;
+ exports.formatCacheSize = formatCacheSize;
++const child_process_1 = require("child_process");
++const fs_1 = require("fs");
+ const path_1 = require("path");
+ const nx_json_1 = require("../config/nx-json");
+ const native_1 = require("../native");
+@@ -235,6 +237,12 @@ class DbCache {
+             if (!remoteCache) {
+                 return files;
+             }
++            if (remoteCache instanceof native_1.HttpRemoteCache && !(0, is_ci_1.isCI)()) {
++                this.uploader ??= startUploader();
++                this.cache.pin([hash], `nx:${this.uploader.pid}`);
++                this.uploader.send({ hash, code });
++                return files;
++            }
+             // The upload gets its own retry loop, separate from the local write above,
+             // so a failing cache server no longer re-runs the local write six times.
+             // The catch sits outside tryAndRetry rather than inside it, so transient
+@@ -299,6 +307,13 @@ class DbCache {
+     }
+ }
+ exports.DbCache = DbCache;
++function startUploader() {
++    const uploader = (0, child_process_1.fork)(__filename, { detached: true, stdio: 'ignore', windowsHide: true });
++    uploader.on('error', (e) => output_1.output.warn({ title: 'Failed to write to the remote cache', bodyLines: [e.message] }));
++    uploader.unref();
++    uploader.channel?.unref();
++    return uploader;
++}
+ /** The remote cache Nx is set up with, if any */
+ async function loadRemoteCache(options) {
+     if (options.skipRemoteCache) {
+@@ -492,3 +507,16 @@ function formatCacheSize(maxCacheSize, decimals = 2) {
+     }
+     return `${size.toFixed(decimals)} ${exponents[exponent]}`;
+ }
++if (require.main === module) {
++    const { cache } = new DbCache({});
++    const remoteCache = getHttpCache();
++    const lanes = Array.from({ length: remoteCacheRetrieveConcurrency() }, () => Promise.resolve());
++    let received = 0;
++    process.on('message', ({ hash, code }) => {
++        const lane = received++ % lanes.length;
++        lanes[lane] = lanes[lane]
++            .then(() => tryAndRetry(async () => remoteCache.store(hash, cache.cacheDirectory, (0, fs_1.readFileSync)(cache.getTaskOutputsPath(hash), 'utf8'), code)))
++            .catch(() => undefined)
++            .finally(() => cache.unpin([hash], PIN_HOLDER));
++    });
++}
 diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/create-task-graph.js
 index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..2b332ac5092cf1013427d4652500568a437a2cbb 100644
 --- a/dist/src/tasks-runner/create-task-graph.js
