@@ -362,6 +362,7 @@
           packages = [
             pkgs._1password-cli
             pkgs.doppler
+            pkgs.local.boat
             pkgs.local.pulumi
           ];
         };
