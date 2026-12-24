@@ -15,7 +15,6 @@ import { XcodeProject } from '#/xcode-project';
 
 const CONTAINERS = '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}';
 const SDK = 'macosx';
-const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
 const XCODE_VERSION = { runtime: 'xcodebuild -version' };
 const APPLE_TOOLCHAIN = [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
@@ -640,7 +639,7 @@ const plugin = Plugin({
                         ? { patterns: installed, metadata: { description: `Removes the declared outputs and installation folder of ${name}` } }
                         : {
                               parallelism: false,
-                              commands: [invoke('clean', lead.name)],
+                              commands: [{ command: invoke('clean', lead.name), when: ['xcodebuild', '-version'] }],
                               patterns: [Glob.escape(join(xcodeCache, 'Products')), ...installed],
                               cachePatterns: [Glob.escape(xcodeCache)],
                               metadata: { description: `Removes the build folders of every scheme of ${built.path} and its installation folder, and under configuration cache the DerivedData, package checkouts, and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
@@ -741,9 +740,9 @@ const plugin = Plugin({
                 root,
                 {
                     name: owner.name,
-                    metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: PLATFORMS, ...(buildFiles.length > 0 && { buildFiles }), ...(owner.host !== undefined && { host: owner.host }) },
+                    metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: SwiftPackage.platforms, ...(buildFiles.length > 0 && { buildFiles }), ...(owner.host !== undefined && { host: owner.host }) },
                     ...(release !== undefined && { release: { version: { versionActionsOptions: { ...release } } } }),
-                    targets: rows.map((row) => ({ ...row, target: { ...row.target, ...UndefinedOr.match(inputs[rowName(row)], { onUndefined: () => ({}), onDefined: (joined) => ({ inputs: joined }) }) } })),
+                    targets: rows.map((row) => ({ ...row, platforms: SwiftPackage.platforms, target: { ...row.target, ...UndefinedOr.match(inputs[rowName(row)], { onUndefined: () => ({}), onDefined: (joined) => ({ inputs: joined }) }) } })),
                     clean: cleans,
                 },
             ] as const;
@@ -767,14 +766,14 @@ const plugin = Plugin({
             locals.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at }))),
             manifests,
         ).filter(([{ file, at }, inner]) => inner !== file && NxWorkspace.ancestors(inner).includes(at));
-        const missing = PLATFORMS.some((supported) => supported === platform) && !available;
+        const missing = SwiftPackage.platforms.some((supported) => supported === platform) && !available;
         const stated = { projects, edges, warnings: [...(missing && manifests.length > 0 ? [`no project from ${manifests.join(', ')}: no Swift toolchain`] : []), ...newer, ...nestedManifests.map(([{ file }, inner]) => `${inner}: compiled into a target of ${file}, exclude or move it`)] };
         const tracked = {
             sources: [CONTAINERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [CONTAINERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
             installed: [...(missing ? ['/var/db/xcode_select_link', '/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : reader.installed), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
             environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
-            executables: missing ? ['swift'] : [],
+            executables: reader.executables,
         };
         const lead = configFiles.find((file) => !failures.has(file));
         return (file: string) => UndefinedOr.match(failures.get(file), { onDefined: Effect.fail, onUndefined: () => Effect.succeed({ ...tracked, ...(file === lead && stated) }) });

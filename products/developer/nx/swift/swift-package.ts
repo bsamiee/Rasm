@@ -31,6 +31,8 @@ const STANDARD_FLAG = /^--?std=/v;
 const BENCHMARK_PLUGIN = 'BenchmarkPlugin';
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
+const SDK = 'macosx';
+const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
 const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -92,11 +94,13 @@ const inspectToolchain = Effect.gen(function* () {
     const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runSanitized(argv), ({ stdout }) => stdout.trim());
     const developer = Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), read(['xcode-select', '--print-path'])]).pipe(Effect.tap(fs.access));
     const swift = Effect.promise(() => which('swift', { nothrow: true })).pipe(Effect.flatMap(Effect.fromNullishOr));
-    const located = yield* Effect.all([Effect.map(developer, (at) => join(at, '..', 'version.plist')), swift], UNBOUNDED).pipe(Effect.orElseSucceed(Array.empty<string>));
-    const selected = yield* Effect.option(located.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']), decodeTargetInfo));
+    const release = Effect.map(developer, (at) => join(at, '..', 'version.plist'));
+    const { markers, frontend } = PLATFORMS.some((system) => system === platform) ? { markers: [release], frontend: ['xcrun', '--sdk', SDK, 'swift-frontend'] as const } : { markers: Array.empty<typeof release>(), frontend: ['swift-frontend'] as const };
+    const located = yield* Effect.all([...markers, swift], UNBOUNDED).pipe(Effect.orElseSucceed(Array.empty<string>));
+    const selected = yield* Effect.option(located.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read([...frontend, '-print-target-info']), decodeTargetInfo));
     const installed = Array.dedupe([...located, ...Option.toArray(selected).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
     const version = Option.map(selected, Struct.get('compilerVersion'));
-    return { installed, compiler: Option.flatMap(version, released(COMPILER_RELEASE)), stamp: hashObject([installed.map((at) => [at, hashFile(at)]), Option.getOrNull(version), Record.map(selection, Option.getOrNull)]) };
+    return { installed, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, released(COMPILER_RELEASE)), stamp: hashObject([installed.map((at) => [at, hashFile(at)]), Option.getOrNull(version), Record.map(selection, Option.getOrNull)]) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
 const productsAt = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
@@ -125,6 +129,7 @@ const dumps = Cache.makeWith(
 
 const SwiftPackage = {
     environment: TOOLCHAIN_ENVIRONMENT,
+    platforms: PLATFORMS,
     caching: BUILD_CACHING.flag,
     clang: { sources: CLANG_SOURCES, extensions: CLANG_EXTENSIONS },
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
@@ -134,7 +139,7 @@ const SwiftPackage = {
     open: Effect.fnUntraced(function* ({ workspaceRoot, manifests, cacheRoot }: { readonly workspaceRoot: string; readonly manifests: readonly string[]; readonly cacheRoot: string }) {
         const fs = yield* FileSystem.FileSystem;
         const generation = getDaemonClientEnvGeneration();
-        const { installed, compiler, stamp } = yield* platform === 'darwin' ? inspectToolchain.pipe(limited(workspaceRoot)) : Effect.succeed({ installed: Array.empty<string>(), compiler: Option.none(), stamp: '' });
+        const { installed, executables, compiler, stamp } = yield* inspectToolchain.pipe(limited(workspaceRoot));
         const hashes = new Map(Array.zip(manifests, installed.length === 0 || manifests.length === 0 ? [] : yield* Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, manifests.map(manifestSources)), catch: NxError.from({ _tag: 'Unavailable' }, 'Swift package manifests') })));
         const realPath = (at: string) =>
             fs.realPath(join(workspaceRoot, at)).pipe(
@@ -143,6 +148,7 @@ const SwiftPackage = {
             );
         return {
             installed,
+            executables,
             read: Effect.fnUntraced(function* (file: string) {
                 const folder = posix.dirname(file);
                 const tools = released(TOOLS_RELEASE)(yield* fs.readFileString(resolve(workspaceRoot, file)));
