@@ -57,7 +57,7 @@ Generated paths, which Git ignores:
 Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths
 - Each folder with a `project()` call that declares a target is one Nx project, named by that call
-- Root `CMakeLists.txt` sets `CMAKE_PROJECT_INCLUDE` to `package.cmake`, and each `project()` call defers `set_member_options` to its folder's end
+- Root `CMakeLists.txt` sets `CMAKE_PROJECT_INCLUDE` to `package.cmake`, and each `project()` call defers `package_member` to its folder's end
 - Member files state no warning, hardening, or ARC flag, install rule, export, or CPack variable, and `clang.cmake` and `package.cmake` add them
 - Use `docs/architecture/Cpp.md` for categories, package boundaries, and file sets
 
@@ -336,7 +336,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Fuzz registration takes `(<target> SEEDS <folder> LIBRARIES <harness>... [OPTIONS <flags>...])` and adds a harness's fuzzer and its test
 - `asan` and `xcode-asan` set `fuzzer-no-link` in `TOOLCHAIN_SANITIZERS` to register fuzzers. Crash inputs go to `.artifacts/crashes/`
 - `test_package` installs and relocates a package, builds a consumer with the tree's toolchain, standards, and warnings, then removes the fixture
-- `test_consumer(<package> SYMBOLS <prefix>)` checks the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
+- `test_consumer(<package>)` checks the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
 - `rhino_sdk_cpp::Runtime` runs suites against the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
 - Suites build without Rhino and need it to run, as `rhino_sdk_cpp::OpenImageIO` links a stub of the library RhCore reads its symbols from
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`

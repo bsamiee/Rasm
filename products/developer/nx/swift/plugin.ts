@@ -396,14 +396,10 @@ const plugin = Plugin({
                 const packaged = Array.dedupe(scopes.flatMap(Struct.get('members'))).filter((node): node is LocalPackage => 'title' in node);
                 const seed = packaged[0] === undefined ? undefined : join(packaged[0].folder, 'Package.resolved');
                 const shared = [file, built.file, lock, ...container.inputs.filter((at) => extname(at) !== '.xctestplan'), ...Array.fromNullishOr(seed)];
-                const filesets = (files: readonly string[], tested: boolean) => files.filter((at) => NxWorkspace.isContained(at) && (tested || extname(at) !== '.xctestplan')).map((at) => NxWorkspace.fileset(at));
+                const filesets = (files: readonly string[]) => files.filter(NxWorkspace.isContained).map((at) => NxWorkspace.fileset(at));
                 const inputsFor = ({ projects, files, members }: ReturnType<typeof scopeOf>, tested = false): NonNullable<TargetConfiguration['inputs']> => [
                     ...projects.flatMap(({ root: at }) => [NxWorkspace.fileset(at, '**/*'), `!${NxWorkspace.fileset(at, '**/*.md')}`, ...(tested ? [] : [`!${NxWorkspace.fileset(at, '**/*.xctestplan')}`])]),
-                    ...filesets(
-                        [...shared, ...projects.flatMap(Struct.get('inputs'))].filter((at) => extname(at) !== '.xctestplan'),
-                        tested,
-                    ),
-                    ...filesets(files, tested),
+                    ...filesets([...shared, ...projects.flatMap(Struct.get('inputs')).filter((at) => extname(at) !== '.xctestplan'), ...files]),
                     ...inputsOf(members),
                     ...projects
                         .flatMap(({ buildFiles, scriptFiles }) => [...buildFiles, ...scriptFiles])
@@ -697,7 +693,7 @@ const plugin = Plugin({
                                     ...run,
                                     cache: false,
                                     parallelism: false,
-                                    inputs: [...filesets([...shared, ...eligible.flatMap(({ planFile }) => Array.fromNullishOr(planFile)), ...suiteSchemes.map(Struct.get('file'))], true), ...inputsOf(reached), XCODE_VERSION],
+                                    inputs: [...filesets([...shared, ...eligible.flatMap(({ planFile }) => Array.fromNullishOr(planFile)), ...suiteSchemes.map(Struct.get('file'))]), ...inputsOf(reached), XCODE_VERSION],
                                     dependsOn: [{ projects: [name], target: targetName('build-for-testing') }],
                                     options: selected(hosting),
                                     ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, selected) }),
