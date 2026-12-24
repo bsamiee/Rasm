@@ -307,9 +307,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     private IO<Seq<Guid>> Written(BakeTarget target, ObjectAttributes baseline, IPear pear, ITypeAssistant assistant, Site site, BakeKey key,
         HashMap<Slot, (bool Skip, Option<Guid> Prior)> slots, EditTransaction staging)
-        => (from parts in (from converted in IO.lift(() => Conversions.Rows(assistant.ToGeometry(pear)).Strict())
-                           from owned in Scopes.Acquired(IO.pure(converted.Filter(shape => !ReferenceEquals(shape, pear.Item) && !shape.IsDocumentControlled)))
-                           select converted).Uninterrupted
+        => (from parts in IO.lift(() => Conversions.Rows(assistant.ToGeometry(pear)).Strict())
             from located in IO.lift(() => Conversions.Unique(parts.Map((shape, index) => {
                 BakeKey native = key.WithPart(index);
                 Option<Guid> id = PartId(site, pear, index, shape).Filter(static value => value != Guid.Empty);
