@@ -282,7 +282,7 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 |  [03]   | Build   | `cargo build --profile <profile>`                                                          |
 |  [04]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
 |  [05]   | Bench   | `cargo bench --bench <kind>`                                                               |
-|  [06]   | Install | `cargo install --path <product> --profile dist`                                            |
+|  [06]   | Install | `cargo build --profile dist`, each program copied into `bin` of the install root           |
 |  [07]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
 |  [08]   | Unused  | `cargo shear --deny-warnings`                                                              |
 
