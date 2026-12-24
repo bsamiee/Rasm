@@ -36,7 +36,8 @@ const testHost = executor(
         testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
         environmentPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse' }),
         suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
-        sessions: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Blender sessions a test run divides the test files of its suite among, all running at once'),
+        sessions: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Blender sessions a test run divides the test files of its suite among, all running at once, one per sessionThreads of the target weight where unset' })),
+        sessionThreads: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Threads of the target weight one Blender session takes'),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends' })),
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
@@ -45,7 +46,7 @@ const testHost = executor(
         ...checkouts.options,
         ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds' }),
-    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
+    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, sessionThreads, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
         const { files, project, root, targetName = 'test-host' } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
@@ -131,7 +132,7 @@ const testHost = executor(
                 return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(Effect.tap(({ host }) => BenchGate.resident([{ name: suiteName, shares: Array.fromNullishOr(host?.pCoreRatio) }], subject)));
             }, Effect.scoped);
             const kept = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
-            return { sync, measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, (folder) => divided(folder, sessions)).pipe(Effect.scoped) };
+            return { sync, measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, (folder) => divided(folder, sessions ?? Math.max(1, Math.trunc((project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped) };
         });
         const head = yield* launcher({ root, environment: {} }, archive);
         yield* benchmark
