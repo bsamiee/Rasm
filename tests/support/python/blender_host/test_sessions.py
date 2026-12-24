@@ -243,10 +243,10 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
 """,
         encoding="utf-8",
     )
-    result = run_blender_pytest(("-c", str(pytestconfig.inipath), "test_probe.py", "--junitxml", "junit.xml"), archive=archive, test_dependencies=True, echo=False)
+    artifacts = tmp_path / "evidence"
+    result = run_blender_pytest(("-c", str(pytestconfig.inipath), "test_probe.py", "--junitxml", "junit.xml"), archive=archive, artifacts=artifacts, test_dependencies=True, echo=False)
 
-    assert result.artifacts is not None
-    log = (result.artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
+    log = (artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
     assert result.exit_code == 1, log
     assert not result.profile_faults
     assert result.verdict is not None, log
@@ -262,7 +262,7 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
     assert "session handler lost" not in log
     assert "survived teardown" not in log
     assert not (tmp_path / "case-handler-ran").exists()
-    assert sorted(receipt.read_text(encoding="utf-8") for receipt in result.artifacts.glob("*/frame")) == ["1", "2", "leaked-handler"]
+    assert sorted(receipt.read_text(encoding="utf-8") for receipt in artifacts.glob("*/frame")) == ["1", "2", "leaked-handler"]
     report = ElementTree.parse(tmp_path / "junit.xml")
     assert not report.findall(".//failure")
     assert not report.findall(".//skipped")
