@@ -21,12 +21,12 @@ ram_tmp = false
 [run.env]
 XDG_CACHE_HOME                     = "$HOME/.local/cache"
 PATH                               = "$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
-CARGO_HOME                         = "$HOME/.cargo"
+CTCACHE_HOST                       = "${SCCACHE_WEBDAV_PASSWORD:+compiler-cache:$SCCACHE_WEBDAV_PASSWORD@}compiler-cache.parametric-arsenal.cloud"
+CTCACHE_HOST_READ_ONLY             = "$((${#SCCACHE_WEBDAV_PASSWORD} == 0))"
 NX_SELF_HOSTED_REMOTE_CACHE_SERVER = "https://nx-cache.parametric-arsenal.cloud"
 OTEL_EXPORTER_OTLP_ENDPOINT        = "https://otlp.parametric-arsenal.cloud"
 OTEL_EXPORTER_OTLP_TIMEOUT         = "2000"
 OTEL_RESOURCE_ATTRIBUTES           = "host.name=boat,boat.sandbox.name=$BOATPARTY_MEMBER"
-SCCACHE_BASEDIRS                   = "${CARGO_HOME:-$HOME/.cargo}"
 SCCACHE_DIR                        = "$HOME/.local/cache/sccache"
 SCCACHE_MULTILEVEL_CHAIN           = "disk,webdav"
 SCCACHE_SERVER_UDS                 = "$HOME/.local/cache/sccache.sock"
@@ -73,6 +73,15 @@ key_files       = ["flake.lock", "pnpm-lock.yaml", "uv.lock"]
 check           = "test -d node_modules && test -x .venv/bin/python"
 timeout_seconds = 3600
 run             = "flakenv exec -- dev-setup"
+
+# --- [SERVICES] -------------------------------------------------------------------------
+
+[[service]]
+name      = "sccache"
+start     = "SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1 SCCACHE_IDLE_TIMEOUT=0 sccache"
+check     = "sccache --show-stats --stats-format=json | jq -e .effective_cache_mode"
+stop      = "sccache --stop-server"
+autostart = true
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
