@@ -90,7 +90,6 @@ output_dirs = [".artifacts", ".cache/.build"]
 
 [base]
 warm         = "flakenv exec -- nx run-many -t check || true"
-ref          = "main"
 auto_refresh = true
 stale_inputs = [
     "flake.lock",
