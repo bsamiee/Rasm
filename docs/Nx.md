@@ -28,6 +28,11 @@ Workspace configuration and operations for Nx plugins.
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Rows only some systems can run state them in `platforms`, and every system keeps them in its graph
 - Other systems hold such rows uncached and without inputs, and their executor ends each without running it
+- Kept rows depend on upstream rows alone (`^` entries), as an ended row needs no producer in its own project or a named one
+- Plugins state one row per system where a system changes its content, and rows of one name join into one target on every system
+- Rows the running system takes give that target its options, and each configuration of the other rows stays with its own systems
+- Configurations only some systems run state them in `metadata.configurations.<name>.platforms`
+- Tasks naming such a configuration elsewhere end as kept rows do, in place of Nx's fall back to the default configuration
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
@@ -37,6 +42,7 @@ Workspace configuration and operations for Nx plugins.
 - Build outputs a handed-back command names are fetched first, as Git ignores them on the caller
 - `@rasm/nx:run` hands the commands of a `local` row back as they are, each in its `cwd` with its `env`
 - Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers
+- `attach` stays beside release rows other systems run, as a row the executor ends
 - Projects made of parts state a list under `clean`, one contribution per part with its own `cwd`, and the plugin joins them into one target
 - Publish rows state the variables they read in `credentials`
 - Publish rows wait on the publishing of their dependencies

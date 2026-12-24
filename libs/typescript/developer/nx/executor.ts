@@ -12,7 +12,7 @@ import { NxWorkspace } from '#/workspace';
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined };
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
-type Stated = { readonly id: string; readonly name: string; readonly target: string };
+type Stated = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined };
 
 const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
@@ -51,11 +51,11 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
 };
 
 const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: TaskGraph | undefined, stated: Stated) => {
-    const placed = (project: string, target: string) => NxWorkspace.runs(projectGraph.nodes[project]?.data.targets?.[target]?.metadata);
-    const { on, systems } = placed(stated.name, stated.target);
+    const placed = (project: string, target: string, configuration?: string) => NxWorkspace.runs(projectGraph.nodes[project]?.data.targets?.[target]?.metadata, configuration);
+    const { on, systems } = placed(stated.name, stated.target, stated.configuration);
     const depended = new Set([graph?.dependencies ?? {}, graph?.continuousDependencies ?? {}].flatMap((edges) => Record.values(edges).flat().map(Struct.get('id'))));
-    const requested = Array.match(Record.values(graph?.tasks ?? {}), { onEmpty: () => [{ project: stated.name, target: stated.target }], onNonEmpty: (tasks) => tasks.filter(({ id }) => !depended.has(id)).map(Struct.get('target')) });
-    const result: BatchExecutorTaskResult['result'] = { success: !requested.every(({ project, target }) => placed(project, target).on === 'none'), terminalOutput: `row: ${stated.id}\nruns on: ${systems.join(', ')}\n` };
+    const requested = Array.match(Record.values(graph?.tasks ?? {}), { onEmpty: () => [{ project: stated.name, target: stated.target, configuration: stated.configuration }], onNonEmpty: (tasks) => tasks.filter(({ id }) => !depended.has(id)).map(Struct.get('target')) });
+    const result: BatchExecutorTaskResult['result'] = { success: !requested.every(({ project, target, configuration }) => placed(project, target, configuration).on === 'none'), terminalOutput: `row: ${stated.id}\nruns on: ${systems.join(', ')}\n` };
     return on === 'own' ? Option.none() : Option.some(result);
 };
 
@@ -118,7 +118,7 @@ const executor = Object.assign(
                 function* (raw: unknown, context: TaskContext) {
                     const { configurationName, projectName = '' } = context;
                     const target = yield* Effect.fromNullishOr(context.targetName);
-                    const stated = { id: createTaskId(projectName, target, configurationName), name: projectName, target };
+                    const stated = { id: createTaskId(projectName, target, configurationName), name: projectName, target, configuration: configurationName };
                     return yield* Option.match(end(context, context.taskGraph, stated), { onNone: () => perform(raw, context, stated), onSome: ({ success, terminalOutput }) => Effect.as(Console.log(terminalOutput), { success }) });
                 },
                 (effect) => Runtime(effect),
@@ -140,7 +140,10 @@ const executor = Object.assign(
                     const singleTask = call.length === 2;
                     const context: TaskContext = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[0] };
                     const { projectName = '', targetName = '', configurationName } = context;
-                    const stated = call.length === 2 ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, raw: call[0] }] : Record.values(call[0].tasks).map(({ id, target: { project, target } }) => ({ id, name: project, target, raw: call[1][id] }));
+                    const stated =
+                        call.length === 2
+                            ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, configuration: configurationName, raw: call[0] }]
+                            : Record.values(call[0].tasks).map(({ id, target: { project, target, configuration } }) => ({ id, name: project, target, configuration, raw: call[1][id] }));
                     const [running, kept] = Array.partition(stated, (task) => Option.match(end(context, call.length === 2 ? context.taskGraph : call[3].taskGraph, task), { onNone: () => Result.succeed(task), onSome: (result) => Result.fail({ task: task.id, result }) }));
                     return Effect.forEach(running, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
                         .pipe(

@@ -47,7 +47,7 @@ import {
     quoteShellArg,
 } from '@nx/devkit/internal';
 import type { walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Cause, Effect, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Equal, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
 import { findImports } from 'nx/src/native';
 import { LOCKFILES } from 'nx/src/plugins/js/lock-file/lock-file-names';
@@ -447,7 +447,7 @@ const makePluginContext = <Options>(
                 implicitDependencies: Array.dedupe(stated.flatMap(Struct.get('implicitDependencies'))).filter((name) => !name.startsWith('!')),
             };
         },
-        generatorAt: (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at)) && NxWorkspace.platforms(readLimits(root).os).some((system) => system === process.platform)).pipe(Option.map((module) => ({ module }))),
+        generatorAt: (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at))).pipe(Option.map((module) => ({ module }))),
         codegen: Effect.fnUntraced(function* ({
             root,
             technology,
@@ -486,6 +486,7 @@ const makePluginContext = <Options>(
             return {
                 row: {
                     name: codegen,
+                    platforms: NxWorkspace.platforms(os),
                     ...(technology !== undefined && { technology }),
                     target: {
                         executor: `${NxWorkspace.library.name}:codegen`,
@@ -702,21 +703,36 @@ const Plugin = Object.assign(
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, local: row.local === true, platforms, elsewhere: platforms.length > 0 && !platforms.some((system) => system === process.platform) };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
                     });
-                    const release = rows.some((row) => row.release && row.elsewhere) ? undefined : project.release;
-                    const contributing = Record.map(Array.groupBy(rows, Struct.get('name')), (named) =>
+                    const variants = Array.groupBy(rows, Struct.get('name'));
+                    const contributing = Record.map(variants, (named) =>
                         Array.match(
                             Array.filter(named, (row) => !row.elsewhere),
                             { onEmpty: () => named, onNonEmpty: Function.identity },
                         ),
                     );
-                    const merged = Record.map(contributing, (named) => Array.reduce(Array.tailNonEmpty(named), Array.headNonEmpty(named).target, (earlier, { target }) => joinTargets(earlier, target)));
-                    const limits = Record.map(contributing, (named) => systemsOf(named.map(Struct.get('platforms'))));
+                    const release = Record.values(contributing).some((named) => named.some((row) => row.release && row.elsewhere)) ? undefined : project.release;
+                    const merged = Record.map(contributing, (named, name) => {
+                        const joined = Array.reduce(Array.tailNonEmpty(named), Array.headNonEmpty(named).target, (earlier, { target }) => joinTargets(earlier, target));
+                        const selectable = { ...Record.fromEntries((variants[name] ?? []).flatMap(({ target }) => Record.toEntries<string, unknown>(target.configurations ?? {}))), ...joined.configurations };
+                        return Record.isEmptyRecord(selectable) ? joined : { ...joined, configurations: selectable };
+                    });
+                    const releaseTargets = Array.dedupe(rows.filter(Struct.get('release')).map(Struct.get('name')));
+                    const taken = Record.map(variants, (named) => systemsOf(named.map(Struct.get('platforms'))));
+                    const limits = { ...(releaseTargets.length > 0 && { [targetName('attach')]: systemsOf(releaseTargets.map((name) => taken[name] ?? [])) }), ...taken };
+                    const selections = Record.map(variants, (named) =>
+                        Record.map(
+                            Array.groupBy(
+                                named.flatMap(({ target, platforms }) => Record.keys(target.configurations ?? {}).map((configuration) => ({ configuration, platforms }))),
+                                Struct.get('configuration'),
+                            ),
+                            (stating) => systemsOf(stating.map(Struct.get('platforms'))),
+                        ),
+                    );
                     const locals = new Set(rows.filter(Struct.get('local')).map(Struct.get('name')));
                     const declared = Record.map(merged, (target): TargetConfiguration => {
                         const states = Array.filterMap([target.options, ...Record.values<string, unknown>(target.configurations ?? {})], Filter.fromPredicateOption(decodeStatedOutputs));
                         return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((i) => `{options.outputs.${i}}`) }), ...(SEQUENCED_EXECUTORS.has(target.executor ?? '') ? spreadTarget(target) : target) };
                     });
-                    const releaseTargets = Array.dedupe(rows.filter((row) => row.release && !row.elsewhere).map(Struct.get('name')));
                     const cleans = Array.ensure<CleanContribution>(clean ?? []);
                     const cleaning = Array.map(Array.isReadonlyArrayNonEmpty(cleans) ? cleans : Array.of<CleanContribution>({}), ({ cwd, commands, cacheCommands, patterns, cachePatterns, ...cleaned }): TargetConfiguration => ({
                         executor: `${NxWorkspace.library.name}:clean`,
@@ -734,7 +750,7 @@ const Plugin = Object.assign(
                     const hasRelease = resolvedRelease !== undefined && Struct.keys(resolvedRelease).length > 0;
                     const finalizedRows = Record.toEntries(combined).map(([name, target]) => {
                         const systems = limits[name] ?? [];
-                        const row = Option.liftPredicate(target, (held) => held.executor === RUN && held.metadata?.['launch'] === undefined && systems.length === 0).pipe(
+                        const row = Option.liftPredicate(target, (held) => held.executor === RUN && held.metadata?.['launch'] === undefined && (variants[name] ?? []).every(({ platforms }) => platforms.length === 0)).pipe(
                             Option.flatMap(({ options, configurations = {} }) => Option.all({ options: singleCommand(options), configurations: Option.all(Record.map(configurations, (held: object) => (Record.isEmptyRecord({ ...held }) ? Option.some(held) : singleCommand(held)))) })),
                             Option.match({ onNone: () => target, onSome: ({ options, configurations }) => ({ ...target, executor: NX_RUN, options, ...(target.configurations !== undefined && { configurations }) }) }),
                         );
@@ -750,7 +766,15 @@ const Plugin = Object.assign(
                         const declaredInputs = quoted.inputs ?? (moduleInputs.length > 0 || external.length > 0 ? ['default', '^default'] : undefined);
                         const inputs = declaredInputs === undefined || Array.isReadonlyArrayEmpty(declaredInputs) ? declaredInputs : joinInputs([...declaredInputs, ...(runs ? [{ externalDependencies: external }] : []), ...moduleInputs, ...(launched ? pluginSettings : [])]);
                         const kept = systems.length > 0 && !systems.some((system) => system === process.platform);
-                        return { name, target: { ...quoted, ...(inputs !== undefined && { inputs }), ...(kept && { cache: false, inputs: [] }) } satisfies TargetConfiguration, ownModules };
+                        return {
+                            name,
+                            target: {
+                                ...quoted,
+                                ...(inputs !== undefined && { inputs }),
+                                ...(kept && { cache: false, inputs: [], ...(quoted.dependsOn !== undefined && { dependsOn: quoted.dependsOn.filter((entry) => (Predicate.isString(entry) ? entry.startsWith('^') : entry.dependencies === true)) }) }),
+                            } satisfies TargetConfiguration,
+                            ownModules,
+                        };
                     });
                     const finalized = Record.fromEntries(finalizedRows.map(({ name, target }) => [name, target] as const));
                     const memberships = Array.groupBy(
@@ -775,8 +799,14 @@ const Plugin = Object.assign(
                     const targets = Record.map(
                         Record.union(joins, finalized, (joining, contributed) => mergeTargetConfigurations(contributed, joining)),
                         (target, name) => {
-                            const platforms = systemsOf([...Option.toArray(Record.get(limits, name)), ...(memberships[name] ?? []).map((member) => limits[member.name] ?? [])]);
-                            return { ...target, ...((platforms.length > 0 || locals.has(name)) && { metadata: { ...target.metadata, ...(platforms.length > 0 && { platforms }), ...(locals.has(name) && { local: true }) } }) };
+                            const holders = [name, ...(memberships[name] ?? []).map(Struct.get('name'))];
+                            const platforms = systemsOf(holders.flatMap((held) => Option.toArray(Record.get(limits, held))));
+                            const configurations = Record.filter(
+                                Record.map(target.configurations ?? {}, (_, configuration) => ({ platforms: systemsOf(holders.flatMap((held) => Option.toArray(Record.get(selections[held] ?? {}, configuration)))) })),
+                                (selected) => selected.platforms.length > 0 && !Equal.equals(selected.platforms, platforms),
+                            );
+                            const placed = { ...(platforms.length > 0 && { platforms }), ...(!Record.isEmptyRecord(configurations) && { configurations }), ...(locals.has(name) && { local: true }) };
+                            return Struct.keys(placed).length === 0 ? target : { ...target, metadata: { ...target.metadata, ...placed } };
                         },
                     );
                     const { platforms = NxWorkspace.Platform.literals, ...stating } = metadata ?? {};
