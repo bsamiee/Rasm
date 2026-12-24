@@ -6,7 +6,7 @@ import { Manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Released = Schema.fromJsonString(Schema.Struct({ Version: Manifest.fields.Version, VersionName: Schema.NonEmptyString }));
+const Released = Manifest.fromJson(Schema.Struct({ Version: Manifest.fields.Version, VersionName: Schema.NonEmptyString }));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

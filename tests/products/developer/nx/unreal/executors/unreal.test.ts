@@ -24,7 +24,7 @@ const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { root
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
 
 const output = (project: string, ...folders: readonly string[]) => join('.artifacts', 'unreal', project, ...folders);
-const prefix = output('libs', 'native', 'prefix', 'unreal', '5.6');
+const prefix = output('native_lib', 'prefix', 'unreal', '5.6');
 const packaged = output('Marker', 'package', [ENGINE.MajorVersion, ENGINE.MinorVersion].join('.'), 'Marker');
 
 const it = Workspace.it

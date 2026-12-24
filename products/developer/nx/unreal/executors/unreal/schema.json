@@ -3,7 +3,7 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "descriptor": { "type": "string", "description": ".uproject or .uplugin, relative to the workspace root as each other path" },
+        "descriptor": { "type": "string", "description": ".uproject or .uplugin, relative to the workspace root as each other path, absent when installing a CMake prefix alone" },
         "hosts": { "type": "array", "description": ".uproject files loading the descriptor, their engine associations naming its engines", "default": [], "items": { "type": "string" } },
         "dependencies": { "type": "array", "description": "Plug-ins passed to BuildPlugin as -Dependencies", "default": [], "items": { "type": "string" } },
         "arguments": { "type": "array", "description": "Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor", "default": [], "items": { "type": "string" } },
@@ -31,7 +31,6 @@
         "engineIdentity": { "type": "string", "description": "Graph-stamped digest of engine Build.version and compiler identity for cache keying" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["descriptor"],
     "additionalProperties": true,
     "description": "Installs CMake prefixes of native packages and runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine"
 }

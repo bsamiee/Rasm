@@ -72,7 +72,7 @@ describe('native packages', () => {
         const { dependencies } = createTaskGraph(graph, {}, ['Game', 'Lights', 'Tools'], ['build'], undefined, {});
 
         expect(Record.keys(Record.filter(graph.nodes['native_lib']?.data.targets ?? {}, (_, target) => target.startsWith('install--')))).toStrictEqual(['install--unreal-5.6', 'install--unreal-5.7']);
-        expect(['Game', 'Lights', 'Tools'].map((project) => dependencies[`${project}:build`]?.map(({ id }) => id).filter((id) => id.startsWith('native_lib')))).toStrictEqual([['native_lib:install--unreal-5.6'], ['native_lib:install--unreal-5.6'], ['native_lib:install--unreal-5.6']]);
+        expect(['Game', 'Lights', 'Tools'].map((project) => dependencies[`${project}:build`]?.map(({ id }) => id).filter((id) => id.startsWith('native_lib')))).toStrictEqual([['native_lib:install--unreal-5.6'], ['native_lib:install--unreal-5.6'], ['native_lib:install--unreal-5.6', 'native_lib:install--unreal-5.7']]);
     });
 });
 
