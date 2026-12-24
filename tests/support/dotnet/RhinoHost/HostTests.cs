@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -218,11 +219,7 @@ public sealed class HostTests(Fixtures fixtures) {
             from other in open
 #endif
             let survivor = other.RuntimeSerialNumber
-            from point in IO.lift(() => {
-                Guid id = other.Objects.AddPoint(position);
-                other.Modified = true;
-                return id;
-            })
+            from point in Commits.Commit(other, nameof(position), IO.lift(() => other.Objects.AddPoint(position))).Map(static committed => committed.Value)
 #if !WINDOWS
             from initialClose in Close(original)
 #endif
