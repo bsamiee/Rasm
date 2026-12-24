@@ -1,6 +1,12 @@
 <Project>
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
 
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Plug-Ins">
+        <PublishDir>$(OutputPath)</PublishDir> <!-- Suites load the plug-in from the folder Yak packs, so a build writes and caches each file once -->
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino Toolbars" Condition="'$(GenerateRhinoToolbars)' == 'true'">
@@ -13,17 +19,20 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="RemoveStalePublishFiles" AfterTargets="Publish">
-        <PropertyGroup>
-            <_YakPublishDir>$([MSBuild]::NormalizeDirectory('$(PublishDir)'))</_YakPublishDir>
-            <_YakArtifactsPublishDir>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsPublishOutputName)', '$(ArtifactsProjectName)', '$(ArtifactsPivots)'))</_YakArtifactsPublishDir>
-        </PropertyGroup>
-        <ItemGroup Condition="Exists('$(_YakPublishDir)')">
-            <_YakPublished Include="@(ResolvedFileToPublish->'$(_YakPublishDir)%(RelativePath)')" />
-            <_YakExtra Include="$(_YakPublishDir)**/*" />
-            <_YakExtra Remove="@(_YakPublished)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_YakPublished)' != ''" />
+    <Target Name="ListPublishedFiles" BeforeTargets="_ComputeResolvedFilesToPublishTypes">
+        <ItemGroup>
+            <_BuiltFile Include="@(FileWrites);@(FileWritesShareable)" Placed="%(FullPath)" />
+            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Placed="$([MSBuild]::NormalizePath('$(PublishDir)', '%(RelativePath)'))" />
+            <_YakPublished Include="@(ResolvedFileToPublish->'%(Placed)')" />
+            <ResolvedFileToPublish Remove="@(_BuiltFile)" MatchOnMetadata="Placed" MatchOnMetadataOptions="PathLike" />
         </ItemGroup>
-        <Error Condition="'@(_YakExtra)' != '' and '$(_YakPublishDir)' != '$(_YakArtifactsPublishDir)'" Text="$(MSBuildProjectName) publishes into $(_YakPublishDir), which holds files from outside this publish that its Yak package would include: @(_YakExtra). Publish into an empty directory." />
+    </Target>
+
+    <Target Name="RemoveStalePublishFiles" AfterTargets="Publish">
+        <ItemGroup>
+            <_YakExtra Include="$(PublishDir)**/*" Exclude="@(_YakPublished)" />
+        </ItemGroup>
+        <Error Condition="'@(_YakExtra)' != '' and '$(PublishDir)' != '$(OutputPath)'" Text="$(MSBuildProjectName) publishes into $(PublishDir), which holds files from outside this publish that its Yak package would include: @(_YakExtra). Publish into an empty directory." />
         <Delete Files="@(_YakExtra)" />
     </Target>
 

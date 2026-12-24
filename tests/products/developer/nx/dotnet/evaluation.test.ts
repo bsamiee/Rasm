@@ -61,9 +61,23 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     ],
     'docs/Plain/Plain.csproj': [project(), documents()],
     'shared/apps/Lib/Lib.csproj': [
-        project('<Import Project="build/Local.props" />', '<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/**/*.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>'),
+        project(
+            '<Import Project="build/Local.props" />',
+            '<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/**/*.json" /><EditorConfigFiles Include="../../styles/late.globalconfig" /><UpToDateCheckInput Include="../../licenses/tool.lic;../../notices/**/*.txt" /></ItemGroup>',
+        ),
         {
-            inputs: ['shared/Directory.Build.props', 'shared/build/Common.props', 'shared/config/**/*.json', 'shared/licenses/tool.lic', 'shared/schema/api;v2.json', 'shared/schema/options.json', 'shared/src/Shared.cs', ...configs('shared', 'shared/src')].toSorted(),
+            inputs: [
+                'shared/Directory.Build.props',
+                'shared/build/Common.props',
+                'shared/config/**/*.json',
+                'shared/licenses/tool.lic',
+                'shared/notices/**/*.txt',
+                'shared/schema/api;v2.json',
+                'shared/schema/options.json',
+                'shared/src/Shared.cs',
+                'shared/styles/late.globalconfig',
+                ...configs('shared', 'shared/src'),
+            ].toSorted(),
             testInputs: ['shared/Directory.Build.props', 'shared/build/Common.props'],
         },
     ],
@@ -74,10 +88,10 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     'apps/Lib/Lib.csproj': [project(), { restored: ['apps/Lib/obj/Lib.csproj.nuget.g.props', 'apps/Lib/obj/Lib.csproj.nuget.g.targets'] }],
     'apps/Multi/Multi.csproj': [
         '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup></Project>',
-        { evaluated: { outputs: ['apps/Multi/bin/Debug/net10.0', 'apps/Multi/bin/Debug/net9.0', 'apps/Multi/obj/Debug/net10.0/ref/Multi.dll', 'apps/Multi/obj/Debug/net9.0/ref/Multi.dll'] } },
+        { evaluated: { outputs: ['apps/Multi/bin/Debug/net10.0', 'apps/Multi/bin/Debug/net10.0/publish', 'apps/Multi/bin/Debug/net9.0', 'apps/Multi/bin/Debug/net9.0/publish', 'apps/Multi/obj/Debug/net10.0/ref/Multi.dll', 'apps/Multi/obj/Debug/net9.0/ref/Multi.dll'] } },
     ],
-    'apps/Private/Private.csproj': [project(properties({ IsPublishable: 'false' })), { declared: [{ configuration: 'Release', published: [] }] }],
-    'relocated/src/Core/Core.csproj': [project(), { evaluated: { outputs: ['relocated/dist/Core/bin/Debug/net10.0', 'relocated/dist/Core/obj/Debug/net10.0/ref/Core.dll'], packed: 'relocated/dist/Core/bin/Debug' } }],
+    'apps/Private/Private.csproj': [project(properties({ IsPublishable: 'false' })), { declared: [{ configuration: 'Release', outputs: ['apps/Private/bin/Release/net10.0', 'apps/Private/obj/Release/net10.0/ref/Private.dll'] }] }],
+    'relocated/src/Core/Core.csproj': [project(), { evaluated: { outputs: ['relocated/dist/Core/bin/Debug/net10.0', 'relocated/dist/Core/bin/Debug/net10.0/publish', 'relocated/dist/Core/obj/Debug/net10.0/ref/Core.dll'], packed: 'relocated/dist/Core/bin/Debug' } }],
     'tests/Platform/Platform.csproj': [project(properties({ OutputType: 'Exe', IsTestingPlatformApplication: 'true' })), { test: true, testResults: 'tests/Platform/TestResults/Platform.csproj' }],
     'layout/tests/ApiTests/ApiTests.csproj': [project(properties({ IsTestProject: 'true' })), { test: true, testResults: 'layout/artifacts/test/layout/tests/ApiTests/ApiTests.csproj' }],
     'locked/App/App.csproj': [project(), { locks: ['locked/App/packages.lock.json'], packages: ['Serilog', 'Serilog.Formatting', 'Serilog.Platform'] }],
@@ -95,6 +109,7 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     'cases/TestingPrefix/TestingPrefix.csproj': [project(reference('Microsoft.Testing.Extensions.TrxReport')), { test: false }],
     'cases/Declined/Declined.csproj': [project(properties({ IsTestProject: 'false' }), reference('Microsoft.NET.Test.Sdk')), { test: false }],
     'cases/NoPlatform/NoPlatform.csproj': [project(properties({ IsTestingPlatformApplication: 'false' }), reference('Microsoft.NET.Test.Sdk')), { test: true }],
+    'cases/Bundle/Bundle.csproj': [project(properties({ IsTestProject: 'true', _AppBundleName: 'Host', AppBundleExtension: '.app' })), { evaluated: { outputs: ['cases/Bundle/bin/Debug/net10.0/Host.app', 'cases/Bundle/bin/Debug/net10.0/publish', 'cases/Bundle/obj/Debug/net10.0/ref/Bundle.dll'] } }],
     'cases/OneFramework/OneFramework.csproj': [`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'"><IsTestProject>true</IsTestProject></PropertyGroup></Project>`, { test: true }],
     'cases/ReleaseTest/ReleaseTest.csproj': [project(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><IsTestProject>true</IsTestProject></PropertyGroup>`), { test: true }],
     'cases/RhinoBench/RhinoBench.csproj': [

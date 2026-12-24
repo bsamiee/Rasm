@@ -121,7 +121,7 @@ const plugin = Plugin({
                             ...linked
                                 .filter((reference) => !reference.linked)
                                 .flatMap(({ target }) => [target.evaluated, ...target.declared])
-                                .flatMap(({ outputs, published }) => [...outputs, ...published])
+                                .flatMap(Struct.get('outputs'))
                                 .flatMap((at) => [literal(at), `${literal(at)}/**`]),
                         ]),
                     ];
@@ -193,15 +193,15 @@ const plugin = Plugin({
                                 ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
                                 ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases } } } }),
                                 targets: [
-                                    restore(node.file, node.declared.map(Struct.get('configuration')), [...closure.flatMap(({ file, locks, restored }) => [file, ...locks, ...restored]), ...ownImports], Array.dedupe(closure.flatMap(Struct.get('environment')))),
+                                    restore(node.file, node.declared.map(Struct.get('configuration')), [...closure.flatMap(({ file, locks, assets }) => [file, ...locks, assets]), ...ownImports], Array.dedupe(closure.flatMap(Struct.get('environment')))),
                                     {
                                         verb: 'build',
                                         target: {
-                                            ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, published, documents }) => {
+                                            ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, documents }) => {
                                                 const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                 return {
                                                     command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
-                                                    outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
+                                                    outputs: [...outputs.map(escapeGlob), ...documents],
                                                     solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                                                 };
                                             }),

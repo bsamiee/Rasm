@@ -80,7 +80,6 @@ const readPackageManifest = (moduleUrl: string) =>
 
 const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
-    invocation: 'NX_TASK_REQUEST',
     library: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     dependencyFields,

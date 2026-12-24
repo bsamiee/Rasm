@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
@@ -52,11 +52,12 @@ it.for([
 });
 
 describe('build prerequisites', () => {
-    it('restores again only once a file the restore reads changed, and runs dotnet test without rebuilding after Nx has scheduled the build', async ({ workspace, report, scratch }) => {
-        const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], published: [], documents: [], packed: '' }] } })).graph(plugin);
+    it('restores again only once a file the restore reads changed or its assets file is gone, and runs dotnet test without rebuilding after Nx has scheduled the build', async ({ workspace, report, scratch }) => {
+        const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], documents: [], packed: '' }] } })).graph(plugin);
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
-        workspace.commands({ dotnet: `[ "$1" = "--version" ] && echo 10.0.100 && exit 0\necho "$1" >> '${log}'` }, { folder });
+        const assets = join(workspace.root, 'tests/application/obj/project.assets.json');
+        workspace.commands({ dotnet: `case "$1" in --version) echo 10.0.100; exit ;; restore) mkdir -p '${dirname(assets)}'; echo '{}' > '${assets}' ;; esac\necho "$1" >> '${log}'` }, { folder });
         const verbs = async () => {
             await workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1 });
             return readFileSync(log, 'utf-8').trim().split('\n');
@@ -68,5 +69,9 @@ describe('build prerequisites', () => {
         workspace.write({ [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup /></Project>\n' });
 
         await expect(verbs()).resolves.toStrictEqual(['restore', 'test', 'test', 'restore', 'test']);
+
+        rmSync(assets);
+
+        await expect(verbs()).resolves.toStrictEqual(['restore', 'test', 'test', 'restore', 'test', 'restore', 'test']);
     });
 });

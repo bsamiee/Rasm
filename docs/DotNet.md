@@ -209,7 +209,7 @@ Catalog rules (`Directory.Packages.props`):
 - Set `RestoreUseStaticGraphEvaluation` in `Directory.Solution.props` for the solution wrapper and `Directory.Build.props` for individual projects
 - `Workspace.slnx` becomes Nx project `rasm`, which owns `upgrade` and a `restore` of every member
 - Builds, packs, formatters, tests and benchmarks restore the projects of their run and what those reference. Cache hits skip it
-- Workers in one Nx invocation restore each project and configuration once
+- Runs skip a restore while the inputs of its `restore` target, the SDK and the assets file match the last one. `nx restore` always restores
 
 ## [04]-[SETTINGS]
 
@@ -308,7 +308,7 @@ Inference rules:
 - Restores of projects write one solution of them in the workspace data of Nx, whose `Directory.Solution.props` selects static-graph evaluation
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
-- Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
+- Build outputs hold output and publish folders, the app bundle alone of macOS suites and benchmarks, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command in one MSBuild run, each after the projects it depends on
 - Batches of several commands take one run per command, more where commands depend on each other. Dependents of a failed project are skipped
@@ -410,7 +410,7 @@ Release projects state `Version` in their project file and are packable or publi
 Rhino plug-ins:
 - Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
-- Plug-ins publish into a clean folder, `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
+- Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish. `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` replaces the entire Yak package directory and removes case-insensitive duplicates
 
@@ -482,6 +482,7 @@ Cases that cost sessions time:
 - `RhinoApplication` read outside `RhinoHost.props` -> read it through the harness, which alone couples a build to the installed app
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - `dev-setup workloads` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
+- `NETSDK1064` for a package removed from the NuGet store -> run `nx restore <project>`, as runs skip a restore whose inputs still match
 - `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `dev-setup workloads`, which installs the pinned macOS workload
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row at `DotNetRuntimeLineMinimum`
 - `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level
