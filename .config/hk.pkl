@@ -288,24 +288,28 @@ local configured: Mapping<String, Step> = new {
     fix { command { argv = clangFormat + List("-i", "{{files}}") } }
   }
 
-  local function standaloneClang(pattern: String, flags: List<String>): Step = new Step {
+  local function standaloneClang(pattern: String, flags: String): Step = new Step {
     glob = pattern
+    shell = bash
+    local sdk =
+      if (platform.current.operatingSystem.name == "macOS")
+        #"-isysroot "$(xcrun --sdk macosx --show-sdk-path)" -resource-dir "$(xcrun --sdk macosx clang -print-resource-dir)""#
+      else
+        ""
     check =
       command(
-        List(
-          "clang-tidy",
-          "--experimental-custom-checks",
-          "--allow-enabling-analyzer-alpha-checkers",
-          "--checks=custom-*",
-          "--quiet",
-          "{{files}}",
-        ) + (if (flags.isEmpty) flags else List("--") + flags),
+        #"""
+        export CTCACHE_STRIP="$PWD" CTCACHE_STRIP_SRC=1 CTCACHE_HASH_INCLUDED_FILES=1 CTCACHE_SAVE_OUTPUT=1
+        files=({{files}})
+        \#(flags)
+        clang-tidy-cache clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks=custom-* --quiet "${files[@]}" -- "${args[@]}" \#(sdk)
+        """#,
         "read",
       )
     diagnostic_format = "gcc"
   }
 
-  ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", List("-std=c++2d"))
+  ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", "args=(-std=c++2d)")
 
   ["gersemi"] = new Step {
     local definitions = List(".config/cmake", "libs/cpp/rhino/values", "tests/support/cpp")
@@ -361,12 +365,20 @@ local configured: Mapping<String, Step> = new {
     )
 
   when (platform.current.operatingSystem.name == "macOS") {
-    ["clang-tidy-sdk"] = standaloneClang("libs/typescript/macos/darwin/sdk.cpp", List())
+    ["clang-tidy-sdk"] =
+      standaloneClang(
+        "libs/typescript/macos/darwin/sdk.cpp",
+        #"""
+        cd "${files[0]%/*}"
+        files=("${files[0]##*/}")
+        mapfile -t args < compile_flags.txt
+        """#,
+      )
 
     ["clang-tidy-templates"] =
       standaloneClang(
         "plugins/**/templates/**/*.m",
-        List("-std=c2y", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
+        "args=(-std=c2y -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror)",
       )
 
     ["plutil"] = new Step {
