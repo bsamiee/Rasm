@@ -17,6 +17,9 @@ const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const workers = new Set<workerThreads.Worker>();
+const Trace = { recording: true, renew: () => Promise.all(Array.map([...workers], (worker) => worker.terminate())).then(() => workers.clear()) };
+
 const locations = (path: string) => [path, pathToFileURL(path).href];
 const ownedBy = (scripts: readonly string[], at: string) => scripts.some((script) => at.startsWith(script));
 
@@ -27,7 +30,7 @@ const wrap = <O extends object, K extends keyof O & string>(owner: O, names: rea
         Object.defineProperty(owner, name, {
             value: new Proxy(held, {
                 apply(target, receiver: unknown, args: readonly unknown[]): unknown {
-                    record(name, args[0]);
+                    (Trace.recording ? [name] : []).forEach((kind) => record(kind, args[0]));
                     return Reflect.apply(target, receiver, args);
                 },
             }),
@@ -70,6 +73,10 @@ const logRead = (kind: string, what: unknown) => {
     writeEvent({ kind, what: describe(what), at, owned: at !== '' && !throughNx });
 };
 const logLookup = (kind: string, what: unknown) => writeEvent({ kind, what: describe(what), at: '', owned: false });
+const logVariable = (name: string) => {
+    const { scriptName: reader = '' } = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url) ?? {};
+    Array.fromNullishOr(reader.startsWith('node:') ? undefined : name).forEach((read) => logLookup('variable', read));
+};
 
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
 wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], logEffect);
@@ -81,7 +88,7 @@ wrap(fs.promises, ['access', 'lstat', 'open', 'readlink', 'realpath', 'stat'], l
 Object.defineProperty(process, 'env', {
     value: new Proxy(process.env, {
         get(target, name) {
-            Array.fromNullishOr(Predicate.isString(name) ? name : undefined).forEach((read) => logLookup('variable', read));
+            [name].filter(Predicate.isString).filter(() => Trace.recording).forEach(logVariable);
             return Reflect.get(target, name);
         },
         set: (target, name, value: unknown) => Reflect.set(target, name, value),
@@ -92,6 +99,7 @@ Object.assign(workerThreads, {
         constructor(...args: ConstructorParameters<typeof workerThreads.Worker>) {
             logEffect('Worker', args[0]);
             super(...args);
+            workers.add(this);
         }
     },
 });
@@ -113,3 +121,7 @@ registerHooks({
     },
 });
 syncBuiltinESMExports();
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Trace };

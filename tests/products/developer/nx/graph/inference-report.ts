@@ -7,7 +7,7 @@ const InferenceReport = Schema.Struct({
     entries: Schema.Int,
     stable: Schema.Boolean,
     seconds: Schema.Finite,
-    rows: Schema.Array(Schema.Struct({ ...Struct.Record(['kind', 'subject'], Schema.String), changed: Schema.Boolean, again: Schema.Int, stale: Schema.Array(Schema.String) })),
+    rows: Schema.Array(Schema.Struct({ ...Struct.Record(['kind', 'subject'], Schema.String), again: Schema.Int, ...Struct.Record(['decisions', 'forced', 'stale', 'back'], Schema.Array(Schema.String)) })),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
