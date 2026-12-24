@@ -28,21 +28,7 @@ enum class Rhino_error : std::uint8_t {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto status_of(Rhino_error refusal) noexcept -> rhino_status {
-    switch (refusal) {
-    case Rhino_error::declined:
-    case Rhino_error::missing:
-    case Rhino_error::invalid:
-    case Rhino_error::out_of_range:
-    case Rhino_error::mismatched:
-    case Rhino_error::circular:
-    case Rhino_error::unsupported:
-    case Rhino_error::out_of_memory:
-    case Rhino_error::failed:
-        return static_cast<rhino_status>(refusal);
-    }
-    return rhino_status_failed;
-}
+constexpr auto status_of(Rhino_error refusal) noexcept -> rhino_status { return refusal < Rhino_error::failed ? static_cast<rhino_status>(refusal) : rhino_status_failed; }
 
 constexpr auto status_of(const std::expected<void, Rhino_error>& result) noexcept -> rhino_status { return result ? rhino_status_done : status_of(result.error()); }
 
@@ -65,21 +51,7 @@ constexpr auto status_of(std::expected<std::unique_ptr<Owned>, Rhino_error> resu
 }
 
 constexpr auto outcome_of(rhino_status status) noexcept -> std::expected<void, Rhino_error> {
-    switch (status) {
-    case rhino_status_done:
-        return {};
-    case rhino_status_declined:
-    case rhino_status_missing:
-    case rhino_status_invalid:
-    case rhino_status_out_of_range:
-    case rhino_status_mismatched:
-    case rhino_status_circular:
-    case rhino_status_unsupported:
-    case rhino_status_out_of_memory:
-    case rhino_status_failed:
-        return std::unexpected{static_cast<Rhino_error>(status)};
-    }
-    return std::unexpected{Rhino_error::failed};
+    return status == rhino_status_done ? std::expected<void, Rhino_error>{} : std::unexpected{status < rhino_status_failed ? static_cast<Rhino_error>(status) : Rhino_error::failed};
 }
 
 }
