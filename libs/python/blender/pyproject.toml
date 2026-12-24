@@ -127,7 +127,7 @@ refurb-taraz         = { workspace = "../../.." }
 [tool.ty]
 analysis        = { allowed-unresolved-imports = ["cycles.**"], respect-type-ignore-comments = false, return-type-inference = "always", strict-equality-semantics = true, strict-generic-narrowing = true } # Blender bundles the Cycles add-on with no stub, and ty reads `ty: ignore` alone
 environment     = { extra-paths = ["../../../products/apps/blender", "../../../tests/libs/python/blender", "../../../tests/support/python/blender_host"] }                                                  # Blender loads Darkroom, its test consumer, and the probe as source packages
-project-manager = { project = "uv" }                                                                                                                                                                        # uv names the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`
+project-manager = { project = "uv", script = "uv" }                                                                                                                                                         # uv names the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`
 rules           = { all = "error", unsound-assignment = "ignore", unsound-return = "ignore" }                                                                                                               # mypy infers the lambdas ty reads as `Unknown` in an annotated assignment or return, and `no-any-return` owns `Any` returned
 src             = { exclude-scripts = true }
 terminal        = { error-on-warning = true }
