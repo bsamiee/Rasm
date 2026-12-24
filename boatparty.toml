@@ -26,8 +26,7 @@ SCCACHE_BASEDIRS                   = "${CARGO_HOME:-$HOME/.cargo}"
 SCCACHE_DIR                        = "$HOME/.local/cache/sccache"
 SCCACHE_MULTILEVEL_CHAIN           = "disk,webdav"
 SCCACHE_WEBDAV_DISABLE_CREATE_DIR  = "1"
-SCCACHE_WEBDAV_ENDPOINT            = "https://compiler-cache.parametric-arsenal.cloud"
-SCCACHE_WEBDAV_KEY_PREFIX          = "sccache"
+SCCACHE_WEBDAV_ENDPOINT            = "https://compiler-cache.parametric-arsenal.cloud/sccache"
 SCCACHE_WEBDAV_USERNAME            = "compiler-cache"
 
 # --- [STEPS] ----------------------------------------------------------------------------
