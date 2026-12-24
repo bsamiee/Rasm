@@ -99,7 +99,9 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
             from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids([locked, ordinary]), Prune.Purge).Try().Run().As()
             select (removed, doc.Objects.Find(serial) is null, locked, Assert.IsType<PointObject>(doc.Objects.FindId(locked)).Id)));
 
-        Fault<RhinoReason> refusal = result.RequireFailure().Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> unfinished = result.RequireFailure().Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> refusal = unfinished.Inner.IfNone(Errors.None).Single<Fault<RhinoReason>>();
+        Assert.Equal(Some(RhinoReason.Unfinished), unfinished.Reason);
         Assert.Equal((Some(RhinoReason.Declined), Some(0), protectedId), (refusal.Reason, refusal.Index, Assert.IsType<Guid>(refusal.Subject)));
         Assert.True(gone);
         Assert.Equal(protectedId, retained);
