@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { availableParallelism } from 'node:os';
@@ -40,39 +41,27 @@ const spawnWorker = Effect.acquireRelease(
 
 const pooled = Pool.makeWithStrategy({ acquire: spawnWorker, min: 0, max: POOL_MAX, strategy: IDLE_STRATEGY }).pipe(Layer.effect(EvaluatorPool), ManagedRuntime.make);
 
+const received = (worker: Worker, subject: string, event: 'message' | 'exit') => Effect.tryPromise({ try: (signal): Promise<readonly unknown[]> => once(worker, event, { signal }), catch: (cause) => new Cause.UnknownError(cause, subject) });
+
 const send = (pool: Pool.Pool<Worker>, request: typeof WorkerRequest.Type, subject: string): Effect.Effect<typeof WorkerReply.Type, Cause.UnknownError> =>
-    Pool.use(
-        pool,
-        Effect.fnUntraced(function* (worker) {
-            return yield* worker.threadId === -1
-                ? Pool.invalidate(pool, worker).pipe(Effect.andThen(Effect.fail('dead' as const)))
-                : Effect.callback<typeof WorkerReply.Type, Cause.UnknownError>((resume) => {
-                      const off = () => {
-                          worker.off('message', onMessage);
-                          worker.off('error', onError);
-                          worker.off('exit', onExit);
-                      };
-                      const finish = (outcome: Effect.Effect<typeof WorkerReply.Type, Cause.UnknownError>) => {
-                          off();
-                          resume(outcome);
-                      };
-                      const onMessage = (raw: unknown) => finish(decodeReply(raw).pipe(Effect.fromOption(() => new Cause.UnknownError(raw, subject))));
-                      const onError = (cause: unknown) => finish(new Cause.UnknownError(cause, subject).pipe(Effect.fail));
-                      const onExit = (code: number) => finish(new Cause.UnknownError(new Error(`Worker exited with code ${code}`), subject).pipe(Effect.fail));
-                      worker.ref();
-                      worker.once('message', onMessage);
-                      worker.once('error', onError);
-                      worker.once('exit', onExit);
-                      worker.postMessage(request, []);
-                      return Effect.sync(off);
-                  }).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.sync(() => worker.unref()) : Pool.invalidate(pool, worker))));
-        }),
-    ).pipe(
-        Effect.catchIf(
-            (error): error is 'dead' => error === 'dead',
-            () => send(pool, request, subject),
-        ),
-    );
+    Pool.use(pool, (worker) =>
+        worker.threadId === -1
+            ? Effect.as(Pool.invalidate(pool, worker), Option.none<typeof WorkerReply.Type>())
+            : Effect.sync(() => {
+                  worker.ref();
+                  worker.postMessage(request, []);
+              }).pipe(
+                  Effect.andThen(
+                      Effect.raceFirst(
+                          received(worker, subject, 'message'),
+                          Effect.flatMap(received(worker, subject, 'exit'), ([code]) => new Cause.UnknownError(code, `${subject}: worker exited with code ${Formatter.format(code)}`)),
+                      ),
+                  ),
+                  Effect.flatMap(([raw]) => Effect.fromOption(decodeReply(raw), () => new Cause.UnknownError(raw, subject))),
+                  Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.sync(() => worker.unref()) : Pool.invalidate(pool, worker))),
+                  Effect.asSome,
+              ),
+    ).pipe(Effect.flatMap(Option.match({ onNone: () => send(pool, request, subject), onSome: Effect.succeed })));
 
 const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(spec: { readonly worker: string; readonly reply: S; readonly task?: Record.ReadonlyRecord<string, unknown>; readonly source?: { readonly workspaceRoot: string; readonly file: string } }) {
     const { worker, reply, task = {}, source } = spec;

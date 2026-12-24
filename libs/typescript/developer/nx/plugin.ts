@@ -199,12 +199,14 @@ const spreadTarget = (target: TargetConfiguration, shared: (option: string) => b
     const spread = (options: object) => Record.map({ ...options }, (value: unknown, option) => (shared(option) && Array.isArray(value) ? extendDependencies(value) : value));
     return {
         ...target,
-        ...Record.map(Struct.pick(target, ['dependsOn', 'inputs', 'outputs', 'syncGenerators']), (held) => extendDependencies<unknown>(held ?? [])),
+        ...(target.dependsOn !== undefined && { dependsOn: extendDependencies(target.dependsOn) }),
+        ...(target.inputs !== undefined && { inputs: extendDependencies(target.inputs) }),
+        ...(target.outputs !== undefined && { outputs: extendDependencies(target.outputs) }),
         ...(Predicate.isObject(target.options) && { options: spread(target.options) }),
         ...(target.configurations !== undefined && { configurations: Record.map(target.configurations, (held: object) => spread(held)) }),
     };
 };
-const within = <Entry extends object>(entries: readonly Entry[] = [], cwd?: string): Entry[] => entries.map((entry) => (cwd === undefined || 'executor' in entry ? entry : { cwd, ...(Array.isArray(entry) ? { command: entry } : entry) }));
+const within = <Entry extends object>(entries: readonly Entry[] = [], cwd?: string) => entries.map((entry) => (cwd === undefined || 'executor' in entry ? entry : { cwd, ...(Array.isArray(entry) ? { command: entry } : entry) }));
 
 // --- [INPUTS]
 
@@ -700,7 +702,7 @@ const Plugin = Object.assign(
                             onNone: () => target,
                             onSome: (earlier): TargetConfiguration => {
                                 const same = earlier.executor !== undefined && earlier.executor === target.executor;
-                                const next = mergeTargetConfigurations(same ? spreadTarget(target, true) : target, earlier, undefined, undefined, undefined, false);
+                                const next = mergeTargetConfigurations(same ? spreadTarget(target, Function.constTrue) : target, earlier, undefined, undefined, undefined, false);
                                 const technologies = Array.dedupe([...(earlier.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
                                 const descriptions = Array.dedupe([earlier, target].flatMap((described) => Array.fromNullishOr(described.metadata?.description)));
                                 return {

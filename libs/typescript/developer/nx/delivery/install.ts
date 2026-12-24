@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { chmod, constants, cp, lstat, readdir } from 'node:fs/promises';
 import process, { pid, platform } from 'node:process';
-import { promisify } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Result, Struct } from 'effect';
 import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
@@ -22,7 +21,7 @@ const own = Effect.fnUntraced(function* (folder: string) {
     const held = yield* io('readdir', folder, () => readdir(folder, { recursive: true, withFileTypes: true }));
     yield* Effect.forEach(
         held.flatMap((each) => (each.isSymbolicLink() ? [] : [join(each.parentPath, each.name)])),
-        (at) => io('chmod', at, () => lstat(at).then(({ mode }) => chmod(at, mode | constants.S_IWUSR))),
+        (at) => io('chmod', at, () => lstat(at).then(({ mode }) => chmod(at, (mode & 0o7777) | constants.S_IWUSR))),
         { concurrency: 'unbounded', discard: true },
     );
 });
@@ -55,7 +54,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* io('cp', origin, () => (platform === 'darwin' ? promisify(execFile)('/bin/cp', ['-cpR', origin, artifact]) : cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
+                    yield* io<unknown>('cp', origin, async () => (platform === 'darwin' ? execFileSync('/bin/cp', ['-cpR', origin, artifact], { stdio: 'pipe' }) : await cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
                     yield* own(folder);
                     yield* prepare(artifact, destination);
                     return yield* io('lstat', artifact, () => lstat(artifact));

@@ -20,7 +20,7 @@ const unpacked = async (archive: string) => {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = {}) => {
+const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = { build: { executor: 'nx:noop', outputs: ['{projectRoot}/dist'] } }) => {
     const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: '@scope/app', targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
     await packageArchive(options, workspace.context({ graph, project: '@scope/app', target: 'pack' }));
 });
@@ -33,7 +33,7 @@ describe('package executor', () => {
         chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o751);
         chmodSync(join(workspace.root, 'app/dist/lib/index.js'), 0o640);
 
-        await packed({}, { source: 'app/dist', outputPath: 'out/app.zip' });
+        await packed({}, { outputPath: 'out/app.zip' });
 
         await expect(unpacked(join(workspace.root, 'out/app.zip'))).resolves.toStrictEqual([
             ['bin.sh', 0o751, '#!/bin/sh\n'],
@@ -42,20 +42,20 @@ describe('package executor', () => {
     });
 
     test('retires earlier archives after publishing a replacement', async ({ workspace, packed }) => {
-        await expect(packed({ 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { source: 'missing', outputPath: 'out' })).rejects.toThrow(`NotFound: FileSystem.stat (${join(workspace.root, 'missing')})`);
+        await expect(packed({ 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { outputPath: 'out' })).rejects.toThrow('dependentTasksOutputFiles of @scope/app:pack from @scope/app:build');
         expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'stale.zip']);
 
-        await packed({ 'app/dist/index.js': '' }, { source: 'app/dist', outputPath: 'out' });
+        await packed({ 'app/dist/index.js': '' }, { outputPath: 'out' });
 
         expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'scope-app.zip']);
     });
 
     test('writes the same bytes again once the times of its sources change', async ({ workspace, packed }) => {
-        await packed({ 'app/dist/a.js': 'a', 'app/dist/b.js': 'b' }, { source: 'app/dist', outputPath: 'out/app.zip' });
+        await packed({ 'app/dist/a.js': 'a', 'app/dist/b.js': 'b' }, { outputPath: 'out/app.zip' });
         const first = readFileSync(join(workspace.root, 'out/app.zip'));
         utimesSync(join(workspace.root, 'app/dist/a.js'), 1000, 1000);
 
-        await packed({}, { source: 'app/dist', outputPath: 'out/app.zip' });
+        await packed({}, { outputPath: 'out/app.zip' });
 
         expect(readFileSync(join(workspace.root, 'out/app.zip'))).toStrictEqual(first);
     });
@@ -70,7 +70,7 @@ describe('package executor', () => {
     });
 
     test('writes the files of the project and none of a project nested in it where nothing is built', async ({ workspace, packed }) => {
-        await packed({ 'app/scripts/main.js': 'main', 'app/nested/project.json': '{ "name": "nested" }', 'app/nested/index.js': 'nested' }, { outputPath: 'out' });
+        await packed({ 'app/scripts/main.js': 'main', 'app/nested/project.json': '{ "name": "nested" }', 'app/nested/index.js': 'nested' }, { outputPath: 'out' }, {});
 
         await expect(unpacked(join(workspace.root, 'out/scope-app.zip')).then((entries) => entries.map(([name]) => name))).resolves.toStrictEqual(['project.json', 'scripts/main.js']);
     });
@@ -81,7 +81,7 @@ describe('package executor', () => {
         { options: { outputPath: 'out', name: 'bundle' }, archive: 'bundle.zip' },
         { options: { outputPath: 'out', name: 'bundle.crx' }, archive: 'bundle.crx' },
     ])('names the archive $archive given $options', async ({ options, archive }, { workspace, packed }) => {
-        await packed({ 'app/dist/index.js': '' }, { source: 'app/dist', ...options });
+        await packed({ 'app/dist/index.js': '' }, { ...options });
 
         expect(readdirSync(join(workspace.root, 'out'))).toStrictEqual([archive]);
     });

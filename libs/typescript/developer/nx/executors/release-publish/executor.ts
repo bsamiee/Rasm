@@ -53,10 +53,8 @@ const releasePublish = executor(
         commands: Schema.NonEmptyArray(CommandTemplate).annotate({ description: 'Shell strings or argv arrays run serially through nx:run-commands; tokens {args.file}, {args.version}, {args.tag}, {args.distTag}, and {args.scratch} substitute shell-quoted' }),
         preview: Schema.Array(CommandTemplate).annotate({ description: 'Shell strings or argv arrays run serially in dry-run mode' }).pipe(Schema.optionalKey),
         credentials: executor.defaulted(Schema.Array(Schema.String), [], 'Environment variables the commands read, a tagged project failing without them'),
-        cwd: executor.cwd,
-        env: executor.env,
     }).annotate({ hidden: true, description: 'Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens' }),
-    function* ({ dryRun, commands, preview, credentials, cwd, env, __unparsed__ }, context) {
+    function* ({ dryRun, commands, preview, credentials, __unparsed__ }, context) {
         const { files, project, projectGraph, root } = context;
         const [released, unset] = yield* Effect.all([Release.tag(context), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
         const head = yield* Option.match(released, { onNone: () => (dryRun ? Effect.succeed({ tag: '<tag>', extractedVersion: '<version>' }) : Cause.done(`skipped ${project.name}: no tag at HEAD`)), onSome: Effect.succeed });
@@ -99,7 +97,7 @@ const releasePublish = executor(
         const expand = (templates: readonly (typeof CommandTemplate.Type)[]) => templates.flatMap((t) => (readsFile(t) ? unpublished.map((file) => substitute({ ...tokens, '{args.file}': file })(t)) : [substitute(tokens)(t)]));
         yield* Effect.forEach(dryRun ? expand(commands) : [], (line) => Console.log(`would run: ${line}`), { discard: true });
         const failed = NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name);
-        yield* Effect.tryPromise({ try: () => runCommandsExecutor({ commands: expand(dryRun ? (preview ?? []) : commands), cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context), catch: failed }).pipe(Effect.filterOrFail(Struct.get('success'), failed));
+        yield* Effect.tryPromise({ try: () => runCommandsExecutor({ commands: expand(dryRun ? (preview ?? []) : commands), cwd: '.', parallel: false, __unparsed__: [...__unparsed__] }, context), catch: failed }).pipe(Effect.filterOrFail(Struct.get('success'), failed));
     },
 );
 

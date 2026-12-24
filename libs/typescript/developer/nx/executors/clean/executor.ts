@@ -26,7 +26,7 @@ const clean = executor(
     function* ({ commands, patterns, cache, cacheCommands, cachePatterns, dryRun, __unparsed__ }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
-        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => ExecutorCommand.run(entry, { root, cwd: '.', dryRun, __unparsed__ }), { discard: true });
+        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => ExecutorCommand.run(entry, { root, dryRun, __unparsed__ }), { discard: true });
         const targetOutputs = Record.toEntries(project.data.targets ?? {})
             .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
             .map(([target, config]) => {

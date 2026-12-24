@@ -26,9 +26,9 @@ describe('upgrade executor', () => {
     });
 
     test('runs only previews in a dry run', async ({ workspace, upgraded }) => {
-        const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }], cacheCommands: [recorded('pruned.txt')] }));
+        const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }] }));
 
-        expect([failure, ...['unpreviewed.txt', 'applied.txt', 'previewed.txt', 'pruned.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'previewed.txt']);
+        expect([failure, ...['unpreviewed.txt', 'applied.txt', 'previewed.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'previewed.txt']);
     });
 
     test('names a step in a dry run whose executor states no preview, without running it', async ({ workspace, upgraded }) => {
@@ -40,16 +40,26 @@ describe('upgrade executor', () => {
         expect([failure, existsSync(join(workspace.root, 'stepped.txt')), logged.mock.calls]).toStrictEqual([undefined, false, [['would run: @rasm/nx:run']]]);
     });
 
-    test('runs its cache commands once every command succeeds', async ({ workspace, upgraded }) => {
-        const failure = await upgraded((recorded) => ({ commands: [{ apply: recorded('moved.txt') }], cacheCommands: [recorded('pruned.txt')] }));
+    test.for([
+        { success: true, failed: false },
+        { success: false, failed: true },
+    ])('runs an executor step with the defaults of its schema and fails ($failed) with its outcome', async ({ success, failed }, { workspace, upgraded }) => {
+        workspace.write({
+            'node_modules/stamper/package.json': '{ "name": "stamper", "version": "1.0.0", "executors": "./executors.json" }',
+            'node_modules/stamper/executors.json': '{ "executors": { "stamp": { "implementation": "./stamp.cjs", "schema": "./schema.json" } } }',
+            'node_modules/stamper/schema.json': '{ "version": 2, "type": "object", "properties": { "success": { "type": "boolean" }, "label": { "type": "string", "default": "draft" } } }',
+            'node_modules/stamper/stamp.cjs': "const { writeFileSync } = require('node:fs');\nconst { join } = require('node:path');\n\nmodule.exports = async ({ success, label }, { root, projectName }) => {\n    writeFileSync(join(root, 'stamp.txt'), [projectName, label].join(' '));\n    return { success };\n};\n",
+        });
 
-        expect([failure, ...['moved.txt', 'pruned.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'moved.txt', 'pruned.txt']);
+        const failure = await upgraded(() => ({ commands: [{ executor: 'stamper:stamp', options: { success } }] }));
+
+        expect([matchError(/stamper:stamp failed for repo/v)(failure), readFileSync(join(workspace.root, 'stamp.txt'), 'utf-8')]).toStrictEqual([failed, 'repo draft']);
     });
 
     test('runs no later command where a command fails', async ({ workspace, upgraded }) => {
-        const failure = await upgraded((recorded) => ({ commands: [{ apply: [execPath, '--eval', 'process.exit(3)'] }, { apply: recorded('moved.txt') }], cacheCommands: [recorded('pruned.txt')] }));
+        const failure = await upgraded((recorded) => ({ commands: [{ apply: [execPath, '--eval', 'process.exit(3)'] }, { apply: recorded('moved.txt') }] }));
 
         expect(failure).toSatisfy(matchError(/ exited 3$/v));
-        expect(['moved.txt', 'pruned.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual([]);
+        expect(existsSync(join(workspace.root, 'moved.txt'))).toBe(false);
     });
 });

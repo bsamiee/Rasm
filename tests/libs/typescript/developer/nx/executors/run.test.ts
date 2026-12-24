@@ -33,16 +33,6 @@ describe('run executor', () => {
         expect([matchError(/ exited 3$/v)(failure), matchError(/ exited 4$/v)(failure), existsSync(join(workspace.root, 'after.txt'))]).toStrictEqual([true, keepGoing, keepGoing]);
     });
 
-    test.for([
-        { code: 0, runs: true },
-        { code: 1, runs: false },
-    ])('runs a command ($runs) whose condition exits $code in the command environment, then runs the next command', async ({ code, runs }, { workspace, ran }) => {
-        const when = [execPath, '--eval', `process.exit(process.env.SCOPE === 'probe' ? ${code} : 99)`];
-        const failure = await ran((recorded) => ({ commands: [{ command: recorded('conditional.txt'), when, env: { SCOPE: 'probe' } }, recorded('after.txt')] }));
-
-        expect([failure, ...['conditional.txt', 'after.txt'].map((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, runs, true]);
-    });
-
     test('runs a command holding {args.file} once per dependency output its target hashes, as an absolute path', async ({ workspace }) => {
         const commands = [[execPath, '--eval', "fs.appendFileSync('read.txt', `${process.argv[1]}\\n`)", '{args.file}'], exiting(0)];
         const targets = { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out'] }, run: { executor: '@rasm/nx:run', dependsOn: ['emit'], inputs: [{ dependentTasksOutputFiles: '**/*.txt' }], options: { commands } } };
@@ -58,27 +48,5 @@ describe('run executor', () => {
 
         await expect(ran((recorded) => ({ commands: [recorded('written.txt')] }))).resolves.toBeUndefined();
         expect(existsSync(join(workspace.root, 'written.txt'))).toBe(true);
-    });
-
-    test('creates the folders its commands write to before running them', async ({ workspace, ran }) => {
-        const failure = await ran((recorded) => ({ directories: ['out/deep', 'out/deep'], commands: [recorded('out/deep/written.txt')] }));
-
-        expect([failure, existsSync(join(workspace.root, 'out/deep/written.txt'))]).toStrictEqual([undefined, true]);
-    });
-
-    test.for([
-        { success: true, failed: false },
-        { success: false, failed: true },
-    ])('runs an executor step with the defaults of its schema and fails ($failed) with its outcome', async ({ success, failed }, { workspace, ran }) => {
-        workspace.write({
-            'node_modules/stamper/package.json': '{ "name": "stamper", "version": "1.0.0", "executors": "./executors.json" }',
-            'node_modules/stamper/executors.json': '{ "executors": { "stamp": { "implementation": "./stamp.cjs", "schema": "./schema.json" } } }',
-            'node_modules/stamper/schema.json': '{ "version": 2, "type": "object", "properties": { "success": { "type": "boolean" }, "label": { "type": "string", "default": "draft" } } }',
-            'node_modules/stamper/stamp.cjs': "const { writeFileSync } = require('node:fs');\nconst { join } = require('node:path');\n\nmodule.exports = async ({ success, label }, { root, projectName }) => {\n    writeFileSync(join(root, 'stamp.txt'), [projectName, label].join(' '));\n    return { success };\n};\n",
-        });
-
-        const failure = await ran(() => ({ commands: [{ executor: 'stamper:stamp', options: { success } }] }));
-
-        expect([matchError(/stamper:stamp failed for repo/v)(failure), readFileSync(join(workspace.root, 'stamp.txt'), 'utf-8')]).toStrictEqual([failed, 'repo draft']);
     });
 });
