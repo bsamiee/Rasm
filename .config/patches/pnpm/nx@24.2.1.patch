@@ -158,7 +158,7 @@ index 10a82166d9cfb06ef37831dab5dac4d37b8ca300..ac90fb005a91acf637f4e355215dbd0c
              const isInPackageManagerWorkspaces = isInPackageJsonWorkspaces(packageJsonPath);
              if (!isInPackageManagerWorkspaces &&
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
-index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..d69c181204ee72f7770bca619d02a3a457893293 100644
+index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..c4ea672933148d7cf98b36af71396a3a28158c14 100644
 --- a/dist/src/tasks-runner/cache.js
 +++ b/dist/src/tasks-runner/cache.js
 @@ -11,6 +11,8 @@ exports.isFatalRemoteCacheError = isFatalRemoteCacheError;
@@ -170,8 +170,20 @@ index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..d69c181204ee72f7770bca619d02a3a4
  const path_1 = require("path");
  const nx_json_1 = require("../config/nx-json");
  const native_1 = require("../native");
-@@ -235,13 +237,16 @@ class DbCache {
-             if (!remoteCache) {
+@@ -232,16 +234,19 @@ class DbCache {
+                 return files;
+             }
+             const remoteCache = this.remoteCache;
+-            if (!remoteCache) {
++            if (!remoteCache || (remoteCache instanceof native_1.HttpRemoteCache && !process.env.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN)) {
++                return files;
++            }
++            if (remoteCache instanceof native_1.HttpRemoteCache && !(0, is_ci_1.isCI)()) {
++                this.uploader ??= startUploader();
++                if (this.uploader.connected) {
++                    this.cache.pin([hash], `nx:${this.uploader.pid}`);
++                    this.uploader.send({ hash, code });
++                }
                  return files;
              }
 -            // The upload gets its own retry loop, separate from the local write above,
@@ -179,14 +191,6 @@ index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..d69c181204ee72f7770bca619d02a3a4
 -            // The catch sits outside tryAndRetry rather than inside it, so transient
 -            // failures are still retried and only the final rejection degrades to a
 -            // skipped upload.
-+            if (remoteCache instanceof native_1.HttpRemoteCache && !(0, is_ci_1.isCI)()) {
-+                this.uploader ??= startUploader();
-+                if (this.uploader.connected) {
-+                    this.cache.pin([hash], `nx:${this.uploader.pid}`);
-+                    this.uploader.send({ hash, code });
-+                }
-+                return files;
-+            }
              try {
 -                await tryAndRetry(async () => remoteCache.store(hash, this.cache.cacheDirectory, terminalOutput, code));
 +                await remoteCache.store(hash, this.cache.cacheDirectory, terminalOutput, code);
