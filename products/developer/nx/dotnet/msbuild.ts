@@ -1,5 +1,5 @@
-import { posix, relative, resolve } from 'node:path';
-import { type CreateNodesContext, escapeGlob, normalizePath } from '@nx/devkit';
+import { posix, resolve } from 'node:path';
+import { type CreateNodesContext, escapeGlob } from '@nx/devkit';
 import { isCI } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -103,10 +103,6 @@ const MSBuild = {
                 const read = new Set(files);
                 const near = (probes: readonly string[]) => probes.filter((at) => !read.has(at) && (NxWorkspace.isContained(posix.relative(root, at)) || ancestors.has(posix.dirname(at))));
                 return { sources: [...MsbuildAnalyzer.settings(root), ...[...files, ...near(missing)].map(escapeGlob), ...analyzer.sources], listings: [...listings, ...near(present)].map(escapeGlob), installed: [...analyzer.installed, ...installed], executables: ['dotnet'], environment };
-            },
-            upgrade: (root: string, solution: string, workloads?: string) => {
-                const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer.binary)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;
-                return { apply, preview: [...apply, '--dry-run'] as const, env: MsbuildAnalyzer.environment };
             },
         };
     }),

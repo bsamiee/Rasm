@@ -21,6 +21,11 @@
             "schema": "./executors/restore/schema.json",
             "description": "Restores the NuGet packages of the batched projects and of every project they reference in one run, writing their lock files outside CI"
         },
+        "upgrade": {
+            "implementation": "./dist/executors/upgrade/executor#upgrade",
+            "schema": "./executors/upgrade/schema.json",
+            "description": "Moves central package versions of a solution to the newest releases their ranges and consuming frameworks allow, and pinned workload manifests to the newest releases of their feature bands"
+        },
         "test": { "implementation": "./dist/executors/test/executor#runTests", "schema": "./executors/test/schema.json", "description": "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run" },
         "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds" }
     }

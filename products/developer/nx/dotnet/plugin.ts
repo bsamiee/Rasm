@@ -94,7 +94,7 @@ const plugin = Plugin({
                                 restore(file, configurations, [...inputs, ...members]),
                                 context.upgrade({
                                     weight: context.cores,
-                                    options: { cwd: root, commands: [evaluation.upgrade(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
+                                    options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rolled !== undefined && { workloads: rolled }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                     inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
                                     description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
                                 }),
