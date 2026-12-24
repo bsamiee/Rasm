@@ -94,7 +94,7 @@ describe('task hashes', () => {
         const graph = await workspace
             .write(
                 report({
-                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
+                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'ROSLYN_CACHE_PATH', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
                     'libs/NativeLib/NativeLib.csproj': { portable: true, platforms: ['macOS'], nativeRuntimes: ['osx-arm64'] },
                     'libs/CompiledConsumer/CompiledConsumer.csproj': { portable: true, references: [{ root: 'libs/SdkLib', declared: 'libs/CompiledConsumer/CompiledConsumer.csproj', linked: true, copied: false, namedOutput: false }] },
                     'apps/App/App.csproj': { portable: true, publishable: true, references: [{ root: 'libs/SdkLib', declared: 'apps/App/App.csproj', linked: true, copied: true, namedOutput: false }] },

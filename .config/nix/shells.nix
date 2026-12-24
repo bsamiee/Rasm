@@ -221,6 +221,7 @@
             NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
             NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
             RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
+            ROSLYN_CACHE_PATH = "$PRJ_ROOT/.cache/.build/roslyn";
           };
           links.".cache/nuget-local" = "${config.packages.nuget-local}";
           setup = lib.optionalAttrs isDarwin {
