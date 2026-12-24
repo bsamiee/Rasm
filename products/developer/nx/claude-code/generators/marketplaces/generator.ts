@@ -5,11 +5,11 @@ import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Equal, Order, Predicate, Record, Schema, Struct } from 'effect';
-import { Manifest, Marketplace } from '#/manifest';
+import { Manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ marketplace: Marketplace.Location, pluginsDir: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))) });
+const Options = Schema.Struct({ marketplace: Manifest.MarketplaceFile, pluginsDir: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))) });
 
 const decodeOptions = Schema.decodeEffect(Options);
 
@@ -20,7 +20,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
         Effect.gen(function* () {
             const { marketplace, pluginsDir } = yield* decodeOptions(raw);
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));
-            const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(Marketplace.Json, marketplace));
+            const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(Manifest.Marketplace, marketplace));
             const manifests = yield* Effect.tryPromise({ try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]), catch: NxError.from({ _tag: 'Unavailable' }, pluginsDir) });
             const archived = new Map(
                 held.plugins
@@ -31,7 +31,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
             const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.map(normalizePath).toSorted(Order.String), Manifest.root)), ([folder, [file]]) =>
                 read(file).pipe(
                     Effect.flatMap(NxWorkspace.decode(Manifest.Json, file)),
-                    Effect.map(({ name }) => ({ folder, row: archived.get(name) ?? { name, source: Marketplace.source(folder) } })),
+                    Effect.map(({ name }) => ({ folder, row: archived.get(name) ?? { name, source: folder === '.' ? folder : `./${folder}` } })),
                 ),
             );
             yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) => (Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name))));
