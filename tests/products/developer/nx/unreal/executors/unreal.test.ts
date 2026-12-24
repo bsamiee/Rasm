@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { type } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
@@ -6,7 +7,7 @@ import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,11 +15,7 @@ const decodeDescriptor = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.S
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-vi.mock(import('node:process'), async (actual) => {
-    const platform: NodeJS.Platform = 'darwin';
-    return { ...(await actual()), platform };
-});
-
+const HOST = type() === 'Darwin' ? 'Mac' : 'Linux';
 const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
 const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { root: 'libs/native' } } } };
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
@@ -51,7 +48,7 @@ const it = Workspace.it
         const report = state === undefined ? '' : `printf %s '${Formatter.formatJson({ tests: [{ fullTestPath: 'Marker.Lights', state }] })}' > "$reports/index.json"\n`;
         workspace
             .commands({ 'RunUBT.sh': 'true' }, { folder: 'Engine/Engine/Build/BatchFiles' })
-            .commands({ 'UnrealEditor-Cmd': `for word in "$@"; do case "$word" in -ReportExportPath=*) reports="\${word#-ReportExportPath=}" ;; esac; done\nmkdir -p "$reports"\n${report}exit ${exitCode}` }, { folder: 'Engine/Engine/Binaries/Mac' });
+            .commands({ 'UnrealEditor-Cmd': `for word in "$@"; do case "$word" in -ReportExportPath=*) reports="\${word#-ReportExportPath=}" ;; esac; done\nmkdir -p "$reports"\n${report}exit ${exitCode}` }, { folder: join('Engine/Engine/Binaries', HOST) });
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -89,7 +86,7 @@ describe('build', () => {
             productName: basename(packageDir),
             installed: readdirSync(dirname(target)).toSorted(),
             artifact: readFileSync(join(target, 'Binaries/Mac/Marker.dylib'), 'utf-8'),
-            native: readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'), 'utf-8'),
+            native: readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native', HOST, 'lib/native.a'), 'utf-8'),
         }).toStrictEqual({ logFolder: join(workspace.root, output('Marker', 'log', '5.6')), invocation: `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=<staged> -StrictIncludes`, stagedUnique: true, productName: 'Marker', installed: ['Marker'], artifact: 'built', native: 'lib' });
     });
 

@@ -1,11 +1,9 @@
 import plugin from '@rasm/nx-unreal';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 const { it } = Workspace;
 
