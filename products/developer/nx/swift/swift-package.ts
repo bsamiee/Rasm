@@ -128,7 +128,6 @@ const SwiftPackage = {
     caching: BUILD_CACHING.flag,
     clang: { sources: CLANG_SOURCES, extensions: CLANG_EXTENSIONS },
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
-    cacheRoot: Config.NonEmptyString('CACHE_DIR'),
     manifestSources,
     scratch: scratchAt,
     products: productsAt,

@@ -45,20 +45,8 @@ const plugin = Plugin({
                         const projectName = readProjectName(root);
                         const programInput = input(root);
                         const hasPackages = !Record.isEmptyRecord(packages);
-                        const sdks = posix.join(root, PulumiProject.sdks);
                         const inspect = Effect.fnUntraced(function* (home: string, entry: string) {
-                            const {
-                                files,
-                                packages: external,
-                                installed,
-                            } = Plugin.imports({
-                                workspaceRoot,
-                                file: entry,
-                                follow: (at) => {
-                                    const path = NxWorkspace.relativize(workspaceRoot, at);
-                                    return NxWorkspace.isWorkspacePath(path) && !NxWorkspace.isContained(posix.relative(sdks, path));
-                                },
-                            });
+                            const { files, packages: external, installed } = Plugin.imports({ workspaceRoot, file: entry, follow: true, exclude: posix.join(root, PulumiProject.sdks) });
                             const reached = files.map((at) => NxWorkspace.relativize(workspaceRoot, at));
                             const loaded = (yield* glob(reached.map(escapeGlob))).flat();
                             return {
@@ -129,16 +117,8 @@ const plugin = Plugin({
                         ]);
                         return {
                             projects: { [root]: programProject, ...hostedProjects },
-                            sources: [
-                                program.entry,
-                                ...[program, ...hosted].flatMap(Struct.get('loaded')),
-                                ...Array.cartesianWith(
-                                    unowned.map((at) => posix.dirname(at)),
-                                    ['package.json', 'project.json'],
-                                    posix.join,
-                                ),
-                                ...(unowned.length > 0 ? NxWorkspace.MANIFESTS : []),
-                            ].map(escapeGlob),
+                            folders: unowned.map((at) => posix.dirname(at)),
+                            sources: [program.entry, ...[program, ...hosted].flatMap(Struct.get('loaded'))].map(escapeGlob),
                             listings,
                             installed: [...compilers, program, ...hosted].flatMap(({ installed }) => installed),
                         };

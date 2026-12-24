@@ -5,7 +5,7 @@ import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PackageManifest = Schema.Struct({ ...NxWorkspace.dependencyFields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) })) })) })) });
+const Pinned = Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) }) }) }) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -18,10 +18,9 @@ const plugin = Plugin({
         return (file) => {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const manifest = posix.join(root, 'package.json');
-            const held = context.readJson(manifest, PackageManifest);
             const beside = dockerfiles[root] ?? [];
-            const pinned = Option.exists(held, ({ nx }) => !Record.isEmptyRecord(nx?.metadata?.docker?.images ?? {}));
-            const engine = file === manifest && Option.exists(held, (stated) => NxWorkspace.dependencyNames(stated, ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client))));
+            const pinned = Option.exists(context.readJson(manifest, Pinned), ({ nx }) => !Record.isEmptyRecord(nx.metadata.docker.images));
+            const engine = file === manifest && NxWorkspace.dependencyNames(context.settings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
             const upgrade = context.upgrade({
                 options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: beside } }] },
                 inputs: [...(pinned ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...beside.map((at) => NxWorkspace.fileset(at))],

@@ -94,7 +94,6 @@ const plugin = Plugin({
                               ),
                           );
                           const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
-                          const sources = ['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file));
                           return yield* Effect.forEach(
                               packages,
                               Effect.fnUntraced(function* ({ owner, configuration, destination }) {
@@ -102,7 +101,21 @@ const plugin = Plugin({
                                   const folder = posix.join(outputOf(root, name), 'prefix', configuration);
                                   const inputs = [input(root), `^${input(root)}`, platformInput, ...presets.inputs, ...unique(ports).map((at) => NxWorkspace.fileset(at))];
                                   return loadersOf(owner).flatMap((loader) =>
-                                      releases(loader).map((release) => ({ owner, loader, root, name, tree, configuration, release, target: `${install}--${configuration}-${release}`, folder, destination, inputs, sources: [...sources, ...ports], ...Struct.pick(presets, ['installed', 'environment']) })),
+                                      releases(loader).map((release) => ({
+                                          owner,
+                                          loader,
+                                          root,
+                                          name,
+                                          tree,
+                                          configuration,
+                                          release,
+                                          target: `${install}--${configuration}-${release}`,
+                                          folder,
+                                          destination,
+                                          inputs,
+                                          sources: [posix.join(root, CMakeLists.filename), ...ports],
+                                          ...Struct.pick(presets, ['installed', 'environment']),
+                                      })),
                                   );
                               }),
                           );
@@ -216,6 +229,7 @@ const plugin = Plugin({
                         ...(loaders.length > 0 && { targets: isProjectFile ? projectTargets : pluginTargets }),
                     },
                 },
+                folders: [...roots, ...staged.map(Struct.get('root'))],
                 sources: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern]), ...[...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((at) => posix.join(at, 'CMakePresets.json')), ...staged.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
                 installed: [...[...loaders, ...prefixes.filter((prefix) => roots.includes(prefix.root)).map(Struct.get('loader'))].flatMap(({ probe: held }) => held?.stampFiles ?? []), ...Record.values(native).flatMap(Struct.get('installed'))],
                 environment: Array.dedupe([...Engine.environment, ...Record.values(native).flatMap(Struct.get('environment'))]),
