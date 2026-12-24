@@ -615,7 +615,13 @@ const Plugin = Object.assign(
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
             const host = { cores: memory().cores, cacheRoot: NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')) };
-            const readCache = () => new PluginCache<{ readonly workspaceRoot?: string; readonly code: string; readonly nodes: readonly (Stamped & { readonly stamp: string; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] })[] }>(cachePath);
+            const readCache = () =>
+                new PluginCache<{
+                    readonly workspaceRoot?: string;
+                    readonly code: string;
+                    readonly environments: Record.ReadonlyRecord<string, StampTrackers['environment']>;
+                    readonly nodes: readonly (Omit<Stamped, 'environment'> & { readonly environment: string; readonly stamp: string; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] })[];
+                }>(cachePath);
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
             const home = NxWorkspace.findManifest(spec.module);
             const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
@@ -645,7 +651,7 @@ const Plugin = Object.assign(
             const slot = hashObject([dependencyKey(workspaceRoot, raw), host]);
             const prior = readCache().get(slot);
             const wanted = new Set(files);
-            const stored = current && prior?.code === code ? prior.nodes : [];
+            const stored = current && prior?.code === code ? prior.nodes.map((entry) => ({ ...entry, environment: prior.environments[entry.environment] ?? [] })) : [];
             const candidates = stored.filter(({ file }) => wanted.has(file));
             const isProject = (root: string) => {
                 const folder = NxWorkspace.normalizeRoot(root);
@@ -811,7 +817,9 @@ const Plugin = Object.assign(
                 const publish = Effect.sync(() => {
                     const { entries } = readCache().toSerializable();
                     const active = Record.filter(entries, (entry, key) => key !== slot && (entry.workspaceRoot === workspaceRoot ? entry.code === code : entry.workspaceRoot !== undefined && existsSync(entry.workspaceRoot)));
-                    const next = { ...active, [slot]: { workspaceRoot, code, nodes: [...hits.values(), ...fresh] } };
+                    const environmentKey = Function.memoize((environment: StampTrackers['environment']) => hashObject(environment));
+                    const kept = [...hits.values(), ...fresh].map((entry) => ({ entry, key: environmentKey(entry.environment) }));
+                    const next = { ...active, [slot]: { workspaceRoot, code, environments: Record.fromIterableWith(kept, ({ entry, key }) => [key, entry.environment] as const), nodes: kept.map(({ entry, key }) => ({ ...entry, environment: key })) } };
                     new PluginCache(cachePath, next, Struct.keys(next)).writeToDisk();
                 }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === envGen)));
                 yield* Runtime.provide(Runtime.hold(`${cachePath}.lock`).pipe(Effect.andThen(publish)));
