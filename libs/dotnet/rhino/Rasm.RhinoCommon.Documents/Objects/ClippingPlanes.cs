@@ -95,22 +95,17 @@ public static unsafe class ClippingPlanes {
         => IO.lift(() => Calls.Each(viewports, static (id, index) => Conversions.Required(RhinoViewport.FromId(id), index, subject: id)))
             .Bind(found => {
                 Seq<RhinoViewport> distinct = toSeq(found.DistinctBy(static viewport => viewport.Id)).Strict();
-                return distinct.IsEmpty
-                    ? IO.pure(Seq<Guid>())
-                    : Commits.Commit(doc, nameof(Detach),
-                        IO.lift(() => {
-                            Seq<ClippingPlaneObject> planes = toSeq(distinct
-                                .SelectMany(viewport => Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(viewport, includeHidden: true)))
-                                .DistinctBy(static plane => plane.Id)).Strict();
-                            return Calls.Each(planes, (plane, index) => {
-                                Seq<RhinoViewport> attached = distinct.Filter(vp => plane.ClippingPlaneGeometry.ViewportIds().Contains(vp.Id)).Strict();
-                                if (attached.IsEmpty) return Option<Guid>.None;
-                                bool detached = attached.Take(attached.Count - 1).ForAll(vp => plane.RemoveClipViewport(vp, commit: false))
-                                    && plane.RemoveClipViewport(attached[^1], commit: true);
-                                return Fault.Unless(detached, RhinoReason.Declined, plane.Id, index).Map(_ => Some(plane.Id));
-                            }).Map(static rows => rows.Somes().Strict());
-                        }),
-                        new Redraw.Silent()).Map(static committed => committed.Value);
+                HashSet<Guid> ids = toHashSet(distinct.Map(static viewport => viewport.Id));
+                return ObjectEdits.Edit(
+                    doc,
+                    new ObjectTarget.Lookup(objects => distinct.SelectMany(viewport => Conversions.Rows(objects.FindClippingPlanesForViewport(viewport, includeHidden: true)))
+                        .DistinctBy(static plane => plane.Id)),
+                    plane => plane switch {
+                        ClippingPlaneObject clipping => toSeq(clipping.ClippingPlaneGeometry.ViewportIds()).Filter(ids.Contains)
+                            .Map(static id => Step.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id))),
+                        _ => [],
+                    },
+                    Some(ObjectModes.Ignored));
             })
             .OnMainThread;
 
