@@ -235,7 +235,8 @@ const plugin = Plugin({
                 const [registry] = publish?.length === 1 ? publish.filter((stated) => stated !== 'crates-io') : [];
                 const registryFlags = registry === undefined ? [] : ['--registry', registry];
                 const products = kinds('lib', 'bin').filter((target) => Array.difference(target.crate_types, INTERMEDIATES).length > 0);
-                const produced = (profileName: string) => Array.cartesian(artifacts, config.triples(packageTables[root])).flatMap(([artifact, triple]) => products.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
+                const produced = (profileName: string) =>
+                    Array.cartesian(artifacts, config.triples(packageTables[root])).flatMap(([artifact, triple]) => products.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
                 const flagsOf = (field: 'doc' | 'name') => [...(kinds('lib').some((target) => target[field]) ? ['--lib'] : []), ...(kinds('bin').some((target) => target[field]) ? ['--bins'] : [])];
                 const tested = kinds('lib', 'bin', 'test', 'bench').some(Struct.get('test'));
                 const doctested = kinds('lib').some(Struct.get('doctest'));

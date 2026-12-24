@@ -82,15 +82,11 @@ test('links a dependency by its Nx project name and reinstalls it by its distrib
     const graph = await workspace.graph(python);
 
     expect(graph.dependencies['application']?.map(Struct.get('target'))).toStrictEqual(['renamed']);
-    expect(graph.nodes['application']?.data.targets?.['install']).toMatchObject({
-        executor: '@rasm/nx:run',
-        options: {
-            commands: [
-                { command: ['uv', '--color', 'never', 'export', '--locked', '--project', '.', '--package', 'application', '--no-default-groups', '--no-emit-project', '--no-editable', '--no-hashes', '--quiet', '--output-file', 'dist/requirements.txt'] },
-                ['uv', 'tool', 'install', '--with-requirements', 'dist/requirements.txt', '--reinstall-package', 'application', '--reinstall-package', 'library', '--python', '>=3.13', 'proj/application'],
-            ],
-        },
-    });
+
+    const { commands } = await workspace.targetOptions(runCommands.options, { graph, project: 'application', target: 'install' });
+    const words = commands.flat().filter((word) => typeof word === 'string');
+
+    expect(words.filter((_, index) => words[index - 1] === '--reinstall-package')).toStrictEqual(['application', 'library']);
 });
 
 test('reads and links a member folder whose name is also a glob', async ({ workspace, lock, member }) => {

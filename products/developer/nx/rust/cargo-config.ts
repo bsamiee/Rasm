@@ -80,10 +80,7 @@ const CargoConfig = {
                   Option.map(Array.ensure),
               );
         const host = yield* Option.exists(targets, Array.contains('host-tuple')) ? Effect.map(run(['rustc', '--print', 'host-tuple'], { cwd: directory }), ({ stdout }) => stdout.trim()) : Effect.succeed('host-tuple');
-        const [contained, installed] = Array.partition(
-            opened.flat().flatMap(Array.map(Struct.get('file'))),
-            (file) => (NxWorkspace.isContained(file) ? Result.succeed(file) : Result.fail(file)),
-        );
+        const [contained, installed] = Array.partition(opened.flat().flatMap(Array.map(Struct.get('file'))), (file) => (NxWorkspace.isContained(file) ? Result.succeed(file) : Result.fail(file)));
         return {
             files: layers.map(({ file }) => file).filter(NxWorkspace.isContained),
             candidates: contained,
