@@ -31,9 +31,9 @@ public closed record EditorExtension {
     // --- [ATTACHMENT]
 
     public static IO<Unit> Attach(Editor editor, params Seq<EditorExtension> extensions)
-        => (from commands in IO.lift(() => Registered(editor, extensions.Bind(static item => item is Commands batch ? batch.Items : []).Strict())).Flatten()
-            from attached in extensions.Choose(static item => Optional(item as Attached)).MapM(extension => extension.Body(editor))
-            select unit).BracketFail().OnMainThread;
+        => Scopes.Attached(from commands in IO.lift(() => Registered(editor, extensions.Bind(static item => item is Commands batch ? batch.Items : []).Strict())).Flatten()
+                           from attached in extensions.Choose(static item => Optional(item as Attached)).MapM(extension => extension.Body(editor))
+                           select unit).OnMainThread;
 
     public static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
         => Readiness.Reached(LoadState.Editor) >> (

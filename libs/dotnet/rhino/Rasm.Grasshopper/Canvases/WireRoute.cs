@@ -93,14 +93,14 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
 
     public IO<Unit> InstallOn(Canvas canvas)
-        => (from active in atomIO(Option<Drawing>.None)
-            from installed in (this with { Active = active }).Install
-            from begin in CanvasPass.BeforeWires.Of(canvas).Within(_ => IO.lift(() => Optional(canvas.Document)
-                .Map(document => new Drawing(canvas, document))).Bind(frame => active.SwapIO(_ => frame)).Map(unit))
-            from end in CanvasPass.AfterWires.Of(canvas).Within(_ => active.SwapIO(static _ => None).Map(unit))
-            from released in Scopes.Released(IO.lift(canvas.ScheduleRedraw).OnMainThread)
-            from redraw in IO.lift(canvas.ScheduleRedraw)
-            select unit).BracketFail().OnMainThread;
+        => Scopes.Attached(from active in atomIO(Option<Drawing>.None)
+                           from installed in (this with { Active = active }).Install
+                           from begin in CanvasPass.BeforeWires.Of(canvas).Within(_ => IO.lift(() => Optional(canvas.Document)
+                               .Map(document => new Drawing(canvas, document))).Bind(frame => active.SwapIO(_ => frame)).Map(unit))
+                           from end in CanvasPass.AfterWires.Of(canvas).Within(_ => active.SwapIO(static _ => None).Map(unit))
+                           from released in Scopes.Released(IO.lift(canvas.ScheduleRedraw).OnMainThread)
+                           from redraw in IO.lift(canvas.ScheduleRedraw)
+                           select unit).OnMainThread;
 
     private sealed class Drawing(Canvas canvas, Document document) {
         private readonly Thread _thread = Thread.CurrentThread;
