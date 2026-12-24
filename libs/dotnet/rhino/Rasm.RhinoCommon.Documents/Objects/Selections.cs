@@ -119,10 +119,11 @@ public sealed record Selection(
                     if (change.Clears) {
                         IGrouping<ObjectSelection, Guid> first = batches[0];
                         Guid[] firstIds = [.. first.Distinct()];
+                        _ = doc.Objects.UnselectAll();
                         int firstCount = first.Key.On
                             ? doc.Objects.SetSelectedObjects(firstIds, syncHighlight: true, first.Key.PersistentSelect,
                                 ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)
-                            : ignore(doc.Objects.UnselectAll()).Return(0);
+                            : 0;
                         Fin<Unit> firstResult = Fault.Unless(
                             !first.Key.On || firstCount == firstIds.Length || firstIds.All(id => resolved.Objects.TryGetValue(id, out RhinoObject? found) && ObjectSelection.Of(found) == first.Key),
                             RhinoReason.Declined, (first.Key, Accepted: firstCount, Expected: firstIds.Length), 0);
