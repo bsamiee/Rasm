@@ -615,14 +615,11 @@ namespace {
 auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, auto publish) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
     const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
-    const auto enumerate = [&] {
+    std::invoke([&] {
         const std::scoped_lock serialized{subd_lock_for(subd)};
-        return subd.GetSurfaceNurbs(kind, patches);
-    };
-    const auto count = enumerate();
-    return values::require(count == patches.UnsignedCount() && std::ranges::all_of(patches, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface), values::Rhino_error::failed).and_then([&] {
-        return publish(patches);
+        subd.GetSurfaceNurbs(kind, patches);
     });
+    return values::require(std::ranges::all_of(patches, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface), values::Rhino_error::failed).and_then([&] { return publish(patches); });
 }
 
 auto publish_patches(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, ON_SimpleArray<int>& regions, ON_SimpleArray<ON_Geometry*>& surfaces) -> std::expected<void, values::Rhino_error> {
