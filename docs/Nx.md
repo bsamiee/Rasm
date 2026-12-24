@@ -31,7 +31,7 @@ Workspace configuration and operations for Nx plugins.
 - Kept rows depend on upstream rows alone (`^` entries), as an ended row needs no producer in its own project or a named one
 - Plugins state one row per system where a system changes its content, and rows of one name join into one target on every system
 - Rows the running system takes give that target its options, and each configuration of the other rows stays with its own systems
-- Configurations only some systems run state them in `metadata.configurations.<name>.platforms`
+- Rows state the systems of a configuration only some run in `configurations`, written to `metadata.configurations.<name>.platforms`
 - Tasks naming such a configuration elsewhere end as kept rows do, in place of Nx's fall back to the default configuration
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do

@@ -27,7 +27,7 @@ const plugin = Plugin({
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx-dotnet/msbuild'));
         const { nodes, refuse, stamp } = yield* MSBuild.evaluate(context, missed);
         const packName = context.targetName('pack');
-        const results = Record.fromIterableWith(nodes, ({ file, name, targetExt, publishable, version, platforms, imports, declared }) => {
+        const results = Record.fromIterableWith(nodes, ({ file, name, targetExt, publishable, version, platforms, imports, declared, limits }) => {
             const root = posix.dirname(file);
             const released = version !== null;
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
@@ -39,11 +39,18 @@ const plugin = Plugin({
                 technology: 'yak',
                 release: released,
                 platforms,
+                configurations: limits,
                 target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into a Rhino Yak archive` } },
             };
             const hosted = [
-                { verb: 'install', technology: 'yak', platforms: hosts, target: { ...target, executor: context.executor('install'), dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } } },
-                { verb: 'dev', platforms: hosts, target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
+                {
+                    verb: 'install',
+                    technology: 'yak',
+                    platforms: hosts,
+                    configurations: limits,
+                    target: { ...target, executor: context.executor('install'), dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
+                },
+                { verb: 'dev', platforms: hosts, configurations: limits, target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
             ];
             const publish = {
                 ...context.publish({

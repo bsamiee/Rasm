@@ -234,13 +234,17 @@ const plugin = Plugin({
                                                   verb: 'check',
                                                   technology: 'msbuild',
                                                   merge: true,
+                                                  platforms: node.checks
+                                                      .map(Struct.get('platforms'))
+                                                      .filter(Array.isReadonlyArrayNonEmpty)
+                                                      .reduce<readonly (typeof NxWorkspace.Platform.Type)[]>((held, systems, index) => (index === 0 ? systems : Array.intersection(held, systems)), []),
                                                   target: {
                                                       executor: context.nxExecutor('run'),
                                                       cache: true,
                                                       dependsOn: [buildName],
                                                       inputs: [...formatInputs, ...(node.checks.length > 0 ? ['^default', context.platformInput] : hostInputs)],
-                                                      ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
-                                                      metadata: { description: [`Reports ${node.name} build diagnostics`, ...Array.match(node.checks, { onEmpty: () => [], onNonEmpty: (checks) => [`runs ${checks.join(', ')}`] })].join(' and ') },
+                                                      ...configure(({ configuration }) => ({ commands: node.checks.map(({ target }) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
+                                                      metadata: { description: [`Reports ${node.name} build diagnostics`, ...Array.match(node.checks, { onEmpty: () => [], onNonEmpty: (checks) => [`runs ${checks.map(Struct.get('target')).join(', ')}`] })].join(' and ') },
                                                   },
                                               },
                                           ]
@@ -320,7 +324,7 @@ const plugin = Plugin({
                                                   : []),
                                           ]
                                         : []),
-                                ],
+                                ].map((row) => ({ ...row, configurations: node.limits })),
                             },
                         },
                         externalNodes: Record.fromIterableBy(external, Struct.get('name')),
