@@ -13,13 +13,13 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
-- Base side is one detached Git worktree per repository, kept at `~/.cache/merge-base/<repository>` by `@rasm/nx/checkouts`
-- Worktrees sit outside every checkout, as Cargo and Node read the folders above a package
-- Runs move that worktree to their merge base, keep what earlier runs installed and built there, and check it out again where it is broken
+- `@rasm/nx/checkouts` keeps one detached Git worktree per repository under `$XDG_CACHE_HOME/merge-base/` (default `~/.cache/merge-base/`). Nx supplies the shared repository identity or selects a private cache for an isolated workspace
+- Shared worktrees sit outside the checkout and `~/.nx`, as Cargo and Node read the folders above a package
+- Runs move that worktree to their merge base, keep what earlier runs installed and built there, and let Git repair missing links
 - Runs hold its lock to their end, so comparisons of every checkout on a host take turns
 - Its locked install and the tasks its own graph names before `bench` run outside the private `HOME` of timed rounds
 - Files Git ignores at the workspace root (the `assets` link) are linked into it, so both sides read the same bytes
-- Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) point into it on the base side
+- Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) and search paths point into it on the base side
 - Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
 - Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
 - Executors with a round floor option raise the pair count to that floor, and a case erroring in the first pair ends the run there
