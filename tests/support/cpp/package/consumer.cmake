@@ -207,8 +207,8 @@ function(test_consumer package)
     add_test(
         NAME exports
         COMMAND
-            "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}"
-            "-Dapi=${api}" "-Dhost_dependencies=${host_dependencies}" "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json"
-            "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}" "-Dapi=${api}"
+            "-Dhost_dependencies=${host_dependencies}" "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json" "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>" -P
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
     )
 endfunction()

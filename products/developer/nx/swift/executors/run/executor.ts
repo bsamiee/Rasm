@@ -64,7 +64,13 @@ const run = executor(
         const invoke = (argv: Array.NonEmptyReadonlyArray<string>, added: readonly string[] = [], stdout: NonNullable<ChildProcess.CommandOptions['stdout']> = 'inherit') => {
             const cached = argv[0] === 'clang-tidy-cache' && unparsed.length === 0;
             const command = argv[0] === 'clang-tidy-cache' && !cached ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit', ...(cached && { env: { CTCACHE_STRIP: root, CTCACHE_STRIP_SRC: '1', CTCACHE_HASH_INCLUDED_FILES: '1', CTCACHE_SAVE_OUTPUT: '1' } }) });
+            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...(argv[0] === program ? unparsed : []), ...added], {
+                cwd: root,
+                stdin: 'inherit',
+                stdout,
+                stderr: 'inherit',
+                ...(cached && { env: { CTCACHE_STRIP: root, CTCACHE_STRIP_SRC: '1', CTCACHE_HASH_INCLUDED_FILES: '1', CTCACHE_SAVE_OUTPUT: '1' } }),
+            });
         };
         const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
         const sources = new Map(
