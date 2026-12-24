@@ -229,7 +229,7 @@ public static class Session {
     public static IO<Unit> Release(Assembly assembly) => CloseRegistered(slot => ReferenceEquals(slot.Assembly, assembly));
 
     public static IO<Unit> AfterWork(IO<Unit> release)
-        => IO.lift(static () => Current).Bind(bound => bound.Finalizers.SwapIO(pending => pending.Map(items => release.Cons(items)))
+        => IO.lift(static () => Current).Bind(bound => bound.Finalizers.Exchange(pending => pending.Map(items => release.Cons(items)))
             .Bind(static pending => IO.lift(pending.ToFin(Errors.Closed)).Map(unit)));
 
     private static IO<Unit> CloseRegistered(Func<SessionRegistration, bool> matches) {
