@@ -163,7 +163,11 @@ export default {
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
 - `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks and exports metrics
+- Outcomes `timeout`, `read_error` and `write_error` of that metric sit beside `miss`, which counts a timeout too
+- `compiler.cache.level.requests` repeats that server's hits, misses and writes at each cache level, hits at Derby's level being restored results
 - Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
 - Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
-- Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within 500 ms of run end. `sum_over_time` totals the metric deltas
+- Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within `OTEL_EXPORTER_OTLP_TIMEOUT` of run end, 500 ms when unset
+- `sum_over_time` totals the metric deltas. Both sccache metrics are running totals of one server, read by their growth
+- `process.creation.time` on both sccache metrics holds the time `SCCACHE_SERVER_UDS` was bound, so each server restart starts a series at zero
