@@ -5,11 +5,13 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/deploy.yml':
         - 'actions/checkout@v7.0.1'
+        - 'bsamiee/parametric_forge@4dec1bde92871638cfe3e3f367cd15bd005e1663'
         - 'google-github-actions/auth@v3.1.0'
         - 'mic92/niks3-action@v1.12.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
         - 'apple-actions/import-codesign-certs@v7.2.0'
+        - 'bsamiee/parametric_forge@4dec1bde92871638cfe3e3f367cd15bd005e1663'
         - 'google-github-actions/auth@v3.1.0'
         - 'nuget/login@v1.2.0'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
@@ -24,6 +26,13 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
+    'bsamiee/parametric_forge@4dec1bde92871638cfe3e3f367cd15bd005e1663':
+        ref: 'main'
+        commit: 'sha1-4dec1bde92871638cfe3e3f367cd15bd005e1663'
+        owner_id: 155845508
+        repo_id: 1044457900
+        uses:
+            - 'nixos/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78'
     'google-github-actions/auth@v3.1.0':
         ref: 'v3.1.0'
         commit: 'sha1-9f7340860df7cdfaba9f643d21e26ff0024a5e77'
@@ -34,6 +43,11 @@ dependencies:
         commit: 'sha1-53fc4d8be8e7f3693e1a6be91eede40590b0d1d2'
         owner_id: 96200
         repo_id: 1234569622
+    'nixos/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78':
+        ref: 'v1.1.1'
+        commit: 'sha1-a327cb1833c3e1477682d112e58a40b219d22b78'
+        owner_id: 487568
+        repo_id: 1140751168
     'nuget/login@v1.2.0':
         ref: 'v1.2.0'
         commit: 'sha1-8d196754b4036150537f80ac539e15c2f1028841'
