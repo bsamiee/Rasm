@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-graph",
     "private": true,
-    "description": "Suites of the patched Nx and packages every checkout runs on: what a warm graph reads, what a lock file change selects, when results reach the cache server, and packages several checkouts patch at once",
+    "description": "Suites of the patched Nx and packages every checkout runs on: what a warm graph reads, what each plugin infers from a stale cache, what a lock file change selects, when results reach the cache server, and packages several checkouts patch at once",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -22,6 +22,16 @@
     "nx": {
         "targets": {
             "test": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "MsbuildAnalyzer"
+                        ],
+                        "target": "build"
+                    }
+                ],
+                "weight": 5,
                 "inputs": [
                     "...",
                     {
@@ -40,6 +50,16 @@
                             "@rasm/nx-*"
                         ],
                         "dependencies": true
+                    },
+                    "{workspaceRoot}/rust-toolchain.toml",
+                    {
+                        "dependentTasksOutputFiles": "products/developer/nx/dotnet/msbuild/dist/**"
+                    },
+                    {
+                        "runtime": "cargo --version"
+                    },
+                    {
+                        "runtime": "uv --version"
                     }
                 ]
             }

@@ -570,7 +570,7 @@ const plugin = Plugin({
                 sources: [posix.join(root, 'uv.toml'), ...tables.keys()].map(escapeGlob),
                 listings: [`**/${posix.basename(lock)}`, settingFiles, ...sourceGlobs],
                 installed: Record.values(manifests).flatMap(({ editables }) => editables.flatMap((dir) => editablesOf(dir).tracked)),
-                environment: ['UV_PYTHON', MYPY_WORKERS],
+                environment: ['UV_*', MYPY_WORKERS],
                 executables: ['uv'],
                 warnings: Array.fromNullishOr(stale).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
                 projects: Record.fromIterableWith(defined, ({ root: at, checks, clean: { cachePatterns, ...clean }, project }) => {

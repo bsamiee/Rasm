@@ -119,7 +119,7 @@ const plugin = Plugin({
                             projects: { [root]: programProject, ...hostedProjects },
                             folders: unowned.map((at) => posix.dirname(at)),
                             sources: [program.entry, ...[program, ...hosted].flatMap(Struct.get('loaded'))].map(escapeGlob),
-                            listings,
+                            listings: [...listings, ...[program, ...hosted].flatMap(Struct.get('builders')).map((at) => posix.join(escapeGlob(at), '**/*'))],
                             installed: [...compilers, program, ...hosted].flatMap(({ installed }) => installed),
                         };
                     }),
