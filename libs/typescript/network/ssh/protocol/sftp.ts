@@ -156,7 +156,7 @@ class Sftp {
             const limits = yield* draft.hasExt(ext.limits) ? draft.request(packet.extended, replies.limits, ext.limits).pipe(Effect.catchReason('SshError', 'Sftp', () => Effect.succeed(defaultLimits))) : Effect.succeed(defaultLimits);
             return new Sftp({ ...fields, limits }, link);
         });
-        return yield* Effect.timeoutOrElse(handshake, { duration: mux.timeout, orElse: SshError.from({ _tag: 'Unreachable' }, mux.subject) });
+        return yield* Effect.timeout(handshake, mux.timeout).pipe(Effect.catchTag('TimeoutError', SshError.from({ _tag: 'Disconnected', detail: 'timed out during sftp handshake' }, mux.subject)));
     }, Mux.scoped);
 
     // --- [FILES]
@@ -552,7 +552,7 @@ class Sftp {
 
     // --- [PROTOCOL]
 
-    private readonly closed = () => SshError.of({ _tag: 'Unreachable', output: 'sftp session closed' }, this.subject);
+    private readonly closed = () => SshError.of({ _tag: 'Disconnected', detail: 'sftp session closed' }, this.subject);
     private readonly scopedHandle = (open: Effect.Effect<Uint8Array, SshError>) => Effect.acquireRelease(open, (handle) => Effect.ignore(this.ok(packet.close, handle)));
 
     private readonly failAll = (error: SshError) =>

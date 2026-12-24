@@ -476,7 +476,7 @@ Sshd.describe('SshClient', (it) => {
     );
 
     it.effect(
-        'reports a command whose shared connection an exit request ended as unreachable, and runs the next call over a new connection',
+        'reports a command whose shared connection an exit request ended as disconnected, and runs the next call over a new connection',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh, host }, folder] = yield* Effect.all([sshd.client('exited'), sshd.scratch]);
@@ -486,7 +486,7 @@ Sshd.describe('SshClient', (it) => {
             yield* ssh.terminate(host);
             const ended = yield* Fiber.join(running);
             const after = yield* ssh.run(host, ['sh', '-c', `: <> ${folder}/gate; echo "$SSH_CONNECTION"`]);
-            assert.deepStrictEqual([Schema.is(SshError)(ended) && ended.reason._tag, after === before], ['Unreachable', false]);
+            assert.deepStrictEqual([Schema.is(SshError)(ended) && ended.reason._tag, after === before], ['Disconnected', false]);
         }),
     );
 });

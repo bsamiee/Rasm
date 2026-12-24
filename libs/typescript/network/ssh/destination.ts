@@ -1,7 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { homedir, userInfo } from 'node:os';
+import { posix } from 'node:path';
 import process from 'node:process';
-import { Array, Cause, Duration, Effect, Equal, FileSystem, flow, HashSet, Match, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, Equal, FileSystem, flow, HashSet, Match, Option, Path, pipe, Predicate, Record, Redacted, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { LineType, SSHConfig } from 'ssh-config';
@@ -30,6 +31,8 @@ interface Lookup {
 }
 
 const ConfigToken = Schema.NonEmptyString.check(Schema.isPattern(/^(?![#=~])[^\p{Cs}\0\n\r"$%'\\]+$/v));
+const PrivateKeyText = Schema.NonEmptyString.check(Schema.makeFilter((text) => String.hasNonWhitespace(text) && !text.includes('\0'), { expected: 'private key text' }));
+const Secret = Schema.Union([Schema.RedactedFromValue(PrivateKeyText), Schema.Redacted(PrivateKeyText)]);
 const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
 const Seconds = Schema.DurationFromMillis.check(Schema.makeFilter(flow(Duration.toSeconds, Number.isInteger), { expected: 'whole seconds' }), Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.seconds(1), maximum: Duration.seconds(maxInt32) }));
 const address = { host: Schema.Union([Schema.IpAddressFromString, Schema.DomainNameFromString]), port: Schema.OptionFromOptionalKey(PositivePort) };
@@ -38,6 +41,7 @@ const endpoint = {
     user: ConfigToken,
     identity: Schema.TaggedUnion({
         Key: { file: ConfigToken, certificate: Schema.OptionFromOptionalKey(ConfigToken) },
+        PrivateKey: { key: Secret, certificate: Schema.OptionFromOptionalKey(SshKey.PublicKey) },
         Agent: { socket: Schema.OptionFromOptionalKey(ConfigToken), key: Schema.OptionFromOptionalKey(SshKey.PublicKey), forwarded: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) },
         None: {},
     }),
@@ -58,7 +62,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
     static readonly ConfigToken = ConfigToken;
 
     static readonly fromConfigText = Effect.fn('Destination.fromConfigText')(function* (alias: string, options: ConfigOptions & { readonly text: string }) {
-        const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
+        const home = yield* resolveHome(alias, options.home);
         const localUser = yield* Option.fromUndefinedOr(options.defaultUser).pipe(Option.orElse(Option.liftThrowable(() => userInfo().username)), Option.filter(String.isNonEmpty), Effect.fromOption, Effect.mapError(SshError.from({ _tag: 'Protocol', detail: 'no user name for the current uid' }, alias)));
         const config = yield* Effect.try({ try: () => withoutCanonicalize(SSHConfig.parse(options.text)), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid ssh config' }, alias) });
         const target = yield* resolveEndpoint({ config, home, localUser }, { alias, trust: options.trust });
@@ -103,7 +107,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
 
     static readonly fromConfig = Effect.fn('Destination.fromConfig')(function* (alias: string, options: ConfigOptions & { readonly path?: string | undefined } = {}) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
+        const home = yield* resolveHome(alias, options.home);
         const text = yield* fs.readFileString(options.path ?? path.join(home, '.ssh', 'config'));
         return yield* Destination.fromConfigText(alias, { ...options, home, text });
     });
@@ -117,15 +121,13 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
     }
 
     configFiles(path: Path.Path, folder: string): Result.Result<Record.ReadonlyRecord<string, string>, Cause.IllegalArgumentError> {
+        const home = path.join(folder, this.name);
         const config = this.configPath(path, folder);
         const control = this.controlPath(path, folder);
-        const known = path.join(folder, this.name, 'known_hosts');
-        const endpoints = Array.map(
-            Array.prepend(
-                Route.matchOrElse(this.route, { Jump: ({ hops }) => hops }, () => []),
-                this,
-            ),
-            (entry) => ({ entry, agent: entry === this ? path.join(folder, this.name, 'agent.pub') : path.join(folder, this.name, 'hops', `${entry.name}.pub`) }),
+        const known = path.join(home, 'known_hosts');
+        const endpoints = Array.prepend(
+            Route.matchOrElse(this.route, { Jump: ({ hops }) => hops }, () => []),
+            this,
         );
         return Result.gen(this, function* () {
             const limit = yield* Result.fromNullishOr(sunPath[process.platform], () => new Cause.IllegalArgumentError(`platform: ${process.platform} unsupported, expected ${Struct.keys(sunPath).join(', ')}`));
@@ -135,7 +137,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
                 (bytes) => new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${limit - 18}-byte limit`),
             );
             yield* Result.liftPredicate(
-                endpoints.map(({ entry }) => entry.name.toLowerCase()),
+                endpoints.map(({ name }) => name.toLowerCase()),
                 (names) => new Set(names).size === names.length,
                 (names) => new Cause.IllegalArgumentError(`endpoints: duplicate host name in ${names.join(', ')}`),
             );
@@ -146,29 +148,51 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
                     pipe(
                         CommandLine.join(command, { format: 'posix' }),
                         Result.mapError(() => new Cause.IllegalArgumentError('proxy command contains invalid characters')),
-                        Result.map((line) => ({ ProxyCommand: /^none$/iv.test(line) ? `'${line}'` : line.replaceAll('%', '%%') })),
+                        Result.map((line) => ({ ProxyCommand: line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%') })),
                     ),
             });
-            const knownHostLines = endpoints.flatMap(({ entry: { name, trust } }) => Destination.fields.trust.matchOrElse(trust, { HostKeys: ({ keys }) => keys.map((key) => `${name} ${key}\n`), Authority: ({ keys }) => keys.map((key) => `@cert-authority ${name} ${key}\n`) }, () => [])).join('');
-            const blocks = Array.map(endpoints, ({ entry: { name, user, identity, trust, host, port }, agent }) => ({
-                Host: name,
-                HostName: Host.formatHost(host),
-                User: user,
-                ...Record.getSomes({ Port: Option.map(port, globalThis.String) }),
-                ...Destination.fields.identity.match(identity, {
-                    Key: ({ file, certificate }) => ({ IdentityFile: file, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }),
-                    Agent: ({ socket, key, forwarded }) => ({ IdentityFile: Option.match(key, { onNone: () => 'none', onSome: () => agent }), ...Record.getSomes({ IdentityAgent: socket, IdentitiesOnly: Option.as(key, 'yes') }), ...(forwarded && { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] }) }),
-                    None: () => ({ IdentityFile: 'none', IdentityAgent: 'none' }),
-                }),
-                ...Destination.fields.trust.matchOrElse(
-                    trust,
-                    {
-                        KnownHosts: ({ files }) => ({ UserKnownHostsFile: [...files], StrictHostKeyChecking: 'yes' }),
-                        AcceptNew: ({ knownHosts }) => Option.match(knownHosts, { onNone: () => ({ HostKeyAlias: name, UserKnownHostsFile: [path.join(folder, this.name, 'tofu_hosts')], StrictHostKeyChecking: 'accept-new' }), onSome: (file) => ({ UserKnownHostsFile: [file], StrictHostKeyChecking: 'accept-new' }) }),
+            const knownHostLines = endpoints.flatMap(({ name, trust }) => Destination.fields.trust.matchOrElse(trust, { HostKeys: ({ keys }) => keys.map((key) => `${name} ${key}\n`), Authority: ({ keys }) => keys.map((key) => `@cert-authority ${name} ${key}\n`) }, () => [])).join('');
+            const entries = Array.map(endpoints, (entry) => {
+                const at = (main: string, hop: string) => path.join(entry === this ? home : path.join(home, 'hops'), entry === this ? main : hop);
+                const auth = Destination.fields.identity.match(entry.identity, {
+                    Key: ({ file, certificate }) => ({ directives: { IdentityFile: file, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }, files: Record.empty<string, string>() }),
+                    PrivateKey: ({ key, certificate }) => {
+                        const keyFile = at('identity', `${entry.name}.key`);
+                        const certFile = at('identity-cert.pub', `${entry.name}-cert.pub`);
+                        return {
+                            directives: { IdentityFile: keyFile, ...Record.getSomes({ CertificateFile: Option.as(certificate, certFile) }), IdentitiesOnly: 'yes', IdentityAgent: 'none' },
+                            files: { [keyFile]: key.pipe(Redacted.value, withNewline), ...Record.getSomes({ [certFile]: Option.map(certificate, withNewline) }) },
+                        };
                     },
-                    () => ({ HostKeyAlias: name }),
-                ),
-            }));
+                    Agent: ({ socket, key, forwarded }) => {
+                        const agent = at('agent.pub', `${entry.name}.pub`);
+                        return {
+                            directives: { IdentityFile: Option.match(key, { onNone: () => 'none', onSome: () => agent }), ...Record.getSomes({ IdentityAgent: socket, IdentitiesOnly: Option.as(key, 'yes') }), ...(forwarded && { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] }) },
+                            files: Record.getSomes({ [agent]: Option.map(key, withNewline) }),
+                        };
+                    },
+                    None: () => ({ directives: { IdentityFile: 'none', IdentityAgent: 'none' }, files: Record.empty<string, string>() }),
+                });
+                return {
+                    block: {
+                        Host: entry.name,
+                        HostName: Host.formatHost(entry.host),
+                        User: entry.user,
+                        ...Record.getSomes({ Port: Option.map(entry.port, globalThis.String) }),
+                        ...auth.directives,
+                        ...Destination.fields.trust.matchOrElse(
+                            entry.trust,
+                            {
+                                KnownHosts: ({ files }) => ({ UserKnownHostsFile: [...files], StrictHostKeyChecking: 'yes' }),
+                                AcceptNew: ({ knownHosts }) => Option.match(knownHosts, { onNone: () => ({ HostKeyAlias: entry.name, UserKnownHostsFile: [path.join(home, 'tofu_hosts')], StrictHostKeyChecking: 'accept-new' }), onSome: (file) => ({ UserKnownHostsFile: [file], StrictHostKeyChecking: 'accept-new' }) }),
+                            },
+                            () => ({ HostKeyAlias: entry.name }),
+                        ),
+                    },
+                    files: auth.files,
+                };
+            });
+            const blocks = Array.map(entries, Struct.get('block'));
             const text = [
                 { ...Array.headNonEmpty(blocks), ...routeFields, ControlMaster: 'auto', ControlPath: [control], ControlPersist: `${Duration.toSeconds(this.persist)}` },
                 ...Array.tailNonEmpty(blocks),
@@ -187,11 +211,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
             ]
                 .reduce((document, block) => document.append(block), new SSHConfig())
                 .toString();
-            return {
-                ...(String.isNonEmpty(knownHostLines) && { [known]: knownHostLines }),
-                [config]: text,
-                ...Record.getSomes(Record.fromIterableWith(endpoints, ({ entry, agent }) => [agent, Destination.fields.identity.matchOrElse(entry.identity, { Agent: ({ key }) => Option.map(key, (line) => `${line}\n`) }, Option.none)])),
-            };
+            return Record.fromEntries([...(String.isNonEmpty(knownHostLines) ? [[known, knownHostLines] as const] : []), [config, text] as const, ...entries.flatMap(({ files }) => Record.toEntries(files))]);
         });
     }
 }
@@ -200,6 +220,8 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
 
 const isPositivePort = Schema.is(PositivePort);
 const isSeconds = Schema.is(Seconds);
+const withNewline = (text: string) => (text.endsWith('\n') ? text : `${text}\n`);
+const resolveHome = (alias: string, home?: string) => (home === undefined ? Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }) : Effect.succeed(home));
 
 const withoutCanonicalize = (config: SSHConfig): SSHConfig =>
     new SSHConfig(...Array.filterMap(config, (line) => (line.type === LineType.DIRECTIVE && line.param.toLowerCase() === 'canonicalizehostname' ? Result.failVoid : Result.succeed(line.type === LineType.DIRECTIVE && 'config' in line ? { ...line, config: withoutCanonicalize(line.config) } : line))));
@@ -259,9 +281,7 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
             ),
             trust:
                 query.trust ??
-                (computed['stricthostkeychecking']?.[0]?.toLowerCase() === 'accept-new'
-                    ? { _tag: 'AcceptNew', ...Record.getSomes({ knownHosts: Array.head(knownFiles) }) }
-                    : { _tag: 'KnownHosts', files: Array.isReadonlyArrayNonEmpty(knownFiles) ? knownFiles : [`${lookup.home.replace(/(?<!\/)\/+$/v, '')}/.ssh/known_hosts`] }),
+                (computed['stricthostkeychecking']?.[0]?.toLowerCase() === 'accept-new' ? { _tag: 'AcceptNew', ...Record.getSomes({ knownHosts: Array.head(knownFiles) }) } : { _tag: 'KnownHosts', files: Array.isReadonlyArrayNonEmpty(knownFiles) ? knownFiles : [posix.join(lookup.home, '.ssh', 'known_hosts')] }),
         } satisfies typeof Destination.Encoded,
     };
 });
@@ -274,11 +294,7 @@ const resolveHops = (lookup: Lookup, jumps: string, seen: HashSet.HashSet<string
             const invalid = SshError.from({ _tag: 'Protocol', detail: `invalid ProxyJump ${spec}` }, spec);
             const groups = yield* Effect.fromOption(Option.fromNullishOr(jumpPattern.exec(spec.trim().replace(/^ssh:\/\//iv, ''))?.groups), invalid);
             const alias = yield* Effect.fromOption(Option.fromUndefinedOr(groups['bracketed'] ?? groups['host'] ?? groups['ipv6']), invalid);
-            const port = yield* Option.fromUndefinedOr(groups['bracketPort'] ?? groups['port']).pipe(
-                Option.map((raw) => positiveInt(raw).pipe(Option.filter(isPositivePort), Effect.fromOption)),
-                Effect.transposeOption,
-                Effect.mapError(SshError.from({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)),
-            );
+            const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(groups['bracketPort'] ?? groups['port']), (raw) => positiveInt(raw).pipe(Option.filter(isPositivePort), Result.fromOption(SshError.from({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)))).pipe(Effect.fromResult);
             const visited = yield* state.seen.pipe(HashSet.add(alias.toLowerCase()), Result.liftPredicate(Predicate.not(Equal.equals(state.seen)), SshError.from({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias)), Effect.fromResult);
             const hop = yield* resolveEndpoint(lookup, { alias, user: groups['user'], port: Option.getOrUndefined(port) });
             const nested = yield* (index === 0 ? Array.head(hop.directive('proxyjump')) : Option.none()).pipe(Option.match({ onNone: () => Effect.succeed({ hops: [], seen: visited }), onSome: (inner) => resolveHops(lookup, inner, visited) }));
