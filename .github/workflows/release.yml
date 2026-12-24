@@ -15,7 +15,7 @@ permissions: {}
 
 defaults:
     run:
-        shell: bash
+        shell: nix develop --no-update-lock-file .#release --command bash --noprofile --norc -eo pipefail {0}
 
 # --- [JOBS] -----------------------------------------------------------------------------
 
@@ -43,8 +43,6 @@ jobs:
             - &nix
               name: Set up Nix
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@d6ad1c2f0c7bf43299732ee75989790ddac1bb79 # main
-              with:
-                  dev-shell: release
             - &install
               name: Install workspace dependencies
               run: dev-setup pnpm

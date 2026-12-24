@@ -52,7 +52,7 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [03]-[RUNNERS]
 
-- Jobs run on GitHub's Linux and macOS runners and take tools from their flake shell through Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml)
+- Jobs run on GitHub's Linux and macOS runners. Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml) installs Nix, and `defaults.run.shell` runs each step in the workflow's flake shell, whose scripts Arbitre reads without ShellCheck
 - Deploy reads and writes the Nx task cache, and Release builds without it
 - Run native, browser, Blender, and Rhino suites through `nx test` and `nx test-host` in the environment each suite declares
 
