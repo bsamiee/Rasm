@@ -6,7 +6,8 @@ version = 1
 name = "rasm"
 
 [sandbox]
-machine = "large"
+machine     = "large"
+environment = "rasm"
 
 [sync]
 history = "full"
@@ -14,11 +15,20 @@ history = "full"
 # --- [ENVIRONMENT] ----------------------------------------------------------------------
 
 [run]
-script = "flakenv exec --"
+script  = "flakenv exec --"
+ram_tmp = false
 
 [run.env]
-XDG_CACHE_HOME = "$HOME/.local/cache"
-PATH           = "$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+XDG_CACHE_HOME                     = "$HOME/.local/cache"
+PATH                               = "$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+NX_SELF_HOSTED_REMOTE_CACHE_SERVER = "https://nx-cache.parametric-arsenal.cloud"
+SCCACHE_BASEDIRS                   = "${CARGO_HOME:-$HOME/.cargo}"
+SCCACHE_DIR                        = "$HOME/.local/cache/sccache"
+SCCACHE_MULTILEVEL_CHAIN           = "disk,webdav"
+SCCACHE_WEBDAV_DISABLE_CREATE_DIR  = "1"
+SCCACHE_WEBDAV_ENDPOINT            = "https://compiler-cache.parametric-arsenal.cloud"
+SCCACHE_WEBDAV_KEY_PREFIX          = "sccache"
+SCCACHE_WEBDAV_USERNAME            = "compiler-cache"
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
@@ -29,26 +39,31 @@ run   = "sudo systemctl restart nix-daemon.socket"
 
 [[ensure]]
 name            = "nix"
+key_files       = ["flake.lock"]
 check           = "command -v nix"
 timeout_seconds = 1800
 run             = '''
 forge="https://raw.githubusercontent.com/bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
-curl -fsSL https://github.com/NixOS/nix-installer/releases/latest/download/nix-installer.sh |
-    sh -s -- install linux --no-confirm --extra-conf "$(
-        curl -fsSL "$forge/.github/actions/nix-env/versions.json" |
-            jq -r '.nixConf.base + {"trusted-users": ["root", env.USER]} | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"'
-    )"
+command -v nix >/dev/null ||
+    curl -fsSL https://github.com/NixOS/nix-installer/releases/latest/download/nix-installer.sh | sh -s -- install linux --no-confirm
+curl -fsSL "$forge/.github/actions/nix-env/versions.json" |
+    jq -r '.nixConf.base + {"trusted-users": ["root", env.USER]} | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"' |
+    sudo tee /etc/nix/nix.custom.conf >/dev/null
+sudo systemctl restart nix-daemon.service
 '''
 
 [[ensure]]
 name            = "tools"
 key_files       = ["flake.lock"]
-check           = "command -v flakenv >/dev/null && command -v sccache >/dev/null"
+check           = "test -x $HOME/.nix-profile/bin/nix && command -v flakenv >/dev/null && command -v sccache >/dev/null"
 timeout_seconds = 1800
 run             = '''
-forge="github:bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
-nix profile remove flakenv sccache
-nix profile add "$forge#flakenv" "$forge#sccache"
+forge="bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
+nix profile remove flakenv sccache nix
+nix profile add "github:$forge#flakenv" "github:$forge#sccache" "$(
+    curl -fsSL "https://raw.githubusercontent.com/$forge/.github/actions/nix-env/versions.json" |
+        jq -r --arg system "$(nix config show system)" '.packages[$system]'
+)"
 '''
 
 [[ensure]]
