@@ -52,14 +52,13 @@ const versionActions = Object.assign(
         readonly options: Schema.Codec<O, E>;
         readonly manifests: readonly string[] | ((actions: VersionActions, options: O) => readonly string[] | null) | null;
         readonly decode: (source: Source, context: SourceContext<O>) => Effect.Effect<A, F, Runtime['Services']>;
-        readonly excludeManifestsFromFormatting?: boolean;
     }) =>
         (members: Members<O, A, F>): VersionActionsConstructor => {
-            const { options, manifests, decode, excludeManifestsFromFormatting = true } = spec;
+            const { options, manifests, decode } = spec;
             const { validate, readSource, readVersion, readRegistry, updateVersion, writeVersion, readDependencies, readDependency, updateDependencies } = members;
             const decodeSync = Schema.decodeUnknownSync(options);
             return class extends VersionActions {
-                override readonly excludeManifestsFromFormatting = excludeManifestsFromFormatting;
+                override readonly excludeManifestsFromFormatting = true;
                 #initialized = false;
                 #decodedOptions: Option.Option<O> = Option.none();
                 readonly #readOptions = (): O =>
