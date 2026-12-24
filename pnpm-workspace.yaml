@@ -209,6 +209,7 @@ catalog:
     # --- [INFRASTRUCTURE]
 
     '@pulumi/cloudflare': '6.26.0-alpha.1797923122'
+    '@pulumi/command': '1.4.0-alpha.1798091566'
     '@pulumi/docker': '5.4.0-alpha.1797919356'
     '@pulumi/docker-build': '0.1.0-alpha.1797969737'
     '@pulumi/gcp': 10.7.0-alpha.1797966477

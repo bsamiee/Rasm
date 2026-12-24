@@ -468,6 +468,9 @@ catalogs:
     '@pulumi/cloudflare':
       specifier: 6.26.0-alpha.1797923122
       version: 6.26.0-alpha.1797923122
+    '@pulumi/command':
+      specifier: 1.4.0-alpha.1798091566
+      version: 1.4.0-alpha.1798091566
     '@pulumi/docker':
       specifier: 5.4.0-alpha.1797919356
       version: 5.4.0-alpha.1797919356
@@ -1305,6 +1308,9 @@ importers:
       '@pulumi/cloudflare':
         specifier: 'catalog:'
         version: 6.26.0-alpha.1797923122(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+      '@pulumi/command':
+        specifier: 'catalog:'
+        version: 1.4.0-alpha.1798091566(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/docker':
         specifier: 'catalog:'
         version: 5.4.0-alpha.1797919356(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -10716,6 +10722,9 @@ packages:
   '@pulumi/cloudflare@6.26.0-alpha.1797923122':
     resolution: {integrity: sha512-7kp3m97EhTFPbARP3M4xbISjGVW0H+Gg5v84NpFGlbHyo3LSnvMoaIIDd3qk7oQRcR6NofkC4YRVXzvlp2PxWA==}
 
+  '@pulumi/command@1.4.0-alpha.1798091566':
+    resolution: {integrity: sha512-XLXaM3iAeRo1D/O/yyDwqp8zj/duQ0U1PSmTFDS31Uhu9g2RVxHBbs7TjVDoikolsolag2WO9mXct01qSVsOIw==}
+
   '@pulumi/docker-build@0.1.0-alpha.1797969737':
     resolution: {integrity: sha512-I6S2keDSP2t8/HgDUJJxyEi7YrHZMIE7VK03BJxLH+6yb0Yh09VyAYvukhq9JmxBwafMTgS6t7B0nQWSyWaRfg==}
 
@@ -19411,6 +19420,14 @@ snapshots:
       tinyexec: 1.5.1
 
   '@pulumi/cloudflare@6.26.0-alpha.1797923122(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+    dependencies:
+      '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+    transitivePeerDependencies:
+      - supports-color
+      - ts-node
+      - typescript
+
+  '@pulumi/command@1.4.0-alpha.1798091566(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:

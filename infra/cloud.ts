@@ -1,14 +1,15 @@
 import { workspaceRoot } from '@nx/devkit';
 import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, Ruleset, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
+import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
-import { interpolate, secret } from '@pulumi/pulumi';
+import { interpolate, runtime, secret } from '@pulumi/pulumi';
 import { CertRequest, LocallySignedCert, PrivateKey, SelfSignedCert } from '@pulumi/tls';
 import { Xcconfig } from '@rasm/nx/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
-import { Cause, Duration, Effect, Option, Record } from 'effect';
+import { Array, Cause, Duration, Effect, Option, Record } from 'effect';
 import { Hosting } from '#/hosting';
 import { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
@@ -72,12 +73,18 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     // --- [REPOSITORIES]
 
     const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;
-    const { repository, fullName, provider, dopplerProject, configs, environments, ...origin } = yield* createRepositories({ owner, name, project, description });
+    const { repository, fullName, provider, dopplerProject, configs, environments, sandbox, ...origin } = yield* createRepositories({ owner, name, project, description });
 
     // --- [IDENTITIES]
 
     const workloadIdentityFederation = createWorkloadIdentityFederation({ ...origin, project, provider, repository, environments: { release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } }, deploy: { ...environments.deploy, variables: {} } } });
     const organization = getZeroTrustOrganizationOutput({ accountId });
+
+    // --- [SANDBOXES]
+
+    const environment = new local.Command(`boat-${project}`, { create: `boat env list --json | jq -e --arg name ${project} 'any(.environments[]; .name == $name)' >/dev/null || boat env new ${project} --safe-for-third-parties false` });
+    const settings = new local.Command(`boat-${project}-settings`, { create: `boat env set ${project} --secrets true --github false --boat-credentials false --agents-credentials false` }, { dependsOn: environment });
+    const versions = Array.scan(Record.toEntries(sandbox), settings, (previous, [variable, stdin]) => new local.Command(`boat-${project}-${variable}`, { create: `boat env set-var ${project} ${variable}`, stdin }, { dependsOn: previous, ignoreChanges: runtime.isDryRun() ? ['stdin'] : [] }));
 
     // --- [CERTIFICATES]
 
@@ -112,6 +119,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         accessTeamDomain: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true }).authDomain,
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
+        sandboxes: { environment: Array.lastNonEmpty(versions).stdout, telemetry: new local.Command('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}` }).stdout, runners: new local.Command(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}` }).stdout },
         release: {
             secrets: Record.collect(
                 { RCLONE_S3_ACCESS_KEY_ID: updates.accessKeyId, RCLONE_S3_ENDPOINT: updates.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updates.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updates.bucket.name}` },
