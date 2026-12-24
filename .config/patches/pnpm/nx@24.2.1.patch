@@ -1,3 +1,16 @@
+diff --git a/dist/src/command-line/conformance/command-object.js b/dist/src/command-line/conformance/command-object.js
+index 737361c2b9b7249ab64b3a7f39ad9c33622e783e..4e6d3f0452bcaf4a71644a6b105f7cdcb1205aae 100644
+--- a/dist/src/command-line/conformance/command-object.js
++++ b/dist/src/command-line/conformance/command-object.js
+@@ -11,7 +11,7 @@ const descriptions = {
+ function resolveConformanceCommandObject(command) {
+     let pluginPath;
+     try {
+-        pluginPath = (0, installation_directory_1.resolveInstalledPackage)('@nx/conformance', [__dirname]);
++        pluginPath = (0, installation_directory_1.resolveFromWorkspace)('@nx/conformance');
+     }
+     catch (e) {
+         return isConformanceNotInstalled(e)
 diff --git a/dist/src/command-line/release/publish.js b/dist/src/command-line/release/publish.js
 index c31959d9ffc4843820e62cc95a5cc8a88db2542c..515b6f0c0ccc6342d37466a0c70f7fa9d8b5501d 100644
 --- a/dist/src/command-line/release/publish.js

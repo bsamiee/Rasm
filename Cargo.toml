@@ -685,8 +685,7 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014
 debug = "full" # Debuggers read each variable of a member's frame, which Cargo's own line tables omit
 
 [profile.dev.package."*"]
-debug     = false # A panic names its file and line without them, and line tables take 9% more instructions
-opt-level = 1     # Keeps the Typst test binary within Mach-O compact unwind offsets. The test profile inherits this override
+debug = false # A panic names its file and line without them, and line tables take 9% more instructions
 
 # --- [RELEASE]
 

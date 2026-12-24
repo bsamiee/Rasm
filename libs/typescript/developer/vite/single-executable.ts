@@ -1,13 +1,15 @@
-import { extname } from 'node:path';
+import { Buffer } from 'node:buffer';
+import { extname, join } from 'node:path';
 import process, { execPath, platform } from 'node:process';
+import { createZipArchiveSync, ZipEntry } from 'node:zlib';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Formatter, Order, Record, Stream, Struct } from 'effect';
-import { Zip } from 'effect/encoding';
+import { Array, DateTime, Effect, FileSystem, Formatter, Order, Predicate, Record, Struct } from 'effect';
 import type { Plugin } from 'vite';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const EPOCH = DateTime.toDateUtc(DateTime.makeUnsafe('1980-01-01T00:00:00Z'));
 const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...string[]])[]>> = {
     darwin: [
         ['chmod', 'u+w'],
@@ -33,13 +35,19 @@ const singleExecutable = (entry: string, name: string): Plugin => {
         generateBundle: {
             order: 'post',
             handler(_, bundle) {
-                return Stream.fromIterable(Array.sortWith(Record.values(bundle), Struct.get('fileName'), Order.String).flatMap((file) => (file.type === 'asset' ? [Zip.file(file.fileName, file.source)] : []))).pipe(
-                    Stream.pipeThroughChannel(Zip.encode()),
-                    Stream.mkUint8Array,
-                    Effect.flatMap((archive) =>
+                const assets = Array.sortWith(
+                    Record.values(bundle).filter((file) => file.type === 'asset'),
+                    Struct.get('fileName'),
+                    Order.String,
+                );
+                return Effect.forEach(assets, ({ fileName, source }) => Effect.promise(() => ZipEntry.create(fileName, Predicate.isString(source) ? Buffer.from(source) : source, { modified: EPOCH })), { concurrency: 'unbounded' }).pipe(
+                    Effect.flatMap((entries) =>
                         Effect.sync(() => {
+                            assets.forEach(({ fileName }) => {
+                                Reflect.deleteProperty(bundle, fileName);
+                            });
                             [
-                                { fileName: files.archive, source: archive },
+                                { fileName: files.archive, source: Buffer.concat([...createZipArchiveSync(entries)]) },
                                 {
                                     fileName: files.config,
                                     source: Formatter.formatJson({
@@ -63,8 +71,12 @@ const singleExecutable = (entry: string, name: string): Plugin => {
             },
         },
         writeBundle({ dir }) {
-            return Effect.fromNullishOr(dir).pipe(
-                Effect.flatMap((cwd) => Effect.forEach([[process.env['NODE_SEA_EXECUTABLE'] ?? execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true })),
+            return Effect.all([Effect.fromNullishOr(dir), FileSystem.FileSystem]).pipe(
+                Effect.flatMap(([cwd, fs]) =>
+                    Effect.forEach([[process.env['NODE_SEA_EXECUTABLE'] ?? execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true }).pipe(
+                        Effect.andThen(Effect.forEach([files.bundle, files.archive, files.config], (file) => fs.remove(join(cwd, file)), { concurrency: 'unbounded', discard: true })),
+                    ),
+                ),
                 Effect.provide(layer),
                 Effect.runPromise,
             );
