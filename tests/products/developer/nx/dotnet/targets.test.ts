@@ -132,7 +132,7 @@ describe('format project', () => {
         workspace.commands({ dotnet: `[ "$1" = "format" ] || exit 0\nprintf '%s\\n' "$*" >> '${log}'\ncase " $* " in *" libs/Dirty/ "*) printf '%s\\n' '${finding}' >&2; exit 2 ;; esac` });
 
         const checkGraph = { ...graph, nodes: Record.map(graph.nodes, (node) => ({ ...node, data: { ...node.data, targets: Record.map(node.data.targets ?? {}, (config, name) => (name === 'check--dotnet' ? { ...config, dependsOn: [] } : config)) } })) };
-        const ran = await workspace.batch(formatter, { graph: checkGraph, projects: Record.keys(analyzed), target: 'check--dotnet' });
+        const ran = await workspace.batch(formatter, { graph: checkGraph, projects: ['Clean', 'Dirty', 'Extra'], target: 'check--dotnet' });
 
         expect({ runs: readFileSync(log, 'utf-8').trim().split('\n').length, outcomes: Record.map(ran, Struct.pick(['success', 'terminalOutput'])) }).toStrictEqual({
             runs: 2,

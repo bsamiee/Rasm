@@ -280,7 +280,7 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates projects in one process, using the SDK MSBuild Locator resolves from the workspace root
 - Plugins of one graph share each project's evaluation, and a failed evaluation runs again on the next request
-- Workspaces holding its source build it into Nx's workspace data folder before each evaluation, and MSBuild skips that build when it is current
+- Workspaces holding its source publish it once per SDK, platform and source digest beside Nx's shared cache, where every checkout finds it
 - Every other workspace, suite fixtures included, runs `msbuild/dist/`, the output of `MsbuildAnalyzer:build` that the package ships
 - `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from the first build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for that build and the evaluation
@@ -313,6 +313,7 @@ Inference rules:
 - Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment
 - `check` and `fix` pass batched projects to `dotnet format` as one solution, covering every target framework and loading shared references once
 - `--include` limits that run to the files its projects compile, as a solution load holds every referenced project too
+- Each finding on standard error ends with its project, which fails that project alone. A run with any other line fails every project of its batch
 - `check -c <configuration>` formats in that configuration through the `Configuration` environment variable
 - `NxCheckTarget` targets run in `check--msbuild`, which hashes the sources below the project
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration

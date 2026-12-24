@@ -125,9 +125,6 @@
         <Project Path="tests/products/apps/rhino/Arches/Arches.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" Type="Rhino Tests" />
     </Folder>
-    <Folder Name="/tests/products/developer/nx/dotnet/">
-        <Project Path="tests/products/developer/nx/dotnet/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
-    </Folder>
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
     </Folder>

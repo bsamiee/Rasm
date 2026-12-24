@@ -12,11 +12,9 @@ const MANIFEST = 'manifest.yml';
 const publishFolder = Object.assign(
     Effect.fnUntraced(function* ({ files, project, root }: Pick<Parameters<Parameters<typeof executor>[1]>[1], 'files' | 'project' | 'root'>, source?: string) {
         const fs = yield* FileSystem.FileSystem;
-        const stated = source === undefined ? files : Effect.map(fs.glob(MANIFEST, { root: resolve(root, source) }), Array.map((file) => join(source, file)));
-        const [manifest] = yield* stated.pipe(
-            Effect.map(Array.filter((file) => basename(file) === MANIFEST)),
-            Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: join(source ?? 'publish output', MANIFEST) }, project.name)),
-        );
+        const candidates = source === undefined ? yield* files : (yield* fs.glob(MANIFEST, { root: resolve(root, source) })).map((file) => join(source, file));
+        const manifests = candidates.filter((file) => basename(file) === MANIFEST);
+        const [manifest] = yield* Predicate.isTupleOf(manifests, 1) ? Effect.succeed(manifests) : NxError.of(Array.isReadonlyArrayNonEmpty(manifests) ? { _tag: 'Ambiguous', candidates: manifests } : { _tag: 'Missing', expected: join(source ?? 'publish output', MANIFEST) }, project.name);
         return dirname(resolve(root, manifest));
     }),
     { option: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: `Published project directory containing ${MANIFEST} and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted` }) },

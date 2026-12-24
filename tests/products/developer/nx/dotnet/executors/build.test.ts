@@ -219,7 +219,7 @@ listed.forEach((project) => console.error(JSON.stringify({ project, success: tru
             })
             .graph({});
 
-        const built = await workspace.batch(build, { graph, projects: Record.keys(solutions), target: 'build' });
+        const built = await workspace.batch(build, { graph, projects: ['first', 'second', 'uniform'], target: 'build' });
 
         expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'uniform:build': true });
         expect(runs()).toStrictEqual(['first.csproj second.csproj', 'uniform.csproj']);
