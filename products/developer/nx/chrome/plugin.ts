@@ -28,7 +28,11 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { workspaceRoot, options, isProject, readJson, readProjectName, settings, targetName } = context;
         const mediaSuites = yield* context.glob([options.mediaGlob]).pipe(
-            Effect.map(([files = []]) => Array.dedupe(files.flatMap((file) => Option.toArray(Array.findFirst(NxWorkspace.ancestorsOrSelf(posix.dirname(file)), isProject)))).map((root) => ({ root, names: NxWorkspace.dependencyNames(settings(root)) }))),
+            Effect.map(([files = []]) => {
+                const folders = files.map((file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)));
+                const roots = Array.dedupe(folders.flatMap((held) => Option.toArray(Array.findFirst(held, isProject))));
+                return { suites: roots.map((root) => ({ root, names: NxWorkspace.dependencyNames(settings(root)) })), folders: Array.dedupe(folders.flat()) };
+            }),
             Effect.cached,
         );
         return (file: string) =>
@@ -40,7 +44,7 @@ const plugin = Plugin({
                         ? Effect.gen(function* () {
                               const listing = posix.join(root, Listing.file);
                               const packageName = Option.map(readJson(posix.join(root, 'package.json'), Named), Struct.get('name'));
-                              const suites = Option.isSome(packageName) ? yield* mediaSuites : [];
+                              const { suites, folders } = Option.isSome(packageName) ? yield* mediaSuites : { suites: [], folders: [] };
                               const matched = suites.filter(({ names }) => Option.exists(packageName, (name) => names.includes(name)));
                               const folderName = basename(join(workspaceRoot, root));
                               const build = targetName('build');
@@ -88,7 +92,7 @@ const plugin = Plugin({
                                           ],
                                       },
                                   },
-                                  folders: [...owners, ...suites.map(Struct.get('root'))],
+                                  folders: [...owners, ...folders],
                                   listings: Option.isSome(packageName) ? [options.mediaGlob] : [],
                               };
                           })

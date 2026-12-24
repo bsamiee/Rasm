@@ -45,35 +45,9 @@ string(APPEND CMAKE_CXX_FLAGS_INIT "${toolchain_flags}")
 
 # --- [RELEASE]
 
-set(TOOLCHAIN_LTO OFF CACHE BOOL "Compile and link Release targets with ThinLTO")
-set(TOOLCHAIN_LTO_CACHE_DIR "$ENV{TOOLCHAIN_LTO_CACHE_DIR}" CACHE PATH "Incremental ThinLTO cache directory of Release links")
-set(TOOLCHAIN_LTO_CACHE_EXPIRATION 86400 CACHE STRING "Seconds a ThinLTO cache entry no link reads stays before the linker prunes it")
-set(TOOLCHAIN_LTO_CACHE_PERCENT 10 CACHE STRING "ThinLTO cache limit of Apple links as a percentage of available disk space")
-set(TOOLCHAIN_LTO_CACHE_BYTES 8g CACHE STRING "ThinLTO cache limit of other links in bytes, with optional k, m or g suffix")
-list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES TOOLCHAIN_SANITIZERS TOOLCHAIN_LTO TOOLCHAIN_LTO_CACHE_DIR)
-set(toolchain_release_flags " -g")
-if(TOOLCHAIN_LTO AND NOT TOOLCHAIN_SANITIZERS)
-    set(toolchain_lto_flags " -flto=thin")
-    string(APPEND toolchain_release_flags "${toolchain_lto_flags}")
-    if(TOOLCHAIN_LTO_CACHE_DIR)
-        set(toolchain_lto_policy "prune_after=${TOOLCHAIN_LTO_CACHE_EXPIRATION}s:cache_size_bytes=${TOOLCHAIN_LTO_CACHE_BYTES}")
-        if(toolchain_system STREQUAL "Darwin")
-            string(
-                APPEND toolchain_lto_flags
-                " \"-Wl,-cache_path_lto,${TOOLCHAIN_LTO_CACHE_DIR}\" -Wl,-prune_after_lto,${TOOLCHAIN_LTO_CACHE_EXPIRATION} -Wl,-max_relative_cache_size_lto,${TOOLCHAIN_LTO_CACHE_PERCENT}"
-            )
-        elseif(toolchain_system STREQUAL "Windows")
-            string(APPEND toolchain_lto_flags " \"-Wl,/lldltocache:${TOOLCHAIN_LTO_CACHE_DIR}\" -Wl,/lldltocachepolicy:${toolchain_lto_policy}")
-        else()
-            string(APPEND toolchain_lto_flags " \"-Wl,--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}\" -Wl,--thinlto-cache-policy=${toolchain_lto_policy}")
-        endif()
-    endif()
-    foreach(kind IN ITEMS EXE SHARED MODULE)
-        string(APPEND CMAKE_${kind}_LINKER_FLAGS_RELEASE_INIT "${toolchain_lto_flags}")
-    endforeach()
-endif()
-string(APPEND CMAKE_C_FLAGS_RELEASE_INIT "${toolchain_release_flags}")
-string(APPEND CMAKE_CXX_FLAGS_RELEASE_INIT "${toolchain_release_flags}")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES TOOLCHAIN_SANITIZERS)
+string(APPEND CMAKE_C_FLAGS_RELEASE_INIT " -gline-tables-only")
+string(APPEND CMAKE_CXX_FLAGS_RELEASE_INIT " -gline-tables-only")
 
 # --- [OBJECTIVE_C]
 

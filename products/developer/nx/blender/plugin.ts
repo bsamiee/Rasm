@@ -188,6 +188,7 @@ const plugin = Plugin({
                 },
                 sources: Array.dedupe([...lockFiles.map((held) => escapeGlob(held)), ...[...owners.keys(), root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
+                environment: ['UV_*'],
                 executables: ['uv', 'blender_ext.py'],
             };
         });

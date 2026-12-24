@@ -75,8 +75,9 @@ const plugin = Plugin({
         const sourcesOf = Map.groupBy(present(SOLUTION) ? (yield* glob(['**/*.{ts,tsx,mts,cts}'])).flat() : [], owner);
         const compiles = missed.some((file) => sourcesOf.has(posix.dirname(file)));
         const programs = compiles ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(Effect.map(Struct.get('programs')), Effect.scoped) : [];
-        const runtimes = programs.map(({ files, options, path, references }) => ({ path, references, configs: Plugin.extendedConfigs(path), projects: new Set(files.values().map((file) => owner(relativize(file)))), types: options.types ?? [] }));
-        const [configs, installedConfigs] = Array.partition(new Set(runtimes.flatMap(Struct.get('configs'))), (at) => Result.liftPredicate(relativize(at), NxWorkspace.isWorkspacePath, () => at));
+        const runtimes = programs.map(({ files, options, path, references }) => ({ path, references, ...Plugin.extendedConfigs(path), projects: new Set(files.values().map((file) => owner(relativize(file)))), types: options.types ?? [] }));
+        const [configs, installedConfigs] = Array.partition(new Set(runtimes.flatMap(Struct.get('read'))), (at) => Result.liftPredicate(relativize(at), NxWorkspace.isWorkspacePath, () => at));
+        const watched = [...configs, ...runtimes.flatMap(Struct.get('refused')).map(relativize)].map(escapeGlob);
         const catalogs = getCatalogManager(workspaceRoot);
         const manifests = new Map(
             context.configFiles
@@ -91,7 +92,7 @@ const plugin = Plugin({
                 const linked = (section: Record.ReadonlyRecord<string, string> = {}) =>
                     Record.toEntries(section).flatMap(([key, value]) => {
                         const name = WORKSPACE_ALIAS.exec(catalogs?.resolveCatalogReference(workspaceRoot, key, value) ?? value)?.groups?.['name'] ?? key;
-                        return Array.fromNullishOr(byName.get(name)).map((target) => ({ target, renamed: key !== name }));
+                        return Array.fromNullishOr(byName.get(name)).map((target) => ({ key, target, renamed: key !== name }));
                     });
                 const links = [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].flatMap(linked);
                 return [
@@ -100,6 +101,7 @@ const plugin = Plugin({
                         manifest,
                         names,
                         links,
+                        unlinked: [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].some((section = {}) => Record.toEntries(section).some(([key, value]) => value.startsWith('workspace:') && !links.some((link) => link.key === key))),
                         platforms: NxWorkspace.platforms(manifest.os ?? []),
                         publishable: manifest.version !== undefined && manifest.private !== true,
                         edges: Array.dedupe(links.filter(Struct.get('renamed')).map(Struct.get('target'))).map((target) => ({ source: root, target, type: DependencyType.implicit }) as const),
@@ -159,7 +161,7 @@ const plugin = Plugin({
         const typedRows = (root: string) => {
             const active = runtimes.filter(({ projects }) => projects.has(root));
             const consumed = Reach.from(active, ({ references }) => references.flatMap((file) => Array.fromNullishOr(byPath.get(file))));
-            const reads = new Set(consumed.flatMap(Struct.get('configs')).map(relativize).filter(NxWorkspace.isWorkspacePath));
+            const reads = new Set(consumed.flatMap(Struct.get('read')).map(relativize).filter(NxWorkspace.isWorkspacePath));
             const ambient = Array.dedupe(consumed.flatMap(Struct.get('types')));
             const linked = Array.difference(Array.dedupe((members.get(root)?.links ?? []).map(Struct.get('target'))), [root]);
             const upstream = Record.collect(
@@ -244,13 +246,7 @@ const plugin = Plugin({
                     ];
                 }),
             ];
-            return {
-                rows,
-                folders: [...linked, ...lint.flatMap(Struct.get('folders'))],
-                listings: Array.dedupe(configs.map((at) => posix.join(escapeGlob(posix.dirname(at)), '*.json'))),
-                sources: [...configs.map(escapeGlob), ...lint.flatMap(Struct.get('sources'))],
-                installed: [...installedConfigs, ...lint.flatMap(Struct.get('installed'))],
-            };
+            return { rows, folders: [...linked, ...lint.flatMap(Struct.get('folders'))], listings: Array.dedupe(configs.map((at) => posix.join(escapeGlob(posix.dirname(at)), '*.json'))), sources: lint.flatMap(Struct.get('sources')), installed: [...installedConfigs, ...lint.flatMap(Struct.get('installed'))] };
         };
 
         const handleNode = {
@@ -359,7 +355,7 @@ const plugin = Plugin({
                     },
                     externalNodes: Record.fromIterableWith(replacements, ({ node }) => [node.name, node]),
                     edges: replacements.flatMap(Struct.get('edges')),
-                    sources: Array.dedupe([...catalogFiles, ...Array.fromNullishOr(context.options.jscpdConfig), `*/**/${NxWorkspace.MANIFESTS[0]}`, ...Array.fromNullishOr(context.options.knipConfig), ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))), ...own.sources]),
+                    sources: Array.dedupe([...catalogFiles, ...Array.fromNullishOr(context.options.jscpdConfig), `*/**/${NxWorkspace.MANIFESTS[0]}`, ...Array.fromNullishOr(context.options.knipConfig), ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))), ...watched, ...own.sources]),
                     folders: decided.folders,
                     listings: [SCRIPTS, MANIFESTS, ...own.listings, ...decided.listings],
                     installed: Array.dedupe([...Array.fromNullishOr(knipManifest), ...own.installed, ...replacements.flatMap(Struct.get('installed'))]),
@@ -518,9 +514,17 @@ const plugin = Plugin({
                     }),
                     externalNodes: Record.fromIterableBy(catalog, Struct.get('name')),
                     edges: member?.edges ?? [],
-                    sources: Array.dedupe([...(member === undefined ? [] : catalogFiles), ...Option.toArray(typedProject).flatMap(Struct.get('sources')), ...styled.flatMap(Struct.get('sources')), ...generated.flatMap(Struct.get('sources')), ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob))]),
+                    sources: Array.dedupe([
+                        ...(member === undefined ? [] : catalogFiles),
+                        ...(member?.unlinked === true ? [`**/${NxWorkspace.MANIFESTS[0]}`] : []),
+                        ...(sourcesOf.has(root) ? watched : []),
+                        ...Option.toArray(typedProject).flatMap(Struct.get('sources')),
+                        ...styled.flatMap(Struct.get('sources')),
+                        ...generated.flatMap(Struct.get('sources')),
+                        ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),
+                    ]),
                     folders,
-                    listings: [...listings, ...Array.fromNullishOr(context.options.stylelintConfig).map(escapeGlob), ...Option.toArray(typedProject).flatMap(Struct.get('listings')), ...Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry)))],
+                    listings: [...listings, SOLUTION, ...Array.fromNullishOr(context.options.stylelintConfig).map(escapeGlob), ...Option.toArray(typedProject).flatMap(Struct.get('listings')), ...Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry)))],
                     installed: Array.dedupe([...Option.toArray(typedProject).flatMap(Struct.get('installed')), ...styled.flatMap(Struct.get('installed')), ...Array.fromNullishOr(publint)]),
                 };
             }),

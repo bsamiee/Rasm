@@ -1,7 +1,5 @@
 #pragma once
 
-#include <magic_enum/magic_enum.hpp>
-
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -30,7 +28,7 @@ enum class Rhino_error : std::uint8_t {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto status_of(Rhino_error refusal) noexcept -> rhino_status { return magic_enum::enum_contains(refusal) ? static_cast<rhino_status>(refusal) : rhino_status_failed; }
+constexpr auto status_of(Rhino_error refusal) noexcept -> rhino_status { return refusal < Rhino_error::failed ? static_cast<rhino_status>(refusal) : rhino_status_failed; }
 
 constexpr auto status_of(const std::expected<void, Rhino_error>& result) noexcept -> rhino_status { return result ? rhino_status_done : status_of(result.error()); }
 
@@ -53,7 +51,7 @@ constexpr auto status_of(std::expected<std::unique_ptr<Owned>, Rhino_error> resu
 }
 
 constexpr auto outcome_of(rhino_status status) noexcept -> std::expected<void, Rhino_error> {
-    return status == rhino_status_done ? std::expected<void, Rhino_error>{} : std::unexpected{magic_enum::enum_contains(status) ? static_cast<Rhino_error>(status) : Rhino_error::failed};
+    return status == rhino_status_done ? std::expected<void, Rhino_error>{} : std::unexpected{status < rhino_status_failed ? static_cast<Rhino_error>(status) : Rhino_error::failed};
 }
 
 }

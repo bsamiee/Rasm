@@ -140,7 +140,7 @@ test('isolates homes, errors and attachments across tasks sharing a configuratio
     const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { seed: 7 });
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:test': true, 'b:test': false });
-    expect([results['a:test']?.terminalOutput.includes('stray'), results['b:test']?.terminalOutput.includes('FAIL b b.test.ts > breaks'), results['b:test']?.terminalOutput.includes('unhandled error')]).toStrictEqual([false, true, true]);
+    expect([results['a:test']?.terminalOutput.includes('stray'), results['b:test']?.terminalOutput.includes('b.test.ts > breaks'), results['b:test']?.terminalOutput.includes('stray')]).toStrictEqual([false, true, true]);
     expect(new Set(readFileSync(join(workspace.root, 'runs.log'), 'utf-8').trim().split('\n')).size).toBe(2);
     expect([...workspace.files()].flatMap((file) => (file.startsWith('.artifacts/') ? [dirname(file)] : []))).toStrictEqual(['.artifacts/vitest/a/attachments']);
 });

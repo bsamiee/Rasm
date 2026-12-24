@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/llvm.cmake")
+list(REMOVE_ITEM VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../toolchains/llvm.cmake")
 list(APPEND VCPKG_ENV_PASSTHROUGH LINUX_MULTIARCH_ROOT)
 file(GLOB engine_sdk "$ENV{UNREAL_ENGINE_ROOT}/Engine/Build/Build.version" "$ENV{UNREAL_ENGINE_ROOT}/Engine/Config/*/*_SDK.json")
 list(APPEND VCPKG_HASH_ADDITIONAL_FILES ${engine_sdk})

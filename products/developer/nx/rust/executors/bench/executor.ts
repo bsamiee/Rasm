@@ -8,12 +8,11 @@ import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const P_CORE_FLOOR = 0.98;
 const INSTRUCTION_PROFILES: Record.ReadonlyRecord<string, 'counters' | 'instructions'> = { darwin: 'counters', linux: 'instructions' };
 const CALLGRIND_CASE = /^case_(?<index>\d+)$/v;
 
@@ -207,8 +206,10 @@ const bench = Object.assign(
                                 values,
                                 ratio: Option.zipWith(Option.fromUndefinedOr(values.cycles), Option.fromUndefinedOr(values.p_cycles), (c, p) => Array.zipWith(p, c, (perf, all) => perf / all)),
                             }));
-                            const low = decoded.filter(({ threads, ratio }) => threads === 'one' && Option.exists(ratio, (ratios) => ratios.some((share) => !Number.between(share, { minimum: P_CORE_FLOOR, maximum: 1 }))));
-                            yield* Array.isReadonlyArrayNonEmpty(low) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `P-core residency below ${P_CORE_FLOOR}; counter measurements are invalid`, findings: Array.map(low, Struct.get('entry')) }, json)) : Effect.void;
+                            yield* BenchGate.resident(
+                                decoded.flatMap(({ entry, threads, ratio }) => (threads === 'one' ? Option.toArray(ratio).map((shares) => ({ name: entry, shares })) : [])),
+                                json,
+                            );
                             return yield* measured(
                                 decoded.map(({ entry, digest, values, ratio }): Suite['benchmarks'][number] => ({
                                     name: entry,

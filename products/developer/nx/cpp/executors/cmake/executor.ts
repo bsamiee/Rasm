@@ -4,7 +4,7 @@ import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, Console, Deferred, Effect, Equal, Exit, FileSystem, Option, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Option, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
@@ -45,7 +45,7 @@ const runCmake = executor.batch(
                     ),
                 ),
             );
-            yield* Effect.forEach(absent, (unit) => Effect.andThen(Console.log(unit.error.message), settle(unit, Exit.fail(unit.error))), { discard: true });
+            yield* Effect.forEach(absent, (unit) => settle(unit, Exit.fail(unit.error)), { discard: true });
             const compiling = members.filter(({ units }) => build !== undefined && units.length > 0);
             const compiled = compiling.length === 0 ? [] : yield* configured.build(build ?? [], compiling, members.some(Struct.get('later')) ? [] : words, (member, ended) => (member.later ? Effect.void : settle(member, ended)));
             const outcomes = new Map(compiled.map(({ member, exit }) => [member, exit] as const));
@@ -53,13 +53,14 @@ const runCmake = executor.batch(
                 members,
                 (member) => {
                     const { task, commands, fixesDirs } = member;
-                    const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(run([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.live), ({ stdout, stderr }) => stdout + stderr);
+                    const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(run([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.shell), ({ stdout, stderr }) => stdout + stderr);
                     const applied = Effect.filter(fixesDirs, (dir) => fs.exists(dir)).pipe(
-                        Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...(commands.length > 0 ? [] : words)], { ...configured.live, cwd: join(root, task.project.data.root) }), { discard: true })),
+                        Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...(commands.length > 0 ? [] : words)], { ...configured.shell, cwd: join(root, task.project.data.root) }))),
+                        Effect.map(Array.map(({ stdout, stderr }) => stdout + stderr)),
                     );
                     return (outcomes.get(member) ?? Exit.succeed('')).pipe(
-                        Effect.tap(applied),
-                        Effect.flatMap((diagnostics) => (task.launch.channels === undefined ? Effect.forEach(commands, invoke).pipe(Effect.mapError(Array.of)) : Effect.validate(commands, invoke)).pipe(Effect.map((outputs) => [diagnostics, ...outputs].join('')))),
+                        Effect.flatMap((diagnostics) => Effect.map(applied, Array.prepend(diagnostics))),
+                        Effect.flatMap((diagnostics) => (task.launch.channels === undefined ? Effect.forEach(commands, invoke).pipe(Effect.mapError(Array.of)) : Effect.validate(commands, invoke)).pipe(Effect.map((outputs) => [...diagnostics, ...outputs].join('')))),
                         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, task.launch.spawner),
                         Effect.exit,
                         Effect.flatMap((ended) => settle(member, ended)),

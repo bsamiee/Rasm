@@ -121,12 +121,7 @@ const testHost = executor(
                 const artifacts = yield* fs.makeTempDirectoryScoped();
                 const { verdict, timings, metrics } = yield* session(artifacts);
                 const texts = yield* Effect.all(Record.map({ benchmarkText: timings, verdictText: verdict, metricsText: metrics }, read), { concurrency: 'unbounded' });
-                return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
-                    Effect.filterOrFail(
-                        ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
-                        ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
-                    ),
-                );
+                return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(Effect.tap(({ host }) => BenchGate.resident([{ name: suiteName, shares: Array.fromNullishOr(host?.pCoreRatio) }], subject)));
             }, Effect.scoped);
             const kept = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
             return { sync, measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, session).pipe(Effect.scoped) };

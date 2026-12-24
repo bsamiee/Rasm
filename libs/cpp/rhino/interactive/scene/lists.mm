@@ -451,6 +451,12 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
     keeps(list, *next) ? adopt(list, successor_of(list, next), now) : defer();
 }
 
+auto List::evaluation(unsigned int serial, bool full) & [[clang::lifetimebound]] -> std::optional<Evaluation&> {
+    const auto found = std::ranges::find_last_if(evaluations,
+        [this, serial, full](const Evaluation& held) { return held.viewport == serial && held.complete == full && (serial == 0U || full || (held.published && held.published->defined == defined)); });
+    return found.empty() ? std::nullopt : std::optional<Evaluation&>{found.front()};
+}
+
 auto List::finish_read(Clock::time_point now) noexcept -> void {
     const auto conclude = [&] {
         nested_evaluations.clear();

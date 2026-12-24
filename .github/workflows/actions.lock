@@ -5,13 +5,13 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/deploy.yml':
         - 'actions/checkout@v7.0.1'
-        - 'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
+        - 'bsamiee/parametric_forge@4dec1bde92871638cfe3e3f367cd15bd005e1663'
         - 'google-github-actions/auth@v3.1.0'
         - 'mic92/niks3-action@v1.12.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
         - 'apple-actions/import-codesign-certs@v7.2.0'
-        - 'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
+        - 'bsamiee/parametric_forge@4dec1bde92871638cfe3e3f367cd15bd005e1663'
         - 'google-github-actions/auth@v3.1.0'
         - 'nuget/login@v1.2.0'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
@@ -21,23 +21,17 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3':
-        ref: 'v9.0.0'
-        commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
-        owner_id: 44036562
-        repo_id: 205262760
     'apple-actions/import-codesign-certs@v7.2.0':
         ref: 'v7.2.0'
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
-    'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79':
+    'bsamiee/parametric_forge@4dec1bde92871638cfe3e3f367cd15bd005e1663':
         ref: 'main'
-        commit: 'sha1-d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
+        commit: 'sha1-4dec1bde92871638cfe3e3f367cd15bd005e1663'
         owner_id: 155845508
         repo_id: 1044457900
         uses:
-            - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
             - 'nixos/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78'
     'google-github-actions/auth@v3.1.0':
         ref: 'v3.1.0'
