@@ -23,11 +23,66 @@ target_sources(
     PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES buffers.h errors.h events.h geometry.h identities.h pixels.h
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp host.hpp registrations.hpp
 )
-target_link_libraries(rasm-rhino-values PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
+target_link_libraries(
+    rasm-rhino-values
+    PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense Boost::scope
+)
 target_frameworks(rasm-rhino-values PRIVATE Accelerate CoreFoundation Foundation)
-foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)
-    target_precompile_headers(rasm-rhino-values PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
-endforeach()
+set(precompiled_headers
+    ${rhino_sdk_cpp_PRECOMPILE_HEADERS}
+    rhinoSdkChannelAttributes.h
+    CoreText/CTLine.h
+    CoreText/CTRun.h
+    Foundation/NSException.h
+    Foundation/NSString.h
+    dispatch/dispatch.h
+    os/lock.h
+    os/log.h
+    pthread.h
+    ankerl/unordered_dense.h
+    boost/scope/defer.hpp
+    boost/scope/scope_exit.hpp
+    boost/scope/unique_resource.hpp
+    magic_enum/magic_enum.hpp
+    magic_enum/magic_enum_flags.hpp
+    magic_enum/magic_enum_switch.hpp
+    algorithm
+    array
+    atomic
+    bit
+    chrono
+    cmath
+    compare
+    concepts
+    cstddef
+    cstdint
+    deque
+    exception
+    expected
+    flat_map
+    flat_set
+    functional
+    iterator
+    limits
+    list
+    memory
+    memory_resource
+    mutex
+    new
+    numeric
+    optional
+    ranges
+    span
+    stdexcept
+    string_view
+    tuple
+    type_traits
+    utility
+    variant
+    vector
+)
+list(TRANSFORM precompiled_headers REPLACE "^(.+)$" "$<$<COMPILE_LANGUAGE:OBJCXX>:<\\1$<ANGLE-R>>")
+target_precompile_headers(rasm-rhino-values PRIVATE ${precompiled_headers})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
