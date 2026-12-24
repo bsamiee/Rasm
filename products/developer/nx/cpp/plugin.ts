@@ -284,14 +284,8 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         (one, other) => one.manifest === other.manifest,
     ).filter(({ manifest }) => NxWorkspace.isContained(manifest) && basename(manifest) === 'vcpkg.json');
     const workspaceRows = [
-        ...when(presets.configures, (held) =>
-            rowOf('configure', {
-                weight: cores,
-                inputs: ['default', ...treeInputs, ...toolchains(plans)],
-                options: { tree, presets: held.map((configure) => ({ configure })) },
-                configurations: Record.fromIterableWith(presets.planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const),
-                metadata: describe(`Configures every CMake preset tree of ${title}, as each task does for its own`, 'cmake --help'),
-            }),
+        ...when(presets.planned, (held) =>
+            rowOf('configure', { weight: cores, inputs: ['default', ...treeInputs, ...toolchains(plans)], ...configured(held, ({ configure }) => ({ tree, presets: [{ configure }] })), metadata: describe(`Configures one CMake preset tree of ${title}, as each task does for its own`, 'cmake --help') }),
         ),
         ...when(manifests, (held) =>
             context.upgrade({

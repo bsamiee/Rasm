@@ -473,7 +473,6 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     return {
         inputs: [...presetFiles.filter(NxWorkspace.isContained).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })), ...IDENTITY.map((env) => ({ env })), { runtime: 'cmake --version' }],
         installed: presetFiles.map((at) => join(workspaceRoot, at)),
-        configures,
         planned: [...configures.map((configure) => workflows.find(({ name }) => name === configure) ?? plainPlan(configure)), ...workflows.filter(({ name, configure }) => name !== configure)],
         platforms: Struct.keys(HOSTS).filter((platform) => kinds.configure.keys().some((name) => visible('configure', name, HOSTS[platform]))),
         binaryDir,
