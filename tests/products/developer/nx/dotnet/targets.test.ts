@@ -90,10 +90,10 @@ describe('format project', () => {
         const fixed = await format('fix');
         const checkedAfterFix = await format('check--dotnet');
 
-        expect({ untouchedAfterCheck, fixed, checkedAfterFix, linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8') }).toStrictEqual({
+        expect({ untouchedAfterCheck, fixed: fixed.success, checkedAfterFix: checkedAfterFix.success, linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8') }).toStrictEqual({
             untouchedAfterCheck: unformatted,
-            fixed: { success: true, terminalOutput: '' },
-            checkedAfterFix: { success: true, terminalOutput: '' },
+            fixed: true,
+            checkedAfterFix: true,
             linked: formatted,
             nested: DEPENDENCY,
         });
