@@ -1,14 +1,21 @@
 {
     "extends": "./base.json",
-    "compilerOptions": { "types": ["web"] },
+    "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client"] },
     "include": [
+        "../../libs/typescript/documents/pdf/viewer",
         "../../libs/typescript/observability/telemetry/sdk/browser.ts",
         "../../libs/typescript/web/hosting/html/hydrate.ts",
         "../../libs/typescript/web/media/ingest/capture-model.ts",
         "../../libs/typescript/web/media/view",
         "../../libs/typescript/web/ui",
+        "../../products/web",
+        "../../tests/support/typescript/bench/workload.ts",
         "../../tests/support/typescript/testing/web/accessibility.ts",
-        "../../tests/support/typescript/testing/web/attach-element.ts"
+        "../../tests/support/typescript/testing/web/attach-element.ts",
+        "../../tests/support/typescript/testing/web/validate-html.ts",
+        "../../**/*.browser.bench.ts",
+        "../../**/*.browser.test.ts"
     ],
+    "exclude": ["../../products/web/*/server", "../../**/*.config.ts", "../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"],
     "references": [{ "path": "./universal.json" }]
 }

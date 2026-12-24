@@ -17,5 +17,5 @@
         "../../**/*.workers.test.ts"
     ],
     "exclude": ["../../**/*.node.ts", "../../**/codegen.ts"],
-    "references": [{ "path": "./browser.json" }, { "path": "./node.json" }, { "path": "./universal.json" }, { "path": "./vite.json" }]
+    "references": [{ "path": "./browser.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
 }

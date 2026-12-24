@@ -1,16 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { findPackageJSON } from 'node:module';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadConfig } from '@cloudflare/config';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Option, Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { assert, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -43,38 +40,16 @@ const LAYERED = {
     'libs/apart/package.json': '{ "name": "apart" }',
     'libs/apart/index.ts': 'export const apart = 1;\n',
 };
-const TYPESCRIPT = { 'npm:typescript': { type: 'npm', name: 'npm:typescript', data: { packageName: 'typescript', version: '7.0.0' } } } as const;
-
-const PLUGINS = {
-    'node_modules/eslint-plugin-x/package.json': '{"name":"eslint-plugin-x","type":"module","exports":"./index.js"}',
-    'node_modules/eslint-plugin-x/index.js': 'export default { meta: { name: "x" }, rules: {} };\n',
-    'node_modules/eslint-plugin-y/package.json': '{"name":"eslint-plugin-y","type":"module","exports":"./index.js"}',
-    'node_modules/eslint-plugin-y/index.js': 'export default { meta: { name: "y" }, rules: {} };\n',
-    'node_modules/eslint-plugin-z/package.json': '{"name":"eslint-plugin-z","type":"module","exports":"./index.js"}',
-    'node_modules/eslint-plugin-z/index.js': 'export default { meta: { name: "z" }, rules: {} };\n',
-};
-const OXLINT = {
-    'npm:oxlint': { type: 'npm', name: 'npm:oxlint', data: { packageName: 'oxlint', version: '1.0.0' } },
-    'npm:eslint-plugin-x': { type: 'npm', name: 'npm:eslint-plugin-x', data: { packageName: 'eslint-plugin-x', version: '1.0.0' } },
-    'npm:eslint-plugin-y': { type: 'npm', name: 'npm:eslint-plugin-y', data: { packageName: 'eslint-plugin-y', version: '1.0.0' } },
-    'npm:eslint-plugin-z': { type: 'npm', name: 'npm:eslint-plugin-z', data: { packageName: 'eslint-plugin-z', version: '1.0.0' } },
-} as const;
-const EDGE = {
-    'package.json': '{"name":"root","type":"module","workspaces":["apps/*","libs/*"]}',
-    'package-lock.json': '',
-    'shared/dates.ts': "export const compatibilityDate = '2026-10-01';\n",
-    'libs/up/package.json': '{"name":"up","type":"module"}',
-    'libs/up/index.ts': 'export const up = 1;\n',
-    'apps/edge/package.json': '{"name":"edge","type":"module","nx":{"implicitDependencies":["up"]}}',
-    'apps/edge/cloudflare.config.ts':
-        "import { defineConfig, defineWorker } from '@cloudflare/config/public';\nimport { compatibilityDate } from '../../shared/dates.ts';\nimport { name } from './name.ts';\n\nexport default defineConfig({ worker: defineWorker({ name, entrypoint: './worker.ts', compatibilityDate }) });\n",
-    'apps/edge/name.ts': "export const name = 'edge';\n",
-    'apps/edge/notes.md': '# edge\n',
-    'apps/edge/worker.ts': "import { up } from '../../libs/up/index.ts';\nexport default { fetch: () => new Response(String(up)) };\n",
-};
-const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/config', import.meta.url)).pipe(Option.getOrThrow, pathToFileURL).href;
-const EXTERNALS = { 'npm:@cloudflare/config': { type: 'npm', name: 'npm:@cloudflare/config', data: { packageName: '@cloudflare/config', version: '1.1.1' } } } as const;
-
+const releases = (version: string, ...names: readonly string[]) => Record.fromIterableWith(names, (name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}` as const, data: { packageName: name, version } }]);
+const TYPESCRIPT = releases('7.0.0', 'typescript');
+const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
+const PLUGINS = Record.fromEntries(
+    RULES.flatMap((name) => [
+        [`node_modules/${name}/package.json`, Formatter.formatJson({ name, type: 'module', exports: './index.js' })],
+        [`node_modules/${name}/index.js`, `export default { meta: { name: '${name}' }, rules: {} };\n`],
+    ]),
+);
+const OXLINT = releases('1.0.0', 'oxlint', ...RULES);
 const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
 
 const layered = (workspace: Workspace) =>
@@ -164,15 +139,6 @@ it.for([
     expect({ files: read.filter((file) => !hashed.includes(file)), packages: packages.filter((name) => !external.includes(name)) }).toStrictEqual({ files: [], packages: [] });
 });
 
-it('hashes no plugin package of an override whose files match nothing in the project', async ({ workspace }) => {
-    workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json')).write({ ...LIB, ...PLUGINS, '.oxlintrc.json': '{"jsPlugins":["eslint-plugin-y"],"overrides":[{"files":["**/other/**/*.ts"],"jsPlugins":["eslint-plugin-x"]}]}', 'libs/lib/index.ts': 'export const value = 1;\n' });
-    const graph = await workspace.graph(plugin);
-    const { external } = await workspace.planned({ graph: { ...graph, externalNodes: { ...TYPESCRIPT, ...OXLINT } }, project: 'lib', target: 'check--oxlint' });
-
-    expect(external).toContain('npm:eslint-plugin-y');
-    expect(external).not.toContain('npm:eslint-plugin-x');
-});
-
 it.for([
     { file: 'libs/stylelint-plugin/plugin.ts', place: 'a workspace package the stylelint config imports', changes: true },
     { file: 'libs/stylelint-plugin/README.md', place: 'that package no import reaches', changes: false },
@@ -235,42 +201,4 @@ it('hashes the files Knip reads, and no file of a framework Knip never loads', a
     const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
 
     expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json']);
-});
-
-it('hashes for codegen the files the Cloudflare config imports, and neither the Worker it names nor unrelated files', async ({ workspace }) => {
-    const graph = await workspace
-        .install(CONFIG_MANIFEST, import.meta.resolve('@rasm/nx-typescript/package.json'))
-        .write(EDGE)
-        .graph(plugin);
-
-    const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
-    const reported = dependencies
-        .values()
-        .map((at) => relative(workspace.root, at))
-        .filter(NxWorkspace.isWorkspacePath)
-        .toArray();
-    const { external, files } = await workspace.planned({ graph: { ...graph, externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
-    const hashed = new Set(files);
-
-    expect(reported).toStrictEqual(expect.arrayContaining(['apps/edge/name.ts', 'shared/dates.ts']));
-    expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);
-    expect(['apps/edge/worker.ts', 'apps/edge/notes.md', 'libs/up/index.ts'].filter((at) => hashed.has(at))).toStrictEqual([]);
-    expect(Record.keys(EXTERNALS).filter((name) => !external.includes(name))).toStrictEqual([]);
-});
-
-it('hashes codegen apart after an edit to a module the config imports from the folder of a project nested in its own', async ({ workspace }) => {
-    workspace
-        .install(CONFIG_MANIFEST, import.meta.resolve('@rasm/nx-typescript/package.json'))
-        .write({
-            ...EDGE,
-            'apps/edge/cloudflare.config.ts':
-                "import { defineConfig, defineWorker } from '@cloudflare/config/public';\nimport { compatibilityDate } from '../../shared/dates.ts';\nimport { name } from './name.ts';\nimport { entrypoint } from './sub/entry.ts';\n\nexport default defineConfig({ worker: defineWorker({ name, entrypoint, compatibilityDate }) });\n",
-            'apps/edge/sub/project.json': '{"name":"sub"}',
-            'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
-        });
-    const before = await workspace.hashed({ graph: { ...(await workspace.graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
-
-    const after = await workspace.hashed({ graph: { ...(await workspace.write({ 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" }).graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
-
-    expect(after).not.toBe(before);
 });

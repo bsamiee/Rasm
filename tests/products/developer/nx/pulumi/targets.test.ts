@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import pulumi from '@rasm/nx-pulumi';
 import { stack } from '@rasm/nx-pulumi/executors/stack/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Schema } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/import-closure';
 
@@ -24,6 +24,7 @@ const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0])
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
 const INFRA = { name: 'infra', main: 'stacks.mjs' };
+const PULUMI = Formatter.formatJson({ name: INFRA.name, runtime: 'nodejs' });
 const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
 const SITE = { 'packages/site/package.json': '{ "name": "site" }', 'packages/site/hosting.config.ts': 'export default {};\n' };
 
@@ -34,6 +35,41 @@ const stacks = (root: string, manifest: { readonly name: string; readonly main: 
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+test.for([
+    { package: 'a Pulumi.json beside a main module', stated: { main: './stacks.mjs' }, program: true },
+    { package: 'a Pulumi.json with no main module', stated: {}, program: false },
+])('runs a package holding $package as a Pulumi program: $program', async ({ stated, program }, { workspace }) => {
+    const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }), 'packages/program/Pulumi.json': PULUMI }).graph(pulumi);
+
+    expect('deploy' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
+});
+
+test('hosts on a program each project holding at its root the config file the program names', async ({ workspace }) => {
+    const graph = await workspace
+        .write({
+            ...WORKSPACES,
+            'packages/infra/package.json': Formatter.formatJson({ ...INFRA, ...HOSTING }),
+            'packages/infra/stacks.mjs': 'export {};\n',
+            'packages/infra/Pulumi.json': PULUMI,
+            'packages/site/package.json': '{ "name": "site" }',
+            'packages/site/hosting.config.ts': 'export default {};\n',
+            'packages/nested/package.json': '{ "name": "nested" }',
+            'packages/nested/server/hosting.config.ts': 'export default {};\n',
+            'packages/dependent/package.json': Formatter.formatJson({ name: 'dependent', dependencies: { infra: 'workspace:*' } }),
+            'tools/marked/project.json': '{ "name": "marked" }',
+            'tools/unlisted/hosting.config.ts': 'export default {};\n',
+            ...Object.fromEntries(
+                ['packages/silent', 'tools/marked', 'tools/unlisted'].flatMap((root) => [
+                    [posix.join(root, 'package.json'), Formatter.formatJson({ ...INFRA, name: posix.basename(root) })],
+                    [posix.join(root, 'Pulumi.json'), PULUMI],
+                ]),
+            ),
+        })
+        .graph(pulumi);
+
+    expect(Record.mapEntries(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'deploy' in targets])).toStrictEqual({ 'packages/infra': true, 'packages/site': true, 'packages/nested': false, 'packages/dependent': false, 'packages/silent': true, 'tools/marked': true });
+});
 
 test.for([
     { run: 'a program', project: 'infra', received: (root: string) => ({ scope: 'cloud', hosted: [join(root, 'packages/site/hosting.config.ts')] }) },

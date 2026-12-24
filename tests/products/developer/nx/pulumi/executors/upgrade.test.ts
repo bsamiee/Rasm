@@ -14,19 +14,21 @@ const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor
 
 const { it } = Workspace;
 
-const RANDOM = {
-    'repos/pulumi/pulumi-random/releases': [
-        [
-            { tag_name: 'v5.0.0', draft: true, published_at: null, assets: [] },
-            { tag_name: 'v5.0.0-alpha.1', draft: false, published_at: '2025-12-01T10:00:00Z', assets: [] },
-            { tag_name: 'v4.17.0', draft: false, published_at: '2026-03-01T10:00:00Z', assets: [] },
-            { tag_name: 'v4.16.0', draft: false, published_at: '2026-01-10T10:00:00Z', assets: [] },
-        ],
-        [{ tag_name: 'v4.18.0', draft: false, published_at: '2026-04-02T10:00:00Z', assets: [] }],
-    ],
+const release = (tag: string, published: string | null, assets: readonly object[] = []) => ({ tag_name: tag, draft: published === null, published_at: published, assets });
+const cacheServer = (version: string, architecture: string) => {
+    const name = `nx-cache-aws-${version}-linux-${architecture}`;
+    return { name, url: `https://github.com/nxcite/nx-cache-server/releases/download/${version}/${name}` };
 };
+const cacheRelease = (version: string, published: string, architecture: string, digest: string | null) => {
+    const { name, url } = cacheServer(version, architecture);
+    return release(version, published, [{ name, browser_download_url: url, digest }]);
+};
+const PINNED = `sha256:${'c'.repeat(64)}`;
+const MOVED = `sha256:${'9'.repeat(64)}`;
+const cachePin = (version: string, digest: string) => manifest(`{ "assets": { "nx-cache-aws-arm64": { "url": "${cacheServer(version, 'arm64').url}", "digest": "${digest}" } } }`);
+const RANDOM = { 'repos/pulumi/pulumi-random/releases': [[release('v5.0.0', null), release('v5.0.0-alpha.1', '2025-12-01T10:00:00Z'), release('v4.17.0', '2026-03-01T10:00:00Z'), release('v4.16.0', '2026-01-10T10:00:00Z')], [release('v4.18.0', '2026-04-02T10:00:00Z')]] };
 const HOSTINGER = {
-    'repos/pulumi/pulumi-terraform-provider/releases': [[{ tag_name: 'v1.5.1', draft: false, published_at: '2026-02-03T18:20:00Z', assets: [] }]],
+    'repos/pulumi/pulumi-terraform-provider/releases': [[release('v1.5.1', '2026-02-03T18:20:00Z')]],
     'registry.opentofu.org/.well-known/terraform.json': [{ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers/' }],
     'registry.opentofu.org/v1/providers/hostinger/hostinger/versions': [
         {
@@ -92,33 +94,13 @@ describe('pulumi upgrade', () => {
         },
         {
             case: 'release asset past newer releases lacking renamed asset or its digest',
-            pinned: { manifest: manifest('{ "assets": { "nx-cache-aws-arm64": { "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64", "digest": "sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97" } } }') },
+            pinned: { manifest: cachePin('v1.5.0-rc.1', PINNED) },
             served: {
                 'repos/nxcite/nx-cache-server/releases': [
-                    [
-                        { tag_name: 'v1.7.0', draft: false, published_at: '2026-09-01T10:00:00Z', assets: [{ name: 'nx-cache-aws-v1.7.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.7.0/nx-cache-aws-v1.7.0-linux-arm64', digest: null }] },
-                        {
-                            tag_name: 'v1.6.0',
-                            draft: false,
-                            published_at: '2026-08-01T10:00:00Z',
-                            assets: [{ name: 'nx-cache-aws-v1.6.0-linux-x86_64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.6.0/nx-cache-aws-v1.6.0-linux-x86_64', digest: 'sha256:0cb2f024ddfea4e1e409525051f9cc26d1d15ced66e834298dd3623753370564' }],
-                        },
-                        {
-                            tag_name: 'v1.5.0',
-                            draft: false,
-                            published_at: '2026-07-01T10:00:00Z',
-                            assets: [{ name: 'nx-cache-aws-v1.5.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0/nx-cache-aws-v1.5.0-linux-arm64', digest: 'sha256:9f2c4e1a7b3d5f8e0c6a2b4d1e3f5a7c9b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f' }],
-                        },
-                        {
-                            tag_name: 'v1.5.0-rc.1',
-                            draft: false,
-                            published_at: '2026-06-01T10:00:00Z',
-                            assets: [{ name: 'nx-cache-aws-v1.5.0-rc.1-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64', digest: 'sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97' }],
-                        },
-                    ],
+                    [cacheRelease('v1.7.0', '2026-09-01T10:00:00Z', 'arm64', null), cacheRelease('v1.6.0', '2026-08-01T10:00:00Z', 'x86_64', PINNED), cacheRelease('v1.5.0', '2026-07-01T10:00:00Z', 'arm64', MOVED), cacheRelease('v1.5.0-rc.1', '2026-06-01T10:00:00Z', 'arm64', PINNED)],
                 ],
             },
-            moved: { manifest: manifest('{ "assets": { "nx-cache-aws-arm64": { "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0/nx-cache-aws-v1.5.0-linux-arm64", "digest": "sha256:9f2c4e1a7b3d5f8e0c6a2b4d1e3f5a7c9b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f" } } }') },
+            moved: { manifest: cachePin('v1.5.0', MOVED) },
         },
     ])('moves $case, keeping every other byte of its file', async ({ pinned, served, moved }, { upgraded }) => {
         const result = await upgraded({ pinned, served });

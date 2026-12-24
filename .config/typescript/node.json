@@ -1,7 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
-    "files": ["../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts"],
+    "files": ["../../tests/libs/typescript/adobe/applications/acrobat/envelope.test.ts", "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts", "../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts"],
     "include": [
         "../../*.ts",
         "../../.config/*.ts",
@@ -33,12 +33,7 @@
         "../../infra/sdks",
         "../../tests/benchmarks/typescript/oxlint/fixtures",
         "../../tests/e2e",
-        "../../tests/libs/typescript/adobe/applications/aftereffects",
-        "../../tests/libs/typescript/adobe/applications/illustrator",
-        "../../tests/libs/typescript/adobe/applications/indesign",
-        "../../tests/libs/typescript/adobe/applications/mediaencoder",
-        "../../tests/libs/typescript/adobe/applications/photoshop",
-        "../../tests/libs/typescript/adobe/applications/premierepro",
+        "../../tests/libs/typescript/adobe/applications",
         "../../tests/libs/typescript/adobe/platform/uxp",
         "../../tests/libs/typescript/ai/claude-harness",
         "../../tests/libs/typescript/data/database/durable-object.worker.ts",
@@ -61,5 +56,5 @@
         "../../**/*.workers.test.ts",
         "../../**/dist"
     ],
-    "references": [{ "path": "./browser.json" }, { "path": "./extendscript.json" }, { "path": "./extension.json" }, { "path": "./mod.json" }, { "path": "./universal.json" }, { "path": "./vite.json" }]
+    "references": [{ "path": "./browser.json" }, { "path": "./extendscript.json" }, { "path": "./extension.json" }, { "path": "./mod.json" }, { "path": "./universal.json" }]
 }

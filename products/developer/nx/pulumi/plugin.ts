@@ -91,14 +91,12 @@ const plugin = Plugin({
                         const programInput = input(root);
                         const hasPackages = !Record.isEmptyRecord(packages);
                         const generation = hasPackages
-                            ? yield* Effect.asSome(
-                                  context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }] }),
-                              )
-                            : Option.none();
+                            ? [yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }] })]
+                            : [];
                         const programFiles = [manifestFile, file, ...inspected.loaded].map((at) => NxWorkspace.fileset(at));
                         const programProject: Plugin['ProjectDefinition'] = {
                             targets: [
-                                ...Option.toArray(generation).flatMap(({ row }) => [row, ...(needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : [])]),
+                                ...generation.flatMap(({ row }) => [row, ...(needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : [])]),
                                 ...(hasPackages || !Record.isEmptyRecord(assets)
                                     ? [
                                           context.upgrade({

@@ -17,5 +17,5 @@
         "../../**/*.spec.ts"
     ],
     "exclude": ["../../**/dist"],
-    "references": [{ "path": "./browser.json" }, { "path": "./extension.json" }, { "path": "./node.json" }, { "path": "./universal.json" }, { "path": "./vite.json" }]
+    "references": [{ "path": "./browser.json" }, { "path": "./extension.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
 }

@@ -10,7 +10,6 @@
         { "path": "./.config/typescript/page.json" },
         { "path": "./.config/typescript/universal.json" },
         { "path": "./.config/typescript/uxp.json" },
-        { "path": "./.config/typescript/vite.json" },
         { "path": "./.config/typescript/workerd.json" }
     ]
 }

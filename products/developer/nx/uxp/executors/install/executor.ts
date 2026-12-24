@@ -16,8 +16,7 @@ const install = executor(Schema.Struct({}).annotate({ description: 'Installs the
     const found = yield* Effect.filterMapEffect(
         files.filter((file) => posix.basename(file) === UxpManifest.file),
         (file) =>
-            fs.readFileString(path.join(root, file)).pipe(
-                Effect.flatMap(NxWorkspace.decode(UxpManifest.Package, file)),
+            NxWorkspace.decodeFile(UxpManifest.Package, file, { root }).pipe(
                 Effect.map((manifest) => ({ manifest, folder: posix.dirname(file) })),
                 Effect.result,
             ),
@@ -28,15 +27,9 @@ const install = executor(Schema.Struct({}).annotate({ description: 'Installs the
         Effect.fnUntraced(function* ({ manifest, folder }) {
             const entries = files.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), NxWorkspace.isContained), Option.fromNullishOr(/(?<=^|\/)[^\/]*\.uxpaddon(?=\/|$).*/v.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray));
             const [{ target, registries, earlier }, payload, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), deliver.stage(entries), fs.makeTempDirectoryScoped()]);
-            const written = yield* Effect.forEach(
-                registries,
-                ({ file, text }) => {
-                    const staging = path.join(staged, path.basename(file));
-                    return fs.writeFileString(staging, text).pipe(Effect.as([staging, file] as const));
-                },
-                { concurrency: 'unbounded' },
-            );
-            yield* deliver([[payload, target], ...written]);
+            const written = registries.map(({ file, text }) => ({ text, move: [path.join(staged, path.basename(file)), file] as const }));
+            yield* Effect.forEach(written, ({ text, move: [staging] }) => fs.writeFileString(staging, text), { concurrency: 'unbounded', discard: true });
+            yield* deliver([[payload, target], ...written.map(({ move }) => move)]);
             yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
             yield* Console.log(`installed: ${path.join(root, folder)} -> ${target}`);
         }, Effect.scoped),

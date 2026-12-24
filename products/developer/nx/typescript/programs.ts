@@ -2,43 +2,16 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { API, formatDiagnostics, sortAndDeduplicateDiagnostics } from '@typescript/native/async';
-import type { serverFS } from '@typescript/native/fs';
-import { Array, Cause, Effect, MutableRef, Option, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Stream, Struct } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openSolution = Effect.fnUntraced(function* (root: string, compiler: string, solution: string, track: boolean) {
-    const require = createRequire(join(root, 'package.json'));
-    const load = <A>(entry: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(require.resolve(`${compiler}/${entry}`)).href), catch: (cause) => new Cause.UnknownError(cause, `${compiler} does not resolve ${entry} from ${root}`) });
-    const reads = MutableRef.make<readonly string[]>([]);
-    const [library, host] = yield* Effect.all(
-        [
-            load<{ readonly API: typeof API; readonly formatDiagnostics: typeof formatDiagnostics; readonly sortAndDeduplicateDiagnostics: typeof sortAndDeduplicateDiagnostics }>('async'),
-            track
-                ? Effect.map(
-                      load<{ readonly serverFS: typeof serverFS }>('fs'),
-                      ({ serverFS: { useOS } }) =>
-                          ({
-                              fs: {
-                                  directoryExists: useOS,
-                                  getAccessibleEntries: useOS,
-                                  realpath: useOS,
-                                  stat: useOS,
-                                  writeFile: useOS,
-                                  removeFile: useOS,
-                                  fileExists: useOS,
-                                  readFile: (file: string): typeof useOS => {
-                                      MutableRef.update(reads, Array.append(file));
-                                      return useOS;
-                                  },
-                              },
-                          }) as const,
-                  )
-                : Effect.succeed({}),
-        ],
-        { concurrency: 'unbounded' },
-    );
-    const api = yield* Effect.acquireDisposable(Effect.sync(() => new library.API({ cwd: root, ...host })));
+const openSolution = Effect.fnUntraced(function* (root: string, compiler: string, solution: string) {
+    const library = yield* Effect.tryPromise({
+        try: (): Promise<{ readonly API: typeof API; readonly formatDiagnostics: typeof formatDiagnostics; readonly sortAndDeduplicateDiagnostics: typeof sortAndDeduplicateDiagnostics }> => import(pathToFileURL(createRequire(join(root, 'package.json')).resolve(`${compiler}/async`)).href),
+        catch: (cause) => new Cause.UnknownError(cause, `${compiler} does not resolve async from ${root}`),
+    });
+    const api = yield* Effect.acquireDisposable(Effect.sync(() => new library.API({ cwd: root })));
     const entry = resolve(root, solution);
     const programs = yield* Stream.runCollect(
         Stream.paginate({ paths: [entry], seen: new Set([entry]) }, ({ paths, seen }) =>
@@ -52,9 +25,8 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
                             options,
                             errors,
                             references: projectReferences.map(Struct.get('path')),
-                            configs: MutableRef.getAndSet(reads, []),
                         })),
-                    { concurrency: track ? 1 : 'unbounded' },
+                    { concurrency: 'unbounded' },
                 ),
                 (parsed) => {
                     const next = Array.dedupe(parsed.flatMap(Struct.get('references'))).filter((path) => !seen.has(path));
