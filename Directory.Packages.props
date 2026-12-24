@@ -682,7 +682,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Processes and Platform">
-        <PackageVersion Include="CliWrap"                                                 Version="3.12.0" />                            <!-- Child process launch with piped streams, exit validation, and cancellation -->
         <PackageVersion Include="Meziantou.Framework.SingleInstance"                      Version="3.1.4" />                             <!-- Single instance application enforcement with argument forwarding -->
         <PackageVersion Include="System.CommandLine"                                      Version="3.0.1" />                             <!-- Command line parsing, completion, and invocation -->
     </ItemGroup>

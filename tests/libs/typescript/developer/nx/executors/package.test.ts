@@ -6,6 +6,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BUILT = { build: { executor: 'nx:noop', outputs: ['{projectRoot}/dist'] } };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unpacked = async (archive: string) => {
@@ -20,7 +24,7 @@ const unpacked = async (archive: string) => {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = { build: { executor: 'nx:noop', outputs: ['{projectRoot}/dist'] } }) => {
+const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = BUILT) => {
     const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: '@scope/app', targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
     await packageArchive(options, workspace.context({ graph, project: '@scope/app', target: 'pack' }));
 });
