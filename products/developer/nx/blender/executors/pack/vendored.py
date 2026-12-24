@@ -1,13 +1,12 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["msgspec[toml]", "packaging"]
+# dependencies = ["anyio", "msgspec[toml]", "packaging"]
 #
 # [tool.uv]
 # prerelease = "allow"
 # ///
 """Stage private Python imports, select locked platform wheels, and seal the archives a Blender extension delivers."""
 
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial, reduce
 from pathlib import Path, PurePath, PurePosixPath
 import shutil
@@ -25,6 +24,8 @@ lazy from token import STRING
 lazy from tokenize import detect_encoding, generate_tokens
 lazy import tomllib
 
+from anyio import amap, run
+from anyio.to_thread import run_sync
 import msgspec
 lazy from packaging.markers import Environment, Marker
 lazy from packaging.metadata import Metadata
@@ -85,11 +86,14 @@ def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
     sources = (*files, *((module, None) for module in stage.rglob("*.py")))
     mapping = dict(imports)
     portions = frozenset(mapping)
-    with ThreadPoolExecutor() as pool:
-        prepared = tuple(pool.map(partial(_prepared, stage, portions), sources))
+
+    async def apply() -> None:
+        prepared = await amap(partial(run_sync, partial(_prepared, stage, portions)), sources)
         with (stage / "vendored-imports.toml").open("xb") as stream:
-            tuple(pool.map(partial(_write, paths.keys()), filter(None, prepared)))
+            await amap(partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
             stream.write(msgspec.toml.encode(mapping, order="sorted"))
+
+    run(apply)
 
 
 def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tuple[Path, bytes], ...]]:
@@ -246,7 +250,7 @@ def _platforms(environment: Environment, glibc: str | None, /) -> Iterable[str]:
         case "linux", str(oldest):
             major, newest = Version(oldest).release[:2]
             supported = range(newest, 4 if machine == "x86_64" else 16, -1)
-            return (*(f"{name}_{machine}" for minor in supported for name in (f"manylinux_{major}_{minor}", _LEGACY_MANYLINUX.get(minor)) if name), f"linux_{machine}")
+            return (*(f"{name}_{machine}" for minor in supported for name in (f"manylinux_{major}_{minor}", _LEGACY_MANYLINUX.get(minor)) if name is not None), f"linux_{machine}")
         case "win32", _:
             return (f"win_{machine.lower()}",)
         case _:
@@ -306,8 +310,7 @@ def _main() -> None:
         case ["stage", folder]:
             _stage(Path(folder).resolve(strict=True))
         case ["seal", folder, *archives]:
-            with ThreadPoolExecutor() as pool:
-                tuple(pool.map(partial(_seal, Path(folder)), map(Path, archives)))
+            run(amap, partial(run_sync, partial(_seal, Path(folder))), tuple(map(Path, archives)))
         case arguments:
             raise ValueError(f"unknown step: {arguments}")
 

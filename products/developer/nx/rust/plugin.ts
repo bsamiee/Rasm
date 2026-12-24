@@ -21,12 +21,13 @@ const MANIFEST = 'Cargo.toml';
 const SOURCES = ['default', '^default'];
 const CONFIGS = { toolchain: ['rust-toolchain.toml', 'rust-toolchain'], clippy: ['.clippy.toml', 'clippy.toml'], dylint: ['dylint.toml'], nextest: ['.config/nextest.toml'], mutants: ['.cargo/mutants.toml'], insta: ['.config/insta.yaml', 'insta.yaml', '.insta.yaml'] };
 const INTERMEDIATES: readonly string[] = ['lib', 'rlib', 'proc-macro'];
-const NAMED_KINDS: readonly string[] = ['bin', 'example', 'test', 'bench', 'custom-build'];
-const TARGET_FILES = '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs,README,README.md,README.txt}';
+const NAMED_KINDS: ReadonlySet<string> = new Set(['bin', 'example', 'test', 'bench', 'custom-build']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+type Inference = { readonly manifest: string; readonly manifests: readonly string[]; readonly result: Plugin['NodeResult'] };
+
+const Strings = Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])));
 const Shear = { 'cargo-shear': Schema.optionalKey(Schema.Unknown) };
 const NxTable = Schema.Struct({
     implicitDependencies: Strings,
@@ -46,7 +47,7 @@ const Metadata = Schema.fromJsonString(
         packages: Schema.Array(
             Schema.Struct({
                 ...Struct.Record(['name', 'version', 'manifest_path'], Schema.String),
-                publish: Schema.NullOr(Schema.Array(Schema.String)),
+                publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
                 readme: Schema.NullOr(Schema.String),
                 dependencies: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'req'], Schema.String), ...Struct.Record(['kind', 'source'], Schema.NullOr(Schema.String)), path: Schema.optionalKey(Schema.String) })),
                 targets: Schema.Array(Schema.Struct({ kind: Schema.NonEmptyArray(Schema.String), crate_types: Schema.Array(Schema.String), ...Struct.Record(['name', 'src_path'], Schema.String), ...Struct.Record(['doc', 'doctest', 'test'], Schema.Boolean) })),
@@ -84,16 +85,15 @@ const plugin = Plugin({
         const realRoot = realpathSync(workspaceRoot);
         const relativize = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(realRoot, at), NxWorkspace.isContained), () => context.relativize(at));
 
-        const inferWorkspace = Effect.fnUntraced(function* (file: string) {
-            const { stdout } = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1', '--manifest-path', join(workspaceRoot, file)], { cwd: join(workspaceRoot, posix.dirname(file)) });
-            const { workspace_root, target_directory, metadata, packages } = yield* NxWorkspace.decode(Metadata, file)(stdout);
+        const inferWorkspace = Effect.fnUntraced(function* (file: string, described: string) {
+            const { workspace_root, target_directory, metadata, packages } = yield* NxWorkspace.decode(Metadata, file)(described);
             const cwd = relativize(workspace_root);
             const manifest = posix.join(cwd, MANIFEST);
             const targetDir = relativize(target_directory);
             const crates = packages.map(({ manifest_path, metadata: stated, targets, dependencies, readme, ...pkg }) => {
                 const manifestPath = relativize(manifest_path);
                 const root = NxWorkspace.normalizeRoot(posix.dirname(manifestPath));
-                const kinds = Array.groupBy(targets, ({ kind: [kind] }) => (NAMED_KINDS.includes(kind) ? kind : 'lib'));
+                const kinds = Array.groupBy(targets, ({ kind: [kind] }) => (NAMED_KINDS.has(kind) ? kind : 'lib'));
                 return {
                     ...pkg,
                     manifestPath,
@@ -231,11 +231,11 @@ const plugin = Plugin({
                 const [registry] = publish?.length === 1 ? publish.filter((stated) => stated !== 'crates-io') : [];
                 const registryFlags = registry === undefined ? [] : ['--registry', registry];
                 const products = kinds('lib', 'bin').filter((target) => Array.difference(target.crate_types, INTERMEDIATES).length > 0);
-                const produced = (profileName: string) => Array.cartesian(artifacts, ['', '*']).flatMap(([artifact, triple]) => products.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((file) => NxWorkspace.fileset(artifact, triple, profileName, file))));
+                const produced = (profileName: string) => Array.cartesian(artifacts, ['', '*']).flatMap(([artifact, triple]) => products.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
                 const flagsOf = (field: 'doc' | 'name') => [...(kinds('lib').some((target) => target[field]) ? ['--lib'] : []), ...(kinds('bin').some((target) => target[field]) ? ['--bins'] : [])];
                 const tested = kinds('lib', 'bin', 'test', 'bench').some(Struct.get('test'));
                 const doctested = kinds('lib').some(Struct.get('doctest'));
-                const testFlags = kinds('example').some(Struct.get('test')) ? kinds('test').flatMap((target) => (target.test ? ['--test', target.name] : [])) : tested ? ['--tests'] : [];
+                const testFlags = kinds('example').some(Struct.get('test')) ? kinds('test').flatMap((target) => (target.test ? ['--test', target.name] : [])) : Array.fromNullishOr(tested ? '--tests' : null);
                 const benchFlags = kinds('bench').length > 0 ? ['--benches'] : [];
                 const productFlags = flagsOf('name');
                 const docFlags = flagsOf('doc');
@@ -409,7 +409,11 @@ const plugin = Plugin({
                     projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean: cleaning([]), targets: workspaceTargets } }), ...projects },
                     edges: crates.flatMap(({ root, nx }) => nx.implicitDependencies.filter(isForeignProject).map((target) => ({ source: root, target, type: DependencyType.implicit }) satisfies RawProjectGraphDependency)),
                     sources: Array.dedupe([...[...manifests, ...lintManifests, posix.join(cwd, 'project.json'), posix.join(cwd, NxWorkspace.MANIFESTS[0])].map(escapeGlob), ...candidates]),
-                    listings: [posix.join(escapeGlob(cwd), '**', MANIFEST), ...NxWorkspace.ancestors(cwd).map((at) => escapeGlob(posix.join(at, MANIFEST))), ...roots.map((root) => posix.join(escapeGlob(root), TARGET_FILES))],
+                    listings: [
+                        posix.join(escapeGlob(cwd), '**', MANIFEST),
+                        ...NxWorkspace.ancestors(cwd).map((at) => escapeGlob(posix.join(at, MANIFEST))),
+                        ...roots.map((root) => posix.join(escapeGlob(root), '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs,README,README.md,README.txt}')),
+                    ],
                     installed: [...config.installed, ...(lockFiles.length > 0 ? [] : [resolve(workspaceRoot, lockfile)])],
                     environment: Array.dedupe([config, ...Record.values(installConfigs)].flatMap(Struct.get('environment'))),
                 },
@@ -418,19 +422,24 @@ const plugin = Plugin({
 
         const owners = yield* Effect.reduce(
             Array.sortWith(missed, (file) => NxWorkspace.ancestors(file).length, Order.Number),
-            () => new Map<string, Result.Result<Effect.Success<ReturnType<typeof inferWorkspace>>, Effect.Error<ReturnType<typeof inferWorkspace>>>>(),
+            () => new Map<string, Result.Result<Inference, Error>>(),
             (held, file) =>
                 held.has(file)
                     ? Effect.succeed(held)
-                    : inferWorkspace(file).pipe(
+                    : run(['cargo', 'metadata', '--no-deps', '--format-version', '1', '--manifest-path', join(workspaceRoot, file)], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
+                          Effect.asSome,
+                          Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+                          Effect.flatMap((described) =>
+                              Option.match(described, { onNone: () => Effect.succeed<Inference>({ manifest: file, manifests: missed, result: { warnings: [`no project from any ${MANIFEST}: no cargo on PATH`] } }), onSome: ({ stdout }) => Effect.map(inferWorkspace(file, stdout), (owner): Inference => owner) }),
+                          ),
                           Effect.result,
                           Effect.map((owner) => new Map([...held, ...[file, ...Result.match(owner, { onFailure: Array.empty<string>, onSuccess: Struct.get('manifests') })].map((at) => [at, owner] as const)])),
                       ),
         );
         return (file: string) =>
             Effect.fromNullishOr(owners.get(file)).pipe(
-                Effect.flatMap(Effect.fromResult),
-                Effect.map(({ manifest, result }) => (manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)] })),
+                Effect.flatMap((owner) => Effect.fromResult(owner)),
+                Effect.map(({ manifest, result }) => ({ ...(manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)] }), executables: ['cargo'] })),
             );
     }),
 });

@@ -129,18 +129,18 @@ const RustVersionActions: versionActions['Class'] = versionActions({
             yield* Effect.filter(updates, ({ current, value, kind, key, file }) => {
                 const requirement = current
                     .split(',')
-                    .map((clause) => clause.replaceAll(/\s/gv, '').replace(/^(?=\d)(?!.*[*Xx])/v, '^'))
+                    .map((clause) => clause.replaceAll(/\s/gv, '').replace(/^(?=\d[^*x]*$)/iv, '^'))
                     .join(' ');
                 const parsed = Result.getSuccess(Result.all([SemVerRange.parse(requirement), SemVer.parse(value.replace(/^[<=>^~]+\s*/v, ''))]));
-                return Option.match(
-                    Option.filter(parsed, ([range]) => preserve.has(kind) && range.pipe(SemVerRange.format, SemVer.parse, Result.isFailure)),
-                    {
+                return parsed.pipe(
+                    Option.filter(([range]) => preserve.has(kind) && range.pipe(SemVerRange.format, SemVer.parse, Result.isFailure)),
+                    Option.match({
                         onNone: () => Effect.succeed(true),
                         onSome: ([range, version]) =>
                             SemVerRange.matches(range, version)
                                 ? Effect.succeed(false)
                                 : Effect.fail(new Cause.UnknownError(current, `"preserveMatchingDependencyRanges" is enabled for "${kind}" and the new version "${value}" is outside the current range "${current}" for "${key}" in manifest "${file}". Please update the range before releasing.`)),
-                    },
+                    }),
                 );
             }),
         );

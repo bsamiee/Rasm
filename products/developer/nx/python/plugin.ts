@@ -7,7 +7,7 @@ import { quoteShellArg } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Function, Glob, Match, Number, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, Glob, Number, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
 import { Environment } from '#/environment';
 import { UvWorkspace } from '#/workspace';
@@ -83,7 +83,7 @@ const outermostRoots = (roots: readonly string[]) => {
 const resolveEditableTargets = (workspaceRoot: string, dir: string) => {
     const at = join(workspaceRoot, dir);
     const stat = lstatSync(at, { throwIfNoEntry: false });
-    const links = stat?.isDirectory() === true ? globSync('**/*', { cwd: at, withFileTypes: true }).flatMap((entry) => (entry.isSymbolicLink() ? [join(entry.parentPath, entry.name)] : [])) : stat?.isSymbolicLink() === true ? [at] : [];
+    const links = stat?.isDirectory() === true ? globSync('**/*', { cwd: at, withFileTypes: true }).flatMap((entry) => (entry.isSymbolicLink() ? [join(entry.parentPath, entry.name)] : [])) : Array.fromNullishOr(stat?.isSymbolicLink() === true ? at : null);
     return links.flatMap((link) => {
         const target = UndefinedOr.liftThrowable((entry: string) => realpathSync(entry))(link) ?? resolve(dirname(link), readlinkSync(link));
         const rel = NxWorkspace.relativize(workspaceRoot, target);
@@ -109,7 +109,7 @@ const plugin = Plugin({
     options: Options,
     technology: 'python',
     versionActions: true,
-    nodes: Effect.fnUntraced(function* (missed, context) {
+    nodes: Effect.fnUntraced(function* (_missed, context) {
         const fs = yield* FileSystem.FileSystem;
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => NxWorkspace.ancestors(at).length, Order.Number);
@@ -119,7 +119,7 @@ const plugin = Plugin({
         const dirName = (dir: string) => basename(join(context.workspaceRoot, dir));
 
         const generatedAt = (root: string, name: string) => [context.options.environmentPath, context.options.outputPath].flatMap((template) => Array.fromNullishOr(template).map((at) => context.resolveOutput(at, root, name)));
-        const everyone = (yield* Effect.forEach(
+        const siblings = (yield* Effect.forEach(
             context.configFiles,
             (lock) => {
                 const root = posix.dirname(lock);
@@ -218,7 +218,7 @@ const plugin = Plugin({
             const lockedInputs = [...Array.dedupe([root, ...discoveredDirs, ...localRoots]).map((d) => NxWorkspace.fileset(d, MANIFEST)), ...RESOLUTION.map((name) => ({ env: name })), { runtime: 'uv --color never --project . self version --short' }, ...frozenInputs];
             const localNames = (ids: Iterable<string>, nameFor: (d: string, dist: string) => string = (_, dist) => dist) => Array.dedupe([...ids].flatMap((id) => Option.zipWith(Record.get(locals, id), Option.fromUndefinedOr(locked.resolution[id]?.name), nameFor).pipe(Option.toArray))).toSorted();
 
-            const foreign = everyone.filter((other) => other.lock !== lock);
+            const foreign = siblings.filter((other) => other.lock !== lock);
             const knownRoots = new Set([...foreign, ...projects].map(Struct.get('root')));
             const projectRoots = projects.map(Struct.get('root'));
             const generated = [...foreign.flatMap(Struct.get('generated')), ...projects.flatMap(({ root: at, name }) => generatedAt(at, name))];
@@ -538,7 +538,7 @@ const plugin = Plugin({
                           }),
                       ]
                     : [];
-                const { pure = false, compiles: compiling = false } = manifests[member.id] ?? {};
+                const { pure = false, compiles = false } = manifests[member.id] ?? {};
                 const build = packaged
                     ? [
                           {
@@ -549,7 +549,7 @@ const plugin = Plugin({
                                   executor: 'nx:run-commands',
                                   cache: true,
                                   options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...flag('--python', range), '--out-dir', posix.relative(root, folder)], cwd: root },
-                                  inputs: [...projectFiles, ...(owner ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiling ? Environment.compiler.map((name) => ({ env: name })) : [])])],
+                                  inputs: [...projectFiles, ...(owner ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiles ? Environment.compiler.map((name) => ({ env: name })) : [])])],
                                   outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
                                   metadata: { help: Plugin.help('uv build --help', '--wheel') },
                               } satisfies TargetConfiguration,

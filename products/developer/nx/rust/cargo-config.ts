@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { dirname, join, parse, resolve } from 'node:path';
 import process from 'node:process';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Result, Schema, String, Struct, flow } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -38,19 +38,16 @@ const CargoConfig = {
         const cargoHome = Option.match(readEnv('CARGO_HOME'), { onNone: () => join(homedir(), '.cargo'), onSome: fromDirectory });
         const folders = Array.dedupe([...NxWorkspace.ancestorsOrSelf(resolve(workspaceRoot, startDir)).map((at) => join(at, '.cargo')), cargoHome]);
         const probes = Array.cartesianWith(folders, ['config', 'config.toml'], (folder, name) => ({ folder, file: Option.getOrElse(Option.liftPredicate(relativize(join(folder, name)), NxWorkspace.isContained), () => join(folder, name)) }));
-        const found = yield* Effect.forEach(
-            probes,
-            ({ folder, file }) =>
-                read(file).pipe(
-                    Effect.flatMap((text) => Effect.transposeOption(Option.map(text, NxWorkspace.decode(ConfigLayer, file, { parse: Toml.parse })))),
-                    Effect.map(Option.map((data) => ({ folder, file, origin: dirname(folder), data }))),
-                ),
-            { concurrency: 'unbounded' },
-        );
+        const found = yield* Effect.forEach(probes, ({ folder, file }) => read(file).pipe(Effect.flatMap(flow(Option.map(NxWorkspace.decode(ConfigLayer, file, { parse: Toml.parse })), Effect.transposeOption)), Effect.map(Option.map((data) => ({ folder, file, origin: dirname(folder), data })))), {
+            concurrency: 'unbounded',
+        });
         const layers = Array.dedupeWith(Array.getSomes(found), (left, right) => left.folder === right.folder);
         const nearest = <A>(get: (layer: (typeof layers)[number]) => A | undefined) => Array.findFirst(layers, (layer) => Option.fromUndefinedOr(get(layer)));
         const stated = <A>(variable: string, get: (data: typeof ConfigLayer.Type) => A | undefined) => Option.orElse(readEnv(variable), () => nearest(({ data }) => get(data)));
-        const lockfile = Option.orElse(Option.map(readEnv('CARGO_RESOLVER_LOCKFILE_PATH'), fromDirectory), () => nearest(({ origin, data: { resolver } }) => (resolver?.['lockfile-path'] === undefined ? undefined : resolve(origin, resolver['lockfile-path'].replaceAll('{workspace-root}', directory)))));
+        const lockfile = readEnv('CARGO_RESOLVER_LOCKFILE_PATH').pipe(
+            Option.map(fromDirectory),
+            Option.orElse(() => nearest(({ origin, data: { resolver } }) => (resolver?.['lockfile-path'] === undefined ? undefined : resolve(origin, resolver['lockfile-path'].replaceAll('{workspace-root}', directory))))),
+        );
         const variables = Record.fromEntries(layers.toReversed().flatMap(({ origin, data }) => Record.toEntries(data.env ?? {}).map(([name, entry]) => [name, { origin, force: false, relative: false, ...(Predicate.isString(entry) ? { value: entry } : entry) }] as const)));
         const clippy = Record.get(variables, 'CLIPPY_CONF_DIR');
         const configured = Option.map(clippy, ({ origin, value, relative }) => (relative ? resolve(origin, value) : fromDirectory(value)));
@@ -77,14 +74,17 @@ const CargoConfig = {
             installed,
             environment: Array.dedupe([...BASE_ENVIRONMENT, ...custom]),
             overrides: (reader: keyof typeof READERS | 'compile') => (overrides[reader] ?? []).map((env) => ({ env })),
-            lockfile: relativize(Option.getOrElse(lockfile, () => join(directory, 'Cargo.lock'))),
+            lockfile: lockfile.pipe(
+                Option.getOrElse(() => join(directory, 'Cargo.lock')),
+                relativize,
+            ),
             clippyDir: Option.map(Option.exists(clippy, Struct.get('force')) ? configured : Option.orElse(exported, () => configured), relativize),
             warningsDenied: Option.contains(
                 stated('CARGO_BUILD_WARNINGS', ({ build }) => build?.warnings),
                 'deny',
             ),
             unified:
-                Option.exists(gate, (value) => `${value}` === 'true') &&
+                Option.exists(gate, (value) => value === true || value === 'true') &&
                 Option.contains(
                     stated('CARGO_RESOLVER_FEATURE_UNIFICATION', ({ resolver }) => resolver?.['feature-unification']),
                     'workspace',

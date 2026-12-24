@@ -96,19 +96,31 @@ class UvWorkspace {
         const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
         const interpreter = python === undefined ? undefined : minor(python);
         const minorOf = (tag: string) => globalThis.Number(CPYTHON_MINOR.exec(tag)?.groups?.['minor']);
-        const loads = (filename: string, platform: Target['platform'], arch: NonNullable<Target['arch']>) => {
-            const [pythons = [], abis = [], systems = []] = filename
-                .replace(/\.whl$/v, '')
-                .split('-')
-                .slice(-3)
-                .map((tags) => tags.split('.'));
-            const compatible = abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || abis.some((abi) => (abi === 'abi3' ? pythons.some((tag) => minorOf(tag) <= interpreter) : minorOf(abi) === interpreter));
-            return compatible && systems.some((tag) => tag === 'any' || (!UNSUPPORTED_TAG.test(tag) && Option.contains(NxWorkspace.platform(tag), platform) && (tag.endsWith('_universal2') || Option.contains(NxWorkspace.architecture(tag), arch))));
-        };
+        const wheels = Record.map(this.resolution, (entry) =>
+            entry.wheels.flatMap(({ filename }) => {
+                const [pythons = [], abis = [], systems = []] = Array.map(
+                    filename
+                        .replace(/\.whl$/v, '')
+                        .split('-')
+                        .slice(-3),
+                    (tags) => tags.split('.'),
+                );
+                const loads = abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || abis.some((abi) => (abi === 'abi3' ? pythons.some((tag) => minorOf(tag) <= interpreter) : minorOf(abi) === interpreter));
+                return loads ? systems.filter((tag) => !UNSUPPORTED_TAG.test(tag)) : [];
+            }),
+        );
         const pending = (this.stale === undefined ? selected : [])
             .map(({ platform, arch }) => {
                 const arches = arch === undefined ? Struct.keys(ARCHITECTURES) : [arch];
-                return { platform, arch, needsBuild: new Set(Record.keys(Record.filter(this.resolution, ({ sdist, wheels }) => sdist !== undefined && !arches.every((wanted) => wheels.some(({ filename }) => loads(filename, platform, wanted)))))) };
+                return {
+                    platform,
+                    arch,
+                    needsBuild: new Set(
+                        Record.keys(
+                            Record.filter(wheels, (tags, id) => this.resolution[id]?.sdist !== undefined && !arches.every((wanted) => tags.some((tag) => tag === 'any' || (Option.contains(NxWorkspace.platform(tag), platform) && (tag.endsWith('_universal2') || Option.contains(NxWorkspace.architecture(tag), wanted)))))),
+                        ),
+                    ),
+                };
             })
             .filter(({ needsBuild }) => needsBuild.size > 0);
         const compiled = Effect.forEach(

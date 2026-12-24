@@ -98,8 +98,7 @@ const run = executor.batch(
             });
         }, Effect.scoped);
         const grouped = <A extends (typeof tasks)[number]>(members: readonly A[], key: (task: A) => unknown) => Record.values(Array.groupBy(members, (task) => Formatter.formatJson(key(task))));
-        const locationOf = ({ options }: (typeof tasks)[number]) => Environment.location(options, { ...process.env, ...options.env });
-        return Stream.fromIterable(grouped(tasks, (task) => ({ ...Struct.pick(task.options, ['project', 'selection', 'locked']), folder: locationOf(task) }))).pipe(
+        return Stream.fromIterable(grouped(tasks, (task) => ({ ...Struct.pick(task.options, ['project', 'selection', 'locked']), folder: Environment.location(task.options, { ...process.env, ...task.options.env }) }))).pipe(
             Stream.flatMap(
                 (members) =>
                     Effect.gen(function* () {

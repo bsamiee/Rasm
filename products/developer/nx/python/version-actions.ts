@@ -5,14 +5,14 @@ import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
 import { clean, eq, explain, satisfies } from '@renovatebot/pep440';
-import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { UvWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
-const REQUIREMENT = /^(?<head>\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?)(?<specifier>[^;]*)(?<marker>.*)$/isv;
+const REQUIREMENT = /^\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?/iv;
 const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));
 const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'beta', rc: 'rc' };
@@ -41,8 +41,11 @@ const toPep440 = (version: string) =>
         () => NxError.of({ _tag: 'Unsupported', expected: 'PEP 440', actual: version }, version),
     );
 const parseRequirement = (row: string) => {
-    const { head = '', name = '', specifier = '', marker = '' } = REQUIREMENT.exec(row)?.groups ?? {};
-    return { head, name: UvWorkspace.normalize(name), specifier, marker, bounded: /^\s*[^\s@]/v.test(specifier), pinned: UvWorkspace.isExactPin(specifier) };
+    const parsed = REQUIREMENT.exec(row);
+    const head = parsed?.[0] ?? '';
+    const rest = row.slice(head.length);
+    const [specifier = ''] = rest.split(';', 1);
+    return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker: rest.slice(specifier.length), bounded: /^\s*[^\s@]/v.test(specifier), pinned: UvWorkspace.isExactPin(specifier) };
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -108,32 +111,33 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
                   return yield* Effect.forEach(manifestsToUpdate, (file) =>
                       read(file).pipe(
                           Effect.flatMap(({ text, manifest: { document } }) => {
-                              const rw = (row: string, collection: versionActions['DependencyCollection']): Result.Result<string, NxError> => {
-                                  const { head, name, specifier, marker, bounded, pinned } = parseRequirement(row);
-                                  return Option.match(bounded ? Option.fromUndefinedOr(floors.get(name)) : Option.none(), {
-                                      onNone: () => Result.succeed(row),
-                                      onSome: (version) => {
-                                          const parsed = explain(version);
-                                          const release = parsed?.release ?? [];
-                                          const moved = specifier
-                                              .split(',')
-                                              .map((clause) => {
-                                                  const groups = UvWorkspace.clauses(clause)[0] ?? {};
-                                                  const bound = groups['version'] ?? version;
-                                                  const { length } = explain(bound)?.release ?? release;
-                                                  const truncated = groups['prefix'] !== undefined || (!EXACT_OPERATORS.has(groups['operator'] ?? '') && parsed?.is_prerelease !== true && length < release.length);
-                                                  return LOWER_BOUNDS.has(groups['operator'] ?? '') ? clause.replace(bound, truncated ? release.slice(0, length).join('.') : version) : clause;
-                                              })
-                                              .join(',');
-                                          const [next, kept, refusal] =
-                                              !pinned && preserved.has(collection)
-                                                  ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${row}" in manifest "${file}". Update the range before releasing.`]
-                                                  : [`${head}${moved}${marker}`, moved, `${row}: excludes the released ${version} once each lower bound moves to it`];
-                                          return satisfies(version, kept) ? Result.succeed(next) : Result.fail(NxError.of({ _tag: 'Refused', detail: refusal }, file));
-                                      },
-                                  });
-                              };
-                              const moved = <A>(rows: readonly (A | string)[], collection: versionActions['DependencyCollection']) => Result.all(rows.map((entry) => (Predicate.isString(entry) ? rw(entry, collection) : Result.succeed(entry))));
+                              const moved = <A>(rows: readonly (A | string)[], collection: versionActions['DependencyCollection']) =>
+                                  Result.all(
+                                      rows.map((row): Result.Result<A | string, NxError> => {
+                                          const requirement = Predicate.isString(row) ? row : '';
+                                          const { head, name, specifier, marker, bounded, pinned } = parseRequirement(requirement);
+                                          return Option.match(bounded ? Option.fromUndefinedOr(floors.get(name)) : Option.none(), {
+                                              onNone: () => Result.succeed(row),
+                                              onSome: (version) => {
+                                                  const { release, is_prerelease: prerelease } = explain(version) ?? { release: [], is_prerelease: false };
+                                                  const raised = specifier
+                                                      .split(',')
+                                                      .map((clause) => {
+                                                          const { operator = '', prefix, version: bound = version } = UvWorkspace.clauses(clause)[0] ?? {};
+                                                          const { length } = explain(bound)?.release ?? release;
+                                                          const truncated = prefix !== undefined || (!EXACT_OPERATORS.has(operator) && !prerelease && length < release.length);
+                                                          return LOWER_BOUNDS.has(operator) ? clause.replace(bound, truncated ? release.slice(0, length).join('.') : version) : clause;
+                                                      })
+                                                      .join(',');
+                                                  const [next, kept, detail] =
+                                                      !pinned && preserved.has(collection)
+                                                          ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${requirement}" in manifest "${file}". Update the range before releasing.`]
+                                                          : [`${head}${raised}${marker}`, raised, `${requirement}: excludes the released ${version} once each lower bound moves to it`];
+                                                  return satisfies(version, kept) ? Result.succeed(next) : Result.fail(NxError.of({ _tag: 'Refused', detail }, file));
+                                              },
+                                          });
+                                      }),
+                                  );
                               const { dependencies, 'optional-dependencies': optional } = document.project;
                               return Result.all({
                                   dependencies: moved(dependencies ?? [], 'dependencies'),
