@@ -34,7 +34,7 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('configurations and outputs', () => {
-    test('builds a reference with XML punctuation in its own default configuration and caches the assemblies its consumers read', async ({ workspace }) => {
+    test('builds a reference with XML punctuation in its own default configuration and caches the assemblies its consumers read without files an earlier build left', async ({ workspace }) => {
         const folder = "libs/Core & Kit's";
         const graph = await workspace
             .write({
@@ -42,6 +42,7 @@ describe('configurations and outputs', () => {
                 [`${folder}/Shapes.cs`]: 'namespace Core;\n\npublic static class Shapes;\n',
                 'apps/App/App.csproj': project('    <Configurations>Debug;Release;Interface</Configurations>\n', [`../../${folder}/Core.csproj`]),
                 'apps/App/Views.cs': 'namespace App;\n\npublic static class Views;\n',
+                'apps/App/bin/Interface/net10.0/Left.dll': '',
             })
             .graph(plugin);
         execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
@@ -56,8 +57,9 @@ describe('configurations and outputs', () => {
         const written = workspace.files().difference(before);
         const folders = (files: ReadonlySet<string>) => new Set(files.values().map((file) => file.split('/').slice(0, 4).join('/')));
 
-        expect({ success, inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({
+        expect({ success, left: outputs.has('apps/App/bin/Interface/net10.0/Left.dll'), inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({
             success: true,
+            left: false,
             inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`, 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
             outside: new Set(['.cache/nx/workspace-data/msbuild', 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
         });

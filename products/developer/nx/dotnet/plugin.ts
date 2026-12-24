@@ -102,7 +102,7 @@ const plugin = Plugin({
                             ],
                         },
                     },
-                    ...stamp(root, { files: [file, ...members, ...inputs, ...upgrade] }),
+                    ...stamp(root, { files: [...members, ...inputs, ...upgrade] }),
                 };
             }),
             ...Record.fromIterableWith(nodes, (node) => [

@@ -93,7 +93,7 @@ const MSBuild = {
         const { analyzer } = Array.headNonEmpty(parts);
         const missing = Array.dedupe(parts.flatMap(Struct.get('missing')));
         const present = Array.dedupe(parts.flatMap(Struct.get('present')));
-        const variables = Array.dedupe(parts.flatMap(Struct.get('variables')).map(String.toUpperCase));
+        const environment = ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...Array.dedupe(parts.flatMap(Struct.get('variables')).map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))];
         const failures = new Map(parts.flatMap(Struct.get('failures')).map(({ file, message }) => [file, message] as const));
         return {
             nodes: Array.dedupeWith(parts.flatMap(Struct.get('nodes')), (left, right) => left.file === right.file),
@@ -103,13 +103,7 @@ const MSBuild = {
                 const ancestors = new Set(NxWorkspace.ancestorsOrSelf(root));
                 const read = new Set(files);
                 const near = (probes: readonly string[]) => probes.filter((at) => !read.has(at) && (NxWorkspace.isContained(posix.relative(root, at)) || ancestors.has(posix.dirname(at))));
-                return {
-                    sources: Array.dedupe([...MsbuildAnalyzer.settings(root), ...[...files, ...near(missing)].map(escapeGlob), ...analyzer.sources]),
-                    listings: Array.dedupe([...listings, ...near(present)]).map(escapeGlob),
-                    installed: Array.dedupe([...analyzer.installed, ...installed]),
-                    executables: ['dotnet'],
-                    environment: ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...variables.map((ignoreCase) => ({ ignoreCase }))],
-                };
+                return { sources: [...MsbuildAnalyzer.settings(root), ...[...files, ...near(missing)].map(escapeGlob), ...analyzer.sources], listings: [...listings, ...near(present)].map(escapeGlob), installed: [...analyzer.installed, ...installed], executables: ['dotnet'], environment };
             },
             upgrade: (root: string, solution: string, workloads?: string) => {
                 const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer.binary)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;

@@ -290,7 +290,7 @@ internal sealed partial class Workspace(string root, ProjectCollection collectio
              from include in Expanded(instance, element.Include, element.ContainingProject.FullPath)
              where include.AsSpan().ContainsAny('*', '?')
              let glob = MSBuildGlob.Parse(instance.Directory, include)
-             where glob.IsLegal && Under(glob.FixedDirectoryPart, root) && Path.TrimEndingDirectorySeparator(glob.FixedDirectoryPart) != folder
+             where glob.IsLegal && Under(glob.FixedDirectoryPart, root) && !folder.Equals(Path.TrimEndingDirectorySeparator(glob.FixedDirectoryPart), StringComparison.OrdinalIgnoreCase)
              select (glob, toSeq(instance.GetItems(element.ItemType)).Map(static item => item.GetMetadataValue("FullPath")).Filter(glob.IsMatch).Strict())).Strict();
         ImmutableArray<string> Patterns(Seq<string> read, Func<string, bool> kept) {
             FrozenSet<string> held = read.ToFrozenSet(StringComparer.Ordinal);

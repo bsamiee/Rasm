@@ -64,6 +64,16 @@ const build = executor.batch(
                             },
                         } = Array.headNonEmpty(group);
                         yield* Effect.forEach(Array.dedupe(group.map(({ options }) => NxWorkspace.dataDirectory(root, 'msbuild', `${options.project}.lock`))).toSorted(), Runtime.hold, { discard: true });
+                        yield* Effect.forEach(
+                            group.flatMap(({ options }) => options.outputs ?? []).map((at) => resolve(root, at.replaceAll('\\', ''))),
+                            (at) =>
+                                fs.stat(at).pipe(
+                                    Effect.map(({ type }) => type === 'Directory'),
+                                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                                    (folder) => Effect.when(fs.remove(at, { recursive: true }), folder),
+                                ),
+                            { discard: true },
+                        );
                         const single = group.length === 1;
                         const subject = yield* single
                             ? Effect.succeed([file])
