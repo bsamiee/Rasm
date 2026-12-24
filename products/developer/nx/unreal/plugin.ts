@@ -113,7 +113,7 @@ const plugin = Plugin({
                       { concurrency: 'unbounded' },
                   );
               });
-        const prefixes = prepared.flat(2);
+        const prefixes = prepared.flat().flat();
         const installs = Record.map(Array.groupBy(prefixes, Struct.get('root')), (rows) => ({
             sources: rows.flatMap(Struct.get('sources')),
             installed: rows.flatMap(Struct.get('installed')),
@@ -162,8 +162,6 @@ const plugin = Plugin({
             const roots = unique(Record.values(manifest.nx.packages).map(Struct.get('root')));
             const native = Struct.pick(installs, roots);
 
-            // --- [COMPILES]
-
             const staged = prefixes.filter(({ owner, loader }) => (isProjectFile ? contained.has(owner) : owner === descriptor || transitive.includes(owner)) && loaders.includes(loader));
             const producers = Array.dedupeWith(staged, (one, other) => one.root === other.root && one.target === other.target).map((prefix): TargetDependencyConfig => ({ projects: [NxWorkspace.projectAt(prefix.root)], target: prefix.target }));
             const prerequisites = [...(isProjectFile ? dep(Array.difference(transitive, [...contained]), install) : dep(transitive, build)), ...producers];
@@ -171,8 +169,6 @@ const plugin = Plugin({
             const step = { cache: true, weight: cores, inputs: [...inputs, ...(producers.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])], ...(prerequisites.length > 0 && { dependsOn: prerequisites }) };
             const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
             const compiling = { ...editor, ...(staged.length > 0 && { packages: Record.fromIterableWith(staged, ({ destination, folder }) => [destination, folder]) }) };
-
-            // --- [PROJECT_TARGETS]
 
             const pluginDirs = folders(manifest);
             const located = pluginDirs.map((folder) => ({ folder, at: posix.join(root, folder) })).filter(({ at }) => NxWorkspace.isContained(at));
@@ -185,8 +181,6 @@ const plugin = Plugin({
                 }),
                 row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...step, options: { ...compiling, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
             ];
-
-            // --- [PLUGIN_TARGETS]
 
             const [hosts, users] = Array.partition(
                 loaders,

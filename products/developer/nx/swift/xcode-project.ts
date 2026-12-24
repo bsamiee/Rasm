@@ -30,8 +30,6 @@ interface Reference {
     readonly path?: string | undefined;
 }
 
-type Installed = Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>>;
-
 const listOf = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const scriptInputs = (files: string, lists: string) => Schema.Struct({ files: listOf(Schema.String), lists: listOf(Schema.String), script: Schema.optionalKey(Schema.String) }).pipe(Schema.encodeKeys({ files, lists }));
 const BuildSettings = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
@@ -95,7 +93,7 @@ const plistValues = Effect.fnUntraced(function* (text: string, key: string) {
 
 // --- [CONTAINERS]
 
-const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Installed }>) {
+const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
     const entries = (yield* NxWorkspace.list(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));

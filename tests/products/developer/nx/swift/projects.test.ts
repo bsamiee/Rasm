@@ -101,8 +101,9 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             'packages/consumer/Sources/Tool/main.swift': 'import Provider\nprint(shared)\n',
             ...scheme('PackageOwner.xcworkspace', 'Provider', { builds: ['Provider'], folder: 'packages/provider' }),
         });
+        const graphs = await repeated(workspace);
 
-        expect((await repeated(workspace)).map(({ dependencies }) => linked(dependencies['Tool']))).toStrictEqual([['Provider-Package'], ['Provider-Package']]);
+        expect(graphs.map(({ dependencies }) => linked(dependencies['Tool']))).toStrictEqual([['Provider-Package'], ['Provider-Package']]);
     });
 
     it('links a product to the package its reference names, aliased or not, hashing the sources of that product alone', async ({ workspace, swiftpm }) => {
@@ -132,8 +133,9 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
 
     it('links an Xcode project whose build file folder holds the output of another project to that project', async ({ workspace, xcode }) => {
         workspace.write({ ...xcode, 'libs/helper/project.json': Formatter.formatJson({ name: 'helper', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/apps/Viewer/Sources/Generated.swift'] } } }), 'apps/Viewer/Sources/Generated.swift': 'public let generated = 1\n' });
+        const graphs = await repeated(workspace);
 
-        expect((await repeated(workspace)).map(({ dependencies }) => linked(dependencies['Viewer']))).toStrictEqual([
+        expect(graphs.map(({ dependencies }) => linked(dependencies['Viewer']))).toStrictEqual([
             ['Middle', 'Probe', 'helper'],
             ['Middle', 'Probe', 'helper'],
         ]);
@@ -152,8 +154,9 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             ...application('apps/Studio/Studio.xcodeproj', { project: { packages: [{ kind: 'local', path: '../..' }] }, target: { 'build-settings': { INFOPLIST_FILE: '$(SRCROOT)/Info.plist' }, 'package-product-members': [{ package: '..', 'product-name': 'Studio', 'build-phase': { 'build-phase': 'frameworks' } }] } }),
             ...scheme('Suite.xcworkspace', 'Suite', { builds: ['Core', 'Studio'], projects: ['apps/Studio/Studio.xcodeproj'] }),
         });
+        const graphs = await repeated(workspace);
 
-        expect((await repeated(workspace)).map(({ dependencies }) => [linked(dependencies['Suite-Package']), linked(dependencies['Studio'])])).toStrictEqual([
+        expect(graphs.map(({ dependencies }) => [linked(dependencies['Suite-Package']), linked(dependencies['Studio'])])).toStrictEqual([
             [['Core', 'Studio'], ['Core']],
             [['Core', 'Studio'], ['Core']],
         ]);

@@ -194,10 +194,11 @@ const SwiftPackage = {
                             const flags = active
                                 .filter(({ tool }) => tool === language)
                                 .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${posix.join(at, value)}`), ...(unsafeFlags?.value ?? [])]);
-                            const standard = flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(standards[language] ?? undefined, (stated) => `-std=${stated}`);
+                            const standard = flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(standards[language] ?? undefined, (standardName) => `-std=${standardName}`);
                             return { plain: flags.filter((flag) => !STANDARD_FLAG.test(flag)), standard: Array.fromNullishOr(standard) };
                         };
-                        const [c, cxx] = [flagsOf('c'), flagsOf('cxx')];
+                        const c = flagsOf('c');
+                        const cxx = flagsOf('cxx');
                         const usages = (target.pluginUsages ?? []).flatMap(({ plugin }) => Array.fromNullishOr(plugin));
                         const references = [
                             ...target.dependencies.flatMap(({ byName, target: sibling, product }) => [...Array.fromNullishOr(byName ?? sibling).map(([used]) => ({ used, owner: null, local: names.has(used) })), ...Array.fromNullishOr(product).map(([used, owner]) => ({ used, owner, local: false }))]),

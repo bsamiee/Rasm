@@ -381,13 +381,11 @@ const plugin = Plugin({
                 const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
                 const generic = ['-destination', 'generic/platform=macOS'] as const;
 
-                // --- [SCOPES]
-
                 const scopeOf = (entries: AnalyzedScheme['testables'], files: readonly string[]) => {
                     const projects = projectsFrom([...entries.map(Struct.get('container')), ...(released ? [path] : [])]);
-                    const direct = entries.flatMap(({ container: at, target }) => packageAt(at).flatMap((local) => [local, ...local.targets.filter((member) => member.name === target), ...productTargets(local, [target])]));
+                    const entered = entries.flatMap(({ container: at, target }) => packageAt(at).flatMap((local) => [local, ...local.targets.filter((member) => member.name === target), ...productTargets(local, [target])]));
                     const linked = projects.flatMap(({ products }) => Record.collect(products, (at, names) => packageAt(at).flatMap((local) => [local, ...productTargets(local, names)])).flat());
-                    return { projects, files, members: reach([...direct, ...linked]) };
+                    return { projects, files, members: reach([...entered, ...linked]) };
                 };
                 const scopeFor = (action: keyof AnalyzedScheme['actions'], selected = schemes) =>
                     scopeOf(
@@ -425,8 +423,6 @@ const plugin = Plugin({
                 ];
                 const buildInputs = inputsFor(buildScope);
 
-                // --- [TARGETS]
-
                 const generating = codegen.map(() => targetName('codegen'));
                 const compiling = [...(released ? [`^${targetName('build')}`, `^${targetName('codegen')}`] : []), ...generating];
                 const dependsOn = compiling.length > 0 ? { dependsOn: compiling } : {};
@@ -457,8 +453,6 @@ const plugin = Plugin({
                           });
                 const analyzing = compiled.some((at) => SwiftPackage.clang.extensions.has(extname(at))) || (!released && checkScope.members.some((member) => 'moduleType' in member && member.moduleType === 'ClangTarget')) || appSources.length > 0 || linted.length > 0;
                 const analyzed = (configuration: string, added: readonly string[] = []) => ({ runs: analyses(added), ...lint(configuration, appSources, { folders: [] }) });
-
-                // --- [TESTS]
 
                 const tests = suiteSchemes.flatMap(({ name: scheme, plans, testables }) =>
                     (plans.length === 0 ? [{ name: undefined, file: undefined, default: true, codeCoverage: false, entries: testables }] : plans).map(({ name: plan, file: planFile, default: primary, codeCoverage = false, entries }) => {
@@ -496,8 +490,6 @@ const plugin = Plugin({
                 };
                 const hostedTests = tests.filter(({ hosted }) => hosted.length > 0);
                 const testCounts = [defaults.length, ...Record.values(plans).map(Array.length)];
-
-                // --- [DELIVERY]
 
                 const installation = output === undefined ? join(xcodeCache, 'Installation', name) : join(output, 'installation');
                 const installable = schemes.flatMap(({ name: scheme, archive, launch }) =>

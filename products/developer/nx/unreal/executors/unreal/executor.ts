@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
