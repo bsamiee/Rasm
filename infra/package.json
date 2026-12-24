@@ -12,6 +12,7 @@
         "@cloudflare/build-output-utils": "catalog:",
         "@nx/devkit": "catalog:",
         "@pulumi/cloudflare": "catalog:",
+        "@pulumi/command": "catalog:",
         "@pulumi/docker": "catalog:",
         "@pulumi/docker-build": "catalog:",
         "@pulumi/doppler": "link:sdks/doppler/nodejs",

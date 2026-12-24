@@ -13,6 +13,9 @@ warnings    = "deny"    # Any warn-level lint, replayed ones included, stops the
 [target.'cfg(target_env = "msvc")']
 linker = "rust-lld"
 
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-Zuse-sync-unwind=yes"] # Unwind tables for call sites alone, as Apple's linker refuses an `__eh_frame` section above 16 MB
+
 # --- [ENV] ------------------------------------------------------------------------------
 
 [env]

@@ -352,6 +352,7 @@
           requires = [ "base" ];
           variables.AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
           packages = [
+            inputs.platform.inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code
             pkgs.local.mq
             pkgs.local.docker-client
             pkgs.regctl
@@ -367,6 +368,7 @@
           packages = [
             pkgs._1password-cli
             pkgs.doppler
+            pkgs.local.boat
             pkgs.local.pulumi
           ];
         };
