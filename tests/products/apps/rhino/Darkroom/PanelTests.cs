@@ -47,11 +47,12 @@ public sealed class PanelTests(Fixtures fixtures) {
             from ready in IO.lift(() => Assert.True(present, "The Darkroom panel did not open"))
             let changes = HostEvent.Of(opened.Session.Changed)
             from closed in RhinoHost.Observed(changes.Choose(static state => state.Layout.Panel != PanelState.Docked ? Some(state.Layout.Panel) : None),
-                IO.lift(() => Rhino.UI.Panels.OpenPanel(Rhino.UI.PanelIds.ObjectProperties, makeSelectedPanel: true)))
+                IO.lift(() => Rhino.UI.Panels.OpenPanel(Rhino.UI.PanelIds.Layers, makeSelectedPanel: true)))
             from shown in visible
             from again in DarkroomPanel.Interface.Show(doc)
             from restored in RhinoHost.Observed(changes.Choose(state => state.Layout.Panel != closed ? Some(state.Layout.Panel) : None), open)
             from active in visible
+            from left in DarkroomPanel.Interface.Toggle(doc, PanelState.Closed)
             select (ReferenceEquals(opened.Session, again.Session), closed, !shown, restored, active)).OnMainThread);
 
         Assert.True(same);
