@@ -243,7 +243,12 @@ internal static partial class Workspace {
                     || item.EvaluatedInclude.Equals("Microsoft.Testing.Platform.MSBuild", StringComparison.OrdinalIgnoreCase)));
         string Placed(string output) => Relative(root, Path.GetFullPath(Path.Combine(folder, output)));
         static string Assembly(ProjectInstance instance)
-            => ProjectPath(instance, Flag(instance, "ProduceReferenceAssembly") && instance.GetPropertyValue("TargetRefPath").Length > 0 ? "TargetRefPath" : "TargetPath");
+            => Flag(instance, "ProduceReferenceAssembly") switch {
+                true when Flag(instance, "SkipCopyBuildProduct") || instance.GetPropertyValue("CopyBuildOutputToOutputDirectory").Equals("false", StringComparison.OrdinalIgnoreCase)
+                    => toSeq(instance.GetItems("IntermediateRefAssembly")).Head.Map(static item => item.GetMetadataValue("FullPath")).IfNone(() => ProjectPath(instance, "TargetPath")),
+                true when instance.GetPropertyValue("TargetRefPath").Length > 0 => ProjectPath(instance, "TargetRefPath"),
+                _ => ProjectPath(instance, "TargetPath"),
+            };
         static Seq<string> Written(ProjectInstance instance) {
             string output = ProjectPath(instance, "OutputPath");
             string intermediate = ProjectPath(instance, "IntermediateOutputPath");

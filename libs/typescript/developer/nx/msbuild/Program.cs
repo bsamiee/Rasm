@@ -12,7 +12,7 @@ namespace MsbuildAnalyzer;
 internal sealed record Outcome(string? Project, bool Success, string TerminalOutput, long StartTime, long EndTime);
 
 public sealed class Outcomes : ILogger {
-    private readonly ConcurrentQueue<(string? Project, bool Error, string Text)> _said = new();
+    private readonly ConcurrentDictionary<Option<string>, ConcurrentQueue<(bool Error, string Text)>> _said = new();
     private readonly ConcurrentDictionary<int, (bool Entry, bool Requested, DateTime Began)> _started = new();
 
     LoggerVerbosity ILogger.Verbosity { get => LoggerVerbosity.Minimal; set { } }
@@ -20,8 +20,8 @@ public sealed class Outcomes : ILogger {
     string? ILogger.Parameters { get => null; set { } }
 
     public void Initialize(IEventSource eventSource) {
-        eventSource.ErrorRaised += (_, error) => _said.Enqueue((error.ProjectFile, Error: true, string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")));
-        eventSource.WarningRaised += (_, warning) => _said.Enqueue((warning.ProjectFile, Error: false, string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}")));
+        eventSource.ErrorRaised += (_, error) => _said.GetOrAdd(Optional(error.ProjectFile), static _ => new()).Enqueue((Error: true, string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")));
+        eventSource.WarningRaised += (_, warning) => _said.GetOrAdd(Optional(warning.ProjectFile), static _ => new()).Enqueue((Error: false, string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}")));
         eventSource.ProjectStarted += (_, started) => Optional(started.BuildEventContext).Iter(at => _started.TryAdd(at.ProjectContextId, (
             Entry: started is { TargetNames: not "Restore", ParentProjectBuildEventContext: null or { ProjectContextId: BuildEventContext.InvalidProjectContextId } },
             Requested: started.ParentProjectBuildEventContext is { } parent && _started.GetValueOrDefault(parent.ProjectContextId).Entry,
@@ -29,7 +29,7 @@ public sealed class Outcomes : ILogger {
         eventSource.ProjectFinished += (_, finished) => Optional(finished.BuildEventContext)
             .Map(at => _started.GetValueOrDefault(at.ProjectContextId))
             .Filter(static run => run.Requested)
-            .Map(run => (run.Began, Said: toSeq(_said).Filter(line => string.Equals(line.Project, finished.ProjectFile, StringComparison.Ordinal))))
+            .Map(run => (run.Began, Said: finished.ProjectFile is { } file && _said.TryRemove(Some(file), out ConcurrentQueue<(bool Error, string Text)>? lines) ? toSeq(lines) : Seq<(bool Error, string Text)>()))
             .Iter(run => Console.Error.WriteLine(JsonSerializer.Serialize(new Outcome(
                 finished.ProjectFile,
                 finished.Succeeded && !run.Said.Exists(static line => line.Error),
@@ -38,7 +38,7 @@ public sealed class Outcomes : ILogger {
                 new DateTimeOffset(finished.Timestamp).ToUnixTimeMilliseconds()), Program.s_json)));
     }
 
-    public void Shutdown() { }
+    public void Shutdown() => toSeq(_said.Values).Bind(static group => toSeq(group)).Map(static line => line.Text).Distinct().Iter(Console.Error.WriteLine);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

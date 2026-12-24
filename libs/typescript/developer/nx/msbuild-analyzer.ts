@@ -1,11 +1,10 @@
-import { basename, dirname, format, join, parse, posix, relative } from 'node:path';
+import { basename, dirname, format, join, parse, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { escapeGlob, hashArray, normalizePath } from '@nx/devkit';
+import { escapeGlob, hashArray } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
 import { Boolean, Config, Effect, FileSystem, Option, Result, Schema, Struct } from 'effect';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
-import { isContainedRelativePath } from 'nx/src/utils/path';
 import { hashWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { NxError } from '#/errors';
@@ -24,20 +23,18 @@ const Limits = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptiona
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const relativize = (workspaceRoot: string, at: string) => normalizePath(relative(workspaceRoot, at));
-
 const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
     const fs = yield* FileSystem.FileSystem;
-    const folder = relativize(workspaceRoot, dirname(PROJECT));
+    const folder = NxWorkspace.relativize(workspaceRoot, dirname(PROJECT));
     const [host, packaged, source] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(PACKAGED), fs.exists(PROJECT)], { concurrency: 'unbounded' });
-    const editable = source && isContainedRelativePath(folder);
+    const editable = source && NxWorkspace.isContained(folder);
     const sources = editable
         ? [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,packages.lock.json}'), ...NxWorkspace.ancestorsOrSelf(folder).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.targets']
         : [];
     return Result.fromNullishOr(host, () => NxError.of({ _tag: 'Missing', expected: 'dotnet' }, 'MSBuild')).pipe(
         Result.filterOrFail(
             () => editable || packaged,
-            () => NxError.of({ _tag: 'Missing', expected: relativize(workspaceRoot, PACKAGED) }, 'MSBuild'),
+            () => NxError.of({ _tag: 'Missing', expected: NxWorkspace.relativize(workspaceRoot, PACKAGED) }, 'MSBuild'),
         ),
         Result.map((dotnet) => ({
             dotnet,

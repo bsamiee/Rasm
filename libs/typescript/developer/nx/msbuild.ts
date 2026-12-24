@@ -2,7 +2,7 @@ import { posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext, isCI } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Duration, Effect, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Array, Config, Duration, Effect, Filter, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { NxError } from '#/errors';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
@@ -10,6 +10,7 @@ import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const LINE_ENDING = /\r\n?|\n/gv;
 const VERSION = /^<Version\b(?:[^"'>]|"[^"]*"|'[^']*')*>(?<body>(?:<!--[\s\S]*?-->|[^<])*?)<\/Version\s*>/dv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,12 +26,7 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], Schema.Array(Schema.String)),
                 ...Struct.Record(
                     ['platforms', 'nativeRuntimes'],
-                    Schema.Array(Schema.String).pipe(
-                        Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
-                            decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
-                            encode: SchemaGetter.passthroughSubtype(),
-                        }),
-                    ),
+                    Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() })),
                 ),
                 projectType: Schema.Literals(['application', 'library']),
                 benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), arguments: Schema.Array(Schema.String) })),
@@ -114,7 +110,7 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
                     ? Option.some(Number(text.startsWith('\uFEFF')))
                     : Option.fromUndefinedOr(
                           text
-                              .matchAll(/\r\n?|\n/gv)
+                              .matchAll(LINE_ENDING)
                               .drop(line - 2)
                               .next().value,
                       ).pipe(Option.map((ending) => ending.index + ending[0].length));
