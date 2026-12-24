@@ -8,16 +8,10 @@ import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, Layer, Queue, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Multipart } from 'effect/http';
-import { onTestFinished, vi } from 'vitest';
+import { vi } from 'vitest';
+import { hostPlatform } from '#/host-platform';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const machine = vi.hoisted((): { platform?: NodeJS.Platform; arch?: NodeJS.Architecture } => ({}));
-
-vi.mock(import('node:process'), async (actual) => {
-    const process = await actual();
-    return Object.defineProperties({ ...process }, { platform: { enumerable: true, get: () => machine.platform ?? process.platform }, arch: { enumerable: true, get: () => machine.arch ?? process.arch } });
-});
 
 const it = makeMethods(Workspace.it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)));
 
@@ -36,17 +30,16 @@ it('check accepts a manifest the Blender extension builder takes and fails on on
     await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
 });
 
+const archived = (platform: string, version = '1.2.3') => `marker_tools-${version}-${platform.replace('-', '_')}.zip`;
+const { host, other } = hostPlatform;
+
 it.for([
-    { pack: 'a host pack', configuration: undefined, attached: ['marker_tools-1.2.3-linux_x64.zip'] },
-    { pack: 'a release pack', configuration: 'release', attached: ['marker_tools-1.2.3-linux_x64.zip', 'marker_tools-1.2.3-macos_arm64.zip'] },
+    { pack: 'a host pack', configuration: undefined, attached: [archived(host)] },
+    { pack: 'a release pack', configuration: 'release', attached: [host, other].map((platform) => archived(platform)).toSorted() },
 ])('attach sends $attached of $pack beside archives left by an earlier version and another configuration', async ({ configuration, attached }, { expect, log, workspace }) => {
-    const held = ['marker_tools-1.2.2-linux_x64.zip', 'marker_tools-1.2.3-linux_x64.zip', 'marker_tools-1.2.3-macos_arm64.zip'];
-    onTestFinished(() => {
-        Object.assign(machine, { platform: undefined, arch: undefined });
-    });
-    Object.assign(machine, { platform: 'linux', arch: 'x64' });
+    const held = [archived(host, '1.2.2'), archived(host), archived(other)];
     workspace
-        .write({ '.gitignore': '*.zip\n', 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'apps/marker/blender_manifest.toml': manifest('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n'), ...Object.fromEntries(held.map((name) => [`apps/marker/${name}`, name])) })
+        .write({ '.gitignore': '*.zip\n', 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'apps/marker/blender_manifest.toml': manifest('1.2.3', `platforms = ["${host}", "${other}"]\n`), ...Object.fromEntries(held.map((name) => [`apps/marker/${name}`, name])) })
         .committed();
     const graph = await workspace.graph(blender);
 
@@ -54,7 +47,12 @@ it.for([
 
     const [upload = ''] = String(log.mock.lastCall?.[0]).split('\n');
 
-    expect(upload.split(' ').flatMap((word) => (word.endsWith('.zip') ? [basename(word)] : []))).toStrictEqual(attached);
+    expect(
+        upload
+            .split(' ')
+            .flatMap((word) => (word.endsWith('.zip') ? [basename(word)] : []))
+            .toSorted(),
+    ).toStrictEqual(attached);
 });
 
 it.live('nx-release-publish uploads the archives whose platform the configured store lacks, signed with the configured credential', ({ workspace }) =>

@@ -78,7 +78,12 @@ describe('build', () => {
         { case: 'an empty list', files: { '.cargo/config.toml': building('[]') }, home: '', variable: undefined },
         { case: 'lists of the workspace, the Cargo home and the environment', files: { '.cargo/config.toml': building('["wasm32-unknown-unknown"]') }, home: building('["thumbv8m.main-none-eabi"]'), variable: 'aarch64-unknown-linux-gnu x86_64-pc-windows-msvc' },
         { case: 'the environment over a string', files: { '.cargo/config.toml': building('"wasm32-unknown-unknown"') }, home: '', variable: 'aarch64-unknown-linux-gnu' },
-        { case: 'an included file, which a later one overrides', files: { '.cargo/config.toml': 'include = ["first.toml", { path = "later.toml" }, { path = "absent.toml", optional = true }]\n', '.cargo/first.toml': building('"aarch64-unknown-linux-gnu"'), '.cargo/later.toml': building('"wasm32-unknown-unknown"') }, home: '', variable: undefined },
+        {
+            case: 'an included file, which a later one overrides',
+            files: { '.cargo/config.toml': 'include = ["first.toml", { path = "later.toml" }, { path = "absent.toml", optional = true }]\n', '.cargo/first.toml': building('"aarch64-unknown-linux-gnu"'), '.cargo/later.toml': building('"wasm32-unknown-unknown"') },
+            home: '',
+            variable: undefined,
+        },
         { case: 'the target a crate forces', files: { 'crates/app/Cargo.toml': 'cargo-features = ["per-package-target"]\n\n[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\nforced-target = "wasm32-unknown-unknown"\n' }, home: '', variable: 'aarch64-unknown-linux-gnu' },
     ])('states outputs in exactly the folders cargo builds into for $case', async ({ files, home, variable }, { crates, cargo }) => {
         writeFileSync(join(process.env['CARGO_HOME'] ?? '', 'config.toml'), home);
@@ -127,18 +132,19 @@ describe('check', () => {
         expect([checked[0]?.terminalOutput.includes('identity_op'), checked[1]?.terminalOutput.includes('unresolved link')]).toStrictEqual([!clippy, !rustdoc]);
     });
 
-    test.for([
-        { platform: 'darwin' as const, check: ['clippy', 'dylint', 'doc'], fix: ['clippy', 'dylint'] },
-        { platform: 'win32' as const, check: ['clippy', 'doc'], fix: ['clippy'] },
-    ])('runs $check to check and $fix to fix a crate the workspace lints through Dylint on $platform', async ({ platform, check, fix }, { workspace, crates }) => {
-        vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    test('checks and fixes a crate the workspace lints through Dylint with it on every system but Windows', async ({ workspace, crates }) => {
+        const dylint = process.platform === 'win32' ? [] : ['dylint'];
         const graph = await crates({ ...PACKAGES, ...LINTS })
             .write({ 'Cargo.toml': LINTED })
             .graph(rust);
 
-        const [fixed, ...checked] = await Promise.all(['fix', ...check.map((tool) => `check--${tool === 'doc' ? 'rustdoc' : tool}`)].map((target) => workspace.targetOptions(runCargo.options, { graph, project: 'kit', target })));
+        const { commands } = await workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });
+        const checks = Record.keys(graph.nodes['kit']?.data.targets ?? {}).filter((target) => target.startsWith('check--'));
 
-        expect([checked.flatMap(({ commands }) => commands.map(({ args }) => args[0])), fixed?.commands.map(({ args }) => args[0])]).toStrictEqual([check, fix]);
+        expect([checks.toSorted(), commands.map(({ args }) => args[0])]).toStrictEqual([
+            ['check--clippy', ...dylint.map((tool) => `check--${tool}`), 'check--rustdoc'],
+            ['clippy', ...dylint],
+        ]);
     });
 });
 

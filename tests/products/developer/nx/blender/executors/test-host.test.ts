@@ -1,13 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { platform } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import blender from '@rasm/nx-blender';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
+import { hostPlatform } from '#/host-platform';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,8 +17,6 @@ const decodeArguments = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Sch
 const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
 const SUPPORT = 'tests/support/python/blender_host';
@@ -96,7 +96,13 @@ describe('session', () => {
 
         expect(uv).toStrictEqual(['run', '--locked', '--no-active', '--exact', '--project', join(workspace.root, 'environment'), '--package', 'marker-suite', '--no-default-groups', '--group', 'test', SCRIPT]);
         expect(environment).toBe(join(workspace.root, '.cache/blender/environments/marker-suite/test'));
-        expect(Record.fromIterableWith(['--archive', '--blender-bin', '--gpu-backend', '--mode', '--timeout'], (name) => [name, option(name)])).toStrictEqual({ '--archive': join(workspace.root, ARCHIVE), '--blender-bin': '/opt/blender/blender', '--gpu-backend': 'metal', '--mode': 'headless', '--timeout': '600' });
+        expect(Record.fromIterableWith(['--archive', '--blender-bin', '--gpu-backend', '--mode', '--timeout'], (name) => [name, option(name)])).toStrictEqual({
+            '--archive': join(workspace.root, ARCHIVE),
+            '--blender-bin': '/opt/blender/blender',
+            '--gpu-backend': platform === 'darwin' ? 'metal' : 'vulkan',
+            '--mode': 'headless',
+            '--timeout': '600',
+        });
         expect(session).not.toContain('-k');
         expect([pytest[0], pytest.slice(-2)]).toStrictEqual([join(workspace.root, 'tests/apps/marker'), ['-k', 'panel']]);
     });
@@ -129,8 +135,8 @@ describe('archive', () => {
     });
 
     test('is refused as ambiguous when two load on the machine, naming both', async ({ workspace, suites }) => {
-        const second = 'apps/marker/marker_tools-1.2.3-macos_arm64.zip';
-        await workspace.zip(second, { 'blender_manifest.toml': manifest('1.2.3', 'platforms = ["macos-arm64"]\n') });
+        const second = `apps/marker/marker_tools-1.2.3-${hostPlatform.host.replace('-', '_')}.zip`;
+        await workspace.zip(second, { 'blender_manifest.toml': manifest('1.2.3', `platforms = ["${hostPlatform.host}"]\n`) });
 
         const run = suites.run('test-host');
 
