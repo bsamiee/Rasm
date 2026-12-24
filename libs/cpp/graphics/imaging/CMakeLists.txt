@@ -7,12 +7,14 @@ endif()
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 set(package_dependencies rasm-shading)
-file(GLOB layouts CONFIGURE_DEPENDS pixel_format.h "*/*.h")
+file(GLOB layouts CONFIGURE_DEPENDS "*/*.h")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 if(APPLE)
+    list(APPEND layouts pixel_format.h)
+    set_source_files_properties(pixel_format.h PROPERTIES LANGUAGE OBJC)
     add_library(rasm-imaging-shaders STATIC pixel_format.m)
     target_frameworks(rasm-imaging-shaders PRIVATE Metal Foundation)
 else()

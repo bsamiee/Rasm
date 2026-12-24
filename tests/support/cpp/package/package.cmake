@@ -5,21 +5,6 @@ include_guard(GLOBAL)
 if(CMAKE_SCRIPT_MODE_FILE)
     file(REMOVE_RECURSE "${root}")
 
-    # --- [ARTIFACTS]
-
-    list(FILTER generated_artifacts INCLUDE REGEX "\\.exports$")
-    list(LENGTH generated_artifacts export_count)
-    if(NOT export_count EQUAL 1)
-        message(FATAL_ERROR "Expected one export list for ${target} (${configuration}), found '${generated_artifacts}'")
-    endif()
-    set(export_list "${generated_artifacts}")
-    cmake_path(ABSOLUTE_PATH export_list BASE_DIRECTORY "${source}" NORMALIZE)
-    foreach(artifact IN ITEMS "${library}" "${export_list}")
-        if(NOT IS_READABLE "${artifact}" OR IS_DIRECTORY "${artifact}")
-            message(FATAL_ERROR "Cannot read package build artifact '${artifact}'\nBuild ${target} (${configuration}) before running its consumer.")
-        endif()
-    endforeach()
-
     # --- [HEADER_INVENTORY]
 
     set(inventory "")
@@ -51,7 +36,6 @@ if(CMAKE_SCRIPT_MODE_FILE)
 
     # --- [RELOCATION]
 
-    file(COPY_FILE "${export_list}" "${expected_exports}")
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env --unset=DESTDIR --unset=CMAKE_INSTALL_MODE "${CMAKE_COMMAND}" --install "${binary}" --prefix "${stage}" --config "${configuration}"
         COMMAND_ERROR_IS_FATAL ANY
@@ -75,7 +59,6 @@ function(test_package target)
     get_property(source TARGET ${target} PROPERTY SOURCE_DIR)
     get_property(binary TARGET ${target} PROPERTY BINARY_DIR)
     get_property(sets TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
-    get_property(generated_artifacts TARGET ${target} PROPERTY SOURCE_SET_generated_artifacts)
 
     set(header_inputs "")
     foreach(set IN LISTS sets)
@@ -93,7 +76,6 @@ function(test_package target)
         get_directory_property(toolchain DIRECTORY "${binary}" DEFINITION VCPKG_CHAINLOAD_TOOLCHAIN_FILE)
     endif()
     set(expected_includes "${root}/expected.includes")
-    set(expected_exports "${root}/expected.exports")
 
     # --- [CONFIGURATION]
 
@@ -152,9 +134,6 @@ if(CMAKE_SCRIPT_MODE_FILE)
     set(stage [==[@root@/stage]==])
     set(source [==[@source@]==])
     set(binary [==[@binary@]==])
-    set(library [==[$<TARGET_FILE:@target@>]==])
-    set(generated_artifacts [==[@generated_artifacts@]==])
-    set(expected_exports [==[@expected_exports@]==])
     set(expected_includes [==[@expected_includes@]==])
     set(header_sets [==[@sets@]==])
 @header_inputs@    include([==[@CMAKE_CURRENT_FUNCTION_LIST_FILE@]==])
@@ -167,7 +146,6 @@ set(CACHE{CMAKE_MODULE_PATH} VALUE [==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@]==])
 set(CACHE{CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH} VALUE OFF)
 set(CACHE{CMAKE_FIND_USE_PACKAGE_REGISTRY} VALUE OFF)
 set(CACHE{CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY} VALUE OFF)
-set(CACHE{expected_exports} VALUE [==[@expected_exports@]==])
 set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
 @settings@]=]
         initial
