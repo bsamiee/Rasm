@@ -248,6 +248,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
 |  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
 |  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
+|  [27]   | `UseRoslynCompilerCache`                                      | Root props        | Compiler outputs reused within each checkout |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -328,7 +329,8 @@ Inference rules:
 - Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `upgrade` restores updated versions and rewrites their lock files
+- `nx clean rasm -c cache` removes the compiler cache `ROSLYN_CACHE_PATH` names inside its checkout
+- `upgrade` removes that cache, as a moved compiler or analyzer changes every key, restores updated versions and rewrites their lock files
 
 `upgrade` candidates per catalog row:
 - Prereleases count when published no earlier than the current pin, and labels holding a commit hash never count
