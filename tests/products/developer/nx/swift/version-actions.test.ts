@@ -107,7 +107,7 @@ describe(SwiftVersionActions, () => {
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', manifest);
         const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*rewritten/sv);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/mismatch .*expected 1\.1\.0, actual 5\.5\.5/v);
         expect(tree.read('packages/my-lib/Viewer.xcodeproj/project.xcproj', 'utf-8')).toBe(manifest);
     });
 

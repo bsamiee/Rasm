@@ -1,42 +1,32 @@
-import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
-import { pathToFileURL } from 'node:url';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Xcconfig } from '@rasm/nx/xcconfig';
-import { Array, Cause, Effect, FileSystem, Function, Glob, Match, Option, Order, Predicate, Record, RegExp, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Glob, Option, Predicate, Record, RegExp, Result, Schema, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
 import { XcodeProject } from '#/xcode-project';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const CONTAINERS = '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}';
 const SDK = 'macosx';
 const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
-const FRAMEWORK_HOSTS = { Metal: 'metal', MetalFX: 'metal', Vision: 'vision' } as const;
-const WORKSPACE_SCHEME_GLOB = '**/{*.xcworkspace/contents.xcworkspacedata,*.xcworkspace/xcshareddata/xcschemes/*.xcscheme}';
-const METAL_VERSION = { runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` };
+const XCODE_VERSION = { runtime: 'xcodebuild -version' };
 const APPLE_TOOLCHAIN = [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
-const STANDARD_FLAG = /^--?std=/v;
-const C_FAMILY_SOURCES = [
-    { extensions: ['.c'], language: 'c', flags: [] },
-    { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
-    { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
-    { extensions: ['.mm'], language: 'cxx', flags: ['-fobjc-arc', '-fmodules', '-fno-cxx-modules'] },
-] as const;
-const C_FAMILY_EXTENSIONS = new Set<string>(C_FAMILY_SOURCES.flatMap(({ extensions }) => extensions));
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
-const UNCACHEABLE_TIDY_FLAGS = new Set(['-M', '-MM', '-MG', '-save-temps', '-fmodules', '-fcxx-modules', '-fimplicit-modules', '--precompile', '--precompile-reduced-bmi']);
-const UNCACHEABLE_TIDY_PREFIXES = ['-save-temps=', '-fmodules-cache-path', '-fprebuilt-module-path', '-fmodule-header'] as const;
+const UNCACHED_TIDY_FLAGS = ['@', '-M', '-save-temps', '-fmodule', '-fcxx-modules', '-fimplicit-modules', '-fprebuilt-module-path', '--precompile'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DescribedPackage = ReturnType<typeof describePackage>;
-type PackageGraphNode = DescribedPackage | DescribedPackage['targets'][number];
+type LocalPackage = Omit<SwiftPackage, 'targets'> & { readonly listings: readonly string[]; readonly title: string; readonly root: string; readonly built: boolean; readonly targets: readonly PackageTarget[] };
+type PackageTarget = SwiftPackage['targets'][number] & { readonly root: string };
+type PackageNode = LocalPackage | PackageTarget;
 type AnalyzedScheme = Effect.Success<ReturnType<typeof XcodeProject.analyze>>['containers'][number]['schemes'][number];
-type Host = (typeof FRAMEWORK_HOSTS)[keyof typeof FRAMEWORK_HOSTS];
+type Argv = Array.NonEmptyReadonlyArray<string>;
 
 interface ProjectPart {
     readonly file: string;
@@ -44,1129 +34,775 @@ interface ProjectPart {
     readonly name: string;
     readonly technology: 'swift' | 'xcode';
     readonly targets: readonly Plugin['TargetRow'][];
-    readonly manifest?: string | undefined;
-    readonly feed?: string | undefined;
+    readonly release?: { readonly manifest: string; readonly feed?: string | undefined } | undefined;
     readonly buildFiles?: readonly string[];
     readonly clean?: Plugin['CleanContribution'] | undefined;
-    readonly hosted?: { readonly host: Host; readonly deps: readonly string[] };
-    readonly bench?: { readonly host: Host | undefined };
-    readonly host?: Host | undefined;
+    readonly host?: PackageTarget['host'];
+    readonly dependencies?: readonly string[];
 }
 
 const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), exportOptions: Schema.optionalKey(Schema.NonEmptyString), swiftlint: Schema.optionalKey(Schema.NonEmptyString) });
-const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rowName = ({ verb, merge, technology }: Plugin['TargetRow']) => [verb, ...(merge === true ? [technology] : [])].join('--');
 const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
-const isNativeTarget = (moduleType: string) => moduleType === 'SystemLibraryTarget' || moduleType === 'ClangTarget';
-const isBenchmarkTarget = ({ pluginUsages }: SwiftPackage['targets'][number]) => pluginUsages.some(({ plugin }) => plugin?.[0] === 'BenchmarkPlugin');
-const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
-const linkedTargets = (local: DescribedPackage, products?: readonly string[]) => (products === undefined ? local.targets : findProductTargets(local, products));
-
-const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
-
-const describePackage = ({
-    file,
-    decoded,
-    files,
-    packageManifest,
-    listings,
-    bundled,
-    builder,
-}: {
-    readonly file: string;
-    readonly decoded: SwiftPackage;
-    readonly files: readonly string[];
-    readonly packageManifest: readonly string[];
-    readonly listings: readonly string[];
-    readonly bundled: readonly string[];
-    readonly builder: { readonly name: string; readonly root: string } | undefined;
-}) => {
-    const folder = dirname(file);
-    const { name, root } = builder ?? { name: decoded.name, root: folder };
-    const standards = { c: decoded.cLanguageStandard, cxx: decoded.cxxLanguageStandard };
-    const isBenchmarkPackage = decoded.targets.some(isBenchmarkTarget);
-    const plugins = new Set(decoded.targets.filter(({ type }) => type === 'plugin').map(Struct.get('name')));
-    const executables = decoded.products.filter(({ type }) => 'executable' in type);
-    const manifests = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
-    const targets = decoded.targets.map((target) => {
-        const at = NxWorkspace.normalizeRoot(posix.join(folder, target.path));
-        const debugSettings = target.settings.filter(({ condition: { config = 'debug', platformNames = [] } = {} }) => config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')));
-        const flagsFor = (language: 'c' | 'cxx') =>
-            debugSettings.filter(({ tool }) => tool === language).flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]);
-        const cFlags = flagsFor('c');
-        const cxxFlags = flagsFor('cxx');
-        const nonStandard = (flag: string) => !STANDARD_FLAG.test(flag);
-        const compilerFlags = Record.map({ c: cFlags, cxx: cxxFlags }, (flags, language) => [
-            ...(language === 'cxx' ? cFlags.filter(nonStandard) : []),
-            ...flags.filter(nonStandard),
-            ...Array.fromNullishOr(flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(standards[language], (standard) => `-std=${standard}`)),
-        ]);
-        const headerRoot = HEADER_ROOTS[target.moduleType]?.(at, target.publicHeadersPath);
-        const headerInputs = Array.dedupe(debugSettings.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => join(at, value))))
-            .filter(NxWorkspace.isWorkspacePath)
-            .map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}'));
-        const excluded = (target.pluginUsages.length === 0 ? target.exclude : []).map((row) => join(at, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(relative(headerRoot, path)));
-        const [ownPlugins, foreignPlugins] = Array.partition(
-            target.pluginUsages.flatMap(({ plugin }) => Array.fromNullishOr(plugin)),
-            ([used, owner]) => (owner === null && plugins.has(used) ? Result.succeed(used) : Result.fail({ used, owner })),
-        );
-        const isBenchSuite = isBenchmarkPackage && target.type === 'executable';
-        const linkedFrameworks = new Set(target.settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework?.value) : [])));
-        const linkedHost = Record.toEntries(FRAMEWORK_HOSTS).find(([framework]) => linkedFrameworks.has(framework))?.[1];
-        return {
-            ...target,
-            at,
-            root: isBenchSuite || (!isBenchmarkPackage && target.type !== 'test' && target.name !== decoded.name) ? at : root,
-            bench: isBenchSuite ? { gated: isBenchmarkTarget(target), linked: linkedHost } : undefined,
-            product: !isBenchmarkPackage && target.type === 'executable' ? executables.findLast(({ targets: members }) => members.includes(target.name))?.name : undefined,
-            plist: bundled.find((held) => held === join(at, 'Info.plist')),
-            entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
-            uses: [...target.productDependencies, ...foreignPlugins],
-            builds: [...target.targetDependencies, ...ownPlugins],
-            headerRoot,
-            host: target.type === 'test' ? linkedHost : undefined,
-            headers: Array.fromNullishOr(headerRoot).map((dir) => `-I${dir}`),
-            compilerFlags,
-            inputs: [
-                ...manifests,
-                NxWorkspace.fileset(at, '**/*'),
-                ...(target.resources.some((path) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]),
-                ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
-                ...headerInputs,
-                ...target.reads.map((path) => NxWorkspace.fileset(path)),
-                ...(target.shaders ? [METAL_VERSION] : []),
-                ...target.pkgConfig.map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
-            ],
-        };
-    });
-    const requirements = decoded.remoteDependencies
-        .flatMap(({ url, ranges }) => ranges.map((range) => [url, range] as const))
-        .filter(([url, range]) => !isAbsolute(url) && [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(range.upperBound, bump(SemVer.release(range.lowerBound)))))
-        .map(([url, { lowerBound }]) => ({ package: folder, url, from: SemVer.format(lowerBound) }));
-    return {
-        file,
-        folder,
-        name,
-        root,
-        title: decoded.name,
-        built: builder !== undefined,
-        isBenchmarkPackage,
-        hasRemoteDependencies: decoded.remoteDependencies.some(({ url }) => !isAbsolute(url)),
-        platforms: decoded.platforms,
-        products: decoded.products,
-        published: files,
-        targets,
-        requirements,
-        locals: decoded.localDependencies,
-        inputs: manifests,
-        sources: [escapeGlob(file), join(escapeGlob(folder), 'Package@swift-*.swift'), ...packageManifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ at }) => join(escapeGlob(at), '**/*.swift'))],
-        listings,
-    };
-};
+const rowName = ({ verb, merge, technology }: Plugin['TargetRow']) => [verb, ...(merge === true ? [technology] : [])].join('--');
+const productTargets = ({ products, targets }: LocalPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
+const joinDefined = (...words: readonly (string | undefined)[]) => words.filter(Predicate.isNotUndefined).join('-');
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}',
+    glob: CONTAINERS,
     options: Options,
     versionActions: true,
     dependencies: ({ projects }) => {
-        const consumers = Record.collect(projects, (name, data) =>
-            decodeBuildFiles(data.metadata).pipe(
-                Option.map(({ buildFiles }) => buildFiles.map((at) => ({ source: name, at }))),
-                Option.getOrElse(Array.empty<{ readonly source: string; readonly at: string }>),
-            ),
-        ).flat();
-        return Array.match(consumers, {
-            onEmpty: Array.empty<RawProjectGraphDependency>,
-            onNonEmpty: (list) => {
-                const outputs = Record.collect(projects, (name, data) =>
-                    Array.dedupe(
-                        Record.collect(
-                            Record.filter(data.targets ?? {}, ({ outputs: o }) => o !== undefined),
-                            (target, { configurations = {} }) => [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))].flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data })),
-                        ).flat(),
-                    ).flatMap((output) => (output.startsWith('!') ? [] : [{ name, covering: Glob.make(`${output}{,/**}`, { dot: true }), ancestors: new Set(NxWorkspace.ancestorsOrSelf(output)) }])),
-                ).flat();
-                return list.flatMap(({ source, at }) => Array.dedupe(outputs.filter(({ name, covering, ancestors }) => name !== source && (Glob.match(covering, at) || ancestors.has(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })));
-            },
-        });
+        const consumers = Record.collect(projects, (source, { metadata }) => Option.match(decodeBuildFiles(metadata), { onNone: () => [], onSome: ({ buildFiles }) => buildFiles.map((at) => ({ source, at })) })).flat();
+        const producers =
+            consumers.length === 0
+                ? []
+                : Record.collect(projects, (name, data) =>
+                      Array.dedupe(
+                          Record.collect(data.targets ?? {}, (target, { outputs, configurations = {} }) =>
+                              outputs === undefined ? [] : [undefined, ...Record.keys(configurations)].flatMap((configuration) => getOutputsForTargetAndConfiguration({ project: name, target, ...(configuration !== undefined && { configuration }) }, {}, { name, type: 'lib', data })),
+                          ).flat(),
+                      )
+                          .filter((output) => !output.startsWith('!'))
+                          .map((output) => ({ name, covering: Glob.make(`${output}{,/**}`, { dot: true }), ancestors: new Set(NxWorkspace.ancestorsOrSelf(output)) })),
+                  ).flat();
+        return consumers.flatMap(({ source, at }) => Array.dedupe(producers.filter(({ name, covering, ancestors }) => name !== source && (Glob.match(covering, at) || ancestors.has(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })));
     },
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot } = context;
-        const fs = yield* FileSystem.FileSystem;
-        const compilation = { weight: context.cores };
-        const packageFiles = context.configFiles.filter((file) => basename(file) === 'Package.swift').toSorted();
+        const { options, workspaceRoot, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot, cores } = context;
+        const configFiles = context.configFiles.toSorted();
+        const manifests = configFiles.filter((file) => basename(file) === 'Package.swift');
         const [{ machine }, { NewerToolsError, SwiftPackage }, { bench }] = yield* Effect.all([Effect.promise(() => import('node:os')), Effect.promise(() => import('#/swift-package')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
-        const [reader, bundledGlob] = yield* Effect.all([SwiftPackage.open({ workspaceRoot, manifests: packageFiles, cacheRoot }), platform === 'darwin' ? glob(['**/{Info.plist,*.entitlements}']) : Effect.succeed(Array.empty<readonly string[]>())], { concurrency: 'unbounded' });
-        const configFiles = Array.isReadonlyArrayEmpty(reader.installed) ? [] : context.configFiles;
-        const allFiles = new Set(configFiles);
-        const manifests = packageFiles.filter((file) => allFiles.has(file));
-        const legacyProjects = configFiles.filter((file) => basename(file) === 'project.pbxproj' && !allFiles.has(join(dirname(file), 'project.xcproj')));
-        const containerFiles = configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))).toSorted();
-        const markers = new Map(containerFiles.map((file) => [dirname(file), file] as const));
-        const markerOf = (containerPath: string) => markers.get(containerPath) ?? containerPath;
-        const scratchOf = SwiftPackage.scratch(cacheRoot);
+        const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
+        const available = reader.installed.length > 0;
+        const containerFiles = available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
+        const xcodeCache = join(cacheRoot, 'xcode');
+        const derivedData = join(xcodeCache, 'DerivedData');
+        const analysis = yield* XcodeProject.analyze(workspaceRoot, containerFiles);
+        const xcconfigs = yield* context.env('XCODE_XCCONFIG_FILE').pipe(
+            Option.toArray,
+            Effect.forEach((at) => Xcconfig.layers(workspaceRoot, resolve(workspaceRoot, at))),
+        );
+        const [xcconfigOverride, xcconfigInstalled] = Array.partition(xcconfigs.flat(), ({ path }) => Result.liftPredicate(relativize(path), NxWorkspace.isWorkspacePath, () => path));
+        const containers = yield* Effect.forEach(
+            analysis.containers,
+            Effect.fnUntraced(function* (container) {
+                const { path, file, schemes, buildFiles } = container;
+                const workspace = extname(path) === '.xcworkspace';
+                const packaging = Array.dedupe(schemes.filter(({ containers: held }) => workspace && held.some(isPackagePath)).map(Struct.get('name')));
+                const owners = analysis.containers.filter((other) => extname(other.path) === '.xcworkspace' && other.projects.includes(path));
+                const root = workspace ? path : dirname(path);
+                const documents = buildFiles.filter((at) => NxWorkspace.isContained(at) && extname(at) === '.icon');
+                return {
+                    ...container,
+                    root,
+                    released: !workspace,
+                    inputs: [file, ...container.inputs, ...xcconfigOverride],
+                    schemes: schemes.filter(({ containers: held }) => held.length > 0),
+                    packages: new Set(
+                        schemes
+                            .flatMap(Struct.get('containers'))
+                            .filter(isPackagePath)
+                            .map((at) => resolve(workspaceRoot, at)),
+                    ),
+                    codegen: yield* Effect.forEach(documents.slice(0, 1), () => context.codegen({ root, technology: 'xcode', module: `${context.pluginName}/icons`, options: { documents } })),
+                    name: Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(path, extname(path)),
+                    built: Predicate.isTupleOf(owners, 1) ? owners[0] : container,
+                };
+            }),
+        );
+        const sourceFolders = Array.dedupe(containers.flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isWorkspacePath);
+        const sourceGlobs = sourceFolders.map((at) => posix.join(escapeGlob(at), `**/*{.swift,${[...SwiftPackage.clang.extensions].join(',')}}`));
+        const sourceFiles = new Map(Array.zip(sourceFolders, sourceGlobs.length > 0 ? yield* glob(sourceGlobs) : []));
+        const sourcesAt = (at: string) => [at, ...(sourceFiles.get(at) ?? [])];
+        const [packages, unread] = yield* Effect.partition(available ? manifests : [], (file) => Effect.mapBoth(reader.read(file), { onFailure: (error) => ({ file, error }), onSuccess: ({ decoded, listings }) => ({ ...decoded, listings }) }), { concurrency: 'unbounded' });
+        const [newer, unreadable] = Array.partition(unread, ({ file, error }) => (Schema.is(NewerToolsError)(error) ? Result.succeed(error.message) : Result.fail({ file, error })));
+        const locals = packages.map((held): LocalPackage => {
+            const builder = containers.findLast((container) => container.packages.has(resolve(workspaceRoot, held.folder)));
+            const { name, root } = builder ?? { name: held.name, root: held.folder };
+            return { ...held, title: held.name, name, root, built: builder !== undefined, targets: held.targets.map((target) => ({ ...target, root: target.separate ? target.at : root })) };
+        });
+        const modules = locals.flatMap(Struct.get('targets'));
+        const [aliases, direct] = Array.partition(modules, (target) => (target.linked ? Result.succeed(target) : Result.fail(target)));
+        const nativeOwners = new Map([...direct, ...aliases].toReversed().flatMap((target) => (target.headerRoot === undefined ? [] : [[target.at, target] as const])));
+        const ownsCheck = (target: PackageTarget) => target.headerRoot === undefined || (!target.cmake && nativeOwners.get(target.at) === target);
+        const rootOf = (node: PackageNode) => ('headerRoot' in node && node.headerRoot !== undefined ? (nativeOwners.get(node.at)?.root ?? node.root) : node.root);
+        const byFolder = new Map(locals.map((local) => [resolve(workspaceRoot, local.folder), local] as const));
+        const packageAt = (at: string) => Array.fromNullishOr(byFolder.get(resolve(workspaceRoot, at)));
+        const links = locals.flatMap((local) => {
+            const required = local.localDependencies.flatMap(({ key, path }) => Array.fromNullishOr(byFolder.get(path)).map((owner) => ({ key, owner })));
+            const used = Array.cartesian(
+                local.targets.flatMap((from) => from.productDependencies.map((use) => ({ from, ...use }))),
+                required,
+            ).filter(([{ owner }, { key }]) => owner === null || owner.toLowerCase() === key);
+            const linkedOwners = new Set(used.map(([, { owner }]) => owner));
+            return [
+                ...required.filter(({ owner }) => !linkedOwners.has(owner)).map(({ owner }) => ({ from: local, to: owner })),
+                ...local.targets.flatMap((from) => local.targets.filter(({ name }) => from.targetDependencies.includes(name)).map((to) => ({ from, to }))),
+                ...used.flatMap(([{ from, used: product }, { owner }]) => productTargets(owner, [product]).map((to) => ({ from, to }))),
+            ];
+        });
+        const { reach } = Reach<PackageNode>(
+            [...locals, ...modules],
+            links.map(({ from, to }) => [from, to] as const),
+        );
+        const inputsOf = (nodes: readonly PackageNode[]) => nodes.flatMap(Struct.get('inputs'));
+        const projectContainers = new Map(containers.filter(Struct.get('released')).map((container) => [container.path, container] as const));
+        const projectsFrom = (paths: readonly string[]) =>
+            Reach.from(
+                paths.flatMap((at) => Array.fromNullishOr(projectContainers.get(at))),
+                ({ projects }) => projects.flatMap((at) => Array.fromNullishOr(projectContainers.get(at))),
+            );
+        const compilation = { weight: cores };
         const runTarget = (technology: ProjectPart['technology'] | 'swiftlint', verb: string, target: TargetConfiguration): Plugin['TargetRow'] => ({
             verb,
             technology,
             ...((verb === 'test' || verb === 'test-host') && { toolchain: SwiftPackage.home }),
-            merge: verb === 'check',
-            target: { executor: executor('run'), cache: true, ...target },
+            merge: verb === 'check' || verb === 'fix',
+            target: { executor: executor('run'), ...(verb !== 'fix' && { cache: true }), ...target },
         });
-        const xcodeCache = join(cacheRoot, 'xcode');
-        const derivedData = join(xcodeCache, 'DerivedData');
-        const sourcePackages = join(xcodeCache, 'SourcePackages');
-        const bundled = bundledGlob[0] ?? [];
-        const xcodeReport = yield* XcodeProject.analyze(workspaceRoot, containerFiles);
-        const xcconfigLayers = yield* context.env('XCODE_XCCONFIG_FILE').pipe(
-            Option.toArray,
-            Effect.forEach((at) => Xcconfig.layers(workspaceRoot, resolve(workspaceRoot, at))),
-        );
-        const [xcconfigOverride, xcconfigInstalled] = Array.partition(xcconfigLayers.flat(), ({ path }) => Result.liftPredicate(relativize(path), NxWorkspace.isWorkspacePath, () => path));
-        const xcodeCacheable = Array.isReadonlyArrayEmpty(xcconfigInstalled);
-        const containers = xcodeReport.containers.map((container) => {
-            const { path, schemes } = container;
-            const isWs = extname(path) === '.xcworkspace';
-            const packaging = Array.dedupe(schemes.filter((s) => isWs && s.containers.some(isPackagePath)).map(Struct.get('name')));
-            const ownerWorkspaces = xcodeReport.containers.filter((e) => extname(e.path) === '.xcworkspace' && e.projects.includes(path));
-            const root = isWs ? path : dirname(path);
-            const documents = container.buildFiles.filter((at) => NxWorkspace.isContained(at) && extname(at) === '.icon');
-            return {
-                ...container,
-                inputs: [...container.inputs, ...xcconfigOverride],
-                schemes: schemes.filter((s) => s.containers.length > 0),
-                packages: schemes
-                    .flatMap(Struct.get('containers'))
-                    .filter(isPackagePath)
-                    .map((at) => resolve(workspaceRoot, at)),
-                file: markerOf(path),
-                root,
-                codegen: Array.isReadonlyArrayNonEmpty(documents) ? [context.codegen({ root, technology: 'xcode', module: `${context.pluginName}/icons`, options: { documents } })] : [],
-                name: Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(path, extname(path)),
-                built: Predicate.isTupleOf(ownerWorkspaces, 1) ? ownerWorkspaces[0].path : path,
-            };
-        });
-        const analyzedContainers = yield* Effect.forEach(containers, (container) => Effect.map(Effect.all(container.codegen), (codegen) => ({ ...container, codegen })));
-        const builtPaths = Array.dedupe(analyzedContainers.flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isWorkspacePath);
-        const referencedPaths = Array.dedupe([...builtPaths, ...analyzedContainers.flatMap(Struct.get('scriptFiles')).filter(NxWorkspace.isWorkspacePath)]);
-        const referencedStats = yield* Effect.forEach(
-            referencedPaths,
-            (at) =>
-                fs.stat(join(workspaceRoot, at)).pipe(
-                    Effect.map(({ type }) => [at, Option.some(type)] as const),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([at, Option.none<FileSystem.File.Type>()] as const)),
-                ),
-            { concurrency: 'unbounded' },
-        );
-        const pathTypes = new Map(referencedStats);
-        const builtDirs = builtPaths.filter((at) => {
-            const type = pathTypes.get(at) ?? Option.none<FileSystem.File.Type>();
-            return Option.contains(type, 'Directory') || (Option.isNone(type) && extname(at) === '');
-        });
-        const nativeGlobs = builtDirs.map((at) => join(escapeGlob(at), `**/*{${[...C_FAMILY_EXTENSIONS].join(',')}}`));
-        const swiftGlobs = builtDirs.map((at) => join(escapeGlob(at), '**/*.swift'));
-        const [nativeFiles, swiftFiles] = yield* builtDirs.length > 0 ? Effect.all([glob(nativeGlobs), glob(swiftGlobs)], { concurrency: 'unbounded' }) : Effect.succeed([Array.empty<readonly string[]>(), Array.empty<readonly string[]>()] as const);
-        const nativeInputs = new Set([...builtPaths.filter((at) => C_FAMILY_EXTENSIONS.has(extname(at))), ...builtDirs.filter((_, index) => (nativeFiles[index]?.length ?? 0) > 0)]);
-        const swiftByBuiltPath = new Map(Array.zip(builtDirs, swiftFiles));
-        const xcodeFailures = Record.toEntries(xcodeReport.failures).map(([containerPath, reason]) => [markerOf(containerPath), new Cause.UnknownError(containerPath, reason)] as const);
-        const packageEntries = yield* Effect.forEach(
-            manifests,
-            (file) =>
-                Effect.gen(function* () {
-                    const described = yield* reader.read(file);
-                    const packageManifest = Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))
-                        .map(relativize)
-                        .filter(NxWorkspace.isContained);
-                    const files = yield* Effect.forEach(packageManifest, (at) => NxWorkspace.decodeFile(PackageFiles, at, { root: workspaceRoot }).pipe(Effect.map(({ files: entries }) => entries.map((entry) => posix.join(posix.dirname(at), entry)))));
-                    return { file, ...described, files: files.flat(), packageManifest };
-                }).pipe(
-                    Effect.result,
-                    Effect.map((entry) => [file, entry] as const),
-                ),
-            { concurrency: 'unbounded' },
-        );
-        const [describedPackages, failedPackages] = Array.partition(packageEntries, ([file, result]) =>
-            Result.match(result, { onFailure: (error) => Result.fail([file, error] as const), onSuccess: (entry) => Result.succeed(describePackage({ ...entry, bundled, builder: analyzedContainers.findLast(({ packages }) => packages.includes(resolve(workspaceRoot, dirname(file)))) })) }),
-        );
-        const newerTools = Schema.is(NewerToolsError);
-        const [newerManifests, packageFailures] = Array.partition(failedPackages, ([file, error]) => (newerTools(error) ? Result.succeed([file, error.message] as const) : Result.fail([file, error] as const)));
-        const moduleTargets = describedPackages.flatMap(Struct.get('targets'));
-        const nativePaths = Array.dedupe(moduleTargets.filter(({ moduleType }) => isNativeTarget(moduleType)).map(Struct.get('at')));
-        const realNativePaths = new Map(
-            yield* Effect.forEach(
-                nativePaths,
-                (at) =>
-                    fs.realPath(join(workspaceRoot, at)).pipe(
-                        Effect.map(relativize),
-                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(at)),
-                        Effect.map((real) => [at, NxWorkspace.isWorkspacePath(real) ? real : at] as const),
-                    ),
-                { concurrency: 'unbounded' },
-            ),
-        );
-        const nativeRootOf = (at: string) => realNativePaths.get(at) ?? at;
-        const cmakeMarkers = Array.dedupe([...realNativePaths.values()]).map((at) => escapeGlob(join(at, 'CMakeLists.txt')));
-        const cmakeRoots = new Set((yield* cmakeMarkers.length > 0 ? glob(cmakeMarkers) : Effect.succeed(Array.empty<readonly string[]>())).flat().map((file) => dirname(file)));
-        const ownedNativeTargets = Array.groupBy(
-            moduleTargets.filter(({ moduleType }) => isNativeTarget(moduleType)),
-            ({ at }) => nativeRootOf(at),
-        );
-        const nativeOwner = (real: string) => ownedNativeTargets[real]?.find(({ at }) => at === real) ?? ownedNativeTargets[real]?.[0];
-        const rootOf = (node: PackageGraphNode) => {
-            const real = 'moduleType' in node && isNativeTarget(node.moduleType) ? nativeRootOf(node.at) : undefined;
-            return UndefinedOr.match(real, { onUndefined: () => node.root, onDefined: (at) => (cmakeRoots.has(at) ? at : (nativeOwner(at)?.root ?? node.root)) });
+
+        // --- [PACKAGES]
+
+        const tidyTargets = (target: PackageTarget): readonly Plugin['TargetRow'][] => {
+            const reached = reach([target]);
+            const included = Array.dedupe(reached.flatMap((node) => ('headerRoot' in node ? Array.fromNullishOr(node.headerRoot) : []))).map((dir) => `-I${dir}`);
+            const sources = Array.groupBy(
+                target.sources.map((at) => posix.join(target.at, at)),
+                extname,
+            );
+            const headers = Array.groupBy(target.headers, extname);
+            const languages = { c: { filter: [], flags: [...included, ...target.compilerFlags.c] }, cxx: { filter: [`--header-filter=(^|/)${RegExp.escape(target.at)}/`], flags: [...included, ...target.compilerFlags.cxx] } } as const;
+            const invocations = [
+                ...SwiftPackage.clang.sources.map(({ extensions, language, flags }) => ({ files: extensions.flatMap((extension) => sources[extension] ?? []), language, flags })),
+                { files: headers['.h'] ?? [], language: 'c' as const, flags: ['-x', 'c-header'] },
+                { files: CXX_HEADERS.flatMap((extension) => headers[extension] ?? []), language: 'cxx' as const, flags: ['-x', 'c++-header'] },
+            ].flatMap(({ files, language, flags }) => (files.length === 0 ? [] : [{ files, filter: languages[language].filter, flags: [...flags, ...languages[language].flags] }]));
+            const lint = (cached: boolean, ...added: readonly string[]) =>
+                invocations.map(({ files, filter, flags }): Argv => {
+                    const argv = ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...added, ...files, '--', ...flags] as const;
+                    return cached && !flags.some((flag) => UNCACHED_TIDY_FLAGS.some((prefix) => flag.startsWith(prefix))) ? ['clang-tidy-cache', ...argv] : argv;
+                });
+            const configured = Array.dedupe([target.at, ...Array.fromNullishOr(target.headerRoot)].flatMap(NxWorkspace.ancestorsOrSelf)).map((at) => NxWorkspace.fileset(at, '.clang-tidy'));
+            return invocations.length === 0
+                ? []
+                : [
+                      runTarget('swift', 'check', { inputs: [...inputsOf(reached), ...configured, { runtime: 'clang-tidy --version' }, { runtime: `xcrun --sdk ${SDK} clang --version | head -n 1` }], options: { sdk: SDK, runs: [], checks: lint(true) } }),
+                      runTarget('swift', 'fix', { options: { sdk: SDK, runs: lint(false, '--fix', '--warnings-as-errors=-*') } }),
+                  ];
         };
-        const ownsNativeCheck = (target: (typeof moduleTargets)[number]) => !isNativeTarget(target.moduleType) || (!cmakeRoots.has(nativeRootOf(target.at)) && nativeOwner(nativeRootOf(target.at)) === target);
-        const clangHeaderRoots = Array.dedupe(moduleTargets.filter(ownsNativeCheck).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot).map(nativeRootOf)));
-        const clangHeaderGlobs = clangHeaderRoots.map((dir) => join(escapeGlob(dir), `**/*{.h,${CXX_HEADERS.join(',')}}`));
-        const clangHeadersByRoot = new Map(Array.zip(clangHeaderRoots, clangHeaderGlobs.length > 0 ? yield* glob(clangHeaderGlobs) : []));
-        const native = PLATFORMS.some((supported) => supported === platform);
-        const undescribed = native ? Array.difference(packageFiles, manifests) : [];
-        const warningsByFile = Array.groupBy(
-            [
-                ...undescribed.slice(0, 1).map((file) => [file, `no project from ${undescribed.join(', ')}: no Swift toolchain`] as const),
-                ...newerManifests,
-                ...Array.cartesian(
-                    describedPackages.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at }))),
-                    manifests,
-                )
-                    .filter(([{ file, at }, inner]) => inner !== file && NxWorkspace.ancestors(inner).includes(at))
-                    .map(([{ file }, inner]) => [file, `${inner}: compiled into a target of ${file}, exclude or move it`] as const),
-            ],
-            ([file]) => file,
-        );
-        const warningsFor = (file: string) => (warningsByFile[file] ?? []).map(([, message]) => message);
-        const packagesByDir = new Map(describedPackages.map((local) => [resolve(workspaceRoot, local.folder), local] as const));
-        const links = describedPackages.flatMap((local) => {
-            const localDeps = local.locals.flatMap(({ key, path }) => Array.fromNullishOr(packagesByDir.get(path)).map((owner) => ({ key, owner })));
-            const matchedUses = Array.cartesian(
-                local.targets.flatMap((from) => from.uses.map((use) => ({ from, ...use }))),
-                localDeps,
-            ).filter(([{ owner }, { key }]) => owner === null || owner.toLowerCase() === key);
-            const linkedOwners = new Set(matchedUses.map(([, { owner }]) => owner));
+        const packageParts = locals.flatMap((local): readonly ProjectPart[] => {
+            const { file, folder, name, root, title, built, benchmarks, products, targets, requirements } = local;
+            const technology = 'swift' as const;
+            const scratch = SwiftPackage.scratch(cacheRoot, folder);
+            const releaseProducts = SwiftPackage.products(scratch, 'Release');
+            const closure = Reach.from([local], ({ localDependencies: held }) => held.flatMap(({ path }) => Array.fromNullishOr(byFolder.get(path))));
+            const remote = closure.some(Struct.get('remote'));
+            const localOwners = Array.dedupe(closure.map(Struct.get('name'))).filter((owner) => owner !== name);
+            const resolvedLock = remote ? [NxWorkspace.fileset(folder, 'Package.resolved')] : [];
+            const hashed = (members: readonly PackageTarget[], from: readonly PackageNode[] = [local]) => [...inputsOf(reach([...from, ...members])), ...resolvedLock];
+            const buildInputs = hashed(targets.filter(({ type }) => type !== 'test'));
+            const testInputs = hashed(targets);
+            const releasing = products.some(({ shipped, dynamic }) => shipped || dynamic);
+            const emitting = products.filter(({ targets: members }) => !members.every((member) => targets.some((target) => target.name === member && target.moduleType === 'SystemLibraryTarget')));
+            const portable = Array.isReadonlyArrayNonEmpty(emitting) && emitting.every(({ binaries }) => binaries.length > 0) && NxWorkspace.isWorkspacePath(scratch);
+            const outputsOf = (configuration: 'Debug' | 'Release') => {
+                const bin = SwiftPackage.products(scratch, configuration);
+                return portable ? [...products.flatMap(({ binaries }) => binaries.flatMap((at) => [at, `${at}.dSYM`])).map((at) => NxWorkspace.fileset(join(bin, at))), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : [];
+            };
+            const pin = (at: string, ...flags: readonly string[]) => ['--package-path', folder, '--scratch-path', at, ...flags, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.caching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
+            const debugBuild = ['swift', 'build', ...pin(scratch)] as const;
+            const releaseBuild = [...debugBuild, '--configuration', 'release'] as const;
+            const builds = { debug: { runs: [debugBuild], outputs: outputsOf('Debug') }, release: { runs: [releaseBuild], outputs: outputsOf('Release') } };
+            const checks = `Checks ${title} by building its SwiftPM targets`;
+            const portableSuite = targets.find(({ type, host }) => type === 'test' && host === undefined);
+            const hosted = built ? [] : targets.flatMap((target) => (target.type === 'test' && target.host !== undefined ? [{ ...target, host: target.host }] : []));
+            const packageTargets: readonly Plugin['TargetRow'][] = [
+                ...(built || benchmarks
+                    ? []
+                    : [
+                          runTarget(technology, 'build', {
+                              ...compilation,
+                              cache: portable,
+                              inputs: buildInputs,
+                              options: builds.debug,
+                              configurations: builds,
+                              ...(releasing && { defaultConfiguration: 'release' }),
+                              metadata: { description: `Builds ${title}${releasing ? ' in release by default' : ''}${portable ? ', caching its product files' : ''}`, help: Plugin.help('swift build --help', '--product', products[0]?.name ?? title) },
+                          }),
+                          ...(containers.some((container) => container.root === root)
+                              ? []
+                              : [
+                                    portable
+                                        ? { verb: 'check', technology, target: { executor: 'nx:noop', dependsOn: [targetName('build')], inputs: buildInputs, metadata: { description: checks } } }
+                                        : runTarget(technology, 'check', { ...compilation, inputs: buildInputs, options: { runs: [releasing ? releaseBuild : debugBuild] }, metadata: { description: checks } }),
+                                ]),
+                          ...(portableSuite === undefined
+                              ? []
+                              : [
+                                    runTarget(technology, 'test', {
+                                        ...compilation,
+                                        inputs: testInputs,
+                                        options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...hosted.flatMap((target) => ['--skip', `^${RegExp.escape(target.name)}\\.`])]] },
+                                        metadata: { help: Plugin.help('swift test --help', '--filter', portableSuite.name) },
+                                    }),
+                                ]),
+                      ]),
+                upgrade({
+                    technology,
+                    inputs: testInputs,
+                    ...(localOwners.length > 0 && { dependsOn: [{ projects: localOwners, target: targetName('upgrade'), params: 'forward' as const }] }),
+                    options: { commands: [{ executor: executor('upgrade'), options: { packages: [folder], requirements } }] },
+                    description: `Moves the remote requirements of ${title} to the newest releases their ranges allow and updates Package.resolved`,
+                    help: 'swift package update --help',
+                }),
+            ];
+            const scratches = Array.dedupe([scratch, ...(benchmarks ? Record.values(bench.modes).map(({ traits }) => SwiftPackage.traited(scratch, traits).scratch) : [])]);
+            const clean: Plugin['CleanContribution'] = {
+                patterns: scratches.map((at) => `${Glob.escape(at)}/!(artifacts|checkouts|repositories|workspace-state.json)`),
+                cachePatterns: scratches.map(Glob.escape),
+                metadata: { description: `Removes the build artifacts of each build folder of ${title}, trait builds included, and under configuration cache each whole build folder, dependency checkouts included` },
+            };
+            const suites = (built ? [] : targets).flatMap((target): readonly ProjectPart[] => {
+                const { suite } = target;
+                const inputs = Array.dedupe(hashed([target], []));
+                const traited = SwiftPackage.traited(scratch, bench.modes.timed.traits);
+                const output = options.outputPath === undefined ? {} : { outputDir: resolveOutput(options.outputPath, target.at, target.name) };
+                const row = { technology, toolchain: SwiftPackage.home, ...compilation, inputs };
+                return suite === undefined
+                    ? []
+                    : [
+                          {
+                              file,
+                              name: target.name,
+                              root: target.at,
+                              technology,
+                              host: links.some(({ from, to }) => from === target && 'shaders' in to && to.shaders) ? 'metal' : target.host,
+                              targets: [
+                                  runTarget(technology, 'build', {
+                                      ...compilation,
+                                      cache: false,
+                                      inputs,
+                                      options: { runs: [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] },
+                                      metadata: { description: `Builds benchmark target ${target.name} of ${title} in release`, help: Plugin.help('swift build --help', '--jobs', '4') },
+                                  }),
+                                  suite.gated
+                                      ? Plugin.bench(context, {
+                                            ...row,
+                                            options: { packagePath: folder, target: target.name, ...output },
+                                            configurations: { stacks: { mode: 'stacks' } },
+                                            description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, comparing it with the merge base`,
+                                            help: 'swift package benchmark --help',
+                                        })
+                                      : Plugin.bench(context, { ...row, options: { packagePath: folder, mode: 'executable', executable: target.name, ...output }, description: `Runs companion executable ${target.name} of ${title} in release`, help: 'swift run --help' }),
+                              ],
+                          },
+                      ];
+            });
+            const hosts = Array.dedupe(suites.map(Struct.get('host')));
+            const deliver = (target: PackageTarget, project: { readonly root: string; readonly name: string }): Pick<ProjectPart, 'targets' | 'release'> => {
+                const { product, plist } = target;
+                const signed = { run: [...releaseBuild, '--product', product ?? ''], sign: ['codesign', '--force', '--options', 'runtime', ...target.entitlements.flatMap((at) => ['--entitlements', at])], executable: join(releaseProducts, product ?? '') };
+                const inputs = hashed(productTargets(local, Array.fromNullishOr(product)).filter(({ type }) => type !== 'test'));
+                const productDir = options.outputPath === undefined ? releaseProducts : join(resolveOutput(options.outputPath, project.root, project.name), 'products', product ?? '');
+                const outputs = [NxWorkspace.fileset(join(productDir, `${product}.zip`))];
+                const installs: readonly Plugin['TargetRow'][] = products.some(({ name: held, shipped }) => shipped && held === product)
+                    ? []
+                    : [{ verb: 'install', technology, target: { executor: executor('install'), ...compilation, inputs, options: { products: [{ ...signed, product }] }, metadata: { help: Plugin.help('swift build --help', '--jobs', '4') } } }];
+                const packs = Array.fromNullishOr(plist).map((at): Plugin['TargetRow'] => ({
+                    verb: 'pack',
+                    release: true,
+                    technology,
+                    target: {
+                        executor: executor('pack'),
+                        ...compilation,
+                        cache: true,
+                        inputs: [NxWorkspace.fileset(at), ...inputs, { env: 'ASC_API_KEY_ID' }],
+                        options: { products: [{ ...signed, folder: productDir }], outputs },
+                        configurations: { release: { release: true, outputs } },
+                        metadata: { help: Plugin.help('man ditto', '--norsrc') },
+                    },
+                }));
+                return product === undefined ? { targets: [] } : { targets: [...installs, ...packs], ...(plist !== undefined && { release: { manifest: relative(project.root, plist) } }) };
+            };
+            const partOf = (target: PackageTarget | undefined, part: Pick<ProjectPart, 'root' | 'name' | 'clean' | 'host'>, rows: readonly Plugin['TargetRow'][] = []): ProjectPart => {
+                const delivered = target === undefined ? { targets: [] } : deliver(target, part);
+                return { file, technology, ...part, ...delivered, targets: [...rows, ...(target !== undefined && ownsCheck(target) ? tidyTargets(target) : []), ...delivered.targets] };
+            };
             return [
-                ...localDeps.filter(({ owner }) => !linkedOwners.has(owner)).map(({ owner }) => ({ file: local.file, from: local, to: owner, type: DependencyType.static as const, sourceFile: local.file })),
-                ...local.targets.flatMap((from) => local.targets.filter(({ name }) => from.builds.includes(name)).map((to) => ({ file: local.file, from, to, type: DependencyType.implicit as const }))),
-                ...matchedUses.flatMap(([{ from, used }, { owner }]) => findProductTargets(owner, [used]).map((to) => ({ file: local.file, from, to, type: DependencyType.implicit as const }))),
+                partOf(
+                    targets.find((target) => target.name === title),
+                    { name, root, clean, host: Predicate.isTupleOf(hosts, 1) ? hosts[0] : undefined },
+                    packageTargets,
+                ),
+                ...(benchmarks ? [] : targets.filter((target) => target.type !== 'test' && target.name !== title && ownsCheck(target)).map((target) => partOf(target, { name: target.name, root: target.at }))),
+                ...hosted.map((target): ProjectPart => ({
+                    file,
+                    name: target.name,
+                    root: target.at,
+                    technology,
+                    host: target.host,
+                    dependencies: [root],
+                    targets: [
+                        runTarget(technology, 'test-host', {
+                            cache: false,
+                            parallelism: false,
+                            ...compilation,
+                            inputs: testInputs,
+                            options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(target.name)}\\.`]] },
+                            metadata: { description: `Runs ${target.host} host tests of ${target.name} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
+                        }),
+                    ],
+                })),
+                ...suites,
             ];
         });
-        const { reach } = Reach<PackageGraphNode>(
-            [...describedPackages, ...moduleTargets],
-            links.map(({ from, to }) => [from, to] as const),
-        );
-        const ownedEdges = describedPackages.flatMap((local) => local.targets.filter(({ root }) => root !== local.root).map((to) => ({ file: local.file, from: local, to, type: DependencyType.implicit as const })));
-        const edgesByFile = new Map(
-            Map.groupBy([...links, ...ownedEdges], Struct.get('file'))
-                .entries()
-                .map(([file, rows]) => [
-                    file,
-                    Array.dedupeWith(
-                        rows.map((row): RawProjectGraphDependency => ({ ...Struct.omit(row, ['from', 'to', 'file']), source: rootOf(row.from), target: rootOf(row.to) })).filter(({ source, target }) => source !== target),
-                        (a, b) => a.source === b.source && a.target === b.target,
-                    ),
-                ]),
-        );
-        const inputsOf = (node: PackageGraphNode) => {
-            const real = 'at' in node && realNativePaths.has(node.at) ? nativeRootOf(node.at) : undefined;
-            return [...node.inputs, ...(real !== undefined && 'at' in node && real !== node.at ? [NxWorkspace.fileset(real, '**/*'), `!${NxWorkspace.fileset(real, '**/*.md')}`] : [])];
-        };
-        const packageAt = (at: string) => Array.fromNullishOr(packagesByDir.get(resolve(workspaceRoot, at)));
-        const packageClosure = (roots: readonly DescribedPackage[]) => Reach.from(roots, (local) => local.locals.flatMap(({ path }) => Array.fromNullishOr(packagesByDir.get(path))));
-        const buildMembers = (local: DescribedPackage, products?: readonly string[]) => reach([local, ...linkedTargets(local, products).filter(({ type }) => type !== 'test')]);
-        const nativeProjects = new Map(analyzedContainers.filter(({ path }) => !isPackagePath(path)).map((c) => [c.path, c] as const));
-        const nativeClosure = (paths: readonly string[]) =>
-            Reach.from(
-                paths.flatMap((at) => Array.fromNullishOr(nativeProjects.get(at))),
-                (c) => c.projects.flatMap((at) => Array.fromNullishOr(nativeProjects.get(at))),
-            );
+        // --- [CONTAINERS]
 
-        const allParts: readonly ProjectPart[] = [
-            ...describedPackages.flatMap((local): readonly ProjectPart[] => {
-                const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements } = local;
-                const scratch = scratchOf(folder);
-                const debugProducts = SwiftPackage.products(scratch, 'Debug');
-                const releaseProducts = SwiftPackage.products(scratch, 'Release');
-                const shipped = products.filter((p) => published.some((e) => Glob.match(Glob.make(e), join(releaseProducts, p.name)))).map(Struct.get('name'));
-                const buildTarget = targetName('build');
-                const closure = packageClosure([local]);
-                const hasRemote = closure.some((pkg) => pkg.hasRemoteDependencies);
-                const localOwners = Array.dedupe(closure.map(Struct.get('name'))).filter((owner) => owner !== name);
-                const resolvedLock = hasRemote ? [NxWorkspace.fileset(folder, 'Package.resolved')] : [];
-                const buildInputs = [...buildMembers(local).flatMap(inputsOf), ...resolvedLock];
-                const testInputs = [...reach([local, ...targets]).flatMap(inputsOf), ...resolvedLock];
-                const releaseDefault = Array.isReadonlyArrayNonEmpty(shipped) || products.some(({ type }) => type.library?.[0] === 'dynamic');
-                const emitting = products.filter(({ targets: members }) => !members.every((member) => targets.some(({ name: held, moduleType }) => held === member && moduleType === 'SystemLibraryTarget')));
-                const portable = Array.isReadonlyArrayNonEmpty(emitting) && emitting.every(({ binary }) => binary !== undefined) && NxWorkspace.isWorkspacePath(scratch);
-                const listOutputs = (bin: string) => (portable ? [...products.flatMap(({ binary }) => Array.fromNullishOr(binary)).flatMap((at) => [NxWorkspace.fileset(join(bin, at)), NxWorkspace.fileset(join(bin, `${at}.dSYM`))]), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : []);
-                const scratches = Array.dedupe([scratch, ...(isBenchmarkPackage ? Record.values(bench.modes).map(({ traits }) => SwiftPackage.traited(scratch, traits).scratch) : [])]);
-                const sweep = (action: 'clean' | 'reset') => scratches.map((at) => ({ command: ['swift', 'package', '--package-path', folder, '--scratch-path', at, action], when: ['test', '-d', at] }) as const);
-                const pin = (at: string, ...flags: readonly string[]) =>
-                    ['--package-path', folder, '--scratch-path', at, ...flags, ...(hasRemote ? ['--force-resolved-versions'] : []), SwiftPackage.caching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
-                const buildCmd = ['swift', 'build', ...pin(scratch)] as const;
-                const releaseCmd = [...buildCmd, '--configuration', 'release'] as const;
-                const macosFlag = Array.match(platforms.filter((e) => e.name.toLowerCase() === 'macos').map(Struct.get('version')), { onEmpty: Array.empty<string>, onNonEmpty: (vs) => [`-mmacosx-version-min=${Array.max(vs, (a, b) => Order.Number(a.localeCompare(b, undefined, { numeric: true }), 0))}`] });
-                const packageTargets: readonly Plugin['TargetRow'][] = [
-                    ...(built || isBenchmarkPackage
-                        ? []
-                        : [
-                              runTarget('swift', 'build', {
-                                  ...compilation,
-                                  cache: portable,
-                                  inputs: buildInputs,
-                                  options: { runs: [buildCmd], outputs: listOutputs(debugProducts) },
-                                  configurations: { debug: { runs: [buildCmd], outputs: listOutputs(debugProducts) }, release: { runs: [releaseCmd], outputs: listOutputs(releaseProducts) } },
-                                  ...(releaseDefault && { defaultConfiguration: 'release' }),
-                                  metadata: { description: `Builds ${title}${releaseDefault ? ' in release by default' : ''}${portable ? ', caching its product files' : ''}`, help: Plugin.help('swift build --help', '--product', products[0]?.name ?? title) },
-                              }),
-                              ...(analyzedContainers.some((c) => c.root === root)
-                                  ? []
-                                  : [
-                                        portable
-                                            ? { verb: 'check', technology: 'swift' as const, target: { executor: 'nx:noop', dependsOn: [buildTarget], inputs: buildInputs, metadata: { description: `Checks ${title} by building its SwiftPM targets` } } }
-                                            : runTarget('swift', 'check', { ...compilation, inputs: buildInputs, options: { runs: [releaseDefault ? releaseCmd : buildCmd] }, metadata: { description: `Checks ${title} by building its SwiftPM targets` } }),
-                                    ]),
-                              ...Array.fromNullishOr(targets.find(({ type, host }) => type === 'test' && host === undefined)).map(({ name: tested }) =>
-                                  runTarget('swift', 'test', {
-                                      ...compilation,
-                                      inputs: testInputs,
-                                      options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...targets.flatMap(({ name: hostedName, host }) => (host === undefined ? [] : ['--skip', `^${RegExp.escape(hostedName)}\\.`]))]] },
-                                      metadata: { help: Plugin.help('swift test --help', '--filter', tested) },
-                                  }),
-                              ),
-                          ]),
-                    upgrade({
-                        technology: 'swift',
-                        inputs: testInputs,
-                        ...(localOwners.length > 0 && { dependsOn: [{ projects: localOwners, target: targetName('upgrade'), params: 'forward' as const }] }),
-                        options: { commands: [{ executor: executor('upgrade'), options: { packages: [folder], requirements } }] },
-                        description: `Moves the remote requirements of ${title} to the newest releases their ranges allow and updates Package.resolved`,
-                        help: 'swift package update --help',
-                    }),
-                ];
-                const packageClean: Plugin['CleanContribution'] = {
-                    commands: sweep('clean'),
-                    cacheCommands: sweep('reset'),
-                    metadata: { description: `Removes the build artifacts of each build folder of ${title}, trait builds included, and under configuration cache each whole build folder, dependency checkouts included`, help: Plugin.help('swift package clean --help') },
+        const containerParts = containers
+            .filter((container) => container.packages.isSubsetOf(new Set(byFolder.keys())))
+            .flatMap((container): readonly ProjectPart[] => {
+                const { path, file, schemes, root, name, built, codegen, released } = container;
+                const technology = 'xcode' as const;
+                const output = options.outputPath === undefined ? undefined : resolveOutput(options.outputPath, root, name);
+                const lead = built.path === path ? schemes[0] : undefined;
+                const nested = extname(built.path) === '.xcworkspace';
+                const lock = join(built.path, nested ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
+                const flags = [nested ? '-workspace' : '-project', built.path, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
+                const stateIn = (folder: string) => ['-derivedDataPath', folder, '-clonedSourcePackagesDirPath', join(xcodeCache, 'SourcePackages')] as const;
+                const invokeIn = (folder: string, action: string, scheme: string, ...added: readonly string[]): Argv => ['xcodebuild', action, ...flags, ...stateIn(folder), '-onlyUsePackageVersionsFromResolvedFile', '-IDEBuildingContinueBuildingAfterErrors=YES', '-scheme', scheme, ...added];
+                const invoke = (action: string, scheme: string, ...added: readonly string[]) => invokeIn(derivedData, action, scheme, ...added);
+                const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
+                const generic = ['-destination', 'generic/platform=macOS'] as const;
+
+                // --- [SCOPES]
+
+                const scopeOf = (entries: AnalyzedScheme['testables'], files: readonly string[]) => {
+                    const projects = projectsFrom([...entries.map(Struct.get('container')), ...(released ? [path] : [])]);
+                    const direct = entries.flatMap(({ container: at, target }) => packageAt(at).flatMap((local) => [local, ...local.targets.filter((member) => member.name === target), ...productTargets(local, [target])]));
+                    const linked = projects.flatMap(({ products }) => Record.collect(products, (at, names) => packageAt(at).flatMap((local) => [local, ...productTargets(local, names)])).flat());
+                    return { projects, files, members: reach([...direct, ...linked]) };
                 };
-                const tidyTargets = (target: DescribedPackage['targets'][number]): readonly Plugin['TargetRow'][] => {
-                    const reached = reach([target]);
-                    const reachedHeaders = Array.dedupe(reached.flatMap((n) => ('headers' in n ? n.headers : [])));
-                    const sources = Array.groupBy(
-                        target.sources.map((s) => join(target.at, s)),
-                        extname,
+                const scopeFor = (action: keyof AnalyzedScheme['actions'], selected = schemes) =>
+                    scopeOf(
+                        selected.flatMap(({ actions }) => actions[action]),
+                        selected.map(Struct.get('file')),
                     );
-                    const [cxxHeaders, cHeaders] = Array.partition(UndefinedOr.match(target.headerRoot, { onUndefined: Array.empty<string>, onDefined: (dir) => clangHeadersByRoot.get(nativeRootOf(dir)) ?? [] }), (h) => (CXX_HEADERS.includes(extname(h)) ? Result.succeed(h) : Result.fail(h)));
-                    const headerFilter = `--header-filter=(^|/)${RegExp.escape(target.at)}/`;
-                    const invocations = [
-                        ...C_FAMILY_SOURCES.map(({ extensions, language, flags }) => ({ files: extensions.flatMap((ext) => sources[ext] ?? []), filter: language === 'cxx' ? [headerFilter] : [], flags: [...flags, ...reachedHeaders, ...target.compilerFlags[language]] })),
-                        { files: cHeaders, filter: [], flags: ['-x', 'c-header', ...reachedHeaders, ...target.compilerFlags.c] },
-                        { files: cxxHeaders, filter: [headerFilter], flags: ['-x', 'c++-header', ...reachedHeaders, ...target.compilerFlags.cxx] },
-                    ].filter(({ files }) => files.length > 0);
-                    const lint = (cached: boolean, ...extra: readonly string[]) =>
-                        invocations.map(({ files, filter, flags }): Array.NonEmptyReadonlyArray<string> => {
-                            const base: Array.NonEmptyReadonlyArray<string> = ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag];
-                            return cached && !flags.some((flag) => flag.startsWith('@') || UNCACHEABLE_TIDY_FLAGS.has(flag) || UNCACHEABLE_TIDY_PREFIXES.some((prefix) => flag.startsWith(prefix))) ? (['clang-tidy-cache', ...base] as const) : base;
-                        });
-                    return invocations.length === 0
-                        ? []
-                        : [
-                              runTarget('swift', 'check', {
-                                  inputs: [
-                                      ...reached.flatMap(inputsOf),
-                                      ...Array.dedupe([target.at, ...Array.fromNullishOr(target.headerRoot).map(nativeRootOf)].flatMap(NxWorkspace.ancestorsOrSelf)).map((at) => NxWorkspace.fileset(at, '.clang-tidy')),
-                                      { runtime: 'clang-tidy --version' },
-                                      { runtime: `xcrun --sdk ${SDK} clang --version | head -n 1` },
-                                  ],
-                                  options: { sdk: SDK, runs: [], checks: lint(true) },
-                              }),
-                              { verb: 'fix', technology: 'swift', merge: true, target: { executor: executor('run'), options: { sdk: SDK, runs: lint(false, '--fix', '--warnings-as-errors=-*') } } },
-                          ];
-                };
-                const mainTarget = targets.find((t) => t.name === title);
-                const modules = isBenchmarkPackage ? [] : targets.filter((t) => t.type !== 'test' && t.name !== title && ownsNativeCheck(t)).map((t) => ({ name: t.name, root: t.at, target: t, rows: tidyTargets(t), clean: undefined }));
-                const hosted = (built ? [] : targets).flatMap((member): readonly ProjectPart[] => {
-                    const { name: hostedName, at, host } = member;
-                    return host === undefined
-                        ? []
-                        : [
-                              {
-                                  file,
-                                  name: hostedName,
-                                  root: at,
-                                  technology: 'swift',
-                                  hosted: { host, deps: [root] },
-                                  targets: [
-                                      runTarget('swift', 'test-host', {
-                                          cache: false,
-                                          parallelism: false,
-                                          ...compilation,
-                                          inputs: testInputs,
-                                          options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(hostedName)}\\.`]] },
-                                          metadata: { description: `Runs ${host} host tests of ${hostedName} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
-                                      }),
-                                  ],
-                              },
-                          ];
-                });
-                const suites = (built ? [] : targets).flatMap((target): readonly ProjectPart[] =>
-                    UndefinedOr.match(target.bench, {
-                        onUndefined: () => [],
-                        onDefined: ({ gated, linked }) => {
-                            const suiteInputs = Array.dedupe([...reach([target]).flatMap(inputsOf), ...resolvedLock]);
-                            const traited = SwiftPackage.traited(scratch, bench.modes.timed.traits);
-                            const outputDir = UndefinedOr.map(options.outputPath, (tpl) => resolveOutput(tpl, target.at, target.name));
-                            const benchRow: Plugin['TargetRow'] = gated
-                                ? Plugin.bench(context, {
-                                      technology: 'swift',
-                                      weight: context.cores,
-                                      toolchain: SwiftPackage.home,
-                                      inputs: suiteInputs,
-                                      options: { packagePath: folder, target: target.name, ...(outputDir !== undefined && { outputDir }) },
-                                      configurations: { stacks: { mode: 'stacks' } },
-                                      description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, comparing it with the merge base`,
-                                      help: 'swift package benchmark --help',
-                                  })
-                                : {
-                                      verb: 'bench',
-                                      technology: 'swift',
-                                      toolchain: SwiftPackage.home,
-                                      target: {
-                                          executor: executor('bench'),
-                                          parallelism: false,
-                                          ...compilation,
-                                          inputs: suiteInputs,
-                                          options: { packagePath: folder, mode: 'executable', executable: target.name, ...(outputDir !== undefined && { outputDir }) },
-                                          metadata: { description: `Runs companion executable ${target.name} of ${title} in release`, help: Plugin.help('swift run --help') },
-                                      },
-                                  };
-                            return [
-                                {
-                                    file,
-                                    name: target.name,
-                                    root: target.at,
-                                    technology: 'swift',
-                                    bench: { host: links.some(({ from, to }) => from === target && 'shaders' in to && to.shaders) ? 'metal' : linked },
-                                    targets: [
-                                        runTarget('swift', 'build', {
-                                            ...compilation,
-                                            cache: false,
-                                            inputs: suiteInputs,
-                                            options: { runs: [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] },
-                                            metadata: { description: `Builds benchmark target ${target.name} of ${title} in release`, help: Plugin.help('swift build --help', '--jobs', '4') },
-                                        }),
-                                        benchRow,
-                                    ],
-                                },
-                            ];
-                        },
-                    }),
-                );
-                const benchHosts = Array.dedupe(suites.map((part) => part.bench?.host));
-                const packageHost = Predicate.isTupleOf(benchHosts, 1) ? benchHosts[0] : undefined;
-                return [
-                    ...[{ name, root, target: mainTarget, rows: [...packageTargets, ...Array.fromNullishOr(mainTarget).filter(ownsNativeCheck).flatMap(tidyTargets)], clean: packageClean }, ...modules].map(({ target, rows, clean, ...part }): ProjectPart => {
-                        const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, clean, ...(part.root === root && packageHost !== undefined && { host: packageHost }) };
-                        const product = target?.product;
-                        const productInputs = product === undefined ? [] : [...buildMembers(local, [product]).flatMap(inputsOf), ...resolvedLock];
-                        const signed = product === undefined ? undefined : { run: [...releaseCmd, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...(target?.entitlements ?? []).flatMap((at) => ['--entitlements', at])] };
-                        const installRows: readonly Plugin['TargetRow'][] =
-                            product === undefined || signed === undefined || shipped.includes(product)
-                                ? []
-                                : [
-                                      {
-                                          verb: 'install',
-                                          technology: 'swift',
-                                          target: { executor: executor('install'), weight: context.cores, inputs: productInputs, options: { products: [{ ...signed, product, executable: join(releaseProducts, product) }] }, metadata: { help: Plugin.help('swift build --help', '--jobs', '4') } },
-                                      },
-                                  ];
-                        const packRows: readonly Plugin['TargetRow'][] = Option.match(Option.all({ product: Option.fromUndefinedOr(product), signed: Option.fromUndefinedOr(signed), plist: Option.fromUndefinedOr(target?.plist) }), {
-                            onNone: Array.empty,
-                            onSome: ({ product: named, signed: signedProduct, plist }) => {
-                                const productDir = options.outputPath === undefined ? releaseProducts : join(resolveOutput(options.outputPath, part.root, part.name), 'products', named);
-                                const packOutput = NxWorkspace.fileset(join(productDir, `${named}.zip`));
-                                return [
-                                    {
-                                        verb: 'pack',
-                                        release: true,
-                                        technology: 'swift',
-                                        target: {
-                                            executor: executor('pack'),
-                                            weight: context.cores,
-                                            cache: true,
-                                            inputs: [NxWorkspace.fileset(plist), ...productInputs, { env: 'ASC_API_KEY_ID' }],
-                                            options: { products: [{ ...signedProduct, executable: join(releaseProducts, named), folder: productDir }], outputs: [packOutput] },
-                                            configurations: { release: { release: true, outputs: [packOutput] } },
-                                            metadata: { help: Plugin.help('man ditto', '--norsrc') },
-                                        },
-                                    },
-                                ];
-                            },
-                        });
-                        return { ...shared, ...(product !== undefined && target?.plist !== undefined && { manifest: relative(part.root, target.plist) }), targets: [...rows, ...installRows, ...packRows] };
-                    }),
-                    ...hosted,
-                    ...suites,
-                ];
-            }),
-            ...analyzedContainers
-                .filter(({ packages }) => packages.every((at) => packagesByDir.has(at)))
-                .flatMap((container): readonly ProjectPart[] => {
-                    const { path, schemes, file, root, name, built, codegen } = container;
-                    const resolvedOutput = UndefinedOr.map(options.outputPath, (at) => resolveOutput(at, root, name));
-                    const buildTarget = targetName('build');
-                    const packTarget = targetName('pack');
-                    const upgradeTarget = targetName('upgrade');
-                    const isWorkspace = extname(built) === '.xcworkspace';
-                    const released = extname(path) === '.xcodeproj';
-                    const lead = built === path ? Array.head(schemes) : Option.none<AnalyzedScheme>();
-                    const lock = join(built, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
-                    const flags = [isWorkspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
-                    const cacheFlagsFor = (suffix?: string) => ['-derivedDataPath', suffix === undefined ? derivedData : join(xcodeCache, `DerivedData-${suffix}`), '-clonedSourcePackagesDirPath', sourcePackages] as const;
-                    const cacheFlags = cacheFlagsFor();
-                    const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
-                    const generic = ['-destination', 'generic/platform=macOS'] as const;
-                    const invokeWith = (cache: readonly string[], action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => [
-                        'xcodebuild',
-                        action,
-                        ...flags,
-                        ...cache,
-                        '-onlyUsePackageVersionsFromResolvedFile',
-                        '-IDEBuildingContinueBuildingAfterErrors=YES',
-                        '-scheme',
-                        scheme,
-                        ...extra,
-                    ];
-                    const invoke = (action: string, scheme: string, ...extra: readonly string[]) => invokeWith(cacheFlags, action, scheme, ...extra);
-                    const productsOf = (product: readonly string[], variant: readonly string[]) => join(xcodeCache, 'Products', `${[...product, ...variant].join('-')}.xctestproducts`);
-                    const invocationsOf = (configuration: string) => join(derivedData, 'Logs', `${configuration}.log`);
-                    const configurationOf = (action: keyof AnalyzedScheme['configurations']) => schemes[0]?.configurations[action] ?? 'Debug';
-                    const scopeOfEntries = (selected: readonly AnalyzedScheme[], entries: readonly AnalyzedScheme['actions']['build'][number][], planFiles: readonly string[] = []) => {
-                        const projects = nativeClosure([...entries.map(Struct.get('container')), ...(released ? [path] : [])]);
-                        const direct = entries.flatMap(({ container: at, target }) =>
-                            packageAt(at).flatMap((local) => [
-                                local,
-                                ...Array.union(
-                                    local.targets.filter((m) => m.name === target),
-                                    findProductTargets(local, [target]),
-                                ),
-                            ]),
-                        );
-                        const linked = projects.flatMap(({ products }) => Record.collect(products, (at, names) => packageAt(at).flatMap((local) => [local, ...findProductTargets(local, names)]))).flat();
-                        return { projects, packageMembers: reach(Array.dedupe([...direct, ...linked])), schemeFiles: selected.map(Struct.get('file')), planFiles: Array.dedupe(planFiles), buildFiles: projects.flatMap(Struct.get('buildFiles')), scriptFiles: projects.flatMap(Struct.get('scriptFiles')) };
-                    };
-                    const scopeOf = (action: keyof AnalyzedScheme['actions'], selected: readonly AnalyzedScheme[] = schemes) =>
-                        scopeOfEntries(
-                            selected,
-                            selected.flatMap(({ actions }) => actions[action]),
-                            action === 'test' ? selected.flatMap(({ planFiles }) => Record.values(planFiles)) : [],
-                        );
-                    const buildScope = scopeOf('build');
-                    const checkScope = scopeOf('analyze');
-                    const testScope = scopeOf('test', schemes.filter(Struct.get('tests')));
-                    const archiveScope = scopeOf(
+                const [buildScope, checkScope, archiveScope] = [
+                    scopeFor('build'),
+                    scopeFor('analyze'),
+                    scopeFor(
                         'archive',
                         schemes.filter(({ archive }) => archive !== undefined),
-                    );
-                    const allScopes = [buildScope, checkScope, testScope, archiveScope];
-                    const packages = Array.dedupe(allScopes.flatMap(Struct.get('packageMembers'))).filter((m): m is DescribedPackage => !('type' in m));
-                    const seed = packages.map(({ folder }) => join(folder, 'Package.resolved')).at(0);
-                    const configured = Record.fromIterableWith(container.configurations, (c) => [c, ['-configuration', c]] as const);
-                    const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
-                    const launched = Predicate.isTupleOf(launches, 1) ? { defaultConfiguration: launches[0].toLowerCase() } : {};
-                    const hasNativeAnalysis = checkScope.buildFiles.some((at) => nativeInputs.has(at)) || (!released && checkScope.packageMembers.some((m) => 'moduleType' in m && m.moduleType === 'ClangTarget'));
-                    const linted =
-                        released || options.swiftlint === undefined
-                            ? []
-                            : checkScope.packageMembers.flatMap((member) => ('moduleType' in member && member.moduleType === 'SwiftTarget' ? [{ member, sources: member.sources.filter((at) => extname(at) === '.swift').map((at) => join(member.at, at)) }] : [])).filter(({ sources }) => sources.length > 0);
-                    const appSources = released && options.swiftlint !== undefined ? Array.dedupe(checkScope.buildFiles.filter(NxWorkspace.isContained).flatMap((at) => (extname(at) === '.swift' ? [at] : (swiftByBuiltPath.get(at) ?? [])))).toSorted() : [];
-                    const installation = resolvedOutput === undefined ? join(xcodeCache, 'Installation', name) : join(resolvedOutput, 'installation');
-                    const installable = schemes.flatMap(({ name: scheme, archive, launch }) =>
-                        Array.fromNullishOr(archive).map(({ configuration, feed }) => {
-                            const install = (selected: string, ...target: readonly string[]) => ({ run: invoke('install', scheme, ...target, '-configuration', selected), folder: join(installation, scheme, selected) });
-                            return { scheme, configuration, feed, installed: install(configuration, ...generic), launched: Array.fromNullishOr(launch).map((selected) => ({ configuration: selected, installed: install(selected, ...destination) })) };
-                        }),
-                    );
-                    const archived = Array.cartesianWith(Array.fromNullishOr(resolvedOutput), installable, (at, { scheme, configuration, feed }) => {
-                        const archive = join(at, 'archives', scheme, `${scheme}.xcarchive`);
-                        const packageDir = join(at, 'packages', scheme);
+                    ),
+                ];
+                const suiteSchemes = schemes.filter(Struct.get('tests'));
+                const scopes = [buildScope, checkScope, scopeFor('test', suiteSchemes), archiveScope];
+                const packaged = Array.dedupe(scopes.flatMap(Struct.get('members'))).filter((node): node is LocalPackage => 'title' in node);
+                const seed = packaged[0] === undefined ? undefined : join(packaged[0].folder, 'Package.resolved');
+                const shared = [file, built.file, lock, ...container.inputs.filter((at) => extname(at) !== '.xctestplan'), ...Array.fromNullishOr(seed)];
+                const filesets = (files: readonly string[], tested: boolean) => files.filter((at) => NxWorkspace.isContained(at) && (tested || extname(at) !== '.xctestplan')).map((at) => NxWorkspace.fileset(at));
+                const inputsFor = ({ projects, files, members }: ReturnType<typeof scopeOf>, tested = false): NonNullable<TargetConfiguration['inputs']> => [
+                    ...projects.flatMap(({ root: at }) => [NxWorkspace.fileset(at, '**/*'), `!${NxWorkspace.fileset(at, '**/*.md')}`, ...(tested ? [] : [`!${NxWorkspace.fileset(at, '**/*.xctestplan')}`])]),
+                    ...filesets(
+                        [...shared, ...projects.flatMap(Struct.get('inputs'))].filter((at) => extname(at) !== '.xctestplan'),
+                        tested,
+                    ),
+                    ...filesets(files, tested),
+                    ...inputsOf(members),
+                    ...projects
+                        .flatMap(({ buildFiles, scriptFiles }) => [...buildFiles, ...scriptFiles])
+                        .filter(NxWorkspace.isContained)
+                        .flatMap((at) => [escapeGlob(at), posix.join(escapeGlob(at), '**/*')])
+                        .flatMap((at) => [posix.join('{workspaceRoot}', at), { dependentTasksOutputFiles: at }]),
+                    XCODE_VERSION,
+                ];
+                const buildInputs = inputsFor(buildScope);
+
+                // --- [TARGETS]
+
+                const generating = codegen.map(() => targetName('codegen'));
+                const compiling = [...(released ? [`^${targetName('build')}`, `^${targetName('codegen')}`] : []), ...generating];
+                const dependsOn = compiling.length > 0 ? { dependsOn: compiling } : {};
+                const syncing = schemes.some(({ containers: held }) => held.every(isPackagePath)) ? { syncGenerators: [executor('package-schemes')] } : {};
+                const run = { ...compilation, cache: xcconfigInstalled.length === 0, ...syncing };
+                const configured = Record.fromIterableWith(container.configurations, (configuration) => [configuration, ['-configuration', configuration]] as const);
+                const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
+                const launched = Predicate.isTupleOf(launches, 1) ? { defaultConfiguration: launches[0].toLowerCase() } : {};
+                const configurationOf = (action: keyof AnalyzedScheme['configurations']) => schemes[0]?.configurations[action] ?? 'Debug';
+                const logOf = (configuration: string) => join(derivedData, 'Logs', `${configuration}.log`);
+                const logged = (configuration: string) => (options.swiftlint === undefined ? {} : { log: logOf(configuration) });
+                const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination));
+                const analyses = (added: readonly string[]) => schemes.map(({ name: scheme }) => invoke('analyze', scheme, ...destination, ...added));
+                const lint = (configuration: string, sources: readonly string[], record: { readonly folders: readonly string[]; readonly runs?: readonly Argv[] }) => ({
+                    checks: Array.fromNullishOr(options.swiftlint).flatMap((config) => (sources.length === 0 ? [] : [['swiftlint', 'analyze', '--quiet', '--config', config, '--compiler-log-path', logOf(configuration), ...sources]])),
+                    log: logOf(configuration),
+                    ...(sources.length > 0 && { record }),
+                });
+                const lintInputs = Array.fromNullishOr(options.swiftlint).flatMap((config) => [NxWorkspace.fileset(config), { runtime: 'swiftlint version' }]);
+                const compiled = checkScope.projects.flatMap(Struct.get('buildFiles')).flatMap(sourcesAt).filter(NxWorkspace.isContained);
+                const appSources = released && options.swiftlint !== undefined ? Array.dedupe(compiled.filter((at) => extname(at) === '.swift')).toSorted() : [];
+                const linted =
+                    released || options.swiftlint === undefined
+                        ? []
+                        : checkScope.members.flatMap((member) => {
+                              const sources = 'moduleType' in member && member.moduleType === 'SwiftTarget' ? member.sources.filter((at) => extname(at) === '.swift').map((at) => posix.join(member.at, at)) : [];
+                              return 'moduleType' in member && sources.length > 0 ? [{ member, sources }] : [];
+                          });
+                const analyzing = compiled.some((at) => SwiftPackage.clang.extensions.has(extname(at))) || (!released && checkScope.members.some((member) => 'moduleType' in member && member.moduleType === 'ClangTarget')) || appSources.length > 0 || linted.length > 0;
+                const analyzed = (configuration: string, added: readonly string[] = []) => ({ runs: analyses(added), ...lint(configuration, appSources, { folders: [] }) });
+
+                // --- [TESTS]
+
+                const tests = suiteSchemes.flatMap(({ name: scheme, plans, testables }) =>
+                    (plans.length === 0 ? [{ name: undefined, file: undefined, default: true, codeCoverage: false, entries: testables }] : plans).map(({ name: plan, file: planFile, default: primary, codeCoverage = false, entries }) => {
+                        const hosted = entries.flatMap(({ container: at, target }) => packageAt(at).flatMap(({ targets }) => targets.filter((member) => member.name === target && member.type === 'test' && member.host !== undefined)));
+                        return { scheme, plan, planFile, primary, codeCoverage, entries, hosted, bundle: joinDefined(scheme, plan), product: joinDefined(scheme, plan), selection: Array.empty<string>() };
+                    }),
+                );
+                type Row = (typeof tests)[number];
+                const portable = (rows: readonly Row[]) =>
+                    rows.flatMap((row) => (row.hosted.length > 0 && row.hosted.length === row.entries.length ? [] : [{ ...row, product: joinDefined(row.product, row.hosted.length > 0 ? 'portable' : undefined), selection: row.hosted.map((member) => `-skip-testing:${member.name}`) }]));
+                const byPlan = (rows: readonly Row[]) => Array.groupBy(rows, ({ plan = '' }) => plan.toLowerCase());
+                const [primary, secondary] = Array.partition(tests, (row) => (row.primary ? Result.succeed(row) : Result.fail(row)));
+                const plans = Record.filter(Record.map(byPlan(secondary), portable), (rows) => rows.length > 0);
+                const defaults = Array.match(portable(primary), { onNonEmpty: (rows): readonly Row[] => rows, onEmpty: () => Record.values(plans).flat() });
+                const productsOf = (product: string, variant?: string) => join(xcodeCache, 'Products', `${joinDefined(product, variant)}.xctestproducts`);
+                const planned = (plan: string | undefined) => (plan === undefined ? [] : ['-testPlan', plan]);
+                const runTests = (rows: readonly Row[], variant?: string) => ({
+                    runs: [],
+                    checks: rows.map(({ product, plan, selection }): Argv => ['xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(product, variant), ...planned(plan), ...selection]),
+                    ...(output !== undefined && { results: rows.map(({ bundle }) => join(output, 'results', `${joinDefined(bundle, variant)}.xcresult`)), stage: join(xcodeCache, 'Results') }),
+                });
+                const buildTests = (rows: readonly Row[], added: readonly string[] = [], variant?: string) => {
+                    const selected = Array.dedupeWith(rows, (left, right) => left.product === right.product);
+                    const sanitizer = variant !== undefined && variant in SANITIZERS ? variant : undefined;
+                    return {
+                        runs: selected.map(({ scheme, plan, product, codeCoverage }) => invokeIn(joinDefined(derivedData, sanitizer, codeCoverage ? 'coverage' : undefined), 'build-for-testing', scheme, ...destination, '-testProductsPath', productsOf(product, variant), ...planned(plan), ...added)),
+                        ...(sanitizer === undefined && selected.every(({ codeCoverage }) => !codeCoverage) && logged(variant ?? configurationOf('test'))),
+                    };
+                };
+                const tested = (rows: readonly Row[], added?: readonly string[], variant?: string) => ({ ...runTests(rows, variant), ...buildTests(rows, added, variant) });
+                const resultsOf = (sizes: readonly number[]) => (output === undefined ? {} : { outputs: Array.makeBy(Math.max(...sizes), (index) => `{options.results.${index}}`) });
+                const testInputs = (rows: readonly Row[]) => {
+                    const selected = schemes.filter((scheme) => rows.some((row) => row.scheme === scheme.name));
+                    return inputsFor(scopeOf([...selected.flatMap(Struct.get('testBuilds')), ...rows.flatMap(Struct.get('entries'))], [...selected.map(Struct.get('file')), ...rows.flatMap(({ planFile }) => Array.fromNullishOr(planFile))]), true);
+                };
+                const hostedTests = tests.filter(({ hosted }) => hosted.length > 0);
+                const testCounts = [defaults.length, ...Record.values(plans).map(Array.length)];
+
+                // --- [DELIVERY]
+
+                const installation = output === undefined ? join(xcodeCache, 'Installation', name) : join(output, 'installation');
+                const installable = schemes.flatMap(({ name: scheme, archive, launch }) =>
+                    Array.fromNullishOr(archive).map(({ configuration, feed }) => {
+                        const install = (selected: string, target: readonly string[]) => ({ run: invoke('install', scheme, ...target, '-configuration', selected), folder: join(installation, scheme, selected) });
+                        const archivePath = join(output ?? '', 'archives', scheme, `${scheme}.xcarchive`);
                         return {
                             feed,
-                            archive,
-                            packageDir,
-                            archiveOutput: NxWorkspace.fileset(archive),
-                            zipOutput: NxWorkspace.fileset(packageDir, '*.zip'),
-                            dmgOutput: NxWorkspace.fileset(packageDir, '*.dmg'),
-                            archiveRun: invoke('archive', scheme, ...generic, '-archivePath', archive, '-configuration', configuration),
+                            install: install(configuration, generic),
+                            launched: Array.fromNullishOr(launch).map((selected) => ({ configuration: selected.toLowerCase(), install: install(selected, destination) })),
+                            archive: { run: invoke('archive', scheme, ...generic, '-archivePath', archivePath, '-configuration', configuration), path: archivePath, folder: join(output ?? '', 'packages', scheme) },
                         };
-                    });
-                    const debugged = Array.groupBy(installable.flatMap(Struct.get('launched')), ({ configuration }) => configuration.toLowerCase());
-                    const tests = schemes
-                        .filter(Struct.get('tests'))
-                        .flatMap(({ name: scheme, plans, planFiles, testables }) =>
-                            Array.match(plans, {
-                                onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>(), planFile: Array.empty<string>(), codeCoverage: false, entries: testables }],
-                                onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name], planFile: Array.fromNullishOr(planFiles[p.name]), codeCoverage: p.codeCoverage === true, entries: p.entries })),
-                            }),
-                        )
-                        .map(({ default: selected, scheme, plan, planFile, codeCoverage, entries }) => {
-                            const hosted = entries.flatMap(({ container: at, target }) => packageAt(at).flatMap(({ targets }) => targets.filter(({ name: held, host }) => held === target && host !== undefined)));
-                            return { default: selected, scheme, plan, planFile, codeCoverage, entries, bundle: [scheme, ...plan], product: [scheme, ...plan], hosted, portable: hosted.length < entries.length, selection: Array.empty<string>() };
-                        });
-                    const portable = (rows: readonly (typeof tests)[number][]) => rows.flatMap((row) => (row.portable ? [{ ...row, product: [...row.product, ...(row.hosted.length > 0 ? ['portable'] : [])], selection: row.hosted.map((member) => `-skip-testing:${member.name}`) }] : []));
-                    const hostedTests = tests.filter(({ hosted }) => hosted.length > 0);
-                    const [defaults, others] = Array.partition(tests, (row) => (row.default ? Result.succeed(row) : Result.fail(row)));
-                    const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination));
-                    const plans = Record.filter(
-                        Record.map(
-                            Array.groupBy(others, ({ plan }) => plan.join('').toLowerCase()),
-                            portable,
-                        ),
-                        Array.isReadonlyArrayNonEmpty,
-                    );
-                    const portableDefaults = Array.match(portable(defaults), { onNonEmpty: Function.identity, onEmpty: () => Record.values(plans).flat() });
-                    const runTests = (rows: readonly (typeof tests)[number][], ...variant: readonly string[]) => ({
-                        runs: [],
-                        checks: rows.map(({ product, plan, selection }): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(product, variant), ...plan.flatMap((p) => ['-testPlan', p]), ...selection]),
-                        ...(resolvedOutput !== undefined && { results: rows.map(({ bundle }) => join(resolvedOutput, 'results', `${[...bundle, ...variant].join('-')}.xcresult`)), stage: join(xcodeCache, 'Results') }),
-                    });
-                    const buildTests = (rows: readonly (typeof tests)[number][], added: readonly string[] = [], ...variant: readonly string[]) => {
-                        const selected = Array.dedupeWith(rows, (left, right) => left.product.join('\0') === right.product.join('\0'));
-                        const isolated = variant.some((held) => held in SANITIZERS);
-                        return {
-                            runs: selected.map(({ scheme, plan, product, codeCoverage }) => {
-                                const suffix = [...(isolated ? variant : []), ...(codeCoverage ? ['coverage'] : [])];
-                                return invokeWith(cacheFlagsFor(suffix.length > 0 ? suffix.join('-') : undefined), 'build-for-testing', scheme, ...destination, '-testProductsPath', productsOf(product, variant), ...plan.flatMap((p) => ['-testPlan', p]), ...added);
-                            }),
-                            ...(options.swiftlint !== undefined && !isolated && selected.every(({ codeCoverage }) => !codeCoverage) && { log: invocationsOf(variant[0] ?? configurationOf('test')) }),
-                        };
-                    };
-                    const basePaths = [file, markerOf(built), ...container.inputs.filter((at) => extname(at) !== '.xctestplan'), lock, ...Array.fromNullishOr(seed)];
-                    const buildFiles = Array.dedupe(allScopes.flatMap((scope) => [...scope.buildFiles, ...scope.scriptFiles])).filter(NxWorkspace.isContained);
-                    const actionInputs = (action: 'build' | 'archive' | 'test' | 'analyze', scopes: readonly ReturnType<typeof scopeOf>[]) => {
-                        const projects = Array.dedupe(scopes.flatMap(Struct.get('projects')));
-                        const files = [...basePaths, ...scopes.flatMap(Struct.get('schemeFiles')), ...(action === 'test' ? scopes.flatMap(Struct.get('planFiles')) : []), ...projects.flatMap((p) => [p.file, ...p.inputs.filter((at) => extname(at) !== '.xctestplan')])];
-                        return [
-                            ...Array.dedupe(projects.map(Struct.get('root'))).flatMap((f) => [NxWorkspace.fileset(f, '**/*'), `!${NxWorkspace.fileset(f, '**/*.md')}`, ...(action === 'test' ? [] : [`!${NxWorkspace.fileset(f, '**/*.xctestplan')}`])]),
-                            ...files.flatMap((at) => (NxWorkspace.isContained(at) && (action === 'test' || extname(at) !== '.xctestplan') ? [NxWorkspace.fileset(at)] : [])),
-                            ...scopes.flatMap(Struct.get('packageMembers')).flatMap(inputsOf),
-                            ...Array.dedupe(scopes.flatMap((scope) => [...scope.buildFiles, ...scope.scriptFiles]))
-                                .filter(NxWorkspace.isContained)
-                                .flatMap((at) => Option.match(pathTypes.get(at) ?? Option.none<FileSystem.File.Type>(), { onNone: () => [escapeGlob(at), join(escapeGlob(at), '**/*')], onSome: (type) => (type === 'Directory' ? [join(escapeGlob(at), '**/*')] : [escapeGlob(at)]) }))
-                                .flatMap((o) => [join('{workspaceRoot}', o), { dependentTasksOutputFiles: o }]),
-                            { runtime: 'xcodebuild -version' },
-                        ];
-                    };
-                    const buildInputs = actionInputs('build', [buildScope]);
-                    const testScopeOf = (rows: readonly (typeof tests)[number][]) => {
-                        const names = new Set(rows.map(Struct.get('scheme')));
-                        const selected = schemes.filter(({ name: scheme }) => names.has(scheme));
-                        return scopeOfEntries(selected, [...selected.flatMap(Struct.get('testBuilds')), ...rows.flatMap(Struct.get('entries'))], rows.flatMap(Struct.get('planFile')));
-                    };
-                    const testInputs = actionInputs('test', [testScopeOf([...portableDefaults, ...Record.values(plans).flat()])]);
-                    const hostedInputs = hostedTests.length > 0 ? actionInputs('test', [testScopeOf(hostedTests)]) : [];
-                    const packInputs = installable.length > 0 || archived.length > 0 ? actionInputs('archive', [archiveScope]) : [];
-                    const syncGenerators = schemes.some((s) => s.containers.every(isPackagePath)) ? [executor('package-schemes')] : undefined;
-                    const xcodeRun = { ...compilation, cache: xcodeCacheable, ...(syncGenerators !== undefined && { syncGenerators }) };
-                    const maxTestResults = Record.reduce(plans, portableDefaults.length, (max, { length }) => Math.max(max, length));
-                    const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((n) => n !== name);
-                    const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
-                    const generating = codegen.map(() => targetName('codegen'));
-                    const compiling = [...(released ? [`^${buildTarget}`, `^${targetName('codegen')}`] : []), ...generating];
-                    const sparklePublish: readonly Plugin['TargetRow'][] =
-                        released && Array.isReadonlyArrayNonEmpty(feeds)
-                            ? [
-                                  publish({
-                                      technology: 'xcode',
-                                      dependsOn: [packTarget],
-                                      files: ['**/[!.]*.dmg'],
-                                      options: {
-                                          credentials: ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'],
-                                          commands: Array.flatMap(feeds, (raw) => {
-                                              const url = new URL(raw);
-                                              const prefix = posix.dirname(url.pathname).replace(/^\/+/v, '');
-                                              const filename = posix.basename(url.pathname);
-                                              const outputArgs = filename === 'appcast.xml' ? [] : ['-o', `{args.scratch}/${filename}`];
-                                              return Array.make(
-                                                  ['sh', '-c', 'rclone sync "${SPARKLE_REMOTE%/}/$1" "$2"', '_', prefix, '{args.scratch}'] as const,
-                                                  ['sh', '-c', 'dest=$(basename "$1" .dmg) && cp "$1" "$2/${dest}-$3.dmg"', '_', '{args.file}', '{args.scratch}', '{args.version}'] as const,
-                                                  ['sh', '-c', 'printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast "$@"', '_', '--ed-key-file', '-', '--download-url-prefix', new URL('.', url).href, '--auto-prune-update-files', ...outputArgs, '{args.scratch}'] as const,
-                                                  ['sh', '-c', 'rclone sync "$1" "${SPARKLE_REMOTE%/}/$2"', '_', '{args.scratch}', prefix] as const,
-                                              );
-                                          }),
-                                      },
-                                      help: 'generate_appcast --help',
-                                  }),
-                              ]
-                            : [];
-                    const analyses = (added: readonly string[]) => schemes.map(({ name: scheme }) => invoke('analyze', scheme, ...destination, ...added));
-                    const lint = (configuration: string, sources: readonly string[], record: { readonly folders: readonly string[]; readonly runs?: ReturnType<typeof analyses> }) => ({
-                        checks: Array.fromNullishOr(options.swiftlint).flatMap((config) => (sources.length === 0 ? [] : [['swiftlint', 'analyze', '--quiet', '--config', config, '--compiler-log-path', invocationsOf(configuration), ...sources]])),
-                        log: invocationsOf(configuration),
-                        ...(sources.length > 0 && { record }),
-                    });
-                    const lintInputs = Array.fromNullishOr(options.swiftlint).flatMap((config) => [NxWorkspace.fileset(config), { runtime: 'swiftlint version' }]);
-                    const analyzed = (configuration: string, added: readonly string[] = []) => ({ runs: analyses(added), ...lint(configuration, appSources, { folders: [] }) });
-                    const targets: readonly Plugin['TargetRow'][] = [
-                        ...codegen.map(Struct.get('row')),
-                        ...(schemes.length > 0
-                            ? [
-                                  runTarget('xcode', 'build', {
-                                      ...xcodeRun,
-                                      cache: false,
-                                      inputs: buildInputs,
-                                      ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                      options: { runs: builds, ...(options.swiftlint !== undefined && { log: invocationsOf(configurationOf('build')) }) },
-                                      configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: builds.map((argv) => [...argv, ...added]), ...(options.swiftlint !== undefined && { log: invocationsOf(variant) }) }]),
-                                      ...launched,
-                                      metadata: { description: 'Builds each shared scheme for the architecture of this Mac only', help: Plugin.help('xcodebuild build -help', '-quiet') },
-                                  }),
-                                  ...(hasNativeAnalysis || appSources.length > 0 || linted.length > 0
-                                      ? [
-                                            runTarget('xcode', 'check', {
-                                                ...xcodeRun,
-                                                inputs: Array.dedupe([...actionInputs('analyze', [checkScope]), ...(appSources.length > 0 ? lintInputs : [])]),
-                                                ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                                options: analyzed(configurationOf('analyze')),
-                                                configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), analyzed(variant, added)]),
-                                                ...launched,
-                                                metadata: { description: `Analyzes each shared scheme for the architecture of this Mac only${appSources.length > 0 ? ', then runs the SwiftLint analyzer rules over the compiler invocation of its sources' : ''}`, help: Plugin.help('xcodebuild analyze -help', '-quiet') },
-                                            }),
-                                        ]
-                                      : []),
-                                  ...(linted.length > 0 ? [{ verb: 'check', target: { dependsOn: ['...', { projects: linted.map(({ member }) => member.name), target: targetName('check', 'swiftlint') }] } }] : []),
-                              ]
-                            : []),
-                        ...Option.toArray(lead).map(({ name: scheme }) =>
-                            upgrade({
-                                technology: 'xcode',
-                                parallelism: false,
-                                inputs: buildInputs,
-                                ...(otherPackageNames.length > 0 && { dependsOn: [{ projects: otherPackageNames, target: upgradeTarget, params: 'forward' as const }] }),
-                                options: { commands: [{ executor: executor('upgrade'), options: { containers: [{ lock, ...(seed !== undefined && { seed }), resolve: ['xcodebuild', '-resolvePackageDependencies', ...flags, ...cacheFlags, '-scheme', scheme] }] } }] },
-                                description: seed === undefined ? `Moves Package.resolved of ${name} to the newest releases its requirements allow` : `Links Package.resolved of ${name} to ${seed}, then resolves its packages`,
-                                help: 'xcodebuild -resolvePackageDependencies -help',
-                            }),
-                        ),
-                        ...(hostedTests.length > 0
-                            ? [
-                                  runTarget('xcode', 'build-for-testing', {
-                                      ...xcodeRun,
-                                      cache: false,
-                                      inputs: hostedInputs,
-                                      ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                      options: buildTests(hostedTests),
-                                      metadata: { description: 'Builds the tests of each plan holding a hosted suite once for those suites to run', help: Plugin.help('xcodebuild build-for-testing -help', '-quiet') },
-                                  }),
-                              ]
-                            : []),
-                        ...(maxTestResults > 0
-                            ? [
-                                  runTarget('xcode', 'test', {
-                                      ...xcodeRun,
-                                      inputs: testInputs,
-                                      ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                      options: { ...runTests(portableDefaults), ...buildTests(portableDefaults) },
-                                      ...(resolvedOutput !== undefined && { outputs: Array.makeBy(maxTestResults, (i) => `{options.results.${i}}`) }),
-                                      configurations: {
-                                          ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), { ...runTests(portableDefaults, variant), ...buildTests(portableDefaults, added, variant) }]),
-                                          ...Record.map(plans, (rows) => ({ ...runTests(rows), ...buildTests(rows) })),
-                                      },
-                                      metadata: { description: 'Tests the default test plan of each shared scheme, or a non-default plan under the configuration of its lowercase name', help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
-                                  }),
-                              ]
-                            : []),
-                        ...(installable.length > 0
-                            ? [
-                                  {
-                                      verb: 'install',
-                                      technology: 'xcode' as const,
-                                      target: {
-                                          executor: executor('install'),
-                                          ...compilation,
-                                          dependsOn: compiling,
-                                          inputs: packInputs,
-                                          options: { runs: installable.map(Struct.get('installed')), ...(resolvedOutput !== undefined && { symbols: join(resolvedOutput, 'dSYMs') }) },
-                                          configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('installed')) })),
-                                          metadata: { help: Plugin.help('xcodebuild install -help', '-jobs', '4') },
-                                      },
-                                  },
-                              ]
-                            : []),
-                        ...(archived.length > 0
-                            ? [
-                                  runTarget('xcode', 'archive', {
-                                      ...xcodeRun,
-                                      inputs: packInputs,
-                                      dependsOn: compiling,
-                                      options: { runs: archived.map(Struct.get('archiveRun')), outputs: archived.map(Struct.get('archiveOutput')) },
-                                      metadata: { description: 'Archives each scheme its archive action builds for release under the artifacts folder of this project', help: Plugin.help('xcodebuild archive -help', '-archivePath') },
-                                  }),
-                                  {
-                                      verb: 'pack',
-                                      release: true,
-                                      technology: 'xcode' as const,
-                                      target: {
-                                          executor: executor('pack'),
-                                          weight: context.cores,
-                                          cache: xcodeCacheable,
-                                          dependsOn: [targetName('archive')],
-                                          inputs: [{ dependentTasksOutputFiles: '**/*' }, ...Array.fromNullishOr(options.exportOptions).map((at) => NxWorkspace.fileset(at)), { env: 'ASC_API_KEY_ID' }, { runtime: 'xcodebuild -version' }],
-                                          options: { exports: archived.map(({ archive, packageDir }) => ({ archive, outputDir: packageDir })), outputs: archived.map(Struct.get('zipOutput')), ...(options.exportOptions !== undefined && { exportOptions: options.exportOptions }) },
-                                          configurations: { release: { release: true, outputs: archived.map(Struct.get('dmgOutput')) } },
-                                          metadata: { help: Plugin.help('man ditto', '--norsrc') },
-                                      },
-                                  },
-                              ]
-                            : []),
-                        ...sparklePublish,
-                    ];
-                    const installed = installable.length > 0 ? [Glob.escape(installation)] : [];
-                    const clean = lead.pipe(
-                        Option.map(({ name: scheme }): Plugin['CleanContribution'] => ({
-                            parallelism: false,
-                            commands: [invoke('clean', scheme)],
-                            patterns: [Glob.escape(join(xcodeCache, 'Products')), ...installed],
-                            cachePatterns: [Glob.escape(xcodeCache)],
-                            metadata: { description: `Removes the build folders of every scheme of ${built} and its installation folder, and under configuration cache the DerivedData, package checkouts, and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
-                        })),
-                        Option.getOrElse((): Plugin['CleanContribution'] | undefined => (installed.length > 0 ? { patterns: installed, metadata: { description: `Removes the declared outputs and installation folder of ${name}` } } : undefined)),
-                    );
-                    return [
-                        { file, root, name, technology: 'xcode', manifest: released && archived.length > 0 ? relative(root, file) : undefined, feed: feeds[0], buildFiles, targets, clean },
-                        ...linted.map(({ member, sources }): ProjectPart => {
-                            const reached = reach([member]);
-                            return {
-                                file,
-                                root: member.at,
-                                name: member.name,
-                                technology: 'xcode',
-                                targets: [
-                                    runTarget('swiftlint', 'check', {
-                                        ...xcodeRun,
-                                        weight: 1,
-                                        inputs: Array.dedupe([...actionInputs('analyze', [{ ...checkScope, packageMembers: reached }]), ...lintInputs]),
-                                        dependsOn: [{ projects: [name], target: targetName('check', 'xcode') }],
-                                        options: { runs: [], ...lint(configurationOf('analyze'), sources, { folders: reached.flatMap((node) => ('moduleType' in node && node.moduleType === 'SwiftTarget' ? [node.at] : [])), runs: analyses([]) }) },
-                                        metadata: { description: `Runs the SwiftLint analyzer rules over the compiler invocation of ${member.name}`, help: Plugin.help('swiftlint analyze --help', '--quiet') },
-                                    }),
-                                ],
-                            };
-                        }),
-                        ...Array.dedupe(tests.flatMap(Struct.get('hosted'))).flatMap((member) =>
-                            Array.fromNullishOr(member.host).map((host): ProjectPart => {
-                                const eligible = tests.filter(({ hosted }) => hosted.includes(member));
-                                const primary = eligible.filter(Struct.get('default'));
-                                const hosting = primary.length > 0 ? primary : eligible;
-                                const variants = Array.groupBy(
-                                    eligible.filter((row) => !hosting.includes(row)),
-                                    ({ plan }) => plan.join('').toLowerCase(),
-                                );
-                                const reached = reach([member]);
-                                const selected = (rows: typeof hosting) => runTests(rows.map((row) => ({ ...row, bundle: [...row.bundle, member.name], selection: [`-only-testing:${member.name}`] })));
-                                const outputs = Record.reduce(variants, hosting.length, (max, rows) => Math.max(max, rows.length));
-                                return {
-                                    file,
-                                    root: member.at,
-                                    name: member.name,
-                                    technology: 'xcode',
-                                    hosted: { host, deps: Array.dedupe(reached.map(rootOf)).filter((dep) => dep !== member.at && dep !== root) },
-                                    targets: [
-                                        runTarget('xcode', 'test-host', {
-                                            ...xcodeRun,
-                                            cache: false,
-                                            parallelism: false,
-                                            inputs: Array.dedupe([...[...basePaths, ...Array.dedupe(eligible.flatMap(Struct.get('planFile'))), ...testScope.schemeFiles].flatMap((e) => (NxWorkspace.isContained(e) ? [NxWorkspace.fileset(e)] : [])), ...reached.flatMap(inputsOf), { runtime: 'xcodebuild -version' }]),
-                                            dependsOn: [{ projects: [name], target: targetName('build-for-testing') }],
-                                            options: selected(hosting),
-                                            ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, selected) }),
-                                            ...(resolvedOutput !== undefined && { outputs: Array.makeBy(outputs, (i) => `{options.results.${i}}`) }),
-                                            metadata: { description: `Runs ${host} host tests of ${member.name} through the test plans of ${name}`, help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
-                                        }),
-                                    ],
-                                };
-                            }),
-                        ),
-                    ];
-                }),
-        ];
-
-        const [validGroups, conflictGroups] = Array.partition(Record.toEntries(Array.groupBy(allParts, Struct.get('root'))), (entry) => (entry[1].every(({ name }) => name === entry[1][0].name) ? Result.succeed(entry) : Result.fail(entry)));
-        const failures = new Map<string, Error>([
-            ...legacyProjects.map((file) => [file, new Cause.UnknownError(file, `${file}: no project.xcproj beside it`)] as const),
-            ...xcodeFailures,
-            ...packageFailures,
-            ...conflictGroups.map(([root, group]) => [group[0].file, new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`)] as const),
-        ]);
-        const listedResources = Array.dedupe(describedPackages.flatMap(({ targets }) => targets.flatMap(Struct.get('resources')))).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
-        const symlinks = yield* Effect.filterMapEffect(
-            (yield* listedResources.length > 0 ? glob(listedResources) : Effect.succeed(Array.empty<readonly string[]>())).flat(),
-            (entry) =>
-                Effect.all([fs.realPath(join(workspaceRoot, entry)), fs.stat(join(workspaceRoot, entry))]).pipe(
-                    Effect.map(([real, { type }]) => {
-                        const at = relativize(real);
-                        return at === entry || !NxWorkspace.isWorkspacePath(at) ? Result.failVoid : Result.succeed({ entry, fileset: type === 'Directory' ? NxWorkspace.fileset(at, '**/*') : NxWorkspace.fileset(at) });
                     }),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                ),
-            { concurrency: 'unbounded' },
-        );
-        const linked = { sources: Array.dedupe(symlinks.map(({ entry }) => escapeGlob(entry))), listings: Array.dedupe([...listedResources, ...nativeGlobs, ...swiftGlobs, ...cmakeMarkers, ...clangHeaderGlobs]) };
-        const matched = new Map<string, readonly (typeof symlinks)[number][]>();
-        const assembled = validGroups.map(([root, group]) => {
+                );
+                const archives = output === undefined ? [] : installable.map(Struct.get('archive'));
+                const feeds = Array.dedupe(archives.length > 0 && released ? installable.flatMap(({ feed }) => Array.fromNullishOr(feed)) : []);
+                const archiveInputs = installable.length > 0 ? inputsFor(archiveScope) : [];
+                const upgrading = Array.dedupe(packaged.map(Struct.get('name'))).filter((held) => held !== name);
+                const targets: readonly Plugin['TargetRow'][] = [
+                    ...codegen.map(Struct.get('row')),
+                    ...(schemes.length === 0
+                        ? []
+                        : [
+                              runTarget(technology, 'build', {
+                                  ...run,
+                                  cache: false,
+                                  inputs: buildInputs,
+                                  ...dependsOn,
+                                  options: { runs: builds, ...logged(configurationOf('build')) },
+                                  configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: builds.map((argv) => [...argv, ...added]), ...logged(variant) }]),
+                                  ...launched,
+                                  metadata: { description: 'Builds each shared scheme for the architecture of this Mac only', help: Plugin.help('xcodebuild build -help', '-quiet') },
+                              }),
+                          ]),
+                    ...(analyzing
+                        ? [
+                              runTarget(technology, 'check', {
+                                  ...run,
+                                  inputs: [...inputsFor(checkScope), ...(appSources.length > 0 ? lintInputs : [])],
+                                  ...dependsOn,
+                                  options: analyzed(configurationOf('analyze')),
+                                  configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), analyzed(variant, added)]),
+                                  ...launched,
+                                  metadata: { description: `Analyzes each shared scheme for the architecture of this Mac only${appSources.length > 0 ? ', then runs the SwiftLint analyzer rules over the compiler invocation of its sources' : ''}`, help: Plugin.help('xcodebuild analyze -help', '-quiet') },
+                              }),
+                          ]
+                        : []),
+                    ...(linted.length > 0 ? [{ verb: 'check', target: { dependsOn: ['...', { projects: linted.map(({ member }) => member.name), target: targetName('check', 'swiftlint') }] } }] : []),
+                    ...Array.fromNullishOr(lead).map(({ name: scheme }) =>
+                        upgrade({
+                            technology,
+                            parallelism: false,
+                            inputs: buildInputs,
+                            ...(upgrading.length > 0 && { dependsOn: [{ projects: upgrading, target: targetName('upgrade'), params: 'forward' as const }] }),
+                            options: { commands: [{ executor: executor('upgrade'), options: { containers: [{ lock, ...(seed !== undefined && { seed }), resolve: ['xcodebuild', '-resolvePackageDependencies', ...flags, ...stateIn(derivedData), '-scheme', scheme] }] } }] },
+                            description: seed === undefined ? `Moves Package.resolved of ${name} to the newest releases its requirements allow` : `Links Package.resolved of ${name} to ${seed}, then resolves its packages`,
+                            help: 'xcodebuild -resolvePackageDependencies -help',
+                        }),
+                    ),
+                    ...(hostedTests.length > 0
+                        ? [
+                              runTarget(technology, 'build-for-testing', {
+                                  ...run,
+                                  cache: false,
+                                  inputs: testInputs(hostedTests),
+                                  ...dependsOn,
+                                  options: buildTests(hostedTests),
+                                  metadata: { description: 'Builds the tests of each plan holding a hosted suite once for those suites to run', help: Plugin.help('xcodebuild build-for-testing -help', '-quiet') },
+                              }),
+                          ]
+                        : []),
+                    ...(defaults.length > 0
+                        ? [
+                              runTarget(technology, 'test', {
+                                  ...run,
+                                  inputs: testInputs([...defaults, ...Record.values(plans).flat()]),
+                                  ...dependsOn,
+                                  options: tested(defaults),
+                                  ...resultsOf(testCounts),
+                                  configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), tested(defaults, added, variant)]), ...Record.map(plans, (rows) => tested(rows)) },
+                                  metadata: { description: 'Tests the default test plan of each shared scheme, or a non-default plan under the configuration of its lowercase name', help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
+                              }),
+                          ]
+                        : []),
+                    ...(installable.length > 0
+                        ? [
+                              {
+                                  verb: 'install',
+                                  technology,
+                                  target: {
+                                      executor: executor('install'),
+                                      ...compilation,
+                                      dependsOn: compiling,
+                                      inputs: archiveInputs,
+                                      options: { runs: installable.map(Struct.get('install')), ...(output !== undefined && { symbols: join(output, 'dSYMs') }) },
+                                      configurations: Record.map(Array.groupBy(installable.flatMap(Struct.get('launched')), Struct.get('configuration')), (rows) => ({ runs: rows.map(Struct.get('install')) })),
+                                      metadata: { help: Plugin.help('xcodebuild install -help', '-jobs', '4') },
+                                  },
+                              },
+                          ]
+                        : []),
+                    ...(archives.length > 0
+                        ? [
+                              runTarget(technology, 'archive', {
+                                  ...run,
+                                  inputs: archiveInputs,
+                                  dependsOn: compiling,
+                                  options: { runs: archives.map(Struct.get('run')), outputs: archives.map((archive) => NxWorkspace.fileset(archive.path)) },
+                                  metadata: { description: 'Archives each scheme its archive action builds for release under the artifacts folder of this project', help: Plugin.help('xcodebuild archive -help', '-archivePath') },
+                              }),
+                              {
+                                  verb: 'pack',
+                                  release: true,
+                                  technology,
+                                  target: {
+                                      executor: executor('pack'),
+                                      ...compilation,
+                                      cache: run.cache,
+                                      dependsOn: [targetName('archive')],
+                                      inputs: [{ dependentTasksOutputFiles: '**/*' }, ...Array.fromNullishOr(options.exportOptions).map((at) => NxWorkspace.fileset(at)), { env: 'ASC_API_KEY_ID' }, XCODE_VERSION],
+                                      options: { exports: archives.map((archive) => ({ archive: archive.path, outputDir: archive.folder })), outputs: archives.map(({ folder }) => NxWorkspace.fileset(folder, '*.zip')), ...Struct.pick(options, ['exportOptions']) },
+                                      configurations: { release: { release: true, outputs: archives.map(({ folder }) => NxWorkspace.fileset(folder, '*.dmg')) } },
+                                      metadata: { help: Plugin.help('man ditto', '--norsrc') },
+                                  },
+                              },
+                          ]
+                        : []),
+                    ...(Array.isReadonlyArrayNonEmpty(feeds)
+                        ? [
+                              publish({
+                                  technology,
+                                  dependsOn: [targetName('pack')],
+                                  files: ['**/[!.]*.dmg'],
+                                  options: {
+                                      credentials: ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'],
+                                      commands: Array.flatMap(feeds, (feed) => {
+                                          const { href, pathname } = new URL(feed);
+                                          const prefix = posix.dirname(pathname).slice(1);
+                                          const appcast = posix.basename(pathname) === 'appcast.xml' ? [] : ['-o', `{args.scratch}/${posix.basename(pathname)}`];
+                                          return Array.make(
+                                              ['sh', '-c', 'rclone sync "${SPARKLE_REMOTE%/}/$1" "$2"', '_', prefix, '{args.scratch}'] as const,
+                                              ['sh', '-c', 'dest=$(basename "$1" .dmg) && cp "$1" "$2/${dest}-$3.dmg"', '_', '{args.file}', '{args.scratch}', '{args.version}'] as const,
+                                              ['sh', '-c', 'printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast "$@"', '_', '--ed-key-file', '-', '--download-url-prefix', new URL('.', href).href, '--auto-prune-update-files', ...appcast, '{args.scratch}'] as const,
+                                              ['sh', '-c', 'rclone sync "$1" "${SPARKLE_REMOTE%/}/$2"', '_', '{args.scratch}', prefix] as const,
+                                          );
+                                      }),
+                                  },
+                                  help: 'generate_appcast --help',
+                              }),
+                          ]
+                        : []),
+                ];
+                const installed = installable.length > 0 ? [Glob.escape(installation)] : [];
+                const clean: Plugin['CleanContribution'] | undefined =
+                    lead === undefined
+                        ? installed.length === 0
+                            ? undefined
+                            : { patterns: installed, metadata: { description: `Removes the declared outputs and installation folder of ${name}` } }
+                        : {
+                              parallelism: false,
+                              commands: [invoke('clean', lead.name)],
+                              patterns: [Glob.escape(join(xcodeCache, 'Products')), ...installed],
+                              cachePatterns: [Glob.escape(xcodeCache)],
+                              metadata: { description: `Removes the build folders of every scheme of ${built.path} and its installation folder, and under configuration cache the DerivedData, package checkouts, and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
+                          };
+                return [
+                    {
+                        file,
+                        root,
+                        name,
+                        technology,
+                        targets,
+                        clean,
+                        release: released && archives.length > 0 ? { manifest: relative(root, file), feed: feeds[0] } : undefined,
+                        buildFiles: Array.dedupe(scopes.flatMap(({ projects }) => projects.flatMap(({ buildFiles, scriptFiles }) => [...buildFiles, ...scriptFiles]))).filter(NxWorkspace.isContained),
+                    },
+                    ...linted.map(({ member, sources }): ProjectPart => {
+                        const members = reach([member]);
+                        const folders = members.flatMap((node) => ('moduleType' in node && node.moduleType === 'SwiftTarget' ? [node.at] : []));
+                        return {
+                            file,
+                            root: member.at,
+                            name: member.name,
+                            technology,
+                            targets: [
+                                runTarget('swiftlint', 'check', {
+                                    ...run,
+                                    weight: 1,
+                                    inputs: [...inputsFor({ ...checkScope, members }), ...lintInputs],
+                                    dependsOn: [{ projects: [name], target: targetName('check', technology) }],
+                                    options: { runs: [], ...lint(configurationOf('analyze'), sources, { folders, runs: analyses([]) }) },
+                                    metadata: { description: `Runs the SwiftLint analyzer rules over the compiler invocation of ${member.name}`, help: Plugin.help('swiftlint analyze --help', '--quiet') },
+                                }),
+                            ],
+                        };
+                    }),
+                    ...Array.dedupe(tests.flatMap(Struct.get('hosted'))).map((member): ProjectPart => {
+                        const eligible = tests.filter(({ hosted }) => hosted.includes(member));
+                        const defaulted = eligible.filter(Struct.get('primary'));
+                        const hosting = defaulted.length > 0 ? defaulted : eligible;
+                        const variants = byPlan(Array.difference(eligible, hosting));
+                        const reached = reach([member]);
+                        const selected = (rows: readonly Row[]) => runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] })));
+                        return {
+                            file,
+                            root: member.at,
+                            name: member.name,
+                            technology,
+                            host: member.host,
+                            dependencies: reached.map(rootOf).filter((at) => at !== root),
+                            targets: [
+                                runTarget(technology, 'test-host', {
+                                    ...run,
+                                    cache: false,
+                                    parallelism: false,
+                                    inputs: [...filesets([...shared, ...eligible.flatMap(({ planFile }) => Array.fromNullishOr(planFile)), ...suiteSchemes.map(Struct.get('file'))], true), ...inputsOf(reached), XCODE_VERSION],
+                                    dependsOn: [{ projects: [name], target: targetName('build-for-testing') }],
+                                    options: selected(hosting),
+                                    ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, selected) }),
+                                    ...resultsOf([hosting.length, ...Record.values(variants).map(Array.length)]),
+                                    metadata: { description: `Runs ${member.host} host tests of ${member.name} through the test plans of ${name}`, help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
+                                }),
+                            ],
+                        };
+                    }),
+                ];
+            });
+
+        // --- [PROJECTS]
+
+        const parts = [...packageParts, ...containerParts];
+        const grouped = Record.toEntries(Array.groupBy(parts, Struct.get('root')));
+        const conflicts = grouped.filter(([, group]) => group.some(({ name }) => name !== group[0].name)).map(([root, group]) => ({ file: group[0].file, error: new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`) }));
+        const legacy = (available ? configFiles : []).filter((file) => basename(file) === 'project.pbxproj' && !configFiles.includes(join(dirname(file), 'project.xcproj'))).map((file) => ({ file, error: new Cause.UnknownError(file, `${file}: no project.xcproj beside it`) }));
+        const failures = new Map<string, Error>([...legacy, ...analysis.failures, ...unreadable, ...conflicts].map(({ file, error }) => [file, error] as const));
+        const projects = Record.fromIterableWith(grouped, ([root, group]) => {
             const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
-            const manifest = owner.manifest ?? group.flatMap((part) => Array.fromNullishOr(part.manifest))[0];
-            const feed = owner.feed ?? group.flatMap((part) => Array.fromNullishOr(part.feed))[0];
-            const cleanParts = group.flatMap((part) => Array.fromNullishOr(part.clean));
+            const release = owner.release ?? group.find((part) => part.release !== undefined)?.release;
+            const cleans = group.flatMap(({ clean }) => Array.fromNullishOr(clean));
             const buildFiles = Array.dedupe(group.flatMap(({ buildFiles: held = [] }) => held));
+            const rows = group.flatMap(Struct.get('targets'));
             const inputs = Record.map(
                 Array.groupBy(
-                    group.flatMap(Struct.get('targets')).filter((row) => row.verb !== undefined),
+                    rows.filter(({ verb, target }) => verb !== undefined && target.inputs !== undefined),
                     rowName,
                 ),
-                (rows) => {
-                    const stated = rows.flatMap(({ target }) => target.inputs ?? []);
-                    const held = new Set(
+                (joined) => {
+                    const stated = Array.dedupe(joined.flatMap(({ target }) => target.inputs ?? []));
+                    const kept = new Set(
                         stated
                             .filter(Predicate.isString)
                             .filter((input) => !input.startsWith('!'))
                             .flatMap(NxWorkspace.ancestorsOrSelf),
                     );
-                    return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !Predicate.isString(input) || !input.startsWith('!') || !held.has(input.slice(1).replace(/\/\*\*\/\*$/v, '')))), ...APPLE_TOOLCHAIN] : undefined;
+                    return [...stated.filter((input) => !Predicate.isString(input) || !input.startsWith('!') || !kept.has(input.slice(1).replace(/\/\*\*\/\*$/v, ''))), ...APPLE_TOOLCHAIN];
                 },
             );
-            return {
-                owner,
+            return [
                 root,
-                project: {
+                {
                     name: owner.name,
-                    metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: PLATFORMS, ...(buildFiles.length > 0 && { buildFiles }), ...UndefinedOr.match(owner.hosted?.host ?? owner.bench?.host ?? owner.host, { onUndefined: Record.empty, onDefined: (host) => ({ host }) }) },
-                    ...(manifest !== undefined && { release: { version: { versionActionsOptions: { manifest, ...(feed !== undefined && { feed }) } } } }),
-                    targets: group.flatMap(({ targets }) =>
-                        targets.map((row) => {
-                            const target = UndefinedOr.match(inputs[rowName(row)], { onUndefined: () => row.target, onDefined: (joined) => ({ ...row.target, inputs: joined }) });
-                            return {
-                                ...row,
-                                target: Array.match(symlinks, {
-                                    onEmpty: () => target,
-                                    onNonEmpty: (linkedEntries) => {
-                                        const stated = (target.inputs ?? []).filter(Predicate.isString);
-                                        const read = (negated: boolean) =>
-                                            new Set(
-                                                stated
-                                                    .filter((input) => input.startsWith('!') === negated)
-                                                    .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/v, '').replace('{projectRoot}', NxWorkspace.fileset(root))))
-                                                    .filter(NxWorkspace.isContained)
-                                                    .flatMap((pattern) =>
-                                                        matched.getOrInsertComputed(pattern, () => {
-                                                            const matcher = Glob.make(pattern, { dot: true });
-                                                            return linkedEntries.filter(({ entry }) => Glob.match(matcher, entry));
-                                                        }),
-                                                    ),
-                                            );
-                                        const added = read(false).difference(read(true));
-                                        return added.size === 0 ? target : { ...target, inputs: Array.dedupe([...(target.inputs ?? []), ...added.values().map(Struct.get('fileset'))]) };
-                                    },
-                                }),
-                            };
-                        }),
-                    ),
-                    ...Array.match(cleanParts, {
-                        onEmpty: Record.empty,
-                        onNonEmpty: (parts) => {
-                            const commands = parts.flatMap((part) => part.commands ?? []);
-                            const cacheCommands = parts.flatMap((part) => part.cacheCommands ?? []);
-                            const patterns = Array.dedupe(parts.flatMap((part) => part.patterns ?? []));
-                            const cachePatterns = Array.dedupe(parts.flatMap((part) => part.cachePatterns ?? []));
-                            return {
-                                clean: {
-                                    ...(commands.length > 0 && { commands }),
-                                    ...(cacheCommands.length > 0 && { cacheCommands }),
-                                    ...(patterns.length > 0 && { patterns }),
-                                    ...(cachePatterns.length > 0 && { cachePatterns }),
-                                    ...(parts.some((item) => item.parallelism === false) && { parallelism: false }),
-                                    ...Struct.pick(Array.lastNonEmpty(parts), ['metadata']),
-                                },
-                            };
+                    metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: PLATFORMS, ...(buildFiles.length > 0 && { buildFiles }), ...(owner.host !== undefined && { host: owner.host }) },
+                    ...(release !== undefined && { release: { version: { versionActionsOptions: { ...release } } } }),
+                    targets: rows.map((row) => ({ ...row, target: { ...row.target, ...UndefinedOr.match(inputs[rowName(row)], { onUndefined: () => ({}), onDefined: (joined) => ({ inputs: joined }) }) } })),
+                    ...(Array.isReadonlyArrayNonEmpty(cleans) && {
+                        clean: {
+                            ...(cleans.some(({ parallelism }) => parallelism === false) && { parallelism: false }),
+                            ...Struct.pick(Array.lastNonEmpty(cleans), ['metadata']),
+                            commands: cleans.flatMap(({ commands = [] }) => commands),
+                            patterns: cleans.flatMap(({ patterns = [] }) => patterns),
+                            cachePatterns: cleans.flatMap(({ cachePatterns = [] }) => cachePatterns),
                         },
                     }),
                 },
-            };
+            ] as const;
         });
-        const projectsByOwnerFile = new Map(
-            Map.groupBy(assembled, ({ owner }) => owner.file)
-                .entries()
-                .map(([ownerFile, held]) => [ownerFile, Record.fromIterableWith(held, ({ root, project }) => [root, project] as const)] as const),
+        const implicit = [
+            ...links.map(({ from, to }) => ({ source: rootOf(from), target: rootOf(to) })),
+            ...locals.flatMap((local) => local.targets.map((target) => ({ source: local.root, target: rootOf(target) }))),
+            ...parts.flatMap(({ root, dependencies = [] }) => dependencies.map((target) => ({ source: root, target }))),
+            ...containers.flatMap(({ root, projects: held, products }) =>
+                held
+                    .flatMap((at) => packageAt(at).map((local) => [local, products[at]] as const))
+                    .filter(([local]) => local.root !== root)
+                    .flatMap(([local, names]) => (names === undefined ? local.targets : productTargets(local, names)).map((target) => ({ source: root, target: rootOf(target) }))),
+            ),
+        ].filter(({ source, target }) => source !== target);
+        const edges = Array.dedupeWith(
+            implicit.map((edge): RawProjectGraphDependency => ({ ...edge, type: DependencyType.implicit })),
+            (left, right) => left.source === right.source && left.target === right.target,
         );
-        const hostedEdgesByFile = Map.groupBy(
-            allParts.flatMap(({ file, root, hosted }) => (hosted?.deps ?? []).map((target) => ({ owner: file, edge: { source: root, target, type: DependencyType.implicit } satisfies RawProjectGraphDependency }))),
-            Struct.get('owner'),
-        );
-        const hostedEdges = (file: string) => (hostedEdgesByFile.get(file) ?? []).map(Struct.get('edge'));
-        const containersByFile = new Map(analyzedContainers.map((container) => [container.file, container] as const));
-        const entryOf = (file: string, { available, edges, globs, packages }: { readonly available: boolean; readonly edges: readonly RawProjectGraphDependency[]; readonly globs: readonly string[]; readonly packages: readonly DescribedPackage[] }) =>
-            available
-                ? {
-                      projects: projectsByOwnerFile.get(file) ?? {},
-                      edges,
-                      sources: packages.some((pkg) => pkg.targets.some(({ at }) => nativeRootOf(at) !== at)) ? [] : Array.dedupe([...globs, ...packages.flatMap(Struct.get('sources')), ...linked.sources]),
-                      listings: Array.dedupe([...linked.listings, ...packages.flatMap(Struct.get('listings'))]),
-                      installed: [...reader.installed, ...xcconfigInstalled],
-                      environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
-                      warnings: warningsFor(file),
-                  }
-                : { sources: native ? [] : [escapeGlob(file)], warnings: warningsFor(file) };
-        const containerEntryFor = (file: string) => {
-            const container = containersByFile.get(file);
-            const referred = container?.schemes.flatMap(({ actions }) => Record.values(actions).flatMap((bs) => bs.map(Struct.get('container')))) ?? [];
-            const subProjects = nativeClosure([...referred, ...(container?.projects ?? []), ...Array.fromNullishOr(container?.path)]);
-            const edges =
-                container === undefined
-                    ? []
-                    : Array.dedupeWith(
-                          [
-                              ...hostedEdges(file),
-                              ...container.projects
-                                  .flatMap((at) => packageAt(at).map((local) => [local, container.products[at]] as const))
-                                  .filter(([local]) => local.root !== container.root)
-                                  .flatMap(([local, named]) => linkedTargets(local, named))
-                                  .map(rootOf)
-                                  .filter((target) => target !== container.root)
-                                  .map((target): RawProjectGraphDependency => ({ source: container.root, target, type: DependencyType.implicit })),
-                          ],
-                          (a, b) => a.source === b.source && a.target === b.target,
-                      );
-            const containerGlobs = Array.dedupe([
-                escapeGlob(file),
-                WORKSPACE_SCHEME_GLOB,
-                ...(container === undefined ? [] : [posix.join(escapeGlob(container.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...container.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...container.codegen.flatMap(Struct.get('sources'))]),
-                ...subProjects.flatMap((sub) => [escapeGlob(sub.file), posix.join(escapeGlob(sub.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...sub.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob)]),
-            ]);
-            return entryOf(file, { available: allFiles.has(file), edges, globs: containerGlobs, packages: packageClosure([...referred, ...(container?.projects ?? []), ...subProjects.flatMap(Struct.get('projects'))].flatMap(packageAt)) });
+        const nestedManifests = Array.cartesian(
+            locals.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at }))),
+            manifests,
+        ).filter(([{ file, at }, inner]) => inner !== file && NxWorkspace.ancestors(inner).includes(at));
+        const missing = PLATFORMS.some((supported) => supported === platform) && !available;
+        const stated = { projects, edges, warnings: [...(missing && manifests.length > 0 ? [`no project from ${manifests.join(', ')}: no Swift toolchain`] : []), ...newer, ...nestedManifests.map(([{ file }, inner]) => `${inner}: compiled into a target of ${file}, exclude or move it`)] };
+        const tracked = {
+            sources: [CONTAINERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
+            listings: [CONTAINERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
+            installed: [...reader.installed, ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
+            environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
         };
-        return (file: string) =>
-            UndefinedOr.match(failures.get(file), {
-                onDefined: Effect.fail,
-                onUndefined: () =>
-                    Match.value(basename(file)).pipe(
-                        Match.when('Package.swift', () =>
-                            entryOf(file, {
-                                available: allFiles.has(file),
-                                edges: [...(edgesByFile.get(file) ?? []), ...hostedEdges(file)],
-                                globs: [...['**/Package.swift', '**/{Info.plist,*.entitlements}'].map((p) => join(escapeGlob(dirname(file)), p)), WORKSPACE_SCHEME_GLOB, ...xcconfigOverride.map(escapeGlob)],
-                                packages: packageClosure(packageAt(dirname(file))),
-                            }),
-                        ),
-                        Match.when('project.pbxproj', () => ({ sources: [escapeGlob(file), escapeGlob(join(dirname(file), 'project.xcproj'))] })),
-                        Match.when('contents.xcworkspacedata', () => (isPackagePath(dirname(dirname(file))) ? containerEntryFor(file) : { sources: [escapeGlob(file)] })),
-                        Match.orElse(() => containerEntryFor(file)),
-                    ),
-            });
+        const lead = configFiles.find((file) => !failures.has(file));
+        return (file: string) => UndefinedOr.match(failures.get(file), { onDefined: Effect.fail, onUndefined: () => Effect.succeed({ ...(!missing && tracked), ...(file === lead && stated) }) });
     }),
 });
 

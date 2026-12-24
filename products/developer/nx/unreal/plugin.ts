@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
@@ -22,7 +22,6 @@ type Descriptor = Data.TaggedEnum<{
 
 type ProjectDescriptor = Data.TaggedEnum.Value<Descriptor, 'Project'>;
 type PluginDescriptor = Data.TaggedEnum.Value<Descriptor, 'Plugin'>;
-type NativeInstall = { readonly targets: readonly Plugin['TargetRow'][]; readonly sources: readonly string[]; readonly installed: readonly string[] };
 
 const Descriptor = Data.taggedEnum<Descriptor>();
 
@@ -93,76 +92,65 @@ const plugin = Plugin({
         const install = targetName('install');
         const unreal = executor('unreal');
         const row = (verb: string, description: string, target: TargetConfiguration, release?: boolean): Plugin['TargetRow'] => ({ verb, ...(release !== undefined && { release }), target: { executor: unreal, parallelism: false, ...target, metadata: { description } } });
-        const packageRoots = unique(plugins.flatMap(({ manifest }) => Record.values(manifest.nx.packages).map(Struct.get('root'))));
-        const { prefixes, installs } = yield* Array.match(packageRoots, {
-            onEmpty: () => Effect.succeed({ prefixes: Array.empty<{ readonly owner: PluginDescriptor; readonly loader: ProjectDescriptor; readonly root: string; readonly target: string; readonly folder: string; readonly destination: string }>(), installs: Record.empty<string, NativeInstall>() }),
-            onNonEmpty: Effect.fnUntraced(function* (allRoots) {
-                const [{ CMakeTree }, { CMakeLists }] = yield* Effect.all([Effect.promise(() => import('@rasm/nx-cpp/cmake-tree')), Effect.promise(() => import('@rasm/nx-cpp/cmake-lists'))], { concurrency: 'unbounded' });
-                const infoByRoot = Record.fromIterableWith(allRoots, (root) => {
-                    const tree = NxWorkspace.ancestorsOrSelf(root).find((at) => existsSync(join(workspaceRoot, at, 'CMakePresets.json'))) ?? root;
-                    const name = Option.getOrElse(Option.liftPredicate(readProjectName(root, ''), String.isNonEmpty), () => {
-                        const file = posix.join(root, CMakeLists.filename);
-                        const declared = existsSync(join(workspaceRoot, file)) ? new CMakeLists({ text: readFileSync(join(workspaceRoot, file), 'utf-8'), file }).commands.find((command) => command.name === 'project')?.words[0]?.value : undefined;
-                        return readProjectName(root, declared !== undefined && !declared.includes('$') ? declared : undefined);
-                    });
-                    return [root, { tree, name }] as const;
-                });
-                const rows = plugins.flatMap((owner) =>
-                    Record.toEntries(owner.manifest.nx.packages).flatMap(([at, { root, configuration }]) =>
-                        loadersOf(owner).flatMap((loader) =>
-                            releases(loader).map((release) => ({ owner, loader, root, configuration, release, target: `${install}--${configuration}-${release}`, folder: posix.join(outputOf(root, infoByRoot[root]?.name), 'prefix', configuration), destination: posix.join(owner.root, at) })),
-                        ),
-                    ),
-                );
-                const presetsByTree = Record.fromEntries(yield* Effect.forEach(unique(Record.values(infoByRoot).map(Struct.get('tree'))), (tree) => Effect.map(new CMakeTree({ workspaceRoot, tree }).presets, (presets) => [tree, presets] as const), { concurrency: 'unbounded' }));
-                const portsByKey = Record.fromEntries(
-                    yield* Effect.forEach(
-                        Array.dedupeWith(
-                            rows.map(({ root, configuration }) => [infoByRoot[root]?.tree ?? root, configuration] as const),
-                            ([t1, c1], [t2, c2]) => t1 === t2 && c1 === c2,
-                        ),
-                        ([tree, configuration]) => Effect.flatMap(Effect.fromNullishOr(presetsByTree[tree]), (presets) => Effect.map(presets.ports(configuration), ({ sources }) => [`${tree}\0${configuration}`, sources.filter(NxWorkspace.isContained)] as const)),
-                        { concurrency: 'unbounded' },
-                    ),
-                );
-                const byRoot = Record.fromEntries(
-                    yield* Effect.forEach(
-                        Record.toEntries(Array.groupBy(rows, Struct.get('root'))),
-                        Effect.fnUntraced(function* ([root, grouped]) {
-                            const { tree, name: memberName } = yield* Effect.fromNullishOr(infoByRoot[root]);
-                            const presets = yield* Effect.fromNullishOr(presetsByTree[tree]);
-                            const manifests = ['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file)).filter((at) => existsSync(join(workspaceRoot, at)));
-                            const trackedPresets = new Set(presets.tracked);
-                            const presetInputs = Record.keys(presets.read)
-                                .filter(NxWorkspace.isContained)
-                                .map((at) => (trackedPresets.has(at) ? NxWorkspace.fileset(at) : { fileset: NxWorkspace.fileset(at), includeIgnored: true }));
-                            const installedPresets = Array.difference(Array.dedupe([presets.user, ...Record.keys(presets.read)]), presets.tracked).map((at) => join(workspaceRoot, at));
-                            const targets = Record.collect(Array.groupBy(grouped, Struct.get('target')), (name, held) => {
-                                const [{ configuration, release, folder }] = held;
-                                const hosts = unique(held.map(({ loader }) => loader.file));
-                                const digests = unique(held.flatMap(({ loader }) => loaded(loader)).map(Struct.get('digest')));
-                                const sources = portsByKey[`${tree}\0${configuration}`] ?? [];
-                                const files = unique(sources).filter(NxWorkspace.isContained);
-                                const target: TargetConfiguration = {
-                                    executor: unreal,
-                                    cache: true,
-                                    weight: cores,
-                                    parallelism: false,
-                                    options: { hosts, prefix: { tree, configuration, folder } },
-                                    inputs: [input(root), `^${input(root)}`, platformInput, ...CMakeTree.identity.map((env) => ({ env })), { runtime: 'cmake --version' }, ...presetInputs, ...files.map((at) => NxWorkspace.fileset(at)), ...(digests.length > 0 ? [{ runtime: `echo ${digests.join(':')}` }] : [])],
-                                    outputs: [NxWorkspace.fileset(folder, release)],
-                                    metadata: { description: `Installs ${memberName} into a prefix through CMake preset ${configuration} for Unreal Engine ${release}` },
-                                };
-                                return { row: { name, target } satisfies Plugin['TargetRow'], sources };
-                            });
-                            return [root, { targets: targets.map(Struct.get('row')), sources: [...presets.tracked, ...manifests, ...targets.flatMap(Struct.get('sources'))], installed: installedPresets }] as const;
-                        }),
-                        { concurrency: 'unbounded' },
-                    ),
-                );
-                return { prefixes: rows, installs: byRoot };
+        const stated = plugins.flatMap((owner) => Record.toEntries(owner.manifest.nx.packages).map(([at, { root, configuration }]) => ({ owner, root, configuration, destination: posix.join(owner.root, at) })));
+        const prepared = yield* stated.length === 0
+            ? Effect.succeed([])
+            : Effect.gen(function* () {
+                  const [{ CMakeTree }, { CMakeLists }] = yield* Effect.all([Effect.promise(() => import('@rasm/nx-cpp/cmake-tree')), Effect.promise(() => import('@rasm/nx-cpp/cmake-lists'))], { concurrency: 'unbounded' });
+                  return yield* Effect.forEach(
+                      Record.toEntries(Array.groupBy(stated, Struct.get('root'))),
+                      Effect.fnUntraced(function* ([root, packages]) {
+                          const tree = NxWorkspace.ancestorsOrSelf(root).find((at) => existsSync(join(workspaceRoot, at, 'CMakePresets.json'))) ?? root;
+                          const lists = yield* NxWorkspace.read(join(workspaceRoot, root, CMakeLists.filename));
+                          const declared = Option.map(lists, (text) => new CMakeLists({ text, file: posix.join(root, CMakeLists.filename) }).commands.find((command) => command.name === 'project')?.words[0]?.value);
+                          const name = readProjectName(root, Option.getOrUndefined(Option.filter(declared, (word) => word?.includes('$') === false)));
+                          const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
+                          const read = Record.keys(presets.read);
+                          const sources = [...presets.tracked, ...['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file))];
+                          const installed = Array.difference(Array.dedupe([presets.user, ...read]), presets.tracked).map((at) => join(workspaceRoot, at));
+                          return yield* Effect.forEach(
+                              packages,
+                              Effect.fnUntraced(function* ({ owner, configuration, destination }) {
+                                  const ports = (yield* presets.ports(configuration)).sources.filter(NxWorkspace.isContained);
+                                  const folder = posix.join(outputOf(root, name), 'prefix', configuration);
+                                  const inputs = [
+                                      input(root),
+                                      `^${input(root)}`,
+                                      platformInput,
+                                      ...CMakeTree.identity.map((env) => ({ env })),
+                                      { runtime: 'cmake --version' },
+                                      ...read.filter(NxWorkspace.isContained).map((at) => (presets.tracked.includes(at) ? NxWorkspace.fileset(at) : { fileset: NxWorkspace.fileset(at), includeIgnored: true })),
+                                      ...unique(ports).map((at) => NxWorkspace.fileset(at)),
+                                  ];
+                                  return loadersOf(owner).flatMap((loader) => releases(loader).map((release) => ({ owner, loader, root, name, tree, configuration, release, target: `${install}--${configuration}-${release}`, folder, destination, inputs, sources: [...sources, ...ports], installed })));
+                              }),
+                          );
+                      }),
+                      { concurrency: 'unbounded' },
+                  );
+              });
+        const prefixes = prepared.flat(2);
+        const installs = Record.map(Array.groupBy(prefixes, Struct.get('root')), (rows) => ({
+            sources: rows.flatMap(Struct.get('sources')),
+            installed: rows.flatMap(Struct.get('installed')),
+            targets: Record.collect(Array.groupBy(rows, Struct.get('target')), (target, held): Plugin['TargetRow'] => {
+                const [{ name, tree, configuration, release, folder, inputs }] = held;
+                const digests = unique(held.flatMap(({ loader }) => loaded(loader)).map(Struct.get('digest')));
+                return {
+                    name: target,
+                    target: {
+                        executor: unreal,
+                        cache: true,
+                        weight: cores,
+                        parallelism: false,
+                        options: { hosts: unique(held.map(({ loader }) => loader.file)), prefix: { tree, configuration, folder } },
+                        inputs: [...inputs, ...(digests.length > 0 ? [{ runtime: `echo ${digests.join(':')}` }] : [])],
+                        outputs: [NxWorkspace.fileset(folder, release)],
+                        metadata: { description: `Installs ${name} into a prefix through CMake preset ${configuration} for Unreal Engine ${release}` },
+                    },
+                };
             }),
-        });
+        }));
         const byFile = new Map(descriptors.map((descriptor) => [descriptor.file, descriptor] as const));
         return (file: string) =>
             UndefinedOr.match(byFile.get(file), {
@@ -207,7 +195,7 @@ const plugin = Plugin({
                             return {
                                 platforms: Struct.keys(Engine.hosts),
                                 hostTypes: Array.empty<string>(),
-                                native: Record.empty<string, NativeInstall>(),
+                                native: Struct.pick(installs, Array.empty<string>()),
                                 released: false,
                                 edges: Array.empty<RawProjectGraphDependency>(),
                                 sources: Array.dedupe([escapeGlob(file), PLUGIN_GLOB, ...stagedSources]),
