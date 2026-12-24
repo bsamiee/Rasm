@@ -15,8 +15,7 @@ const publish = executor(
         description: 'Uploads packed Chrome extension archives to the Chrome Web Store API after gating on HEAD tag and credentials, then submits them for review',
     }),
     function* ({ dryRun, credential, publisher, deployTarget }, context) {
-        const [released, store] = yield* Effect.all([Release.tag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
-        yield* !dryRun && Option.isNone(released) ? Cause.done(`skipped ${context.project.name}: no tag at HEAD`) : Effect.void;
+        const [, store] = yield* Effect.all([Release.tag(context, { dryRun }), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
         yield* !dryRun && Option.isNone(store) ? new Cause.NoSuchElementError(`${context.project.name}: ${credential} or ${publisher} not set`) : Effect.void;
         const storeFile = join(context.root, context.project.data.root, Listing.file);
         const stated = yield* NxWorkspace.decodeOptionalFile(Listing.Json, storeFile, Listing.decoding);

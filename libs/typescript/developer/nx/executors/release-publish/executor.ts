@@ -58,8 +58,8 @@ const releasePublish = executor(
     }).annotate({ hidden: true, description: 'Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens' }),
     function* ({ dryRun, commands, preview, credentials, cwd, env, __unparsed__ }, context) {
         const { files, project, projectGraph, root } = context;
-        const [released, unset] = yield* Effect.all([Release.tag(context), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
-        const head = yield* Option.match(released, { onNone: () => (dryRun ? Effect.succeed({ tag: '<tag>', extractedVersion: '<version>' }) : Cause.done(`skipped ${project.name}: no tag at HEAD`)), onSome: Effect.succeed });
+        const [released, unset] = yield* Effect.all([Release.tag(context, { dryRun }), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
+        const head = Option.getOrElse(released, () => ({ tag: '<tag>', extractedVersion: '<version>' }));
         yield* Array.match(unset, { onEmpty: () => Effect.void, onNonEmpty: (names) => (dryRun ? Console.log(`dry-run ${project.name}: ${names.join(', ')} not set`) : NxError.of({ _tag: 'Refused', detail: `${names.join(', ')} not set` }, project.name)) });
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
         const distTag = SemVer.parse(head.extractedVersion).pipe(
