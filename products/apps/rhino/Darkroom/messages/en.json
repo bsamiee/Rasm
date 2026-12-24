@@ -851,6 +851,7 @@
     "Views.Series": "Series",
     "Views.Look": "Look",
     "Views.Duplicate": "Duplicate",
+    "Views.Copy": "{view} copy",
     "Views.Remove": "Remove",
     "Views.RenderAgain": "Render again",
     "Views.Viewport": "Viewport",
