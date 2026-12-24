@@ -33,11 +33,7 @@ const plugin = Plugin({
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
             const source = options.source === undefined ? {} : { source: context.resolveOutput(options.source, root, name) };
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
-            const target = {
-                dependsOn: [context.targetName('build')],
-                inputs: [{ dependentTasksOutputFiles: '**/manifest.yml' }],
-                configurations: Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const),
-            };
+            const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/manifest.yml' }], configurations: Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const) };
             const pack = {
                 verb: 'pack',
                 technology: 'yak',
@@ -58,12 +54,7 @@ const plugin = Plugin({
                     platforms: hosts,
                     target: { ...target, executor: context.executor('install'), options: { name }, dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
                 },
-                {
-                    verb: 'dev',
-                    technology: 'rhino',
-                    platforms: hosts,
-                    target: { ...target, executor: context.executor('dev'), options: source, parallelism: false, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } },
-                },
+                { verb: 'dev', technology: 'rhino', platforms: hosts, target: { ...target, executor: context.executor('dev'), options: source, parallelism: false, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
             ];
             const publish = {
                 ...context.publish({

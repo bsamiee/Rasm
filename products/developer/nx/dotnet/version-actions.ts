@@ -1,8 +1,8 @@
-import { MSBuild } from '#/msbuild';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, Function, Result, Schema, SemVer, String, Struct } from 'effect';
+import { MSBuild } from '#/msbuild';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -204,7 +204,7 @@ const plugin = Plugin({
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
                     ? [
-                          { verb: 'check', portable: true, merge: true, technology: 'cargo-shear', target: { cache: true, ...shear([]) } },
+                          { verb: 'check', merge: true, technology: 'cargo-shear', target: { cache: true, ...shear([]) } },
                           { verb: 'fix', merge: true, technology: 'cargo-shear', target: shear(['--fix']) },
                       ]
                     : []),

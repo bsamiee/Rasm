@@ -392,7 +392,6 @@ const plugin = Plugin({
                             sharedEnvs: sharedEnvironment ? Array.fromNullishOr(options.environment) : [],
                             row: {
                                 technology,
-                                portable,
                                 target: {
                                     executor: context.executor(executor),
                                     cache: true,
@@ -506,7 +505,6 @@ const plugin = Plugin({
                         ? [
                               {
                                   technology: 'uv',
-                                  portable: true,
                                   target: {
                                       executor: context.nxExecutor('run'),
                                       cache: true,
@@ -543,7 +541,6 @@ const plugin = Plugin({
                     ? [
                           {
                               verb: 'build',
-                              portable: pure,
                               release: versioned,
                               target: {
                                   executor: 'nx:run-commands',

@@ -124,7 +124,6 @@ const plugin = Plugin({
                                 ? Plugin.bench(context, { ...target, weight: context.cores, description })
                                 : {
                                       verb: SUITES[group].verb,
-                                      portable: mode === 'headless' && !('ui' in sharedConfigs) && linuxSupported,
                                       platforms,
                                       sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
                                       target: { ...target, weight: Number.min(context.cores, HEADLESS_WEIGHT), cache: false, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
@@ -144,7 +143,6 @@ const plugin = Plugin({
                         targets: [
                             {
                                 verb: 'pack',
-                                portable: !splitPack,
                                 release: !isProbe,
                                 target: {
                                     executor: executor('pack'),
@@ -158,7 +156,6 @@ const plugin = Plugin({
                             },
                             {
                                 verb: 'check',
-                                portable: true,
                                 merge: true,
                                 target: {
                                     executor: nxExecutor('run'),

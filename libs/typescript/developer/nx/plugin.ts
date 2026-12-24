@@ -85,7 +85,6 @@ type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'd
 type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
-    readonly portable?: boolean;
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
     readonly technology?: string | null;
     readonly variant?: string;
@@ -689,7 +688,7 @@ const Plugin = Object.assign(
                         const settings = { ...((launch || verb === 'check') && executor === RUN && { keepGoing: true }), ...(Predicate.isObject(options) && options), ...(row.channels !== undefined && { channels: row.channels }) };
                         const whole = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
                         const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
-                        const annotated = { ...(row.portable === true && { portable: true }), ...technologyOf(technology), ...base.metadata };
+                        const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: `${NxWorkspace.library.name}/launch`, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true };

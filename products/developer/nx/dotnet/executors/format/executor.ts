@@ -1,9 +1,9 @@
 import { join, posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 import { restore } from '#/restore';
 
