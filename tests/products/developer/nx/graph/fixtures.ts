@@ -32,7 +32,7 @@ const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
     probed: [],
     variables: [],
 }).split('"@headers@"');
-const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nfind native -name '*.h' | sort | sed 's/.*/"&"/' | paste -sd, - | tr -d '\\n'\nprintf '%s' '${AFTER_HEADERS}'`;
+const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nls native/*.h | sed 's/.*/"&"/' | paste -sd, - | tr -d '\\n'\nprintf '%s' '${AFTER_HEADERS}'`;
 
 const uvMember = (name: string, dependencies = '') => `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${dependencies}`;
 const uvLock = (root: string, ...members: readonly (readonly [name: string, source: string, dependency?: string])[]) =>
@@ -86,7 +86,7 @@ const fixtures: Record.ReadonlyRecord<
             '.cargo/config.toml': '[build]\ntarget-dir = "target"\n',
             'rust-toolchain.toml': readFileSync(join(workspaceRoot, 'rust-toolchain.toml'), 'utf-8'),
         },
-        variables: Record.getSomes({ RUSTUP_HOME: Option.fromUndefinedOr(process.env['RUSTUP_HOME']) }),
+        variables: Record.getSomes({ RUSTUP_AUTO_INSTALL: Option.some('0'), RUSTUP_HOME: Option.fromUndefinedOr(process.env['RUSTUP_HOME']) }),
     },
     '@rasm/nx-cpp': {
         files: {
@@ -106,7 +106,7 @@ const fixtures: Record.ReadonlyRecord<
         },
         variables: { TOOLCHAIN_FILE: 'cmake/toolchain.cmake' },
     },
-    '@rasm/nx-dotnet': { files: { 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n', 'apps/App/App.cs': 'class App;\n', 'native/one.h': 'int one();\n', 'native/one.c': 'int one() { return 1; }\n' }, tools: { dotnet } },
+    '@rasm/nx-dotnet': { files: { 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n', 'apps/App/App.cs': 'class App;\n', 'native/one.h': 'int one();\n', 'native/two.h': 'int two();\n', 'native/one.c': 'int one() { return 1; }\n' }, tools: { dotnet } },
     '@rasm/nx-rhino': { files: { 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n', 'apps/App/App.cs': 'class App;\n', 'native/one.h': 'int one();\n' }, tools: { dotnet: dotnet.replaceAll('"targetExt":".dll"', '"targetExt":".rhp"').replaceAll('"publishable":false', '"publishable":true') } },
     '@rasm/nx-chrome': {
         options: { outputPath: '.artifacts/chrome/{projectName}' },

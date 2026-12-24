@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import process, { execPath } from 'node:process';
+import { execPath } from 'node:process';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readJsonFile, workspaceRoot } from '@nx/devkit';
@@ -25,7 +25,7 @@ const LOCK = Formatter.formatJson({ name: 'repository', lockfileVersion: 3, requ
 
 const manifestOf = (name: string) => Option.getOrThrow(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(CHECKOUT, 'package.json'))));
 const NODE = ['--disable-warning=ExperimentalWarning', `--import=${import.meta.resolve('#/trace')}`, fileURLToPath(import.meta.resolve('#/inference'))];
-const TRACED = { NX_ISOLATE_PLUGINS: 'false', GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(manifestOf(NxWorkspace.library.name))].join(delimiter), GRAPH_NX: dirname(manifestOf('nx')) };
+const TRACED = { NX_DAEMON: 'false', NX_ISOLATE_PLUGINS: 'false', GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(manifestOf(NxWorkspace.library.name))].join(delimiter), GRAPH_NX: dirname(manifestOf('nx')) };
 
 const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (plugin: string) => {
     const { options = {}, files, links = {}, packages = [], tools = {}, variables = {} } = Option.getOrThrow(Record.get(fixtures, plugin));
@@ -42,8 +42,11 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
         writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     });
     const [file, args, { env, ...placed }] = workspace.spawned(execPath, [...NODE, folder]);
-    const own = Record.filter(env, (value, name) => process.env[name] !== value);
-    const { stderr } = spawn(file, args, { ...placed, stdio: ['ignore', 'ignore', 'pipe'], env: { ...own, ...TRACED, ...variables, PATH: [bin, env.PATH].join(delimiter), HOME: join(folder, 'home'), GRAPH_TRACE: join(folder, 'trace.jsonl') } });
+    const { stderr } = spawn(file, args, {
+        ...placed,
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: { ...TRACED, ...NxWorkspace.isolatedDirectories(join(folder, 'nx')), CACHE_DIR: join(workspace.root, '.cache'), GRAPH_TRACE: join(folder, 'trace.jsonl'), HOME: join(folder, 'home'), PATH: [bin, env.PATH].join(delimiter), TMPDIR: folder, XDG_CONFIG_HOME: join(folder, 'home/.config'), ...variables },
+    });
     const refusal = await text(stderr);
     return Option.liftThrowable(() => readFileSync(join(folder, 'report.json'), 'utf-8'))().pipe(
         Option.flatMap(decodeReport),

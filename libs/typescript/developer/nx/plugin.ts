@@ -50,6 +50,7 @@ import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/inte
 import { Array, Cause, Effect, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
 import { findImports } from 'nx/src/native';
+import { LOCKFILES } from 'nx/src/plugins/js/lock-file/lock-file-names';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { parseSync } from 'oxc-parser';
 import { evaluate } from '#/evaluate';
@@ -153,7 +154,6 @@ const realpathMemo = (at: string): string => memory().realpaths.getOrInsertCompu
 
 const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly Stamped[], matched: readonly string[], isProject: (root: string) => boolean) {
     const mem = memory();
-    const manager = detectPackageManager(workspaceRoot);
     const beside = Map.groupBy(matched, posix.dirname);
     const unhashed = Array.dedupe(entries.flatMap(Struct.get('sources'))).filter((glob) => !mem.globs.has(glob));
     const sources = Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, unhashed.map(Array.of)));
@@ -176,7 +176,7 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
         const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, realpathMemo(at), hashFileMemo(at)])));
         const bins =
             executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
-        return hashArray([hashArray(globs.map((glob) => mem.globs.get(glob) ?? '')), hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), manager, ...registered, ...siblings, ...bins]);
+        return hashArray([hashArray(globs.map((glob) => mem.globs.get(glob) ?? '')), hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), ...registered, ...siblings, ...bins]);
     });
 });
 
@@ -643,7 +643,8 @@ const Plugin = Object.assign(
             );
             const digest = hashArray([pluginName, NxWorkspace.library.version ?? '', ...hashes.map((held) => held ?? '')]);
             const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
-            const code = hashObject({ digest, namedInputs: context.nxJsonConfiguration.namedInputs ?? {} });
+            const { namedInputs = {}, cli } = context.nxJsonConfiguration;
+            const code = hashObject({ digest, namedInputs, manager: [cli?.packageManager ?? null, ...LOCKFILES.filter((file) => existsSync(join(workspaceRoot, file)))] });
             const slot = hashObject([dependencyKey(workspaceRoot, raw), host]);
             const prior = readCache().get(slot);
             const wanted = new Set(files);

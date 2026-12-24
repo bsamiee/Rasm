@@ -42,7 +42,7 @@ const isExternal = Schema.is(Schema.Struct({ externalDependencies: Schema.Array(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const scratch = argv[2] ?? '';
-const data = resolve(workspaceRoot, process.env['NX_WORKSPACE_DATA_DIRECTORY'] ?? '');
+const data = NxWorkspace.dataDirectory(workspaceRoot);
 const { bin, held, turned, trace, report } = Record.map({ bin: 'bin', held: 'held', turned: 'turned', trace: 'trace.jsonl', report: 'report.json' }, (name) => join(scratch, name));
 const roots = [workspaceRoot, scratch].map((at) => ({ at, real: realpathSync(at) }));
 
@@ -76,8 +76,9 @@ const inferFrom = async (folder?: string) => {
     });
     resetWorkspaceContext();
     const [settled] = await Promise.allSettled([buildProjectGraphAndSourceMapsWithoutDaemon()]);
-    const { graph, refused } = settled.status === 'fulfilled' ? { graph: settled.value.projectGraph, refused: [] } : { graph: settled.reason instanceof ProjectGraphError ? settled.reason.getPartialProjectGraph() : null, refused: messages(settled.reason).toSorted() };
-    return { graph, stated: { refused, nodes: graph?.nodes, externalNodes: graph?.externalNodes, dependencies: Record.map(graph?.dependencies ?? {}, Array.sort(Order.mapInput(Order.String, Formatter.formatJson))) } };
+    const refused = settled.status === 'rejected' ? messages(settled.reason) : [];
+    const graph = settled.status === 'fulfilled' ? settled.value.projectGraph : null;
+    return { graph, refused, stated: graph === null ? 'refused' : { ...graph, dependencies: Record.map(graph.dependencies, Array.sort(Order.mapInput(Order.String, Formatter.formatJson))) } };
 };
 
 const hashes = async ({ nodes, externalNodes, ...graph }: ProjectGraph) => {
@@ -266,4 +267,4 @@ const rows = await Array.reduce(
         return [...done, { ...Struct.pick(change, ['kind', 'subject']), moved, stale, reverted: moved ? await compared(await inferFrom(turned), base) : [] }];
     },
 );
-writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.stated.refused, stable: isBase(await inferFrom()), rows }));
+writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.refused, stable: isBase(await inferFrom()), rows }));

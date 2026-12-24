@@ -441,7 +441,7 @@ const plugin = Plugin({
         return (file: string) =>
             Effect.fromNullishOr(owners.get(file)).pipe(
                 Effect.flatMap((owner) => Effect.fromResult(owner)),
-                Effect.map(({ manifest, result }) => ({ ...(manifest === file ? result : { sources: [escapeGlob(manifest)] }), executables: ['cargo'] })),
+                Effect.map(({ manifest, result: { environment = [], ...result } }) => ({ ...(manifest === file ? result : { sources: [escapeGlob(manifest)] }), environment: ['RUSTUP_*', ...environment], executables: ['cargo'] })),
             );
     }),
 });
