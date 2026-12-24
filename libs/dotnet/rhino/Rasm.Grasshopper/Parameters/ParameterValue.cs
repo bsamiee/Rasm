@@ -21,7 +21,8 @@ internal interface IDeclaredParameter : IDragAware {
 
 public static class ParameterValue {
     public static bool IsDriven(this IParameter parameter)
-        => parameter.Inputs.Count > 0 || parameter is AbstractParameter { ExpressionEnabled: true } || !parameter.Modifiers.IsEmpty
+        => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty
+            || (parameter is AbstractParameter { ExpressionEnabled: true, ExpressionText: var expression } && !string.IsNullOrWhiteSpace(expression))
             || parameter is IDeclaredParameter { HasActiveModifiers: true };
 
     public static Fin<Unit> Edit<T>(IParameter<T> parameter, Func<Tree<T>, Fin<Tree<T>>> change, VerbNoun name, Guid gesture = default) where T : notnull
