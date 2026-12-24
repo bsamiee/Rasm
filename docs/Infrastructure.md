@@ -40,9 +40,9 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 ## [03]-[HOSTS]
 
-[Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin, Nx Cache and the niks3 API are public through Traefik, niks3 behind Cloudflare's proxy. niks3 clients upload archives to R2 with presigned URLs. Grafana and telemetry use tailnet Services.
+[Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin, Nx Cache, the niks3 API and OTLP ingest are public through Traefik, niks3 behind Cloudflare's proxy. niks3 clients upload archives to R2 with presigned URLs. Grafana and the telemetry stores use tailnet Services.
 
-Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first.
+Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first. Derby's collector also receives OTLP at public route `otlp` without a credential, from Boat's export of sandbox and account figures and from machines that run no collector.
 
 - `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
 - To recover Derby without its builder, check out the Forge revision containing its final SSH identities

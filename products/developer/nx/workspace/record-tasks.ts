@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { hashArray, type PostTasksExecution, type TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
-import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { Array, Config, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, Struct, type Tracer } from 'effect';
@@ -15,6 +15,7 @@ const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime
 
 const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
 const compilations = Metric.gauge('compiler.cache.requests', { attributes: { unit: '{request}' } });
+const levelRequests = Metric.gauge('compiler.cache.level.requests', { attributes: { unit: '{request}' } });
 const taskDuration = Operation.duration('nx.task.duration', []);
 const runDuration = Operation.duration('nx.run.duration', []);
 
@@ -22,7 +23,16 @@ const runDuration = Operation.duration('nx.run.duration', []);
 
 const Counts = Schema.Record(Schema.String, Schema.Finite);
 const Languages = Schema.Struct({ counts: Counts });
-const CompilerCache = Schema.fromJsonString(Schema.Struct({ stats: Schema.Struct({ cache_hits: Languages, cache_misses: Languages, cache_errors: Languages, not_cached: Counts }) }));
+const CompilerCache = Schema.fromJsonString(
+    Schema.Struct({
+        stats: Schema.Struct({
+            ...Struct.Record(['cache_hits', 'cache_misses', 'cache_errors'], Languages),
+            ...Struct.Record(['cache_timeouts', 'cache_read_errors', 'cache_write_errors'], Schema.Finite),
+            not_cached: Counts,
+            multi_level: Schema.Struct({ name: Schema.String, ...Struct.Record(['hits', 'misses', 'writes'], Schema.Finite) }).pipe(Schema.Array, Schema.NullOr),
+        }),
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,10 +65,23 @@ const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
         ),
     ),
     Effect.flatMap(({ stdout }) => Schema.decodeEffect(CompilerCache)(stdout)),
-    Effect.flatMap(({ stats: { cache_hits, cache_misses, cache_errors, not_cached } }) =>
+    Effect.zip(
+        Config.String('SCCACHE_SERVER_UDS').pipe(
+            Effect.flatMap((socket) => FileSystem.FileSystem.use((files) => files.stat(socket))),
+            Effect.map(({ mtime }) => Record.getSomes({ [ATTR_PROCESS_CREATION_TIME]: Option.map(mtime, (started) => started.toISOString()) })),
+            Effect.orElseSucceed(Record.empty<string, string>),
+        ),
+    ),
+    Effect.flatMap(([{ stats }, server]) =>
         Effect.forEach(
-            Record.toEntries({ hit: cache_hits.counts, miss: cache_misses.counts, error: cache_errors.counts, uncacheable: not_cached }).flatMap(([outcome, counts]) => Record.toEntries(counts).map(([subject, count]) => ({ outcome, subject, count }))),
-            ({ outcome, subject, count }) => compilations.pipe(Metric.withAttributes({ 'compiler.cache.outcome': outcome, 'compiler.cache.subject': subject }), Metric.update(count)),
+            [
+                ...Record.toEntries({ hit: stats.cache_hits.counts, miss: stats.cache_misses.counts, error: stats.cache_errors.counts, uncacheable: stats.not_cached }).flatMap(([outcome, counts]) =>
+                    Record.toEntries(counts).map(([subject, count]) => [compilations, { 'compiler.cache.outcome': outcome, 'compiler.cache.subject': subject }, count] as const),
+                ),
+                ...Record.toEntries({ timeout: stats.cache_timeouts, read_error: stats.cache_read_errors, write_error: stats.cache_write_errors }).map(([outcome, count]) => [compilations, { 'compiler.cache.outcome': outcome }, count] as const),
+                ...(stats.multi_level ?? []).flatMap(({ name, hits, misses, writes }) => Record.toEntries({ hit: hits, miss: misses, write: writes }).map(([outcome, count]) => [levelRequests, { 'compiler.cache.level': name, 'compiler.cache.outcome': outcome }, count] as const)),
+            ],
+            ([requests, attributes, count]) => requests.pipe(Metric.withAttributes({ ...attributes, ...server }), Metric.update(count)),
             { discard: true },
         ),
     ),
@@ -106,7 +129,8 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
 
 const exporter = Otlp.layerFromConfig({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined } }).pipe(
     Layer.provide(OtlpTelemetry.environment),
-    Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta', OTEL_EXPORTER_OTLP_TIMEOUT: '500' }), { asPrimary: true })),
+    Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_TIMEOUT: '500' }))),
+    Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })),
 );
 
 const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
