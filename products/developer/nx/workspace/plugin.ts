@@ -4,7 +4,6 @@ import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
 import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
-import { TaskRecord } from '#/record';
 import { recordTasks } from '#/record-tasks';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,8 +60,7 @@ const plugin = Plugin({
                 : unregistered('.'),
     hooks: {
         preTasksExecution: (_, { id }) => {
-            const inherited = getInvocationAncestorPids().length > 0 || process.env[TaskRecord.request] !== undefined;
-            process.env[NxWorkspace.invocation] = (inherited ? process.env[NxWorkspace.invocation] : undefined) ?? id;
+            process.env[NxWorkspace.invocation] = (getInvocationAncestorPids().length > 0 ? process.env[NxWorkspace.invocation] : undefined) ?? id;
         },
         postTasksExecution: Effect.fnUntraced(function* (_, context) {
             const { taskResults, workspaceRoot, targetName } = context;

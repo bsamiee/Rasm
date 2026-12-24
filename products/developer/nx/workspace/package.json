@@ -13,9 +13,7 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./boat": "./boat.ts",
         "./record": "./record.ts",
-        "./source": "./source.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -23,7 +21,6 @@
         "@rasm/metrics": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/ssh": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "effect": "catalog:"
     },
