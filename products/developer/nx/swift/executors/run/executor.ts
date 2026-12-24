@@ -10,7 +10,7 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const COMPILER_INVOCATION = /swiftc .* -module-name .* @(?<list>(?:\\.|[^\s\\])+\.SwiftFileList)/v;
+const COMPILER_INVOCATION = /swiftc(?= ).* -module-name .* @(?<list>(?:\\.|[^\s\\])+\.SwiftFileList)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
