@@ -32,16 +32,16 @@ Ownership holds in every checker:
 
 Rows turn off for one reason each, in every language:
 
-| [INDEX] | [REASON]                                         | [ROWS]                                                                 |
-| :-----: | :----------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`      |
-|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`     |
-|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`   |
-|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`    |
-|  [05]   | Demands a declaration or comment no reader uses  | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type` |
-|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`  |
-|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`    |
-|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`        |
+| [INDEX] | [REASON]                                         | [ROWS]                                                                |
+| :-----: | :----------------------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`     |
+|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`    |
+|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`  |
+|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`   |
+|  [05]   | Demands a declaration or comment no reader uses  | Clippy `missing_errors_doc`, `explicit-function-return-type`          |
+|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate` |
+|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`   |
+|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`       |
 
 ## [02]-[PRECISION]
 

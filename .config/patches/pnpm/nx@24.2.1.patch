@@ -81,10 +81,18 @@ index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab33
              // Detect ambiguity, but only within the active release group's
              // projects. A scope that resolves ambiguously against projects
 diff --git a/dist/src/config/workspace-json-project-json.d.ts b/dist/src/config/workspace-json-project-json.d.ts
-index f43bb7057bdef500ca35802c0af7f9776b42aab7..fabc088a0577acfa48829c66ac0f158bc3817e54 100644
+index f43bb7057bdef500ca35802c0af7f9776b42aab7..7b6bb5f4dba3b648e791aaacc6c1849c1cdbba34 100644
 --- a/dist/src/config/workspace-json-project-json.d.ts
 +++ b/dist/src/config/workspace-json-project-json.d.ts
-@@ -354,6 +354,7 @@ export interface TargetConfiguration<T = any> {
+@@ -245,6 +245,7 @@ export interface TargetDependencyConfig {
+      * Whether to forward task options to the dependency target.
+      */
+     options?: 'ignore' | 'forward';
++    configuration?: string;
+     /**
+      * Set to `false` to keep a continuous dependency's inputs out of this
+      * target's hash. It still runs first. Has no effect on other dependencies.
+@@ -354,6 +355,7 @@ export interface TargetConfiguration<T = any> {
       * Default is true
       */
      parallelism?: boolean;
@@ -249,9 +257,27 @@ index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..c4ea672933148d7cf98b36af71396a3a
 +    });
 +}
 diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/create-task-graph.js
-index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..2b332ac5092cf1013427d4652500568a437a2cbb 100644
+index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..b6e226fafd74bfdc46819da728c7964c9462b27c 100644
 --- a/dist/src/tasks-runner/create-task-graph.js
 +++ b/dist/src/tasks-runner/create-task-graph.js
+@@ -123,7 +123,7 @@ class ProcessTasks {
+     processTasksForSingleProject(task, projectName, dependencyConfig, configuration, taskOverrides, overrides) {
+         const selfProject = this.projectGraph.nodes[projectName];
+         if ((0, project_graph_utils_1.projectHasTarget)(selfProject, dependencyConfig.target)) {
+-            const resolvedConfiguration = this.resolveConfiguration(selfProject, dependencyConfig.target, configuration);
++            const resolvedConfiguration = this.resolveConfiguration(selfProject, dependencyConfig.target, dependencyConfig.configuration ?? configuration);
+             const selfTaskId = (0, utils_1.createTaskId)(selfProject.name, dependencyConfig.target, resolvedConfiguration);
+             if (!this.tasks[selfTaskId]) {
+                 const newTask = this.createTask(selfTaskId, selfProject, dependencyConfig.target, resolvedConfiguration, taskOverrides);
+@@ -155,7 +155,7 @@ class ProcessTasks {
+             if (!depProject)
+                 continue;
+             if ((0, project_graph_utils_1.projectHasTarget)(depProject, dependencyConfig.target)) {
+-                const resolvedConfiguration = this.resolveConfiguration(depProject, dependencyConfig.target, configuration);
++                const resolvedConfiguration = this.resolveConfiguration(depProject, dependencyConfig.target, dependencyConfig.configuration ?? configuration);
+                 const depTargetId = (0, utils_1.createTaskId)(depProject.name, dependencyConfig.target, resolvedConfiguration);
+                 const depTargetConfiguration = this.projectGraph.nodes[depProject.name].data.targets?.[dependencyConfig.target];
+                 if (task.id !== depTargetId) {
 @@ -230,6 +230,7 @@ class ProcessTasks {
              outputs: (0, utils_1.getOutputs)(this.projectGraph.nodes, qualifiedTarget, interpolatedOverrides),
              cache: targetConfiguration.cache ?? false,

@@ -1007,3 +1007,8 @@ table-keys-order.enabled   = false
 include = [".cargo/config.toml"]
 path    = "https://www.schemastore.org/cargo-config.json"
 strict  = false                                           # Cargo's `[unstable]` table takes every nightly `-Z` flag, which the schema lists only in part
+
+[[tool.tombi.schemas]]
+include = ["Cargo.toml"]
+path    = "https://www.schemastore.org/cargo.json"
+strict  = false                                    # Cargo 1.101 profiles take `trim-paths`, which the schema's closed profile table omits

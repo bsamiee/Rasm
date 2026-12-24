@@ -32,7 +32,7 @@ pub(crate) fn workspace_def(cx: &LateContext<'_>, item: DefId) -> bool {
     let source_map = cx.tcx.sess.source_map();
     item.is_local()
         || matches!(source_map.span_to_filename(cx.tcx.def_span(item)), FileName::Real(file)
-            if source_map.working_dir().local_path().is_some_and(|root| file.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS).1.starts_with(root)))
+            if file.embeddable_name(RemapPathScopeComponents::DIAGNOSTICS).1.starts_with(source_map.working_dir().path(RemapPathScopeComponents::DIAGNOSTICS)))
 }
 
 // --- [MACRO_EXPANSIONS]

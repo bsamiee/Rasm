@@ -23,7 +23,7 @@ public abstract record Conversion(Merit Merit) {
 
 public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin<TTarget>> Convert) : Conversion(Merit)
     where TSource : notnull where TTarget : notnull {
-    private static readonly Ref<Option<Func<TSource, Fin<TTarget>>>> s_converter = Ref(Option<Func<TSource, Fin<TTarget>>>.None);
+    private static readonly Atom<Option<Func<TSource, Fin<TTarget>>>> s_converter = Atom(Option<Func<TSource, Fin<TTarget>>>.None);
 
     internal override (Type Source, Type Target) Route => (typeof(TSource), typeof(TTarget));
 
@@ -38,10 +38,10 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
         };
 
     private Fin<Unit> Attach(ConversionDelegate<TSource, TTarget> method)
-        => atomic(() => (Prior: s_converter.Value, Current: s_converter.Swap(held => held.IsSome ? held : Some(Convert))).Prior.IsSome)
-            ? Fault.Of(RhinoReason.Taken, Route)
-            : Try.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit))).Run()
-                .MapFail(error => ignore(atomic(() => s_converter.Swap(static _ => None))).Return(error));
+        => s_converter.Swap(held => held || Some(Convert)).Exists(held => ReferenceEquals(held, Convert))
+            ? Try.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit))).Run()
+                .MapFail(error => ignore(s_converter.Swap(held => held.Filter(claim => !ReferenceEquals(claim, Convert)))).Return(error))
+            : Fault.Of(RhinoReason.Taken, Route);
 
     [Merit(Merit.Direct)]
     private static void Direct(TSource source, out TTarget target) => target = Converted(source);

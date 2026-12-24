@@ -61,12 +61,14 @@
             FOUNDRY_OUTPUT_DIR = "$PRJ_ROOT/.artifacts/foundry";
             HK_CACHE_DIR = "$PRJ_ROOT/.cache/.build/hk";
             HYPOTHESIS_STORAGE_DIRECTORY = "$PRJ_ROOT/.cache/.build/hypothesis";
+            LANG = "en_US.UTF-8";
             NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
             NX_ISOLATE_PLUGINS = "false";
             NX_PARALLEL = "50%";
             SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
             SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
+            TZ = "America/Chicago";
           };
           setup.assets = ''
             target=../Rasm-Assets
@@ -145,6 +147,7 @@
               PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                 [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
               );
+              PROJ_NETWORK = "ON";
               TOOLCHAIN_LTO_CACHE_DIR = "$XDG_CACHE_HOME/llvm/lto";
             }
             // lib.optionalAttrs isDarwin {
@@ -190,6 +193,8 @@
           variables = {
             CLANG_PATH = lib.getExe' sysroot "clang";
             LIBCLANG_PATH = "${sysroot}/lib";
+            RUST_BACKTRACE = "1";
+            RUST_LIB_BACKTRACE = "0";
           };
         };
 
@@ -347,6 +352,7 @@
           requires = [ "base" ];
           variables.AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
           packages = [
+            inputs.platform.inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code
             pkgs.local.mq
             pkgs.local.docker-client
             pkgs.regctl
@@ -362,6 +368,7 @@
           packages = [
             pkgs._1password-cli
             pkgs.doppler
+            pkgs.local.boat
             pkgs.local.pulumi
           ];
         };

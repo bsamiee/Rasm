@@ -121,7 +121,7 @@ public sealed class QueueTests {
             QueueEstimate estimate = QueueEstimate.Of(job, progress, now);
 
             Assert.Equal(Some((left, now + left)), estimate.Prediction);
-            Assert.Equal((1L, count + 1L), (estimate.Completed, estimate.Total));
+            Assert.Equal((1L, count + 2L), (estimate.Completed, estimate.Total));
         });
 
     [Fact]

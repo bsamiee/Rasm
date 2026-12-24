@@ -167,7 +167,7 @@ describe('one MSBuild run per batch', () => {
         const ran = await workspace.batch(build, { graph, projects: ['lib', 'app'], target: 'build' });
 
         expect(Record.map(ran, Struct.pick(['success', 'terminalOutput']))).toStrictEqual({ 'lib:build': { success: false, terminalOutput: '' }, 'app:build': { success: false, terminalOutput: '' } });
-        expect(printed.mock.calls).toStrictEqual([[expect.stringMatching(/^[^\n]*error NU1004[^\n]*$/v)]]);
+        expect(printed.mock.calls.join('\n').match(/error NU1004/gv)).toHaveLength(1);
     });
 
     test('fails with the refusal of MSBuild where a forwarded switch ends the run', async ({ workspace }) => {

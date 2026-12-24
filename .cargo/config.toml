@@ -2,7 +2,7 @@
 
 [build]
 target-dir = ".artifacts/cargo"
-build-dir  = "{workspace-root}/.cache/.build/cargo"
+build-dir  = "{workspace-root}/.cache/.build/cargo" # Under `trim-paths` every compile remaps this folder, so its path below the checkout enters each compiler cache key
 
 fingerprint = "content" # Read under `checksum-freshness`, where Cargo passes rustc BLAKE3 source checksums; build script inputs keep mtimes
 incremental = false     # Cargo never deletes superseded incremental sets, and each lock, feature, or toolchain change adds one per workspace crate
@@ -12,6 +12,9 @@ warnings    = "deny"    # Any warn-level lint, replayed ones included, stops the
 
 [target.'cfg(target_env = "msvc")']
 linker = "rust-lld"
+
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-Zuse-sync-unwind=yes"] # Unwind tables for call sites alone, as Apple's linker refuses an `__eh_frame` section above 16 MB
 
 # --- [ENV] ------------------------------------------------------------------------------
 

@@ -131,7 +131,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package. Packages whose `os` leaves out the current system stay out of direct runs as well
 - `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
 - Package manifests supply project names, and local Vitest or Vite configs own their suites
-- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and files of one project share modules inside each fork (`isolate: false`)
+- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
+- `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project

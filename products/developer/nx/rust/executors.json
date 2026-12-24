@@ -8,6 +8,7 @@
             "schema": "./executors/cargo/schema.json",
             "description": "Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate"
         },
+        "install": { "implementation": "./dist/executors/install/executor#installPrograms", "schema": "./executors/install/schema.json", "description": "Copies the programs the build of a crate wrote into bin of the Cargo install root, replacing each whole" },
         "resolve": { "implementation": "./dist/executors/resolve/executor#resolveUnits", "schema": "./executors/resolve/schema.json", "description": "Digests the packages, revisions, features, and platforms Cargo compiles into each crate" }
     }
 }
