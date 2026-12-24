@@ -14,19 +14,37 @@ utils:
               has: { field: name, has: { field: bound_identifier, pattern: $NAME } }
               any: [{ has: { kind: type_annotation, has: { field: name, matches: type } } }, { has: { field: value, matches: built } }]
             - { kind: 'parameter, lambda_parameter', has: { field: name, pattern: $NAME }, all: [{ has: { field: type, matches: type } }] }
+    bound:
+        has:
+            stopBy: { kind: 'statements, computed_property, call_expression, navigation_expression' }
+            kind: simple_identifier
+            pattern: $NAME
+            any: [{ follows: { kind: value_binding_pattern } }, { inside: { kind: 'pattern, switch_pattern' } }, { inside: { kind: 'parameter, lambda_parameter, capture_list_item', has: { field: name, pattern: $NAME } } }]
+    shadow: { kind: 'property_declaration, guard_statement, parameter', matches: bound, not: { matches: typed } }
     reference:
         any:
-            - kind: simple_identifier
-              pattern: $NAME
-              inside:
-                  stopBy: end
-                  any:
-                      - { kind: 'statements, class_body, enum_class_body, function_declaration, init_declaration, subscript_declaration', has: { matches: typed } }
-                      - { kind: lambda_literal, has: { field: type, has: { stopBy: end, matches: typed } } }
+            - all:
+                  - { kind: simple_identifier, pattern: $NAME }
+                  - inside:
+                        stopBy: end
+                        any:
+                            - { kind: 'statements, class_body, enum_class_body, function_declaration, init_declaration, subscript_declaration', has: { matches: typed } }
+                            - { kind: lambda_literal, has: { field: type, has: { stopBy: end, matches: typed } } }
+                  - not:
+                        inside:
+                            stopBy: end
+                            any:
+                                - { kind: 'statements, function_declaration, init_declaration, subscript_declaration', has: { matches: shadow } }
+                                - { kind: 'if_statement, while_statement, for_statement, switch_entry, catch_block', matches: bound }
+                                - { kind: lambda_literal, has: { kind: 'lambda_function_type, capture_list', matches: bound }, not: { has: { field: type, has: { stopBy: end, matches: typed } } } }
             - kind: navigation_expression
               all:
                   - has: { field: suffix, has: { field: suffix, pattern: $NAME } }
-                  - inside: { stopBy: end, kind: source_file, has: { stopBy: end, kind: 'class_body, enum_class_body', has: { matches: typed } } }
+                  - any:
+                        - { has: { field: target, regex: '^[Ss]elf$' }, inside: { stopBy: { kind: 'class_body, enum_class_body' }, kind: 'class_body, enum_class_body', has: { matches: typed } } }
+                        - all:
+                              - has: { field: target, kind: simple_identifier, pattern: $OWNER }
+                              - inside: { stopBy: end, kind: source_file, has: { stopBy: end, kind: class_declaration, all: [{ has: { field: name, pattern: $OWNER } }, { has: { field: body, has: { matches: typed } } }] } }
 rule:
     any:
         - matches: reference
