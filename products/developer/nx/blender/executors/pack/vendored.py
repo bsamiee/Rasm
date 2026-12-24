@@ -7,39 +7,39 @@
 # ///
 """Stage private Python imports, select locked platform wheels, and seal the archives a Blender extension delivers."""
 
-import ast
-from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-import copy
-from email.parser import BytesParser
 from enum import StrEnum
 from functools import partial, reduce
-from io import BytesIO, StringIO
-from itertools import accumulate, filterfalse, pairwise
 from pathlib import Path, PurePath, PurePosixPath
 import shutil
 import stat
 import sys
-from token import STRING
-from tokenize import detect_encoding, generate_tokens
-import tomllib
-from typing import Self
 from zipfile import ZipFile, ZipInfo
+lazy import ast
+lazy from collections import Counter
+lazy from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+lazy import copy
+lazy from email.parser import BytesParser
+lazy from io import BytesIO, StringIO
+lazy from itertools import accumulate, filterfalse, pairwise
+lazy from token import STRING
+lazy from tokenize import detect_encoding, generate_tokens
+lazy import tomllib
+lazy from typing import Self
 
 from anyio import amap, run
 from anyio.to_thread import run_sync
 import msgspec
-from packaging.markers import Environment, Marker
-from packaging.metadata import Metadata
-from packaging.pylock import Package, PackageDirectory, PackageWheel, Pylock
-from packaging.specifiers import Specifier
-from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag
-from packaging.utils import canonicalize_name, parse_wheel_filename
-from packaging.version import InvalidVersion, Version
+lazy from packaging.markers import Environment, Marker
+lazy from packaging.metadata import Metadata
+lazy from packaging.pylock import PackageDirectory, PackageWheel, Pylock
+lazy from packaging.specifiers import Specifier
+lazy from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag
+lazy from packaging.utils import canonicalize_name, parse_wheel_filename
+lazy from packaging.version import InvalidVersion, Version
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_LEGACY_MANYLINUX = frozendict({"manylinux1": Version("2.5"), "manylinux2010": Version("2.12"), "manylinux2014": Version("2.17")})
+_LEGACY_MANYLINUX = frozendict({"manylinux1": "2.5", "manylinux2010": "2.12", "manylinux2014": "2.17"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -134,10 +134,16 @@ def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
     paths = Counter(path for path, _ in files)
     _require((count > 1, f"overlapping file {path}") for path, count in paths.items())
     sources = (*files, *((module, None) for module in stage.rglob("*.py")))
-    prepared = run(amap, partial(run_sync, partial(_prepared, stage, frozenset(dict(imports)))), sources)
-    with (stage / "vendored-imports.toml").open("xb") as stream:
-        run(amap, partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
-        stream.write(msgspec.toml.encode(dict(imports), order="sorted"))
+    mapping = dict(imports)
+    portions = frozenset(mapping)
+
+    async def apply() -> None:
+        prepared = await amap(partial(run_sync, partial(_prepared, stage, portions)), sources)
+        with (stage / "vendored-imports.toml").open("xb") as stream:
+            await amap(partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
+            stream.write(msgspec.toml.encode(mapping, order="sorted"))
+
+    run(apply)
 
 
 def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tuple[Path, bytes], ...]]:
@@ -284,7 +290,7 @@ def _manylinux_rank(tag: str, arch: str, /) -> tuple[Version, bool] | None:
         return None
     prefix = tag.removesuffix(suffix)
     if (legacy := _LEGACY_MANYLINUX.get(prefix)) is not None:
-        return (legacy, False) if prefix == "manylinux2014" or arch in {"i686", "x86_64"} else None
+        return (Version(legacy), False) if prefix == "manylinux2014" or arch in {"i686", "x86_64"} else None
     match prefix.split("_"):
         case ["manylinux", major, minor] if major.isascii() and major.isdecimal() and minor.isascii() and minor.isdecimal() and major == str(int(major)) and minor == str(int(minor)):
             return Version(f"{major}.{minor}"), True
@@ -300,8 +306,11 @@ def _selected(lock: Pylock, request: _Request, /) -> Iterator[PackageWheel]:
             python, version, interpreter = f"{major}.{minor}", (major, minor), f"cp{major}{minor}"
         case _:
             raise ValueError(f"requires-python {lock.requires_python}: expected a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in")
-    locked = {tag.platform for package in lock.packages for wheel in package.wheels or () for tag in parse_wheel_filename(wheel.filename)[3]}
-    packages = tuple(map(_ranked, lock.packages))
+    parsed = {wheel.filename: parse_wheel_filename(wheel.filename) for package in lock.packages for wheel in package.wheels or ()}
+    locked = {tag.platform for _, _, _, tags in parsed.values() for tag in tags}
+    packages = tuple(
+        copy.replace(package, wheels=sorted(package.wheels, key=lambda wheel: parsed[wheel.filename][2], reverse=True)) if package.wheels is not None else package for package in lock.packages
+    )
     everywhere = copy.replace(lock, environments=None, packages=tuple(copy.replace(package, marker=None) for package in packages))
     ranked = copy.replace(lock, packages=packages) if request.environments else everywhere
     selections = (
@@ -324,11 +333,6 @@ def _selected(lock: Pylock, request: _Request, /) -> Iterator[PackageWheel]:
                     raise ValueError(f"{package.name} {package.version}: no locked wheel loads on {platform} from the oldest system `required-environments` and `minimum-libc-version` state")
 
 
-def _ranked(package: Package, /) -> Package:
-    """Order wheels by build number, highest first, as selection keeps the first of equal tags."""
-    return copy.replace(package, wheels=sorted(package.wheels, key=lambda wheel: parse_wheel_filename(wheel.filename)[2], reverse=True)) if package.wheels is not None else package
-
-
 def _stage(stage: Path, /) -> None:
     request = msgspec.json.decode(sys.stdin.buffer.read(), type=_Request)
     lock = Pylock.from_dict(tomllib.loads(request.lock))
@@ -342,9 +346,9 @@ def _stage(stage: Path, /) -> None:
 
 
 def _seal(folder: Path, built: Path, /) -> None:
-    """Rewrite an archive with fixed times, permissions, and member order, stored wheels first, as readers scan the end of an archive for its directory."""
+    """Rewrite an archive with fixed times, permissions, and member order, placing the manifest first and stored wheels before other deflated files."""
     with ZipFile(built) as source, ZipFile(folder / built.name, "x", compresslevel=9) as sealed:
-        for entry in sorted(source.infolist(), key=lambda entry: (entry.compress_type, entry.filename)):
+        for entry in sorted(source.infolist(), key=lambda entry: (entry.filename != "blender_manifest.toml", entry.compress_type, entry.filename)):
             member = ZipInfo(entry.filename)
             member.compress_type, member.file_size = entry.compress_type, entry.file_size
             member.external_attr = (stat.S_IFREG | (0o755 if entry.external_attr >> 16 & stat.S_IXUSR else 0o644)) << 16

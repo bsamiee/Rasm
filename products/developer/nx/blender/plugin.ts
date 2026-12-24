@@ -4,7 +4,7 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { UvWorkspace } from '@rasm/nx-python/workspace';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
@@ -12,9 +12,10 @@ import { Pyproject } from '#/pyproject';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
+const HEADLESS_WEIGHT = 11;
 const SUITES = {
-    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', channels: ['display'] } } },
-    bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['display'] } } },
+    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', channels: ['gpu', 'display'] } } },
+    bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true, channels: ['gpu'] } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['gpu', 'display'] } } },
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 
@@ -90,6 +91,7 @@ const plugin = Plugin({
             const lock = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, posix.join(at, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }) });
             const { platforms: supported } = declared.locked(lock);
             const platforms = Array.dedupe(Array.getSomes(supported.map(NxWorkspace.platform)));
+            const linuxSupported = platforms.length === 0 || platforms.includes('linux');
             const host = Option.getOrUndefined(Manifest.platform(`${platform}-${arch}`));
             const hostPlatforms = host !== undefined && supported.includes(host) ? [host] : supported;
             const splitPack = supported.length > 1 && hostPlatforms.length < supported.length;
@@ -99,20 +101,36 @@ const plugin = Plugin({
             const wheelStore = UndefinedOr.map(options.wheelStore, (at) => resolveOutput(at, root, projectName));
             const environments = (dir: string, name: string) => resolveOutput(posix.join(context.cacheRoot, 'blender', 'environments', '{projectName}'), dir, name);
             const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
-                Array.fromNullishOr(testSupport).flatMap((support) =>
-                    Struct.keys(SUITES)
+                Array.fromNullishOr(testSupport).flatMap((support) => {
+                    const suiteDeps = Array.dedupe([...(workspaces.get(workspace)?.localDependencies(dir) ?? []), ...(workspaces.get(workspace)?.localDependencies(support) ?? [])]).filter((at) => at !== dir && at !== support && at !== root);
+                    return Struct.keys(SUITES)
                         .filter((group) => matched(dir, PATTERNS).some((each) => posix.basename(each).startsWith(`${group}_`)))
                         .map((group) => {
                             const { mode, runs, configurations, ui } = SUITES[group];
                             const suitePackage = ownerOf(dir) === workspace ? nameOf(dir) : undefined;
-                            const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, NxWorkspace.fileset(support, '**/*'), ...locked(workspace)];
+                            const sharedInputs = [
+                                'default',
+                                { dependentTasksOutputFiles: ARCHIVE_OUTPUTS },
+                                NxWorkspace.fileset(support, '**/*'),
+                                `!${NxWorkspace.fileset(support, '**', '*.md')}`,
+                                ...suiteDeps.flatMap((at) => [NxWorkspace.fileset(at, '**', '*'), `!${NxWorkspace.fileset(at, '**', '*.md')}`]),
+                                ...locked(workspace),
+                            ];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
-                            const target = { executor: executor('test-host'), weight: context.cores, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
-                            return group === 'bench' ? Plugin.bench(context, { ...target, description }) : { verb: SUITES[group].verb, sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] }, target: { ...target, cache: false, parallelism: false, metadata: { description } } satisfies TargetConfiguration };
-                        }),
-                );
+                            const target = { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
+                            return group === 'bench'
+                                ? Plugin.bench(context, { ...target, weight: context.cores, description })
+                                : {
+                                      verb: SUITES[group].verb,
+                                      portable: mode === 'headless' && !('ui' in sharedConfigs) && linuxSupported,
+                                      platforms,
+                                      sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
+                                      target: { ...target, weight: Number.min(context.cores, HEADLESS_WEIGHT), cache: false, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
+                                  };
+                        });
+                });
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
             const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, name: projectName, workspace, dependsOn: [packTarget] }));
             const extraSuites = suiteDirs(file);
@@ -126,6 +144,7 @@ const plugin = Plugin({
                         targets: [
                             {
                                 verb: 'pack',
+                                portable: !splitPack,
                                 release: !isProbe,
                                 target: {
                                     executor: executor('pack'),
@@ -139,6 +158,7 @@ const plugin = Plugin({
                             },
                             {
                                 verb: 'check',
+                                portable: true,
                                 merge: true,
                                 target: {
                                     executor: nxExecutor('run'),

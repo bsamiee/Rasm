@@ -5,13 +5,12 @@ import process, { arch, platform } from 'node:process';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { Array, Effect, identity, Option, Path, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, identity, Option, Path, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +26,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 }) {
     static readonly file = 'blender_manifest.toml';
     static readonly store = Schema.URLFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('https://extensions.blender.org')));
-    static readonly builder = [...PYTHON, "import os, runpy, shutil, sys; sys.argv[0] = shutil.which('blender_ext.py', os.F_OK); runpy.run_path(sys.argv[0], run_name='__main__')"] as const;
+    static readonly builder = ['run', '--no-project', 'python', '-c', "import os, runpy, shutil, sys; sys.argv[0] = shutil.which('blender_ext.py', os.F_OK); runpy.run_path(sys.argv[0], run_name='__main__')"] as const;
     static readonly builderDigest = (): Option.Option<string> =>
         Array.findFirst((process.env['PATH'] ?? '').split(delimiter).filter(String.isNonEmpty), (dir) => Option.fromUndefinedOr(UndefinedOr.liftThrowable((at: string) => readFileSync(at))(join(dir, 'blender_ext.py'))).pipe(Option.map((bytes) => hash('sha256', bytes, 'hex'))));
 
@@ -53,8 +52,9 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     }
 
     static readonly extract = (archive: string) =>
-        run(['uv', '--color', 'never', ...PYTHON, 'import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1]) as archive:\n    sys.stdout.buffer.write(archive.read(sys.argv[2]))', archive, Manifest.file]).pipe(
-            Effect.mapBoth({ onFailure: (error) => NxError.of({ _tag: 'Refused', detail: error.message }, archive), onSuccess: Struct.get('stdout') }),
+        ZipArchive.read(archive, Manifest.file).pipe(
+            Effect.mapError((error) => NxError.of({ _tag: 'Refused', detail: error.message }, archive, error)),
+            Effect.flatMap((bytes) => Effect.try({ try: () => UTF8.decode(bytes), catch: (cause) => NxError.of({ _tag: 'Refused', detail: Error.isError(cause) ? cause.message : globalThis.String(cause) }, archive, cause) })),
             Effect.flatMap(NxWorkspace.decode(Manifest, `${archive}/${Manifest.file}`, Manifest.decoding)),
         );
 

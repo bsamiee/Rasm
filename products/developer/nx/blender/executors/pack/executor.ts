@@ -21,6 +21,7 @@ import { Pyproject } from '#/pyproject';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VENDORED = ['uv', '--color', 'never', 'run', '--no-config', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'))] as const;
+const LOCKED_ENV = { UV_LOCKED: 'true', UV_FROZEN: 'false' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,7 +78,7 @@ const pack = executor(
                     [
                         run(['uv', '--color', 'never', 'export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project', '--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name]), ...supplied.flatMap((name) => ['--no-emit-package', name])], {
                             cwd: owner,
-                            env: { UV_LOCKED: 'true', UV_FROZEN: 'false' },
+                            env: LOCKED_ENV,
                         }),
                         Effect.catchNoSuchElement(files).pipe(
                             Effect.map(Option.getOrElse(Array.empty<string>)),
@@ -93,7 +94,7 @@ const pack = executor(
                 const repositoryLicense = path.join(root, 'LICENSE');
                 yield* upstream.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
                 const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, environments, ...lock?.options?.['minimum-libc-version'] });
-                const chosen = yield* run([...VENDORED, 'stage', stage], { cwd: owner, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
+                const chosen = yield* run([...VENDORED, 'stage', stage], { cwd: owner, env: LOCKED_ENV, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
                 yield* Array.isReadonlyArrayNonEmpty(chosen)
                     ? Effect.all([fs.makeDirectory(store, { recursive: true }), fs.makeDirectory(path.join(stage, 'wheels'), { recursive: true })], { discard: true }).pipe(
                           Effect.andThen(
@@ -135,7 +136,7 @@ const pack = executor(
         yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
         yield* run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
         const archives = yield* Effect.filterOrFail(fs.glob(archivePattern, { root: built }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest));
-        yield* run([...VENDORED, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root });
+        yield* run([...VENDORED, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root, env: LOCKED_ENV });
         const stale = Array.difference(yield* fs.glob(archivePattern, { root: output }), archives);
         yield* install([...archives.map((file) => [path.join(delivery, file), path.join(output, file)] as const), ...stale.map((file) => [undefined, path.join(output, file)] as const)]);
     },

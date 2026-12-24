@@ -18,10 +18,10 @@ const install = executor(
     }),
     function* ({ blenderBin, __unparsed__ }, { files, project, root, targetName = 'install' }) {
         const [path, environment] = yield* Effect.all([Path.Path, Config.option(Config.NonEmptyString('BLENDER_BIN'))]);
-        const declared = yield* NxWorkspace.decodeFile(Manifest, path.join(project.data.root, Manifest.file), { root, ...Manifest.decoding });
+        const [declared, built] = yield* Effect.all([NxWorkspace.decodeFile(Manifest, path.join(project.data.root, Manifest.file), { root, ...Manifest.decoding }), files], { concurrency: 'unbounded' });
         const binary = blenderBin ?? Option.getOrElse(environment, () => 'blender');
         const installed = Schema.is(Schema.TemplateLiteral(['STATUS ', Status, ' "', declared.id, '"']));
-        const archive = yield* declared.archive(root, yield* files, `${project.name}:${targetName}`);
+        const archive = yield* declared.archive(root, built, `${project.name}:${targetName}`);
         const enable = __unparsed__.some((arg) => arg === '-e' || arg === '--enable') ? [] : ['--enable'];
         const { stdout, stderr } = yield* run([binary, '--offline-mode', '--command', 'extension', 'install-file', '--repo', 'user_default', ...enable, ...__unparsed__, archive], { cwd: root });
         const output = String.trim(`${stdout}\n${stderr}`);
