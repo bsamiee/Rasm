@@ -190,7 +190,7 @@ Host prerequisites:
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism.
+Benchmarks sit under `tests/benchmarks/<lang>/` and run alone, without caching or parallelism.
 
 - `nx bench <project>` compares the working tree with the merge base of `HEAD` and `defaultBase` (`--base=<ref>` for another ref)
 - Use `docs/benchmarks/gate.md` for comparison regimes, reports, and metric names
