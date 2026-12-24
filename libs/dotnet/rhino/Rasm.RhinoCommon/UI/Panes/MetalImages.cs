@@ -4,6 +4,7 @@ using Rasm.Eto.Panes;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using SkiaSharp;
@@ -17,7 +18,7 @@ public static class MetalImages {
 
     public static Fin<ImageSource> Backed(TextureLease lease, SKColorSpace? colorSpace = null)
         => Retained(lease, owner => Described(owner, colorSpace).Map<ImageSource>(info => {
-            Lazy<Fin<TextureLease>> mapping = new(() => PassEncoder.Mapped(owner));
+            Lazy<Fin<TextureLease>> mapping = new(() => Session.Run(PassEncoder.Mapped(owner)));
             return new ImageSource.Backed(info, device => Opened(owner, mapping, info, device), () => Released(owner, mapping));
         }));
 

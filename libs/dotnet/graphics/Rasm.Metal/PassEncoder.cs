@@ -270,10 +270,10 @@ public sealed class PassEncoder : IDisposable {
             from value in collect(buffer, pending)
             select value).Bracket();
 
-    public static Fin<TextureLease> Mapped(TextureLease source)
-        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind(static held =>
-            held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? held
-            : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket().RunSafe());
+    public static IO<TextureLease> Mapped(TextureLease source)
+        => IO.lift(() => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape))).Bind(static held =>
+            held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? IO.pure(held)
+            : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket());
 
     private IO<TextureLease> Staged(TextureLease source)
         => IO.lift(Retained).Using(_ => IO.lift(() => Textures.Mapped(source.Shape with { Usage = MTLTextureUsage.ShaderRead }))
