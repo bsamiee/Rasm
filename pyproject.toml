@@ -935,6 +935,7 @@ exclude-scripts = true                        # PEP 723 scripts check through th
 [tool.ty.analysis]
 allowed-unresolved-imports   = ["uharfbuzz.**"] # uharfbuzz re-exports compiled extensions without stubs
 respect-type-ignore-comments = false            # ty reads `ty: ignore` alone
+return-type-inference        = "always"         # Unannotated functions of installed packages return their inferred type, `Unknown` by default
 strict-equality-semantics    = true
 strict-generic-narrowing     = true
 
