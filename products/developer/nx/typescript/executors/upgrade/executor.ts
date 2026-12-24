@@ -159,60 +159,35 @@ const upgrade = executor(
                 moves.filter(([pin]) => pin.kind === 'catalog'),
                 ([pin]) => pin.name,
             );
-            const changed = rows.flatMap((row) => {
-                const token = row.kind === 'patch' || row.kind === 'override' ? row.key : row.token;
-                return scalar(token)
-                    .pipe(
-                        Option.map((previous) => {
-                            const current = { ...row, token, previous };
-                            return UndefinedOr.match(direct.get(token), {
-                                onDefined: (value) => [{ ...current, value }],
-                                onUndefined: () =>
-                                    Match.value(row.kind).pipe(
-                                        Match.whenOr('catalog', 'dependency', (kind) =>
-                                            Option.gen(function* () {
-                                                const { registry, range, type, spelled } = yield* parse(row.name, previous);
-                                                const eligible = kind === 'catalog' ? type === 'range' && range.startsWith('^') : row.outside;
-                                                const before = yield* Result.getSuccess(SemVer.parse(kind === 'catalog' ? range.slice(1) : range));
-                                                const [, { version }] = yield* Option.fromUndefinedOr(eligible ? catalogs.get(row.name)?.findLast(([entry, head]) => entry.registry === registry && Order.isLessThan(SemVer.Order)(before, head.version)) : undefined);
-                                                const next = kind === 'catalog' && SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : SemVer.format(version);
-                                                return { ...current, value: `${spelled}${kind === 'catalog' ? '^' : ''}${next}` };
-                                            }).pipe(Option.toArray),
-                                        ),
-                                        Match.when('override', () => [
-                                            {
-                                                ...current,
-                                                value: previous
-                                                    .split('>')
-                                                    .map((part, index, parts) => (index === parts.length - 1 ? part : (selectors.get(part)?.selector ?? part)))
-                                                    .join('>'),
-                                            },
-                                        ]),
-                                        Match.when('patch', () =>
-                                            Option.fromUndefinedOr(selectors.get(previous)).pipe(
-                                                Option.map((revised) => {
-                                                    const version = previous.slice(previous.lastIndexOf('@'));
-                                                    return [
-                                                        { ...current, value: revised.selector },
-                                                        ...scalar(row.token).pipe(
-                                                            Option.map((path) => ({ path, at: path.lastIndexOf(version) })),
-                                                            Option.filter(({ at }) => at >= 0),
-                                                            Option.map(({ path, at }) => ({ ...current, token: row.token, previous: path, value: `${path.slice(0, at)}@${revised.version}${path.slice(at + version.length)}` })),
-                                                            Option.toArray,
-                                                        ),
-                                                    ];
-                                                }),
-                                                Option.getOrElse(Array.empty),
-                                            ),
-                                        ),
-                                        Match.orElse(() => []),
-                                    ),
-                            });
-                        }),
-                        Option.getOrElse(Array.empty),
-                    )
-                    .filter((edit) => edit.previous !== edit.value);
-            });
+            const changed = rows
+                .flatMap((row) => {
+                    const edit = (token: CST.Token, revise: (previous: string) => Option.Option<string>) =>
+                        scalar(token).pipe(
+                            Option.flatMap((previous) => Option.map(revise(previous), (value) => ({ ...row, token, previous, value }))),
+                            Option.toArray,
+                        );
+                    const revised = Option.flatMapNullishOr(scalar(row.key), (key) => selectors.get(key));
+                    return Match.value(row.kind).pipe(
+                        Match.whenOr('catalog', 'dependency', (kind) =>
+                            edit(row.token, (previous) =>
+                                Option.orElse(Option.fromUndefinedOr(direct.get(row.token)), () =>
+                                    Option.gen(function* () {
+                                        const { registry, range, type, spelled } = yield* parse(row.name, previous);
+                                        const eligible = kind === 'catalog' ? type === 'range' && range.startsWith('^') : row.outside;
+                                        const before = yield* Result.getSuccess(SemVer.parse(kind === 'catalog' ? range.slice(1) : range));
+                                        const [, { version }] = yield* Option.fromUndefinedOr(eligible ? catalogs.get(row.name)?.findLast(([entry, head]) => entry.registry === registry && Order.isLessThan(SemVer.Order)(before, head.version)) : undefined);
+                                        const next = kind === 'catalog' && SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : SemVer.format(version);
+                                        return `${spelled}${kind === 'catalog' ? '^' : ''}${next}`;
+                                    }),
+                                ),
+                            ),
+                        ),
+                        Match.when('override', () => edit(row.key, (previous) => Option.some(previous.replaceAll(/(?<=^|>)[^>]+(?=>)/gv, (parent) => selectors.get(parent)?.selector ?? parent)))),
+                        Match.when('patch', () => [...edit(row.key, () => Option.map(revised, Struct.get('selector'))), ...edit(row.token, (path) => Option.map(revised, ({ version }) => path.replace(row.name.slice(row.name.lastIndexOf('@')), `@${version}`)))]),
+                        Match.orElse(() => []),
+                    );
+                })
+                .filter((edit) => edit.previous !== edit.value);
             yield* Effect.forEach(moves, ([pin, head]) => Console.log(`${pin.name} ${SemVer.format(pin.version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${pin.file}`), { discard: true });
             yield* Effect.forEach(
                 changed.filter((edit) => !direct.has(edit.token)),

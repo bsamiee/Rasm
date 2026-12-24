@@ -67,7 +67,7 @@ it.for([
     await expect(upgraded(file, manager, 'npm')).resolves.toStrictEqual([true, render(name, PACKAGE_VERSIONS.tags.latest), commands]);
 });
 
-it('updates override parents and simple peer floors while preserving independent compatibility ranges', async ({ workspace, upgraded }) => {
+it('updates override parents, patch keys with their files, and simple peer floors while preserving independent compatibility ranges', async ({ workspace, upgraded }) => {
     const first = '@test/first';
     const second = '@test/second';
     const stanza = (version: string) => `packages: []
@@ -82,8 +82,11 @@ catalogs:
         '${second}': ^${version}
 overrides:
     '${first}@${version}>${second}@${version}>@test/child': ~2.0.0 # retain the comment
+patchedDependencies:
+    '${first}@${version}': patches/first@${version}.patch
 `;
-    workspace.write({ ...PNPM, [catalog]: stanza('3.5.0'), ...published(first, PACKAGE_VERSIONS), ...published(second, PACKAGE_VERSIONS) }).committed();
+    workspace.write({ ...PNPM, [catalog]: stanza('3.5.0'), 'patches/first@3.5.0.patch': '', ...published(first, PACKAGE_VERSIONS), ...published(second, PACKAGE_VERSIONS) }).committed();
 
     await expect(upgraded(catalog, 'pnpm', 'npm')).resolves.toStrictEqual([true, stanza(PACKAGE_VERSIONS.tags.latest), ['pnpm dedupe']]);
+    expect([...workspace.files()].filter((file) => file.startsWith('patches/'))).toStrictEqual([`patches/first@${PACKAGE_VERSIONS.tags.latest}.patch`]);
 });

@@ -63,28 +63,21 @@ const configuration = Effect.gen(function* () {
 
     const claudeEntries = yield* Effect.forEach(
         claudeManifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => workspaces.has(root)),
-        (root) =>
-            Effect.gen(function* () {
-                const directory = join(workspaceRoot, root);
-                const modules = yield* claudeCodePlugin.modules(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
-                const files = yield* claudeCodePlugin.files(directory);
-                return [
-                    root,
-                    {
-                        entry: Record.values(modules)
-                            .map((module) => NxWorkspace.relativize(directory, module))
-                            .concat(files),
-                    },
-                ] as const;
-            }),
+        Effect.fnUntraced(function* (root) {
+            const directory = join(workspaceRoot, root);
+            const modules = yield* claudeCodePlugin.modules(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
+            const entry = [...Record.values(modules).map((module) => NxWorkspace.relativize(directory, module)), ...(yield* claudeCodePlugin.files(directory))];
+            return [root, { entry }] as const;
+        }),
         { concurrency: 'unbounded' },
     );
     const chromeEntries = yield* Effect.filterMapEffect(
         chromeManifests,
         (file) => {
-            const root = dirname(file);
-            const owner = workspaceOf(root);
-            return chromeExtension.entries(join(workspaceRoot, root)).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [owner, { entry: found.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source)) }] as const))));
+            const owner = workspaceOf(dirname(file));
+            return Effect.map(chromeExtension.entries(join(workspaceRoot, dirname(file))), (sources) =>
+                Result.fromOption(sources, Function.constVoid).pipe(Result.map((found): readonly [string, WorkspaceProjectConfig] => [owner, { entry: found.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source)) }])),
+            );
         },
         { concurrency: 'unbounded' },
     );
@@ -116,12 +109,10 @@ const configuration = Effect.gen(function* () {
             const generating = hashedPackages(compiled.flatMap(({ data }) => (generators.includes(join(data.root, Generator.file)) ? Array.fromNullishOr(data.targets?.['codegen']) : [])));
             const emitted = compiled.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodePublished(options)).map(({ outDir }) => join(workspaceRoot, outDir))));
             return Effect.all({
-                named: Effect.forEach(emitted, (folder) =>
-                    Effect.map(
-                        fs.glob('**/*.d.ts', { root: folder }),
-                        Array.map((file) => join(folder, file)),
-                    ),
-                ).pipe(Effect.map(Array.flatten), Effect.flatMap(importedPackages)),
+                named: Effect.flatMap(
+                    Effect.forEach(emitted, (folder) => fs.glob('**/*.d.ts', { root: folder }).pipe(Effect.map(Array.map((file) => join(folder, file))))),
+                    (declarations) => importedPackages(declarations.flat()),
+                ),
                 imported: importedPackages(sources[workspace] ?? []),
                 manifest: fs.readFileString(join(workspaceRoot, workspace, packageFile)).pipe(Effect.flatMap(decodePackageManifest)),
             }).pipe(
@@ -168,6 +159,7 @@ const configuration = Effect.gen(function* () {
                 '.': { entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))), ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])], project: [] },
                 'libs/typescript/typography/harfbuzz': { entry: ['emscripten.d.ts'] },
                 'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
+                'tests/benchmarks/typescript/libraries/adobe': { ignoreDependencies: ['es5-shim'] },
                 'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
