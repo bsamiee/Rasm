@@ -1,1 +1,0 @@
-{ "hooks": { "SessionStart": [{ "hooks": [{ "async": true, "command": "zellij-agent-resume codex", "timeout": 10, "type": "command" }] }], "SessionEnd": [{ "hooks": [{ "command": "zellij-agent-resume codex", "timeout": 3, "type": "command" }] }] } }

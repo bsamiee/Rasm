@@ -1,1 +1,0 @@
-{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "zellij-agent-resume claude", "async": true }] }], "SessionEnd": [{ "matcher": "prompt_input_exit", "hooks": [{ "type": "command", "command": "zellij-agent-resume claude" }] }] } }
