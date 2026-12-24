@@ -7,7 +7,7 @@ import plugin from '@rasm/nx-typescript';
 import { codegen } from '@rasm/nx/executors/codegen/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Option, Record } from 'effect';
+import { Option } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -26,7 +26,6 @@ const EDGE = {
     'apps/edge/worker.ts': "import { up } from '../../libs/up/index.ts';\nexport default { fetch: () => new Response(String(up)) };\n",
 };
 const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/config', import.meta.url)).pipe(Option.getOrThrow, pathToFileURL).href;
-const EXTERNALS = { 'npm:@cloudflare/config': { type: 'npm', name: 'npm:@cloudflare/config', data: { packageName: '@cloudflare/config', version: '1.1.1' } } } as const;
 
 const it = Workspace.it.extend(
     'edge',
@@ -71,17 +70,17 @@ it('hashes for codegen the files the Cloudflare config imports, and neither the 
         .map((at) => relative(workspace.root, at))
         .filter(NxWorkspace.isWorkspacePath)
         .toArray();
-    const { external, files } = await workspace.planned({ graph: { ...graph, externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
+    const { external, files } = await workspace.planned({ graph, project: 'edge', target: 'codegen' });
     const hashed = new Set(files);
 
     expect(reported).toStrictEqual(expect.arrayContaining(['apps/edge/name.ts', 'shared/dates.ts']));
     expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);
     expect(['apps/edge/worker.ts', 'apps/edge/notes.md', 'libs/up/index.ts'].filter((at) => hashed.has(at))).toStrictEqual([]);
-    expect(Record.keys(EXTERNALS).filter((name) => !external.includes(name))).toStrictEqual([]);
+    expect(external).toContain('npm:@cloudflare/config');
 });
 
 it('hashes codegen apart after an edit to a module the config imports from the folder of a project nested in its own', async ({ workspace, edge }) => {
-    const hashed = async (files?: Parameters<typeof edge>[0]) => workspace.hashed({ graph: { ...(await (files === undefined ? workspace : workspace.write(files)).graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'codegen' });
+    const hashed = async (files?: Parameters<typeof edge>[0]) => workspace.hashed({ graph: await (files === undefined ? workspace : workspace.write(files)).graph(plugin), project: 'edge', target: 'codegen' });
     edge({
         'apps/edge/cloudflare.config.ts':
             "import { defineConfig, defineWorker } from '@cloudflare/config/public';\nimport { compatibilityDate } from '../../shared/dates.ts';\nimport { name } from './name.ts';\nimport { entrypoint } from './sub/entry.ts';\n\nexport default defineConfig({ worker: defineWorker({ name, entrypoint, compatibilityDate }) });\n",

@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -40,16 +39,13 @@ const LAYERED = {
     'libs/apart/package.json': '{ "name": "apart" }',
     'libs/apart/index.ts': 'export const apart = 1;\n',
 };
-const releases = (version: string, ...names: readonly string[]) => Record.fromIterableWith(names, (name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}` as const, data: { packageName: name, version } }]);
-const TYPESCRIPT = releases('7.0.0', 'typescript');
 const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
 const PLUGINS = Record.fromEntries(
     RULES.flatMap((name) => [
-        [`node_modules/${name}/package.json`, Formatter.formatJson({ name, type: 'module', exports: './index.js' })],
+        [`node_modules/${name}/package.json`, Formatter.formatJson({ name, version: '1.0.0', type: 'module', exports: './index.js' })],
         [`node_modules/${name}/index.js`, `export default { meta: { name: '${name}' }, rules: {} };\n`],
     ]),
 );
-const OXLINT = releases('1.0.0', 'oxlint', ...RULES);
 const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
 
 const layered = (workspace: Workspace) =>
@@ -57,13 +53,12 @@ const layered = (workspace: Workspace) =>
         .install(Workspace.typescript)
         .write(LAYERED)
         .install(...['preset', 'base', 'up'].map((name) => pathToFileURL(join(workspace.root, 'libs', name, 'package.json')).href));
-const graphed = async (workspace: Workspace): Promise<ProjectGraph> => ({ ...(await workspace.graph(plugin)), externalNodes: TYPESCRIPT });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('hashes the sources and configs a project compiles under, the declarations its dependencies write at any depth, and no source of another project', async ({ workspace }) => {
     layered(workspace);
-    const graph = await graphed(workspace);
+    const graph = await workspace.graph(plugin);
     await workspace.batch(build, { graph, projects: ['base', 'up'], target: 'check--typescript' });
 
     const { files, depOutputs } = await workspace.planned({ graph, project: 'lib', target: 'check--typescript' });
@@ -78,7 +73,7 @@ it.for([
     { edit: 'an exported type', text: "import size from './size.json';\n\nexport const width: number | undefined = size.width;\n", changes: true },
 ])('hashes check of a dependent apart after an edit to $edit two packages up: $changes', async ({ text, changes }, { workspace }) => {
     const hashed = async () => {
-        const graph = await graphed(workspace);
+        const graph = await workspace.graph(plugin);
         await workspace.batch(build, { graph, projects: ['base'], target: 'check--typescript' });
         return workspace.hashed({ graph, project: 'lib', target: 'check--typescript' });
     };
@@ -96,7 +91,7 @@ it.for([
     { field: 'description', named: 'leaves out', nx: {}, changes: true },
 ])('hashes check of a dependent apart after an edit to the $field of an upstream manifest where nx.json $named a manifest named input: $changes', async ({ field, nx, changes }, { workspace }) => {
     layered(workspace).write({ 'nx.json': Formatter.formatJson(nx) });
-    const hashed = async () => workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check--typescript' });
+    const hashed = async () => workspace.hashed({ graph: await workspace.graph(plugin), project: 'lib', target: 'check--typescript' });
     const first = await hashed();
 
     workspace.write({ 'libs/up/package.json': Formatter.formatJson({ name: 'up', dependencies: { base: 'workspace:*' }, nx: { implicitDependencies: ['base'] }, exports: { './*': './*.ts' }, [field]: './edited.js' }) });
@@ -106,7 +101,7 @@ it.for([
 
 it('keeps the check hash through an edit to the editor settings of the compiler plugin, and changes it with any other option', async ({ workspace }) => {
     layered(workspace);
-    const edited = async (options: string) => workspace.write({ 'libs/preset/tsconfig.preset.json': `{ "compilerOptions": { "allowUnreachableCode": false${options} } }` }).hashed({ graph: await graphed(workspace), project: 'lib', target: 'check--typescript' });
+    const edited = async (options: string) => workspace.write({ 'libs/preset/tsconfig.preset.json': `{ "compilerOptions": { "allowUnreachableCode": false${options} } }` }).hashed({ graph: await workspace.graph(plugin), project: 'lib', target: 'check--typescript' });
     const first = await edited('');
 
     expect([(await edited(', "plugins": [{ "name": "service" }]')) === first, (await edited(', "strict": false')) === first]).toStrictEqual([true, false]);
@@ -133,7 +128,7 @@ it.for([
     const graph = await workspace.graph(plugin);
 
     const resolved = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/oxlint'), ['--print-config'], { encoding: 'utf-8' }));
-    const { files: hashed, external } = await workspace.planned({ graph: { ...graph, externalNodes: { ...TYPESCRIPT, ...OXLINT } }, project: 'lib', target: 'check--oxlint' });
+    const { files: hashed, external } = await workspace.planned({ graph, project: 'lib', target: 'check--oxlint' });
 
     expect({ status: resolved.status, unprinted: printed.filter((specifier) => !resolved.stdout.includes(`"${specifier}"`)) }).toStrictEqual({ status: 0, unprinted: [] });
     expect({ files: read.filter((file) => !hashed.includes(file)), packages: packages.filter((name) => !external.includes(name)) }).toStrictEqual({ files: [], packages: [] });

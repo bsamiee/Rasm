@@ -3,7 +3,7 @@ import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Effect, Schema } from 'effect';
+import { Array, Effect, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -15,7 +15,7 @@ const plugin = Plugin({
     technology: 'claude-code',
     versionActions: true,
     nodes:
-        (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, unregistered, pack, install }) =>
+        (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, pack, install }) =>
         (file) =>
             Effect.map(NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot }), ({ name, version }) => {
                 const root = Manifest.root(file);
@@ -51,7 +51,7 @@ const plugin = Plugin({
                         },
                         listings: [escapeGlob(marketplace), posix.join(escapeGlob(root), 'vite.config.{ts,mts,cts,js,mjs,cjs}')],
                     }),
-                    ...(registered ? { sources: [escapeGlob(file)] } : unregistered(root, [escapeGlob(file)])),
+                    sources: Array.cartesianWith([escapeGlob(root)], ['package.json', 'project.json'], posix.join),
                 };
             }),
 });

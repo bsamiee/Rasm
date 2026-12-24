@@ -28,7 +28,8 @@ Workspace configuration and operations for Nx plugins.
 - Projects made of several parts state a list under `clean`, one contribution per part with its own `cwd`, and the plugin joins them into one target
 - Publish rows state the variables they read in `credentials`
 - Publish rows wait on the publishing of their dependencies
-- Track files a plugin reads while inferring targets. Use glob listings when the target depends on which paths exist
+- Track what a plugin reads while inferring targets, tools it looked for in vain included. Use glob listings when the target depends on which paths exist
+- `Plugin` tracks each matched file, the matches and manifests beside it, and whether its folder is a workspace project
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling
@@ -142,6 +143,11 @@ export default {
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
+- Every machine reads and writes every cached result, debug and release builds alike
+- Runs outside CI end once results are in the local cache. A process they start uploads the results beside and after them, pinned against eviction
+- Each upload is tried once. Outside CI the first failure ends the run's uploads, and the next run that writes results reports it
+- CI jobs wait for their uploads, as a runner stops every process its job leaves behind
+- Nx packs an upload with gzip on one thread, so a build costs its size in CPU
 - Vitest, Playwright, Cargo and pytest hash the platform. Mypy and refurb hash it when their settings omit it
 - Browser keys include font configuration, patched Playwright and the OS release outside Linux
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings

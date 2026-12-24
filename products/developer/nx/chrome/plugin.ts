@@ -38,10 +38,12 @@ const plugin = Plugin({
         );
         return (file: string) =>
             NxWorkspace.decodeFile(Inspected, file, { root: workspaceRoot }).pipe(
-                Effect.flatMap((manifest) =>
-                    isManifest(manifest)
+                Effect.flatMap((manifest) => {
+                    const root = posix.dirname(file);
+                    const owners = isProject(root) ? [] : Array.takeWhile(NxWorkspace.ancestors(root), (at) => at !== '.');
+                    const manifests = Array.cartesianWith(owners.map(escapeGlob), ['package.json', 'project.json'], posix.join);
+                    return isManifest(manifest) && !owners.some(isProject)
                         ? Effect.gen(function* () {
-                              const root = posix.dirname(file);
                               const listing = posix.join(root, Listing.file);
                               const packageFile = posix.join(root, 'package.json');
                               const packageName = readJson(packageFile, PackageSummary).pipe(Option.flatMapNullishOr(Struct.get('name')));
@@ -93,12 +95,12 @@ const plugin = Plugin({
                                           ],
                                       },
                                   },
-                                  sources: [file, packageFile, ...suites.map(Struct.get('file')), ...matched.map(({ root: at }) => posix.join(at, 'project.json'))].map(escapeGlob),
+                                  sources: [...suites.map(Struct.get('file')), ...matched.map(({ root: at }) => posix.join(at, 'project.json'))].map(escapeGlob).concat(manifests),
                                   listings: Option.isSome(packageName) ? [options.mediaGlob] : [],
                               };
                           })
-                        : Effect.succeed({ sources: [escapeGlob(file)] }),
-                ),
+                        : Effect.succeed({ sources: manifests });
+                }),
             );
     }),
 });
