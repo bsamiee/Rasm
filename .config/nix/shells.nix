@@ -45,6 +45,7 @@
             pkgs.rsync
             pkgs.sd
             pkgs.yq-go
+            (pkgs.writeShellScriptBin "nx" ''exec boatparty run nx "$@"'')
           ];
           variables = {
             ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";

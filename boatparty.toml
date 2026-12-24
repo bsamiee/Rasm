@@ -1,0 +1,78 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+version = 1
+
+[project]
+name = "rasm"
+
+[sandbox]
+machine = "large"
+
+[sync]
+history = "full"
+
+# --- [ENVIRONMENT] ----------------------------------------------------------------------
+
+[run.env]
+XDG_CACHE_HOME = "$HOME/.local/cache"
+PATH           = "$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+
+# --- [STEPS] ----------------------------------------------------------------------------
+
+[[setup]]
+name  = "nix-daemon"
+check = "test -w /nix/var/nix/daemon-socket/socket"
+run   = "sudo systemctl restart nix-daemon.socket"
+
+[[ensure]]
+name            = "nix"
+check           = "command -v nix"
+timeout_seconds = 1800
+run             = '''
+forge="https://raw.githubusercontent.com/bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
+curl -fsSL https://github.com/NixOS/nix-installer/releases/latest/download/nix-installer.sh |
+    sh -s -- install linux --no-confirm --extra-conf "$(
+        curl -fsSL "$forge/.github/actions/nix-env/versions.json" |
+            jq -r '.nixConf.base + {"trusted-users": ["root", env.USER]} | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"'
+    )"
+'''
+
+[[ensure]]
+name            = "tools"
+after           = "nix"
+key_files       = ["flake.lock"]
+check           = "command -v flakenv sccache"
+timeout_seconds = 1800
+run             = '''
+forge="github:bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
+nix profile remove flakenv sccache
+nix profile add "$forge#flakenv" "$forge#sccache"
+'''
+
+[[ensure]]
+name            = "workspace"
+after           = "tools"
+key_files       = ["flake.lock", "pnpm-lock.yaml", "uv.lock", "Cargo.lock", "vcpkg.json"]
+timeout_seconds = 3600
+run             = "flakenv exec -- dev-setup"
+
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+[build]
+output_dirs = [".artifacts", ".cache/.build"]
+cache_dirs  = ["incremental"]
+
+[base]
+warm         = "flakenv exec -- nx show projects >/dev/null"
+stale_inputs = ["flake.lock", "pnpm-lock.yaml", "uv.lock", "Cargo.lock", "vcpkg.json"]
+ref          = "main"
+auto_refresh = true
+
+# --- [COMMANDS] -------------------------------------------------------------------------
+
+[gate]
+command = "flakenv exec -- nx affected -t check"
+
+[commands]
+nx = "flakenv exec -- nx"
+hk = "flakenv exec -- hk"
