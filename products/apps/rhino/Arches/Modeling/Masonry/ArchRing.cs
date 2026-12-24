@@ -280,7 +280,8 @@ internal sealed class RingSection {
                 .Bind(chain => chain.Offset(height, corner).ToOption() || chain.Offset(height, ArcCorner.ByCurvature).ToOption()))
             : None;
         return exact.Match<(Option<ArcChain>, Func<double, Complex>, double, Seq<double>)>(
-            Some: chain => (exact, along => chain.At(along / 2d).Point, 2d, chain.Stations.Init.Map(static at => 2d * at).Strict()),
+            Some: chain => (exact, along => chain.At(along / 2d).Point, 2d,
+                toSeq(chain.Stations.Init.Map(static at => 2d * at).Filter(static at => double.Abs(at - 1d) > ArchProfile.Tolerance).Add(1d).Order()).Strict()),
             None: () => TracedRim(raised, height, corner));
     }
 
@@ -356,7 +357,7 @@ internal sealed class RingSection {
     }
 
     private static Seq<(double First, double Second)> Panels(double first, double last, Seq<double> breaks) {
-        Seq<double> stations = first.Cons(breaks.Filter(at => first < at && at < last)).Add(last).Strict();
+        Seq<double> stations = first.Cons(breaks.Filter(at => at - first > ArchProfile.Tolerance && last - at > ArchProfile.Tolerance)).Add(last).Strict();
         return stations.Zip(stations.Tail);
     }
 

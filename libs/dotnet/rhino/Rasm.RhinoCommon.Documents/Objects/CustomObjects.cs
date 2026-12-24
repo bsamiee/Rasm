@@ -188,7 +188,7 @@ public sealed class CustomObjectDefinition<T>(
                     from changed in owners.Filter(row => commit.Selection.ForAll(expected => expected.Contains(row.Identity)))
                         .IterM(row => Changed(doc, row.Owner, row.State, state => commit.Change(row.Identity, shown(row.Owner.Id, state)).Map(kept), edit))
                     select unit),
-                new Redraw.AllViews(Deferred: true)).Map(unit),
+                new Redraw.AllViews(Deferred: true), echo: true).Map(unit),
             atomic: true);
     }
 

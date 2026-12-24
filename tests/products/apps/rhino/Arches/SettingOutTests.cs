@@ -129,7 +129,7 @@ public sealed class SettingOutTests {
         Assert.All(centers, sample => {
             Assert.True(rise < 0.5d ? sample.Rise <= 0.5d : sample.Rise >= 0.5d);
             (Complex crown, Complex foot) = (new Complex(0d, sample.Rise), new Complex(0.5d, 0d));
-            Assert.Equal(Complex.Abs(foot - sample.Center) + Complex.Abs(foot + sample.Center), Complex.Abs(crown - sample.Center) + Complex.Abs(crown + sample.Center), 9);
+            Assert.Equal(Complex.Abs(foot - sample.Center) + Complex.Abs(foot + sample.Center), Complex.Abs(crown - sample.Center) + Complex.Abs(crown + sample.Center), 1e-9);
         });
     }
 
@@ -145,7 +145,7 @@ public sealed class SettingOutTests {
         Assert.All(centers, sample => {
             Assert.Equal(0d, sample.Center.Imaginary, 12);
             (Complex crown, Complex foot) = (new Complex(0d, sample.Rise), new Complex(-0.5d, 0d));
-            Assert.Equal(Complex.Abs(crown - sample.Center), Complex.Abs(foot - sample.Center), 9);
+            Assert.Equal(Complex.Abs(crown - sample.Center), Complex.Abs(foot - sample.Center), 1e-9);
         });
     }
 }
