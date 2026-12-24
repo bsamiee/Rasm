@@ -211,7 +211,7 @@ public static class Viewports {
     // --- [SIGNALS]
 
     public static DocumentEvent<DrawEventArgs> ProjectionChanged { get; } =
-        HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h)
+        HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h, mainThread: true)
             .Choose(static args => Optional(args.Viewport).Map(viewport => (Args: args, Viewport: viewport.Id, Counter: viewport.ChangeCounter)))
             .Distinct(static row => (Document: Conversions.Serial(row.Args.RhinoDoc), row.Viewport), static row => row.Counter)
             .Choose(static row => Some(row.Args))

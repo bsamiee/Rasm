@@ -139,22 +139,24 @@ public sealed record NamedCallback(string Name) {
 public static class HostEvent {
     public static HostEvent<TArgs> Empty<TArgs>() => new("", static _ => unitIO);
 
-    public static HostEvent<TArgs> Of<TArgs>(
-        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "")
-        => Of<EventHandler<TArgs>, TArgs>(add, remove, static deliver => (_, args) => deliver(args), label);
+    public static HostEvent<TArgs> Of<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove,
+        [CallerArgumentExpression(nameof(add))] string label = "", bool mainThread = false)
+        => Of<EventHandler<TArgs>, TArgs>(add, remove, static deliver => (_, args) => deliver(args), label, mainThread);
 
     public static HostEvent<TArgs> Of<THandler, TArgs>(Action<THandler> add, Action<THandler> remove, Func<Action<TArgs>, THandler> adapt,
-        [CallerArgumentExpression(nameof(add))] string label = "") where THandler : Delegate
-        => new(label, deliver => Scopes.Acquired(IO.lift(() => {
+        [CallerArgumentExpression(nameof(add))] string label = "", bool mainThread = false) where THandler : Delegate {
+        IO<T> Placed<T>(IO<T> work) => mainThread ? work.OnMainThread : work;
+        return new(label, deliver => Scopes.Acquired(Placed(IO.lift(() => {
             Atom<bool> live = Atom(value: true);
             THandler handler = adapt(args => ignore(Try.lift(() => Conversions.Present(live.Value, args).Iter(deliver))
                 .Run().IfFail(error => Session.Failed(error, label))));
             add(handler);
             return (Handler: handler, Live: live);
-        }), held => IO.lift(() => {
+        })), held => Placed(IO.lift(() => {
             held.Live.Swap(static _ => false);
             remove(held.Handler);
-        })).Map(unit));
+        }))).Map(unit));
+    }
 
     public static HostEvent<T> Of<T>(Atom<T> cell, [CallerArgumentExpression(nameof(cell))] string label = "")
         => Of<AtomChangedEvent<T>, T>(handler => cell.Change += handler, handler => cell.Change -= handler, static deliver => deliver.Invoke, label);

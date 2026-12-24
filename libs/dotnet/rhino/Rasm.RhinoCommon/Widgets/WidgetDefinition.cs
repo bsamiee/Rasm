@@ -293,7 +293,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    motion.SwapIO(_ => frames.Last.Filter(static frame => !frame.IsIdentity)).Map(unit)).As()));
 
     private static HostEvent<DrawEventArgs> Draws(RhinoDoc document)
-        => HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PostDrawObjects += handler, static handler => DisplayPipeline.PostDrawObjects -= handler)
+        => HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PostDrawObjects += handler, static handler => DisplayPipeline.PostDrawObjects -= handler, mainThread: true)
             .Choose(args => Conversions.Present(args.Display is { } pipeline && !FrameStage.Completes(pipeline)
                 && args.Viewport is { ParentView: { } view } && (args.RhinoDoc ?? view.Document) is { IsClosing: false } doc
                 && doc.RuntimeSerialNumber == document.RuntimeSerialNumber, args));

@@ -279,11 +279,11 @@ internal sealed partial class ViewportArea : IDisposable {
                PaneHost.AppKit or PaneHost.Raster => unitIO,
            }))
            from shaded in (RhinoAppearance.Changed + HostEvent.Of<DisplayModeChangedEventArgs>(
-                   static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
+                   static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler, mainThread: true)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of)).Signal())
                .PerTurn().Within(_ => _held.ValueIO.Map(static held => held.Views.Map(static seat => seat with { Tones = Shades(seat.View) }))
                    .Bind(seats => _held.SwapIO(prior => prior with { Views = seats })).Bind(_ => Restaged))
-           from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
+           from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler, mainThread: true)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moving => moving != _held.Value.Moving))
                .Within(moving => _held.SwapIO(prior => prior with { Moving = moving }).Bind(_ => Restaged))
