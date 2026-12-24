@@ -1,5 +1,6 @@
-import { basename, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
+import { install } from '@rasm/nx/delivery/install';
 import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
@@ -27,10 +28,11 @@ const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
         const fs = yield* FileSystem.FileSystem;
         const named = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
-        const products = named('-testProductsPath');
+        const products = argv.includes('build-for-testing') ? named('-testProductsPath').at(-1) : undefined;
         const locks = Array.dedupe(LOCKED_FLAGS.flatMap(named)).toSorted();
         yield* Effect.forEach(locks, (at) => Runtime.hold(`${at}.lock`), { discard: true });
-        yield* argv.includes('build-for-testing') ? Effect.forEach(products, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true }) : Effect.void;
+        const staged = products === undefined ? undefined : join(yield* fs.makeTempDirectoryScoped({ directory: dirname(products) }), basename(products));
+        const destination = argv.lastIndexOf('-testProductsPath');
         const prefixMapping =
             options?.cwd !== undefined && basename(argv[0]) === 'xcodebuild' && argv.some((word) => Predicate.isString(word) && XCODE_BUILD_ACTIONS.has(word)) && !argv.some((word) => Predicate.isString(word) && word.startsWith('SWIFT_OTHER_PREFIX_MAPPINGS='))
                 ? yield* fs.realPath(options.cwd).pipe(
@@ -38,7 +40,10 @@ const runSanitized = Object.assign(
                       Effect.map((realRoot) => (WHITESPACE.test(realRoot) ? Array.empty<string>() : [`SWIFT_OTHER_PREFIX_MAPPINGS=${realRoot}=/^checkout`])),
                   )
                 : Array.empty<string>();
-        return yield* run([...argv, ...prefixMapping], { ...options, env: yield* sanitizedEnv(options?.env) });
+        const args = staged === undefined ? argv.slice(1) : argv.slice(1).with(destination, staged);
+        const result = yield* run([argv[0], ...args, ...prefixMapping], { ...options, env: yield* sanitizedEnv(options?.env) });
+        yield* products !== undefined && staged !== undefined ? install([[staged, products]]) : Effect.void;
+        return result;
     }, Effect.scoped),
     { env: sanitizedEnv },
 );

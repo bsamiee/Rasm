@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
@@ -135,7 +136,12 @@ const run = executor(
             { discard: true },
         ).pipe(
             Effect.mapError((errors) => errors.flat()),
-            Effect.ensuring(Effect.forEach(bundles, ({ written, kept }) => fs.remove(kept, { recursive: true, force: true }).pipe(Effect.andThen(fs.rename(written, kept)), Effect.when(fs.exists(written))), { discard: true }).pipe(Effect.orDie)),
+            Effect.ensuring(
+                Effect.filter(bundles, ({ written }) => fs.exists(written)).pipe(
+                    Effect.flatMap((made) => install(made.map(({ written, kept }) => [written, kept]))),
+                    Effect.orDie,
+                ),
+            ),
         );
     },
 );

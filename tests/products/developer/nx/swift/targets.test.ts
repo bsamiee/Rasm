@@ -172,9 +172,14 @@ describe('targets of a package a workspace scheme builds', () => {
     });
 
     it.for([
-        { configuration: 'asan', built: ['Fixture-Package-asan.xctestproducts', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tested: ['Fixture-Package-asan.xctestproducts', '-testPlan', 'Fixture'], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
-        { configuration: 'tsan', built: ['Fixture-Package-tsan.xctestproducts', '-enableThreadSanitizer', 'YES'], tested: ['Fixture-Package-tsan.xctestproducts', '-testPlan', 'Fixture'], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
-        { configuration: 'performance', built: ['Fixture-Package.xctestproducts'], tested: ['Fixture-Package.xctestproducts', '-testPlan', 'Performance'], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
+        {
+            configuration: 'asan',
+            built: ['Fixture-Package-Fixture-asan.xctestproducts', '-testPlan', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'],
+            tested: ['Fixture-Package-Fixture-asan.xctestproducts', '-testPlan', 'Fixture'],
+            results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'],
+        },
+        { configuration: 'tsan', built: ['Fixture-Package-Fixture-tsan.xctestproducts', '-testPlan', 'Fixture', '-enableThreadSanitizer', 'YES'], tested: ['Fixture-Package-Fixture-tsan.xctestproducts', '-testPlan', 'Fixture'], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
+        { configuration: 'performance', built: ['Fixture-Package-Performance.xctestproducts', '-testPlan', 'Performance'], tested: ['Fixture-Package-Performance.xctestproducts', '-testPlan', 'Performance'], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
     ])('tests the $configuration configuration through its own plan and sanitizers from the products its instrumentation built into its own result bundle', async ({ configuration, built, tested, results }, { planned: { graph, workspace } }) => {
         const options = await workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
 
