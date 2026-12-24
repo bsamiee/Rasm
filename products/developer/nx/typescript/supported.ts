@@ -39,13 +39,13 @@ const Supported = {
     replaced: (source: typeof Source.Type, dependencies: readonly string[], base: string) =>
         Effect.map(read(source, base), ({ version, versions }) => ({
             version,
-            files: dependencies.flatMap((dependency) => {
-                const manifests = installedManifests(dependency, base);
-                const isLimited = Array.take(manifests, 1)
+            files: dependencies.flatMap((dependency) =>
+                Array.fromNullishOr(NxWorkspace.findManifest(dependency, base))
                     .map((own) => readJsonFile<PackageJson>(own))
-                    .some((own) => versions[own.name]?.includes(own.version) === true);
-                return (isLimited ? manifests : []).map(dirname).flatMap((folder) => globSync('**/*.original', { cwd: folder, exclude: ['node_modules/**'] }).map((kept) => ({ dependency, file: join(folder, kept.slice(0, -'.original'.length)) })));
-            }),
+                    .flatMap((own) => (versions[own.name]?.includes(own.version) === true ? installedManifests(dependency, base) : []))
+                    .map(dirname)
+                    .flatMap((folder) => globSync('**/*.original', { cwd: folder, exclude: ['node_modules/**'] }).map((kept) => ({ dependency, file: join(folder, kept.slice(0, -'.original'.length)) }))),
+            ),
         })),
 } as const;
 

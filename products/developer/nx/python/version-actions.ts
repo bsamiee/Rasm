@@ -158,7 +158,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
               }),
 });
 
-const afterAllProjectsVersioned: ReturnType<typeof versionActions.updateLocks> = versionActions.updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
+const afterAllProjectsVersioned: ReturnType<typeof versionActions.updateLocks> = versionActions.updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

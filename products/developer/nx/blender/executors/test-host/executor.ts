@@ -70,7 +70,7 @@ const testHost = executor(
                 Effect.map((table) => table.project),
                 Effect.filterOrFail(Predicate.isNotUndefined, () => NxError.of({ _tag: 'Missing', expected: '[project]' }, support)),
             );
-            const [script] = yield* Effect.succeed(Record.keys(runner.scripts ?? {})).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (scripts) => NxError.of(Array.isReadonlyArrayNonEmpty(scripts) ? { _tag: 'Ambiguous', candidates: scripts } : { _tag: 'Missing', expected: '[project.scripts]' }, support)));
+            const script = yield* NxError.single(Record.keys(runner.scripts ?? {}), '[project.scripts]', support);
             const projectDir = path.resolve(tree, workspace);
             const envDir = path.resolve(tree, environmentPath);
             const lockEnv = { UV_LOCKED: 'true', UV_FROZEN: 'false', UV_PROJECT_ENVIRONMENT: envDir };

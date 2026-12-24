@@ -1,20 +1,8 @@
-import { win32 } from 'node:path';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PackageDirectory = Schema.NonEmptyString.check(
-    Schema.makeFilter(
-        (name) => {
-            const directory = NxWorkspace.normalizeRoot(name);
-            return directory !== '.' && win32.parse(name).root === '' && !name.includes('\\') && !name.includes('\0') && NxWorkspace.isContained(directory);
-        },
-        { description: 'A relative directory under the SDK output directory' },
-    ),
-);
-
-const Packages = Schema.Record(PackageDirectory, Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
+const Packages = Schema.Record(Schema.String, Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
 
 const ReleaseAsset = Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) });
 

@@ -39,22 +39,11 @@ const plugin = Plugin({
                 technology: 'yak',
                 release: released,
                 platforms,
-                target: {
-                    ...target,
-                    executor: context.executor('pack'),
-                    cache: false,
-                    options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] },
-                    metadata: { description: `Packs ${name} into a Rhino Yak archive` },
-                },
+                target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into a Rhino Yak archive` } },
             };
             const hosted = [
-                {
-                    verb: 'install',
-                    technology: 'yak',
-                    platforms: hosts,
-                    target: { ...target, executor: context.executor('install'), options: { name }, dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
-                },
-                { verb: 'dev', technology: 'rhino', platforms: hosts, target: { ...target, executor: context.executor('dev'), options: source, parallelism: false, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
+                { verb: 'install', technology: 'yak', platforms: hosts, target: { ...target, executor: context.executor('install'), dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } } },
+                { verb: 'dev', platforms: hosts, target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
             ];
             const publish = {
                 ...context.publish({

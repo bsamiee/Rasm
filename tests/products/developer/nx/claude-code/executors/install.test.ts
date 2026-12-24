@@ -54,8 +54,8 @@ test.for([
 });
 
 test.for([
-    { marketplace: 'the default marketplace by its root', files: { '.claude-plugin/marketplace.json': '{ "name": "acme", "plugins": [] }' }, options: {}, selected: (root: string) => ['--marketplace', root] },
-    { marketplace: 'a configured marketplace by its file', files: { 'catalog/plugins.json': '{ "name": "acme", "plugins": [] }' }, options: { marketplace: 'catalog/plugins.json' }, selected: (root: string) => ['--marketplace', join(root, 'catalog/plugins.json')] },
+    { marketplace: 'the default marketplace', files: { '.claude-plugin/marketplace.json': '{ "name": "acme", "plugins": [] }' }, options: {}, selected: (root: string) => ['--marketplace', join(root, '.claude-plugin/marketplace.json')] },
+    { marketplace: 'a configured marketplace', files: { 'catalog/plugins.json': '{ "name": "acme", "plugins": [] }' }, options: { marketplace: 'catalog/plugins.json' }, selected: (root: string) => ['--marketplace', join(root, 'catalog/plugins.json')] },
     { marketplace: 'no marketplace for a workspace holding none', files: {}, options: {}, selected: () => [] },
 ])('names $marketplace to Claude Code', async ({ files, options, selected }, { workspace, installer }) => {
     workspace.write(files);

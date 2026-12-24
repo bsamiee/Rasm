@@ -87,21 +87,23 @@ describe('build batch', () => {
 });
 
 describe('test batch', () => {
+    const app = { manifest: PACKAGES.app.manifest, files: { 'src/lib.rs': '#[test]\nfn reads_two() {\n    assert_eq!(two::two(), 2);\n}\n' } };
+
     test.for([
-        { case: 'its own failing unit test through cargo test', files: {}, source: `${TWO}\n${FAILING}`, said: /^cargo test --locked .* exited 101$/mv },
-        { case: 'its own failing unit test through nextest', files: NEXTEST, source: `${TWO}\n${FAILING}`, said: /^two::[^\n]*two_is_three$/mv },
-        { case: 'its own failing documentation test after nextest passes', files: NEXTEST, source: `/// ~~~\n/// assert_eq!(two::two(), 3);\n/// ~~~\n${PACKAGES.two.files['src/lib.rs']}`, said: /^cargo test --doc .* exited 101$/mv },
-        { case: 'no test at all, though it builds', files: NEXTEST, source: TWO, said: /^two: no tests to run$/mv },
-    ])('fails the crate holding $case and passes the crate whose tests pass', async ({ files, source, said }, { workspace, crates, cargo }) => {
-        const graph = await crates({ ...PACKAGES, two: { files: { 'src/lib.rs': source } } })
+        { case: 'its own failing unit test through cargo test', files: {}, target: 'test', source: `${TWO}\n${FAILING}`, said: /^cargo test --locked .* exited 101$/mv },
+        { case: 'its own failing unit test through nextest', files: NEXTEST, target: 'test--nextest', source: `${TWO}\n${FAILING}`, said: /^two::[^\n]*two_is_three$/mv },
+        { case: 'its own failing documentation test beside passing unit tests', files: NEXTEST, target: 'test--libtest', source: `/// ~~~\n/// assert_eq!(two::two(), 3);\n/// ~~~\n${PACKAGES.two.files['src/lib.rs']}`, said: /^cargo test --doc .* exited 101$/mv },
+        { case: 'no test at all, though it builds', files: NEXTEST, target: 'test--nextest', source: TWO, said: /^two: no tests to run$/mv },
+    ])('fails the crate holding $case and passes the crate whose tests pass', async ({ files, target, source, said }, { workspace, crates, cargo }) => {
+        const graph = await crates({ app, two: { files: { 'src/lib.rs': source } } })
             .write({ ...UNIFIED, ...files })
             .graph(rust);
         cargo('generate-lockfile');
 
-        const results = await workspace.batch(runCargo, { graph, projects: ['app', 'two'], target: 'test' });
+        const results = await workspace.batch(runCargo, { graph, projects: ['app', 'two'], target });
 
-        expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test': false, 'app:test': true });
-        expect(results['two:test']?.terminalOutput).toMatch(said);
+        expect(Record.map(results, ({ success }) => success)).toStrictEqual({ [`two:${target}`]: false, [`app:${target}`]: true });
+        expect(results[`two:${target}`]?.terminalOutput).toMatch(said);
     });
 });
 

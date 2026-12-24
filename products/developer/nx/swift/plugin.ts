@@ -1,3 +1,4 @@
+import { machine } from 'node:os';
 import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
@@ -79,7 +80,7 @@ const plugin = Plugin({
         const { options, workspaceRoot, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot, cores } = context;
         const configFiles = context.configFiles.toSorted();
         const manifests = configFiles.filter((file) => basename(file) === 'Package.swift');
-        const [{ machine }, { SwiftPackage }, { bench }] = yield* Effect.all([Effect.promise(() => import('node:os')), Effect.promise(() => import('#/swift-package')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
+        const { SwiftPackage } = yield* Effect.promise(() => import('#/swift-package'));
         const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
         const available = reader.installed.length > 0;
         const containerFiles = available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
@@ -184,8 +185,8 @@ const plugin = Plugin({
                 const bin = SwiftPackage.products(scratch, configuration);
                 return portable ? [...products.flatMap(({ binaries }) => binaries.flatMap((at) => [at, `${at}.dSYM`])).map((at) => NxWorkspace.fileset(join(bin, at))), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : [];
             };
-            const pin = (at: string, ...flags: readonly string[]) => ['--package-path', folder, '--scratch-path', at, ...flags, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.caching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
-            const debugBuild = ['swift', 'build', ...pin(scratch)] as const;
+            const pin = ['--package-path', folder, '--scratch-path', scratch, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.caching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
+            const debugBuild = ['swift', 'build', ...pin] as const;
             const releaseBuild = [...debugBuild, '--configuration', 'release'] as const;
             const builds = { debug: { runs: [debugBuild], outputs: outputsOf('Debug') }, release: { runs: [releaseBuild], outputs: outputsOf('Release') } };
             const checks = `Checks ${title} by building its SwiftPM targets`;
@@ -217,7 +218,7 @@ const plugin = Plugin({
                                     runTarget(technology, 'test', {
                                         ...compilation,
                                         inputs: testInputs,
-                                        options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...hosted.flatMap((target) => ['--skip', `^${RegExp.escape(target.name)}\\.`])]] },
+                                        options: { runs: [['swift', 'test', '--parallel', ...pin, ...hosted.flatMap((target) => ['--skip', `^${RegExp.escape(target.name)}\\.`])]] },
                                         metadata: { help: Plugin.help('swift test --help', '--filter', portableSuite.name) },
                                     }),
                                 ]),
@@ -231,16 +232,15 @@ const plugin = Plugin({
                     help: 'swift package update --help',
                 }),
             ];
-            const scratches = Array.dedupe([scratch, ...(benchmarks ? Record.values(bench.modes).map(({ traits }) => SwiftPackage.traited(scratch, traits).scratch) : [])]);
+            const scratches = `${Glob.escape(scratch)}*`;
             const clean: Plugin['CleanContribution'] = {
-                patterns: scratches.map((at) => `${Glob.escape(at)}/!(artifacts|checkouts|repositories|workspace-state.json)`),
-                cachePatterns: scratches.map(Glob.escape),
+                patterns: [`${scratches}/!(artifacts|checkouts|repositories|workspace-state.json)`],
+                cachePatterns: [scratches],
                 metadata: { description: `Removes the build artifacts of each build folder of ${title}, trait builds included, and under configuration cache each whole build folder, dependency checkouts included` },
             };
             const suites = (built ? [] : targets).flatMap((target): readonly ProjectPart[] => {
                 const { suite } = target;
                 const inputs = Array.dedupe(hashed([target], []));
-                const traited = SwiftPackage.traited(scratch, bench.modes.timed.traits);
                 const output = options.outputPath === undefined ? {} : { outputDir: resolveOutput(options.outputPath, target.at, target.name) };
                 const row = { technology, toolchain: SwiftPackage.home, ...compilation, inputs };
                 return suite === undefined
@@ -257,7 +257,7 @@ const plugin = Plugin({
                                       ...compilation,
                                       cache: false,
                                       inputs,
-                                      options: { runs: [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] },
+                                      options: { runs: [[...releaseBuild, '--product', target.name]] },
                                       metadata: { description: `Builds benchmark target ${target.name} of ${title} in release`, help: Plugin.help('swift build --help', '--jobs', '4') },
                                   }),
                                   suite.gated
@@ -273,7 +273,6 @@ const plugin = Plugin({
                           },
                       ];
             });
-            const hosts = Array.dedupe(suites.map(Struct.get('host')));
             const members = targets
                 .filter((target) => target.name === title || (!benchmarks && target.type !== 'test' && ownsCheck(target)))
                 .map((target): ProjectPart => {
@@ -304,33 +303,36 @@ const plugin = Plugin({
                                   runTarget('swift', 'check', { inputs: [...inputsOf(reached), ...configured, { runtime: 'clang-tidy --version' }, { runtime: `xcrun --sdk ${SDK} clang --version | head -n 1` }], options: { sdk: SDK, runs: [], checks: lint(true) } }),
                                   runTarget('swift', 'fix', { options: { sdk: SDK, runs: lint(false, '--fix', '--warnings-as-errors=-*') } }),
                               ];
-                    const { product, plist } = target;
-                    const signed = { run: [...releaseBuild, '--product', product ?? ''], sign: ['codesign', '--force', '--options', 'runtime', ...target.entitlements.flatMap((at) => ['--entitlements', at])], executable: join(releaseProducts, product ?? '') };
-                    const inputs = hashed(productTargets(local, Array.fromNullishOr(product)).filter(({ type }) => type !== 'test'));
-                    const productDir = options.outputPath === undefined ? releaseProducts : join(resolveOutput(options.outputPath, project.root, project.name), 'products', product ?? '');
-                    const outputs = [NxWorkspace.fileset(join(productDir, `${product}.zip`))];
-                    const installs: readonly Plugin['TargetRow'][] = products.some(({ name: held, shipped }) => shipped && held === product)
-                        ? []
-                        : [{ verb: 'install', technology, target: { executor: executor('install'), ...compilation, inputs, options: { products: [{ ...signed, product }] }, metadata: { help: Plugin.help('swift build --help', '--jobs', '4') } } }];
-                    const packs = Array.fromNullishOr(plist).map((at): Plugin['TargetRow'] => ({
-                        verb: 'pack',
-                        release: true,
-                        technology,
-                        target: {
-                            executor: executor('pack'),
-                            ...compilation,
-                            cache: true,
-                            inputs: [NxWorkspace.fileset(at), ...inputs, { env: 'ASC_API_KEY_ID' }],
-                            options: { products: [{ ...signed, folder: productDir }], outputs },
-                            configurations: { release: { release: true, outputs } },
-                            metadata: { help: Plugin.help('man ditto', '--norsrc') },
-                        },
-                    }));
-
-                    return { file, technology, ...project, targets: [...tidying, ...(product === undefined ? [] : [...installs, ...packs])], ...(product !== undefined && plist !== undefined && { release: { manifest: relative(project.root, plist) } }) };
+                    const { plist } = target;
+                    const delivery = Array.fromNullishOr(target.product).flatMap((product): readonly Plugin['TargetRow'][] => {
+                        const signed = { run: [...releaseBuild, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...target.entitlements.flatMap((at) => ['--entitlements', at])], executable: join(releaseProducts, product) };
+                        const inputs = hashed(productTargets(local, [product]).filter(({ type }) => type !== 'test'));
+                        const productDir = options.outputPath === undefined ? releaseProducts : join(resolveOutput(options.outputPath, project.root, project.name), 'products', product);
+                        const outputs = [NxWorkspace.fileset(join(productDir, `${product}.zip`))];
+                        return [
+                            ...(products.some(({ name: held, shipped }) => shipped && held === product)
+                                ? []
+                                : [{ verb: 'install', technology, target: { executor: executor('install'), ...compilation, inputs, options: { products: [{ ...signed, product }] }, metadata: { help: Plugin.help('swift build --help', '--jobs', '4') } } }]),
+                            ...Array.fromNullishOr(plist).map((at) => ({
+                                verb: 'pack',
+                                release: true,
+                                technology,
+                                target: {
+                                    executor: executor('pack'),
+                                    ...compilation,
+                                    cache: true,
+                                    inputs: [NxWorkspace.fileset(at), ...inputs, { env: 'ASC_API_KEY_ID' }],
+                                    options: { products: [{ ...signed, folder: productDir }], outputs },
+                                    configurations: { release: { release: true, outputs } },
+                                    metadata: { help: Plugin.help('man ditto', '--norsrc') },
+                                },
+                            })),
+                        ];
+                    });
+                    return { file, technology, ...project, targets: [...tidying, ...delivery], ...(target.product !== undefined && plist !== undefined && { release: { manifest: relative(project.root, plist) } }) };
                 });
             return [
-                { file, name, root, technology, clean, host: Predicate.isTupleOf(hosts, 1) ? hosts[0] : undefined, targets: packageTargets },
+                { file, name, root, technology, clean, targets: packageTargets },
                 ...members,
                 ...hosted.map((target): ProjectPart => ({
                     file,
@@ -345,7 +347,7 @@ const plugin = Plugin({
                             parallelism: false,
                             ...compilation,
                             inputs: testInputs,
-                            options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(target.name)}\\.`]] },
+                            options: { runs: [['swift', 'test', ...pin, '--filter', `^${RegExp.escape(target.name)}\\.`]] },
                             metadata: { description: `Runs ${target.host} host tests of ${target.name} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
                         }),
                     ],
@@ -770,11 +772,12 @@ const plugin = Plugin({
         const tracked = {
             sources: [CONTAINERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [CONTAINERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
-            installed: [...reader.installed, ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
+            installed: [...(missing ? ['/var/db/xcode_select_link', '/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : reader.installed), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
             environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
+            executables: missing ? ['swift'] : [],
         };
         const lead = configFiles.find((file) => !failures.has(file));
-        return (file: string) => UndefinedOr.match(failures.get(file), { onDefined: Effect.fail, onUndefined: () => Effect.succeed({ ...(!missing && tracked), ...(file === lead && stated) }) });
+        return (file: string) => UndefinedOr.match(failures.get(file), { onDefined: Effect.fail, onUndefined: () => Effect.succeed({ ...tracked, ...(file === lead && stated) }) });
     }),
 });
 

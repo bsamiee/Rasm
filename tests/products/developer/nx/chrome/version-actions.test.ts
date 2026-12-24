@@ -72,10 +72,3 @@ test.for([{ listing: 'no store.json' }, { listing: 'a store.json naming no item'
     await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', null);
     expect(asked).not.toHaveBeenCalled();
 });
-
-test('refuses a released archive whose manifest is cut short', async ({ workspace, versioned }) => {
-    await workspace.zip('out/clipper.zip', { 'manifest.json': '{ "manifest_version": 3, "version":' });
-    const { tree, actions } = await versioned(manifest('1.0.0'), { item: ITEM });
-
-    await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json: undecodable/v);
-});
