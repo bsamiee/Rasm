@@ -34,7 +34,7 @@ const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: s
         Option.toArray,
     );
     return yield* Effect.tryPromise({ try: () => packageRegistryView(name, version, ['version', '--json', ...registry], { forceNpm: true }), catch: (cause) => new Cause.UnknownError(cause, `${name}@${version}: npm registry lookup failed`) }).pipe(
-        Effect.flatMap(decodeNpmVersions),
+        Effect.flatMap((output) => (output.trim() === '' ? Effect.succeed([]) : decodeNpmVersions(output))),
         Effect.map((versions) => ({ currentVersion: Array.ensure(versions).find((found) => found === version) ?? null, logText: `npm registry for ${name}` })),
         Effect.catchIf(
             (error) => Predicate.isTagged(error, 'UnknownError') && Option.isSome(npmNotFound(error.cause)),
@@ -92,7 +92,9 @@ const releasePublish = executor(
         yield* published.length < readings.length || Array.isReadonlyArrayEmpty(readings) ? Effect.void : Cause.done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`);
         const unpublished = packed.filter((file) => !published.some((reading) => reading.file === file));
         const tokens = { '{args.version}': head.extractedVersion, '{args.tag}': head.tag, '{args.distTag}': distTag, '{args.scratch}': yield* fs.makeTempDirectoryScoped() };
-        const expand = (templates: readonly (typeof CommandTemplate.Type)[]) => templates.flatMap((t) => ((Predicate.isString(t) ? t.includes('{args.file}') : t.some((w) => w.includes('{args.file}'))) ? unpublished.map((file) => substitute({ ...tokens, '{args.file}': file })(t)) : [substitute(tokens)(t)]));
+        const readsFile = (template: typeof CommandTemplate.Type) => Array.ensure(template).some((word) => word.includes('{args.file}'));
+        yield* packed.length === 0 && (commands.some(readsFile) || (dryRun && preview?.some(readsFile) === true)) ? NxError.of({ _tag: 'Missing', expected: 'packed release files' }, project.name) : Effect.void;
+        const expand = (templates: readonly (typeof CommandTemplate.Type)[]) => templates.flatMap((t) => (readsFile(t) ? unpublished.map((file) => substitute({ ...tokens, '{args.file}': file })(t)) : [substitute(tokens)(t)]));
         yield* Effect.forEach(dryRun ? expand(commands) : [], (line) => Console.log(`would run: ${line}`), { discard: true });
         const failed = NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name);
         yield* Effect.tryPromise({ try: () => runCommandsExecutor({ commands: expand(dryRun ? (preview ?? []) : commands), cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context), catch: failed }).pipe(Effect.filterOrFail(Struct.get('success'), failed));

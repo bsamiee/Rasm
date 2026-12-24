@@ -62,7 +62,7 @@ jobs:
                   dev-shell: release
             - &install
               name: Install workspace dependencies
-              run: dev-setup vcpkg pnpm
+              run: dev-setup pnpm
             - name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag and create releases') }}
               env:
                   DRY_RUN: ${{ case(inputs.dry-run, 'true', '') }}
@@ -121,8 +121,15 @@ jobs:
             - id: delivery
               name: Read the tools and credentials the projects need
               run: |-
-                  nx run-many -t attach nx-release-publish -c release -p "${PROJECTS}" --graph=stdout |
-                      jq -r '.graph.nodes as $nodes | [.tasks.tasks[].target | $nodes[.project].data.targets[.target].metadata | (.credentials, .technologies)[]?] | unique | "needs=\(join(" "))"' >> "${GITHUB_OUTPUT}"
+                  publishers="$(nx show projects --with-target nx-release-publish -p "${PROJECTS}" --json | jq -r 'join(",")')"
+                  printf 'publishers=%s\n' "${publishers}" >> "${GITHUB_OUTPUT}"
+                  {
+                      nx run-many -t attach -c release -p "${PROJECTS}" --graph=stdout
+                      [[ -z "${publishers}" ]] || NX_RELEASE_INTERNAL_SUPPRESS_FILTER_LOG=true nx release publish -c release --projects="${publishers}" --graph=stdout
+                  } | jq -sr '[.[] | .graph.nodes as $nodes | .tasks.tasks[].target | $nodes[.project].data.targets[.target].metadata | (.credentials, .technologies)[]?] | unique | "needs=\(join(" "))"' >> "${GITHUB_OUTPUT}"
+            - name: Install native dependencies
+              if: ${{ contains(steps.delivery.outputs.needs, 'cpp') }}
+              run: dev-setup vcpkg
 
             # --- [ARCHIVES]
 
@@ -158,11 +165,13 @@ jobs:
               if: ${{ contains(steps.delivery.outputs.needs, 'CARGO_REGISTRY_TOKEN') }}
               uses: rust-lang/crates-io-auth-action@v1.0.6
             - name: Publish packages and extensions
+              if: ${{ steps.delivery.outputs.publishers != '' }}
               env:
+                  PUBLISHERS: ${{ steps.delivery.outputs.publishers }}
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
                   CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
-              run: nx run-many -t nx-release-publish -c release --excludeTaskDependencies -p "${PROJECTS}"
+              run: nx release publish -c release --projects="${PUBLISHERS}"

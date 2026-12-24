@@ -7,8 +7,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 [Deploy](../.github/workflows/deploy.yml) applies cloud stacks from `main`.
 
 - Non-Markdown pushes, the daily run and manual applies share one queue. A new pending apply replaces the previous pending apply
-- Pushes compare with the run before them, dropped and cancelled runs aside, and apply the stacks whose inputs changed
-- They apply every stack where that run failed or a force push dropped its commit, as a change nobody sees any more can still be live
+- Pushes compare with the latest successful push or scheduled deployment. A missing base or a force push that removed it selects every stack.
 - Runs that select no stack end after about a minute, the time the shell and the graph take
 - Daily runs apply every stack
 - Manual runs select every stack or the projects and patterns they name, fail when nothing matches, and never become the base of a later push
@@ -19,27 +18,30 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Infrastructure applies before the apps, which read its outputs. Tailscale repeats a webhook event for 24 hours, so a moved path loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
-- Daily runs push and pin the three flake packages generators build for Linux alone, as the Nix cache drops unpinned paths after 30 days
+- Daily runs push and pin the four flake packages generators build for Linux alone, as the Nix cache drops unpinned paths after 30 days
 - Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
 
 ## [02]-[RELEASE]
 
-Releases take two commands on any system. `nx release` versions, commits, tags, pushes and writes the GitHub releases. The tagged projects then attach their archives and publish their packages:
+Releases use the same sequence on each system. `nx release` versions, commits, tags, pushes and writes the GitHub releases. The tagged projects then attach their archives and publish their packages:
 
 ```sh
 nx release --projects=<projects> --skip-publish
-nx run-many -t attach nx-release-publish -c release -p "$(git tag --points-at HEAD | sed 's/@[^@]*$//' | paste -sd,)"
+projects="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//' | paste -sd,)"
+nx run-many -t attach -c release -p "$projects"
+publishers="$(nx show projects --with-target nx-release-publish -p "$projects" --json | jq -r 'join(",")')"
+[[ -z "$publishers" ]] || nx release publish -c release --projects="$publishers"
 ```
 
 - Projects carry the tag `release` where the running system can pack them, so each system versions what it delivers and no other project
-- `nx release` versions the dependents of a named project too, which is why the second command reads the tags
+- `nx release` versions the dependents of a named project too, which is why delivery reads the tags
 - `attach` skips archives whose digest the release holds and fails on another digest under the same name
 - `nx-release-publish` skips projects without a tag at `HEAD` and versions the registry holds, and fails where a credential is missing
 - Both can run again on the tagged commit
 
 ### [02.1]-[LINUX]
 
-[Release](../.github/workflows/release.yml) runs the two commands as two jobs, each on dispatch from `main`:
+[Release](../.github/workflows/release.yml) runs versioning and delivery as two jobs, each on dispatch from `main`:
 
 - Inputs name a version or bump, a prerelease label and project filters. Dry runs print the versions and notes
 - Pushes to `main` during versioning refuse the release push before anything is published. Rerun the job, which starts from the new `main`

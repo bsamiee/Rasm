@@ -79,8 +79,8 @@ jobs:
               run: |-
                   selection=(--projects="${REQUESTED:-*}")
                   if [[ "${GITHUB_EVENT_NAME}" == push ]] &&
-                      base="$(gh run list --workflow deploy.yml --branch main --limit 100 --json conclusion,event,headSha --jq 'map(select(.event != "workflow_dispatch" and (.conclusion | IN("success", "failure"))))[0] | select(.conclusion == "success").headSha')" &&
-                      git merge-base --is-ancestor "${base}" HEAD; then
+                      base="$(gh run list --workflow deploy.yml --branch main --status success --limit 100 --json event,headSha --jq 'first(.[] | select(.event | IN("push", "schedule"))).headSha // empty')" &&
+                      [[ -n "${base}" ]] && git merge-base --is-ancestor "${base}" HEAD; then
                       selection=(--affected --base="${base}" --head=HEAD)
                   fi
                   projects="$(nx show projects -t deploy --json "${selection[@]}" | jq -r 'join(",")')"
@@ -119,8 +119,10 @@ jobs:
                   NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |-
-                  for package in harfbuzz icu4x page-validation; do
-                      path="$(nix build --no-link --print-out-paths ".#packages.x86_64-linux.${package}")"
-                      "${NIKS3}" push --auth-token-script "${TOKEN}" "${path}"
-                      "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${package}" "${path}"
+                  packages=(harfbuzz icu4x page-validation typography-data)
+                  outputs="$(nix build --out-link "${RUNNER_TEMP}/generator" --print-out-paths "${packages[@]/#/.#packages.x86_64-linux.}")"
+                  mapfile -t paths <<< "${outputs}"
+                  "${NIKS3}" push --auth-token-script "${TOKEN}" "${paths[@]}"
+                  for index in "${!packages[@]}"; do
+                      "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${packages[index]}" "${paths[index]}"
                   done
