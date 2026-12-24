@@ -1,10 +1,11 @@
 import { createRequire, findPackageJSON } from 'node:module';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
-import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -99,6 +100,8 @@ const NxWorkspace = {
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
+    filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
+    userCache: Config.option(Config.NonEmptyString('XDG_CACHE_HOME')).pipe(Config.map(Option.getOrElse(() => join(homedir(), '.cache')))),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),

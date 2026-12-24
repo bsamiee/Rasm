@@ -78,7 +78,7 @@ describe('evaluate', () => {
     });
 
     test.for([
-        { case: 'exports no handle', worker: 'export const other = 1;\n', reason: /exports no handle function$/v },
+        { case: 'exports no function', worker: 'export const other = 1;\n', reason: /exports no function$/v },
         { case: 'throws', worker: "export const handle = () => {\n    throw new Error('config refused');\n};\n", reason: /^config refused$/v },
         { case: 'rejects', worker: "export const handle = () => Promise.reject(new Error('config refused'));\n", reason: /^config refused$/v },
     ])('fails naming the config where its worker $case', async ({ worker, reason }, { workspace }) => {
