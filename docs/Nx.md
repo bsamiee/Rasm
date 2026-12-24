@@ -52,7 +52,8 @@ Workspace configuration and operations for Nx plugins.
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
-- Patched TypeScript tools hash their installed files and patch provider. A new linter alone leaves the compiler key intact
+- Patched TypeScript tools hash provider and tool release on every system, and file bytes where an installed file differs from its provider's copy
+- A new linter alone leaves the compiler key intact
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
