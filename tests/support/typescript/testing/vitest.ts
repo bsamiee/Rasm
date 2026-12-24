@@ -2,7 +2,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { playwright } from '@vitest/browser-playwright';
-import { Duration, Record, Schema } from 'effect';
+import { Duration, Effect, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 
@@ -13,10 +13,10 @@ const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeManifest = Schema.Struct({ name: Schema.NonEmptyString }).pipe(Schema.fromJsonString, Schema.decodeSync);
+const decodeManifest = Schema.Struct({ name: Schema.NonEmptyString, os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.fromJsonString, Schema.decodeSync);
 const locate = (root: string, cache: string) => {
-    const { name } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
-    return { root, name, cacheDir: join(cache, 'vite', name) };
+    const { name, os } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
+    return { root, name, cacheDir: join(cache, 'vite', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
 };
 
 const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
@@ -53,8 +53,10 @@ const vitestConfig = (
             ? globSync(suites.packages, { cwd: folder, exclude: DISCOVERY_EXCLUDE })
                   .map((file) => join(folder, dirname(file)))
                   .filter((root) => globSync('{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0 && globSync(benchmarks === undefined ? '**/*.test.ts' : '**/*.bench.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE }).length > 0)
-                  .flatMap((root) => {
-                      const member = locate(root, cache);
+                  .map((root) => locate(root, cache))
+                  .filter(({ supported }) => supported)
+                  .flatMap((member) => {
+                      const { root } = member;
                       const globalSetup = join(root, 'global-setup.ts');
                       const setupFiles = join(root, 'setup.ts');
                       const test = { name: member.name, dir: root, ...(existsSync(globalSetup) && { globalSetup }), ...(existsSync(setupFiles) && { setupFiles: [setupFiles] }) };

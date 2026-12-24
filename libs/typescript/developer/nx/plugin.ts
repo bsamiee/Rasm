@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -139,7 +139,7 @@ const createGraphMemory = () => ({
 });
 
 const memory = () => activeGraph.getStore() ?? createGraphMemory();
-const hashFileMemo = (at: string): string | null => memory().hashes.getOrInsertComputed(at, () => (statSync(at, { throwIfNoEntry: false })?.isDirectory() === true ? hashArray(readdirSync(at).toSorted()) : hashFile(at)));
+const hashFileMemo = (at: string): string | null => memory().hashes.getOrInsertComputed(at, () => (lstatSync(at, { throwIfNoEntry: false })?.isDirectory() === true ? hashArray(readdirSync(at).toSorted()) : hashFile(at)));
 const realpathMemo = (at: string): string => memory().realpaths.getOrInsertComputed(at, () => UndefinedOr.liftThrowable((f: string) => realpathSync(f))(at) ?? at);
 
 const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly StampTrackers[]) {
@@ -832,7 +832,7 @@ const Plugin = Object.assign(
         return { name: pluginName, createNodes, ...(createDependencies !== undefined && { createDependencies }), ...(preTasksExecution !== undefined && { preTasksExecution }), ...(postTasksExecution !== undefined && { postTasksExecution }) };
     },
     {
-        installedFileHash: hashFileMemo,
+        installedFileHash: Function.compose(realpathMemo, hashFileMemo),
         imports,
         executors,
         implementation,

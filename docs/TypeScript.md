@@ -127,7 +127,7 @@ Each check compiles the files one project owns under each runtime listing them:
 ## [04]-[TESTING]
 
 `@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
-- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package
+- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package. Packages whose `os` leaves out the current system stay out of direct runs as well
 - `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
 - Package manifests supply project names, and local Vitest or Vite configs own their suites
 - Shared Node projects load existing `global-setup.ts` and `setup.ts`, and Vitest's isolated forks provide process isolation
