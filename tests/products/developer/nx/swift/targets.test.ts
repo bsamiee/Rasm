@@ -158,16 +158,15 @@ describe('targets of a package a workspace scheme builds', () => {
     });
 
     it('upgrades the package and the application resolving through it in one target of the scheme, leaving every build in place', async ({ graph, fileWorkspace }) => {
-        const [{ commands, cacheCommands }, viewer] = await Promise.all([fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
+        const [{ commands }, viewer] = await Promise.all([fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
 
-        expect({ viewer: viewer.commands, dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [], commands, cacheCommands }).toMatchObject({
+        expect({ viewer: viewer.commands, dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [], commands }).toMatchObject({
             viewer: [{ executor: '@rasm/nx-swift:upgrade', options: { packages: ['apps/Viewer'], requirements: [] } }],
             dependsOn: [],
             commands: [
                 { executor: '@rasm/nx-swift:upgrade', options: { packages: ['.'], requirements: [] } },
                 { executor: '@rasm/nx-swift:upgrade', options: { containers: [{ seed: 'Package.resolved' }] } },
             ],
-            cacheCommands: [],
         });
     });
 

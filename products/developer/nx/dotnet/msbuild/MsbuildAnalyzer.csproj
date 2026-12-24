@@ -11,6 +11,7 @@
         <UseAppHost>false</UseAppHost>
         <IsPublishable>true</IsPublishable>
         <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>
+        <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

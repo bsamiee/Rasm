@@ -14,7 +14,7 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
     message: Schema.String,
 }) {
     static readonly of = (exited: Pick<ExitError, 'subject' | 'cwd' | 'reason' | 'stdout' | 'stderr'>) =>
-        ExitError.make({ ...exited, message: [[exited.subject, String.toLowerCase(exited.reason._tag), ...Record.values(Struct.omit(exited.reason, ['_tag']))].join(' '), ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') });
+        ExitError.make({ ...exited, message: [[exited.subject, String.toLowerCase(exited.reason._tag), ...Record.values(Struct.omit(exited.reason, ['_tag']))].join(' '), ...Array.fromNullishOr([exited.stderr, exited.stdout].map(String.trim).filter(String.isNonEmpty).join('\n') || undefined)].join(': ') });
 
     static readonly attributes = ExitError.fields.reason.match({ Exited: ({ code }) => ({ [ATTR_PROCESS_EXIT_CODE]: code }), Signaled: ({ signal }) => ({ [ATTR_ERROR_TYPE]: signal }) });
 
