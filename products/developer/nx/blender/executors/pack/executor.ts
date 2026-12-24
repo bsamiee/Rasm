@@ -59,10 +59,10 @@ const pack = executor(
         );
         const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
         const locked = declared.locked(lock);
-        const unsupported = requested === undefined || Array.isReadonlyArrayEmpty(locked.platforms) ? [] : Array.difference(requested, locked.platforms);
-        yield* Array.isReadonlyArrayNonEmpty(unsupported) ? Effect.fail(NxError.of({ _tag: 'Unsupported', expected: locked.platforms.join(', '), actual: unsupported.join(', ') }, manifest)) : Effect.void;
-        const platforms = UndefinedOr.match(requested, { onUndefined: () => locked.platforms, onDefined: (items) => Array.match(locked.platforms, { onEmpty: () => items, onNonEmpty: (all) => all.filter((each) => items.includes(each)) }) });
-        const environments = UndefinedOr.match(requested, { onUndefined: () => locked.environments, onDefined: (items) => Record.filter(locked.environments, (_, each) => items.includes(each)) });
+        const platforms: readonly string[] = requested ?? locked.platforms;
+        const unsupported = locked.platforms.length === 0 ? [] : Array.difference(platforms, locked.platforms);
+        yield* unsupported.length > 0 ? NxError.of({ _tag: 'Unsupported', expected: locked.platforms.join(', '), actual: unsupported.join(', ') }, manifest) : Effect.void;
+        const environments = Record.filter(locked.environments, (_, each) => platforms.includes(each));
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
         const [built, delivery, stage] = yield* Effect.all([
@@ -80,13 +80,9 @@ const pack = executor(
                             cwd: owner,
                             env: LOCKED_ENV,
                         }),
-                        Effect.catchNoSuchElement(files).pipe(
-                            Effect.map(Option.getOrElse(Array.empty<string>)),
-                            Effect.map((found) =>
-                                Array.dedupe(found)
-                                    .filter((file) => file.endsWith('.whl'))
-                                    .map((file) => path.resolve(root, file)),
-                            ),
+                        files.pipe(
+                            Effect.catchTag('NoSuchElementError', () => Effect.succeed([])),
+                            Effect.map((found) => Array.dedupe(found.filter((file) => file.endsWith('.whl')).map((file) => path.resolve(root, file)))),
                         ),
                     ],
                     { concurrency: 'unbounded' },
@@ -95,40 +91,30 @@ const pack = executor(
                 yield* upstream.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
                 const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, environments, ...lock?.options?.['minimum-libc-version'] });
                 const chosen = yield* run([...VENDORED, 'stage', stage], { cwd: owner, env: LOCKED_ENV, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
-                yield* Array.isReadonlyArrayNonEmpty(chosen)
-                    ? Effect.all([fs.makeDirectory(store, { recursive: true }), fs.makeDirectory(path.join(stage, 'wheels'), { recursive: true })], { discard: true }).pipe(
-                          Effect.andThen(
-                              Effect.forEach(
-                                  chosen,
-                                  Effect.fnUntraced(function* ({ url, sha256, file }) {
-                                      const cached = path.join(store, `${sha256}.whl`);
-                                      const intact = Option.contains(
-                                          yield* fs.stream(cached).pipe(
-                                              Stream.runFold(
-                                                  () => createHash('sha256'),
-                                                  (hasher, chunk) => hasher.update(chunk),
-                                              ),
-                                              Effect.map((hasher) => hasher.digest('hex')),
-                                              Effect.asSome,
-                                              Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-                                          ),
-                                          sha256,
-                                      );
-                                      yield* intact
-                                          ? Effect.void
-                                          : fs.makeTempDirectoryScoped({ directory: store }).pipe(
-                                                Effect.map((folder) => path.join(folder, sha256)),
-                                                Effect.tap((part) => HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, Stream.provideService(FetchHttpClient.RequestInit, { integrity: `sha256-${Uint8Array.fromHex(sha256).toBase64()}` }), Stream.run(fs.sink(part)))),
-                                                Effect.flatMap((part) => fs.rename(part, cached)),
-                                            );
-                                      const destination = path.join(stage, 'wheels', file);
-                                      yield* Effect.tryPromise({ try: () => copyFile(cached, destination, constants.COPYFILE_FICLONE), catch: (cause) => systemError({ module: 'FileSystem', method: 'copyFile', pathOrDescriptor: `${cached} -> ${destination}`, cause }) });
-                                  }, Effect.scoped),
-                                  { concurrency: 16, discard: true },
-                              ),
-                          ),
-                      )
-                    : Effect.void;
+                yield* Effect.forEach(chosen.length > 0 ? [store, path.join(stage, 'wheels')] : [], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
+                yield* Effect.forEach(
+                    chosen,
+                    Effect.fnUntraced(function* ({ url, sha256, file }) {
+                        const cached = path.join(store, `${sha256}.whl`);
+                        const held = yield* fs.stream(cached).pipe(
+                            Stream.runFold(
+                                () => createHash('sha256'),
+                                (hasher, chunk) => hasher.update(chunk),
+                            ),
+                            Effect.map((hasher) => hasher.digest('hex')),
+                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
+                        );
+                        const download = Effect.gen(function* () {
+                            const part = path.join(yield* fs.makeTempDirectoryScoped({ directory: store }), sha256);
+                            yield* HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, Stream.provideService(FetchHttpClient.RequestInit, { integrity: `sha256-${Uint8Array.fromHex(sha256).toBase64()}` }), Stream.run(fs.sink(part)));
+                            yield* fs.rename(part, cached);
+                        });
+                        yield* held === sha256 ? Effect.void : download;
+                        const destination = path.join(stage, 'wheels', file);
+                        yield* Effect.tryPromise({ try: () => copyFile(cached, destination, constants.COPYFILE_FICLONE), catch: (cause) => systemError({ module: 'FileSystem', method: 'copyFile', pathOrDescriptor: `${cached} -> ${destination}`, cause }) });
+                    }, Effect.scoped),
+                    { concurrency: 16, discard: true },
+                );
                 return chosen.map(({ file }) => `./wheels/${file}`);
             }),
         });
