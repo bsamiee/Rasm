@@ -49,16 +49,12 @@ test.for([
     await expect(workspace.execute(run, { graph, project: 'importing', target: 'check' })).resolves.toMatchObject(FAILED);
 });
 
-test('checks a nested uv root that is its own only member with mypy and ty under one check target', async ({ workspace, lock, member }) => {
-    lock(member('solo', { project: { name: 'library' }, 'dependency-groups': { dev: ['mypy', 'ty'] } }, ONE), 'solo');
+test.for([
+    { case: 'a nested uv root that is its own only member with mypy and ty', folder: 'solo', nested: true, table: { project: { name: 'library' }, 'dependency-groups': { dev: ['mypy', 'ty'] } } },
+    { case: 'a member whose optional dependencies alone hold mypy', folder: '.', nested: false, table: { project: { 'optional-dependencies': { lint: ['mypy'] } } } },
+])('checks $case under one check target', async ({ folder, nested, table }, { workspace, lock, root, member }) => {
+    lock({ ...(!nested && root()), ...member(nested ? folder : 'proj/library', table, ONE) }, folder);
     const graph = await workspace.graph(python, ENVIRONMENTS);
-
-    await expect(workspace.execute(run, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
-});
-
-test('checks a member whose optional dependencies alone hold mypy', async ({ workspace, lock, root, member }) => {
-    lock({ ...root(), ...member('proj/library', { project: { 'optional-dependencies': { lint: ['mypy'] } } }, ONE) });
-    const graph = await workspace.graph(python);
 
     await expect(workspace.execute(run, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
 });
@@ -80,39 +76,34 @@ test('installs the members and the group naming ty into the check environment, a
     expect([installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, false]);
 });
 
-test('fails the root ty check for a type error in a member with no check target of its own', async ({ workspace, write, lock, root, member }) => {
-    lock({ ...root({ dev: ['ty'] }), ...member('proj/library', {}, ONE), ...member('proj/application', { project: { dependencies: ['library'] }, ...SOURCED }) });
+test('leaves members that ty alone checks without a check target of their own', async ({ workspace, lock, root, member }) => {
+    lock({ ...root({ dev: ['ty'] }), ...member('proj/library', {}, ONE) });
     const graph = await workspace.graph(python);
-    const task = { graph, project: 'uv-tutorial', target: 'check' };
 
-    expect(['library', 'application'].map((name) => 'check' in (graph.nodes[name]?.data.targets ?? {}))).toStrictEqual([false, false]);
-    await expect(workspace.execute(run, task)).resolves.toMatchObject(PASSED);
-
-    write({ 'proj/application/src/application/result.py': 'def label() -> str:\n    return 12\n' });
-
-    await expect(workspace.execute(run, task)).resolves.toMatchObject(FAILED);
+    expect('check' in (graph.nodes['library']?.data.targets ?? {})).toBe(false);
 });
 
-test('checks shared sources in the uv workspace typeCheckFiles names for them', async ({ workspace, write, lock, root }) => {
-    lock({ ...Record.mapKeys(root({ dev: ['ty'] }), (file) => posix.join('host', file)), 'shared/plugin.py': 'value: int = 1\n' }, 'host');
-    const graph = await workspace.graph(python, { typeCheckFiles: { host: ['shared/plugin.py'] } });
-    const task = { graph, project: 'uv-tutorial', target: 'check' };
+test.for([
+    { case: 'ty at the root finds a type error in a member', folder: '.', groups: { dev: ['ty'] }, tool: {}, options: {}, project: 'uv-tutorial', held: {}, broken: { 'proj/library/src/library/result.py': 'def label() -> str:\n    return 12\n' } },
+    { case: 'ty finds a type error in a shared source typeCheckFiles names', folder: 'host', groups: { dev: ['ty'] }, tool: {}, options: { typeCheckFiles: { host: ['shared/plugin.py'] } }, project: 'uv-tutorial', held: { 'shared/plugin.py': 'value: int = 1\n' }, broken: { 'shared/plugin.py': 'value: int = None\n' } },
+    {
+        case: 'Refurb reads a file outside the mypy arguments the manifest excludes by',
+        folder: '.',
+        groups: { dev: ['refurb'] },
+        tool: { refurb: { mypy_args: ['--exclude', 'generated[.]py$'] } },
+        options: {},
+        project: 'library',
+        held: { 'proj/library/src/library/generated.py': 'def incomplete(\n' },
+        broken: { 'proj/library/src/library/handwritten.py': 'def incomplete(\n' },
+    },
+])('passes, then fails once $case', async ({ folder, groups, tool, options, project, held, broken }, { workspace, write, lock, root, member }) => {
+    lock({ ...Record.mapKeys({ ...root(groups, { tool }), ...member('proj/library', {}, ONE) }, (file) => posix.join(folder, file)), ...held }, folder);
+    const graph = await workspace.graph(python, options);
+    const task = { graph, project, target: 'check' };
 
     await expect(workspace.execute(run, task)).resolves.toMatchObject(PASSED);
 
-    write({ 'shared/plugin.py': 'value: int = None\n' });
-
-    await expect(workspace.execute(run, task)).resolves.toMatchObject(FAILED);
-});
-
-test('passes Refurb the mypy arguments the manifest configures', async ({ workspace, write, lock, root, member }) => {
-    lock({ ...root({ dev: ['refurb'] }, { tool: { refurb: { mypy_args: ['--exclude', 'generated[.]py$'] } } }), ...member('proj/library', {}, ONE), 'proj/library/src/library/generated.py': 'def incomplete(\n' });
-    const graph = await workspace.graph(python);
-    const task = { graph, project: 'library', target: 'check' };
-
-    await expect(workspace.execute(run, task)).resolves.toMatchObject(PASSED);
-
-    write({ 'proj/library/src/library/handwritten.py': 'def incomplete(\n' });
+    write(broken);
 
     await expect(workspace.execute(run, task)).resolves.toMatchObject(FAILED);
 });

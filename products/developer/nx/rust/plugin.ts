@@ -116,7 +116,13 @@ const plugin = Plugin({
                 [
                     NxWorkspace.decodeFile(CargoManifest, manifest, { root: workspaceRoot, parse: Toml.parse }),
                     CargoConfig.load(workspaceRoot, cwd, readFile, context.env),
-                    Effect.all(Record.fromIterableWith(crates.filter(({ kinds, versioned }) => versioned && kinds('bin').length > 0), ({ root }) => [root, CargoConfig.load(workspaceRoot, cwd, readFile, context.env, root)] as const), { concurrency: 'unbounded' }),
+                    Effect.all(
+                        Record.fromIterableWith(
+                            crates.filter(({ kinds, versioned }) => versioned && kinds('bin').length > 0),
+                            ({ root }) => [root, CargoConfig.load(workspaceRoot, cwd, readFile, context.env, root)] as const,
+                        ),
+                        { concurrency: 'unbounded' },
+                    ),
                 ],
                 { concurrency: 'unbounded' },
             );
@@ -154,7 +160,11 @@ const plugin = Plugin({
                 ...roots.flatMap(clippyFiles),
             ]).map(escapeGlob);
             const found = new Set((yield* glob(candidates)).flat());
-            const first = (files: readonly string[]) => Array.take(files.filter((at) => found.has(at)), 1);
+            const first = (files: readonly string[]) =>
+                Array.take(
+                    files.filter((at) => found.has(at)),
+                    1,
+                );
             const rooted = (names: readonly string[]) => first(names.map((name) => posix.join(cwd, name)));
             const filesets = Array.map((at: string) => NxWorkspace.fileset(at));
             const toolchainFiles = first(above(cwd, CONFIGS.toolchain));
@@ -273,7 +283,8 @@ const plugin = Plugin({
                 ];
                 const joined = sheared && root === cwd;
                 const fixes = Array.make({ args: Array.make('clippy', '--fix', '--allow-dirty', ...selection) }, ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', '--fix'), passthroughArgs: ['--allow-dirty', ...selection] }] : []));
-                const lintRows: readonly Plugin['TargetRow'][] = lintTargets.length === 0 ? [] : [...checks.map((row) => ({ verb: 'check', merge: joined || checks.length > 1, ...row })), { verb: 'fix', merge: joined, target: cargoTarget('clippy --fix', { ...linted, commands: fixes }, { inputs: [...lintSources, ...clippyInputs, ...dylintInputs] }) }];
+                const lintRows: readonly Plugin['TargetRow'][] =
+                    lintTargets.length === 0 ? [] : [...checks.map((row) => ({ verb: 'check', merge: joined || checks.length > 1, ...row })), { verb: 'fix', merge: joined, target: cargoTarget('clippy --fix', { ...linted, commands: fixes }, { inputs: [...lintSources, ...clippyInputs, ...dylintInputs] }) }];
                 const baseDefault = getNamedInputs(join(workspaceRoot, root), context)['default'] ?? (crate.folders.includes(root) ? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] : sourcesOf(crate));
                 const implicit = nx.implicitDependencies.filter(Predicate.not(isForeignProject));
                 const rows: readonly Plugin['TargetRow'][] = [
@@ -315,11 +326,7 @@ const plugin = Plugin({
                                           inputs: testInputs,
                                           ...(mutation !== undefined && {
                                               configurations: {
-                                                  mutants: {
-                                                      packages: {},
-                                                      commands: [{ args: Array.make('mutants', ...mutated, '--test-package', name, ...mutationOutput.flatMap((at) => ['--output', at])) }],
-                                                      outputs: filesets([posix.join(cwd, ...mutationOutput, 'mutants.out')].filter(NxWorkspace.isContained)),
-                                                  },
+                                                  mutants: { packages: {}, commands: [{ args: Array.make('mutants', ...mutated, '--test-package', name, ...mutationOutput.flatMap((at) => ['--output', at])) }], outputs: filesets([posix.join(cwd, ...mutationOutput, 'mutants.out')].filter(NxWorkspace.isContained)) },
                                               },
                                           }),
                                       },
@@ -409,15 +416,22 @@ const plugin = Plugin({
             };
         });
 
-        const owners = yield* Effect.reduce(Array.sortWith(missed, (file) => NxWorkspace.ancestors(file).length, Order.Number), () => new Map<string, Result.Result<Effect.Success<ReturnType<typeof inferWorkspace>>, Effect.Error<ReturnType<typeof inferWorkspace>>>>(), (held, file) =>
-            held.has(file)
-                ? Effect.succeed(held)
-                : inferWorkspace(file).pipe(
-                      Effect.result,
-                      Effect.map((owner) => new Map([...held, ...[file, ...Result.match(owner, { onFailure: Array.empty<string>, onSuccess: Struct.get('manifests') })].map((at) => [at, owner] as const)])),
-                  ),
+        const owners = yield* Effect.reduce(
+            Array.sortWith(missed, (file) => NxWorkspace.ancestors(file).length, Order.Number),
+            () => new Map<string, Result.Result<Effect.Success<ReturnType<typeof inferWorkspace>>, Effect.Error<ReturnType<typeof inferWorkspace>>>>(),
+            (held, file) =>
+                held.has(file)
+                    ? Effect.succeed(held)
+                    : inferWorkspace(file).pipe(
+                          Effect.result,
+                          Effect.map((owner) => new Map([...held, ...[file, ...Result.match(owner, { onFailure: Array.empty<string>, onSuccess: Struct.get('manifests') })].map((at) => [at, owner] as const)])),
+                      ),
         );
-        return (file: string) => Effect.fromNullishOr(owners.get(file)).pipe(Effect.flatMap(Effect.fromResult), Effect.map(({ manifest, result }) => (manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)] })));
+        return (file: string) =>
+            Effect.fromNullishOr(owners.get(file)).pipe(
+                Effect.flatMap(Effect.fromResult),
+                Effect.map(({ manifest, result }) => (manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)] })),
+            );
     }),
 });
 

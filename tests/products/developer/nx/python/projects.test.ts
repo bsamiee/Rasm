@@ -18,23 +18,17 @@ const SOURCED = { tool: { uv: { sources: { library: { workspace: true } } } } };
 
 test.for([
     { root: 'a nested folder, by the folder', folder: 'nested/proj', files: {}, name: 'proj' },
+    { root: 'the Nx workspace root, by the folder when no other manifest names it', folder: '.', files: {}, name: undefined },
     { root: 'the Nx workspace root, by its project.json', folder: '.', files: { 'project.json': '{ "name": "named" }' }, name: 'named' },
     { root: 'the Nx workspace root, by its package.json', folder: '.', files: { 'package.json': '{ "name": "packaged" }' }, name: 'packaged' },
-])('makes a uv root without a project table a project whose lock check passes, named at $root', async ({ folder, files, name }, { workspace, lock }) => {
+])('makes a uv root without a project table a project whose lock check passes, named at $root', async ({ folder, files, name: stated }, { workspace, lock }) => {
+    const name = stated ?? basename(workspace.root);
     lock({ ...Record.mapKeys(VIRTUAL, (file) => posix.join(folder, file)), ...files }, folder);
 
     const graph = await workspace.graph(python);
 
     expect(graph.nodes[name]?.data.root).toBe(folder);
     await expect(workspace.execute(runCommands, { graph, project: name, target: 'check' })).resolves.toMatchObject({ success: true });
-});
-
-test('names a uv root at the Nx workspace root by its folder when no other manifest names it', async ({ workspace, lock }) => {
-    lock(VIRTUAL);
-
-    const graph = await workspace.graph(python);
-
-    expect(Record.map(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'check' in targets])).toStrictEqual({ library: ['library', false], [basename(workspace.root)]: ['.', true] });
 });
 
 test('gives each member the delivery its manifest allows: packaged members build and release, scripts install, private classifiers stay unpublished', async ({ workspace, lock, member }) => {

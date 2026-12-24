@@ -104,7 +104,12 @@ const bench = Object.assign(
             const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory } }, head };
             const build = (side: (typeof sides)['head'], name: string) =>
                 run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', name, '--no-run', '--message-format=json'], { cwd: resolve(side.root, cwd), stderr: 'inherit', env: side.environment }).pipe(
-                    Effect.flatMap(({ stdout }) => Effect.fromOption(Array.findFirst(stdout.split('\n'), (line) => decodeArtifact(line)), missing('Cargo benchmark executable', side.root))),
+                    Effect.flatMap(({ stdout }) =>
+                        Effect.fromOption(
+                            Array.findFirst(stdout.split('\n'), (line) => decodeArtifact(line)),
+                            missing('Cargo benchmark executable', side.root),
+                        ),
+                    ),
                     Effect.map(({ executable }) => ({ ...side, binary: executable })),
                 );
             const compile = (name: string) => Effect.all({ base: Effect.map(build(sides.base, name), (built) => ({ ...sides.base, ...built })), head: build(sides.head, name) });
@@ -161,7 +166,15 @@ const bench = Object.assign(
                             yield* fs.remove(runner, { recursive: true, force: true });
                             yield* fs.rename(staged, runner);
                         });
-                        yield* Runtime.hold(`${runner}.lock`).pipe(Effect.andThen(Effect.when(install, Effect.map(fs.exists(runnerBin), (held) => !held))), Effect.scoped);
+                        yield* Runtime.hold(`${runner}.lock`).pipe(
+                            Effect.andThen(
+                                Effect.when(
+                                    install,
+                                    Effect.map(fs.exists(runnerBin), (held) => !held),
+                                ),
+                            ),
+                            Effect.scoped,
+                        );
                         const ids = Array.filterMap(listed.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined));
                         return { ...side, runnerBin, ids };
                     });

@@ -205,12 +205,7 @@ describe('pack', () => {
 
     test('packs and publishes a crate with a Git dependency exactly where cargo package accepts it', async ({ crates, cargo }) => {
         const git = 'git = "https://example.invalid/dependency"';
-        const dependencies = {
-            normal: `[dependencies]\nsource = { ${git} }\n`,
-            inherited: "[target.'cfg(any( unix, windows ))'.build-dependencies]\nsource.workspace = true\n",
-            development: '[dev-dependencies]\nsource.workspace = true\n',
-            versioned: `[dependencies]\nsource = { ${git}, version = "1" }\n`,
-        };
+        const dependencies = { normal: `[dependencies]\nsource = { ${git} }\n`, inherited: "[target.'cfg(any( unix, windows ))'.build-dependencies]\nsource.workspace = true\n", development: '[dev-dependencies]\nsource.workspace = true\n', versioned: `[dependencies]\nsource = { ${git}, version = "1" }\n` };
         const graph = await crates(Record.map(dependencies, (table) => ({ manifest: `\n${table}`, files: { 'src/lib.rs': '' } })))
             .write({ 'Cargo.toml': `${WORKSPACE}\n[workspace.dependencies]\nsource = { ${git}, package = "upstream" }\n` })
             .graph(rust);

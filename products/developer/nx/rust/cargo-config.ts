@@ -83,7 +83,12 @@ const CargoConfig = {
                 stated('CARGO_BUILD_WARNINGS', ({ build }) => build?.warnings),
                 'deny',
             ),
-            unified: Option.exists(gate, (value) => `${value}` === 'true') && Option.contains(stated('CARGO_RESOLVER_FEATURE_UNIFICATION', ({ resolver }) => resolver?.['feature-unification']), 'workspace'),
+            unified:
+                Option.exists(gate, (value) => `${value}` === 'true') &&
+                Option.contains(
+                    stated('CARGO_RESOLVER_FEATURE_UNIFICATION', ({ resolver }) => resolver?.['feature-unification']),
+                    'workspace',
+                ),
             registryIndex: (name: string) => stated(`CARGO_REGISTRIES_${String.kebabToSnake(name).toUpperCase()}_INDEX`, ({ registries }) => registries?.[name]?.index),
         };
     }),

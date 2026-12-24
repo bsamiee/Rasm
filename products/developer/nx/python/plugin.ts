@@ -501,7 +501,6 @@ const plugin = Plugin({
                 )
                     .filter((at) => at !== member.root && knownRoots.has(at))
                     .map(NxWorkspace.projectAt);
-                const buildCmd = ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...flag('--python', range), '--out-dir', posix.relative(root, folder)];
                 const checkTargets = [
                     ...(owner
                         ? [
@@ -521,81 +520,91 @@ const plugin = Plugin({
                     ...steps.map(Struct.get('row')),
                 ].map((row) => ({ verb: 'check', merge: true, ...row }));
                 const ownerChecks = owner ? steps.filter(Struct.get('scoped')).map(({ row: { technology } }) => context.targetName('check', technology)) : Array.empty<string>();
-                const upgradeTarget = owner
-                    ? context.upgrade({
-                          options: {
-                              cwd: member.root,
-                              commands: Array.map(
-                                  Array.prepend(
-                                      scriptLocks.filter((at) => separated.isDisjointFrom(new Set(NxWorkspace.ancestors(at)))).map((at) => ['--no-config', '--script', posix.relative(member.root, posix.format(Struct.pick(posix.parse(at), ['dir', 'name'])))]),
-                                      ['--project', '.'],
-                                  ),
-                                  (selected) => ({ apply: Array.make('uv', 'lock', '--upgrade', ...selected), preview: Array.make('uv', 'lock', '--upgrade', ...selected, '--dry-run') }),
-                              ),
-                          },
-                          inputs: lockedInputs,
-                          help: 'uv lock --help',
-                      })
-                    : undefined;
-                const pure = manifests[member.id]?.pure === true;
-                const memberCompiles = manifests[member.id]?.compiles === true;
-                const buildTarget = packaged
-                    ? {
-                          verb: 'build',
-                          portable: pure,
-                          release: versioned,
-                          target: {
-                              executor: 'nx:run-commands',
-                              cache: true,
-                              options: { command: buildCmd, cwd: root },
-                              inputs: [...projectFiles, ...(owner ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(memberCompiles ? Environment.compiler.map((name) => ({ env: name })) : [])])],
-                              outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
-                              metadata: { help: Plugin.help('uv build --help', '--wheel') },
-                          } satisfies TargetConfiguration,
-                      }
-                    : undefined;
-                const hasScripts = packaged && (!Record.isEmptyRecord(scripts) || !Record.isEmptyRecord(guiScripts));
-                const installMeta = { description: 'Installs the member scripts at the versions uv.lock pins', help: Plugin.help('uv tool install --help', '--editable') };
-                const relTarget = posix.relative(root, member.root) || '.';
-                const pins = posix.join(posix.relative(root, folder), 'requirements.txt');
-                const reached = locked.reach([member.id]);
-                const built = localNames(reached);
-                const compiles = [...reached].some((id) => manifests[id]?.compiles === true);
-                const installTarget = hasScripts
-                    ? {
-                          verb: 'install',
-                          target: {
-                              executor: context.nxExecutor('run'),
-                              weight: compiles ? context.cores : Number.clamp(built.length, { minimum: 1, maximum: context.cores }),
+                const upgrade = owner
+                    ? [
+                          context.upgrade({
                               options: {
-                                  commands: [
-                                      { command: ['uv', '--color', 'never', 'export', '--locked', '--project', '.', '--package', member.name, '--no-default-groups', '--no-emit-project', '--no-editable', '--no-hashes', '--quiet', '--output-file', pins], env: LOCKED_ENV, forwardAllArgs: false },
-                                      ['uv', 'tool', 'install', '--with-requirements', pins, ...built.flatMap((name) => ['--reinstall-package', name]), ...flag('--python', range), relTarget.includes('/') || relTarget === '.' ? relTarget : `./${relTarget}`],
-                                  ],
-                                  cwd: root,
+                                  cwd: member.root,
+                                  commands: Array.map(
+                                      Array.prepend(
+                                          scriptLocks.filter((at) => separated.isDisjointFrom(new Set(NxWorkspace.ancestors(at)))).map((at) => ['--no-config', '--script', posix.relative(member.root, posix.format(Struct.pick(posix.parse(at), ['dir', 'name'])))]),
+                                          ['--project', '.'],
+                                      ),
+                                      (selected) => ({ apply: Array.make('uv', 'lock', '--upgrade', ...selected), preview: Array.make('uv', 'lock', '--upgrade', ...selected, '--dry-run') }),
+                                  ),
                               },
-                              inputs: [...projectFiles, `^${namedInput}`, ...lockedInputs],
-                              metadata: installMeta,
-                          } satisfies TargetConfiguration,
-                      }
-                    : undefined;
-                const publishable = versioned && !dynamic.includes('classifiers') && !classifiers.some((c: string) => c.startsWith('Private ::'));
-                const publishOpts = { commands: Array.make(Array.make('uv', '--project', root, 'publish', ...publishIndex, '{args.file}')), preview: [Array.make('uv', '--project', root, 'publish', '--dry-run', ...publishIndex, '{args.file}')] };
-                const publishTarget = publishable ? context.publish({ dependsOn: [context.targetName('build')], files: ['**/*.whl', '**/*.tar.gz'], options: publishOpts, help: 'uv publish --help' }) : undefined;
-                const testTarget = tasks.test.pipe(
-                    Option.map((t) => {
-                        const flags = [...(t.includes('hypothesis') ? ['--hypothesis-seed'] : []), ...(t.includes('pytest-randomly') ? ['--randomly-seed'] : [])];
-                        return { verb: hosts.has(member.id) ? 'test-host' : 'test', ...(platforms.length > 0 && { platforms }), ...(flags.length > 0 && { sampling: { flags } }), target: { ...t.row.target, ...(hosts.has(member.id) && { cache: false, parallelism: false }) } };
+                              inputs: lockedInputs,
+                              help: 'uv lock --help',
+                          }),
+                      ]
+                    : [];
+                const { pure = false, compiles: compiling = false } = manifests[member.id] ?? {};
+                const build = packaged
+                    ? [
+                          {
+                              verb: 'build',
+                              portable: pure,
+                              release: versioned,
+                              target: {
+                                  executor: 'nx:run-commands',
+                                  cache: true,
+                                  options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...flag('--python', range), '--out-dir', posix.relative(root, folder)], cwd: root },
+                                  inputs: [...projectFiles, ...(owner ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiling ? Environment.compiler.map((name) => ({ env: name })) : [])])],
+                                  outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
+                                  metadata: { help: Plugin.help('uv build --help', '--wheel') },
+                              } satisfies TargetConfiguration,
+                          },
+                      ]
+                    : [];
+                const source = posix.relative(root, member.root) || '.';
+                const pins = posix.join(posix.relative(root, folder), 'requirements.txt');
+                const reached = [...locked.reach([member.id])];
+                const built = localNames(reached);
+                const install =
+                    packaged && !Record.isEmptyRecord({ ...scripts, ...guiScripts })
+                        ? [
+                              {
+                                  verb: 'install',
+                                  target: {
+                                      executor: context.nxExecutor('run'),
+                                      weight: reached.some((id) => manifests[id]?.compiles === true) ? context.cores : Number.clamp(built.length, { minimum: 1, maximum: context.cores }),
+                                      options: {
+                                          commands: [
+                                              { command: ['uv', '--color', 'never', 'export', '--locked', '--project', '.', '--package', member.name, '--no-default-groups', '--no-emit-project', '--no-editable', '--no-hashes', '--quiet', '--output-file', pins], env: LOCKED_ENV, forwardAllArgs: false },
+                                              ['uv', 'tool', 'install', '--with-requirements', pins, ...built.flatMap((name) => ['--reinstall-package', name]), ...flag('--python', range), source.includes('/') || source === '.' ? source : `./${source}`],
+                                          ],
+                                          cwd: root,
+                                      },
+                                      inputs: [...projectFiles, `^${namedInput}`, ...lockedInputs],
+                                      metadata: { description: 'Installs the member scripts at the versions uv.lock pins', help: Plugin.help('uv tool install --help', '--editable') },
+                                  } satisfies TargetConfiguration,
+                              },
+                          ]
+                        : [];
+                const publishing = (preview: readonly string[]) => Array.make('uv', '--project', root, 'publish', ...preview, ...publishIndex, '{args.file}');
+                const publish =
+                    versioned && !dynamic.includes('classifiers') && !classifiers.some((name) => name.startsWith('Private ::'))
+                        ? [context.publish({ dependsOn: [context.targetName('build')], files: ['**/*.whl', '**/*.tar.gz'], options: { commands: [publishing([])], preview: [publishing(['--dry-run'])] }, help: 'uv publish --help' })]
+                        : [];
+                const hostedSuite = hosts.has(member.id);
+                const test = Option.toArray(tasks.test).map(({ includes, row: { target } }) => {
+                    const flags = [...(includes('hypothesis') ? ['--hypothesis-seed'] : []), ...(includes('pytest-randomly') ? ['--randomly-seed'] : [])];
+                    return { verb: hostedSuite ? 'test-host' : 'test', ...(platforms.length > 0 && { platforms }), ...(flags.length > 0 && { sampling: { flags } }), target: { ...target, ...(hostedSuite && { cache: false, parallelism: false }) } };
+                });
+                const bench = Option.toArray(tasks.bench).map(({ environment: selected, row: { target } }) =>
+                    Plugin.bench(context, {
+                        inputs: target.inputs,
+                        options: {
+                            ...selected,
+                            locked: true,
+                            targets: leaves.map((at) => NxWorkspace.relativize(root, at)),
+                            cacheDir: cachePath('pytest'),
+                            ...(Option.exists(pytestSettings, ({ timeout }) => timeout !== undefined) && { timeoutPlugin: true }),
+                            outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks'),
+                            suite: member.name,
+                        },
+                        help: 'uv run pytest --help',
                     }),
-                    Option.getOrUndefined,
-                );
-                const benchOut = resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks');
-                const benchTimeout = Option.exists(pytestSettings, (s) => s.timeout !== undefined) ? { timeoutPlugin: true } : {};
-                const benchTarget = tasks.bench.pipe(
-                    Option.map((t) =>
-                        Plugin.bench(context, { inputs: t.row.target.inputs, options: { ...t.environment, locked: true, targets: leaves.map((at) => NxWorkspace.relativize(root, at)), cacheDir: cachePath('pytest'), ...benchTimeout, outputDir: benchOut, suite: member.name }, help: 'uv run pytest --help' }),
-                    ),
-                    Option.getOrUndefined,
                 );
                 return {
                     root: member.root,
@@ -603,12 +612,7 @@ const plugin = Plugin({
                     sharedEnvs: [...steps, ...suites].flatMap(Struct.get('sharedEnvs')),
                     checks: checkTargets.length > 0,
                     clean,
-                    project: {
-                        ...(member.named && { name: member.name }),
-                        ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
-                        ...(linked.length > 0 && { implicitDependencies: linked }),
-                        targets: [...checkTargets, ...[upgradeTarget, buildTarget, installTarget, publishTarget, testTarget, benchTarget].filter(Predicate.isNotUndefined)],
-                    },
+                    project: { ...(member.named && { name: member.name }), ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }), ...(linked.length > 0 && { implicitDependencies: linked }), targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench] },
                 };
             });
             const ownerDependencies = defined.flatMap(Struct.get('ownerChecks')).map((target) => ({ projects: [NxWorkspace.projectAt(root)], target }));

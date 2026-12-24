@@ -12,7 +12,7 @@ import { UvWorkspace } from '#/workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
-const REQUIREMENT = /^\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?/iv;
+const REQUIREMENT = /^(?<head>\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?)(?<specifier>[^;]*)(?<marker>.*)$/isv;
 const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));
 const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'beta', rc: 'rc' };
@@ -41,13 +41,8 @@ const toPep440 = (version: string) =>
         () => NxError.of({ _tag: 'Unsupported', expected: 'PEP 440', actual: version }, version),
     );
 const parseRequirement = (row: string) => {
-    const parsed = REQUIREMENT.exec(row);
-    const head = parsed?.[0] ?? '';
-    const separator = String.indexOf(row, ';', head.length);
-    const specifier = head === '' ? '' : row.slice(head.length, Option.getOrUndefined(separator));
-    const marker = head === '' ? '' : Option.match(separator, { onNone: () => '', onSome: (at) => row.slice(at) });
-    const clauses = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
-    return { head, name: UvWorkspace.normalize(parsed?.groups?.['name'] ?? ''), specifier, marker, bounded: clauses.length > 0, pinned: UvWorkspace.isExactPin(specifier) };
+    const { head = '', name = '', specifier = '', marker = '' } = REQUIREMENT.exec(row)?.groups ?? {};
+    return { head, name: UvWorkspace.normalize(name), specifier, marker, bounded: /^\s*[^\s@]/v.test(specifier), pinned: UvWorkspace.isExactPin(specifier) };
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -138,12 +133,18 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
                                       },
                                   });
                               };
-                              return Result.gen(function* () {
-                                  const dependencies = document.project.dependencies === undefined ? undefined : yield* Result.all(document.project.dependencies.map((r) => rw(r, 'dependencies')));
-                                  const optional = document.project['optional-dependencies'] === undefined ? undefined : yield* Result.all(Record.map(document.project['optional-dependencies'], (rows) => Result.all(rows.map((r) => rw(r, 'optionalDependencies')))));
-                                  const groups = document['dependency-groups'] === undefined ? undefined : yield* Result.all(Record.map(document['dependency-groups'], (rows) => Result.all(rows.map((e) => (Predicate.isString(e) ? rw(e, 'devDependencies') : Result.succeed(e))))));
-                                  return { ...document, project: { ...document.project, ...(dependencies !== undefined && { dependencies }), ...(optional !== undefined && { 'optional-dependencies': optional }) }, ...(groups !== undefined && { 'dependency-groups': groups }) };
+                              const moved = <A>(rows: readonly (A | string)[], collection: versionActions['DependencyCollection']) => Result.all(rows.map((entry) => (Predicate.isString(entry) ? rw(entry, collection) : Result.succeed(entry))));
+                              const { dependencies, 'optional-dependencies': optional } = document.project;
+                              return Result.all({
+                                  dependencies: moved(dependencies ?? [], 'dependencies'),
+                                  optional: Result.all(Record.map(optional ?? {}, (rows) => moved(rows, 'optionalDependencies'))),
+                                  groups: Result.all(Record.map(document['dependency-groups'] ?? {}, (rows) => moved(rows, 'devDependencies'))),
                               }).pipe(
+                                  Result.map((held) => ({
+                                      ...document,
+                                      project: { ...document.project, ...(dependencies !== undefined && { dependencies: held.dependencies }), ...(optional !== undefined && { 'optional-dependencies': held.optional }) },
+                                      ...(document['dependency-groups'] !== undefined && { 'dependency-groups': held.groups }),
+                                  })),
                                   Effect.fromResult,
                                   Effect.map((updated) => ({ file, text: patch(text, updated) })),
                               );

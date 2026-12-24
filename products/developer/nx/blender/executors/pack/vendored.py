@@ -1,12 +1,13 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "msgspec[toml]", "packaging"]
+# dependencies = ["msgspec[toml]", "packaging"]
 #
 # [tool.uv]
 # prerelease = "allow"
 # ///
 """Stage private Python imports, select locked platform wheels, and seal the archives a Blender extension delivers."""
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial, reduce
 from pathlib import Path, PurePath, PurePosixPath
 import shutil
@@ -24,8 +25,6 @@ lazy from token import STRING
 lazy from tokenize import detect_encoding, generate_tokens
 lazy import tomllib
 
-from anyio import amap, run
-from anyio.to_thread import run_sync
 import msgspec
 lazy from packaging.markers import Environment, Marker
 lazy from packaging.metadata import Metadata
@@ -86,14 +85,11 @@ def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
     sources = (*files, *((module, None) for module in stage.rglob("*.py")))
     mapping = dict(imports)
     portions = frozenset(mapping)
-
-    async def apply() -> None:
-        prepared = await amap(partial(run_sync, partial(_prepared, stage, portions)), sources)
+    with ThreadPoolExecutor() as pool:
+        prepared = tuple(pool.map(partial(_prepared, stage, portions), sources))
         with (stage / "vendored-imports.toml").open("xb") as stream:
-            await amap(partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
+            tuple(pool.map(partial(_write, paths.keys()), filter(None, prepared)))
             stream.write(msgspec.toml.encode(mapping, order="sorted"))
-
-    run(apply)
 
 
 def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tuple[Path, bytes], ...]]:
@@ -310,7 +306,8 @@ def _main() -> None:
         case ["stage", folder]:
             _stage(Path(folder).resolve(strict=True))
         case ["seal", folder, *archives]:
-            run(amap, partial(run_sync, partial(_seal, Path(folder))), tuple(map(Path, archives)))
+            with ThreadPoolExecutor() as pool:
+                tuple(pool.map(partial(_seal, Path(folder)), map(Path, archives)))
         case arguments:
             raise ValueError(f"unknown step: {arguments}")
 

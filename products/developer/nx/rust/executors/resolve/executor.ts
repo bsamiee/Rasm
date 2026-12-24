@@ -63,7 +63,9 @@ const resolveUnits = executor(
         const written = yield* Effect.forEach(
             Record.toEntries(graphs),
             Effect.fnUntraced(function* ([features, { roots, units }]) {
-                const compiled = yield* Effect.forEach(units, ({ pkg_id, dependencies, ...unit }) => Effect.fromNullishOr(identities.get(pkg_id)).pipe(Effect.mapBoth({ onFailure: () => NxError.of({ _tag: 'Missing', expected: `cargo metadata package ${pkg_id}` }, lockfile), onSuccess: ({ folder, digest }) => ({ folder, dependencies, key: hashObject({ ...unit, digest }) }) })));
+                const compiled = yield* Effect.forEach(units, ({ pkg_id, dependencies, ...unit }) =>
+                    Effect.fromNullishOr(identities.get(pkg_id)).pipe(Effect.mapBoth({ onFailure: () => NxError.of({ _tag: 'Missing', expected: `cargo metadata package ${pkg_id}` }, lockfile), onSuccess: ({ folder, digest }) => ({ folder, dependencies, key: hashObject({ ...unit, digest }) }) })),
+                );
                 const digests = compiled.map(({ key, dependencies }) => hashObject({ key, dependencies: dependencies.map(({ index, ...edge }) => hashObject({ ...edge, key: compiled[index]?.key })).toSorted() }));
                 const graph = Reach(
                     [...units.keys()],
@@ -71,7 +73,22 @@ const resolveUnits = executor(
                 );
                 return yield* Effect.forEach(
                     [...Map.groupBy(roots, (index) => compiled[index]?.folder)].flatMap(([crate, own]) => (crate !== undefined && NxWorkspace.isContained(crate) ? [{ own, destination: join(output, crate, features) }] : [])),
-                    ({ own, destination }) => fs.makeDirectory(dirname(destination), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(destination, hashArray([shared, ...graph.reach(own).flatMap((index) => Array.fromNullishOr(digests[index])).toSorted()]))), Effect.as(destination)),
+                    ({ own, destination }) =>
+                        fs.makeDirectory(dirname(destination), { recursive: true }).pipe(
+                            Effect.andThen(
+                                fs.writeFileString(
+                                    destination,
+                                    hashArray([
+                                        shared,
+                                        ...graph
+                                            .reach(own)
+                                            .flatMap((index) => Array.fromNullishOr(digests[index]))
+                                            .toSorted(),
+                                    ]),
+                                ),
+                            ),
+                            Effect.as(destination),
+                        ),
                     { concurrency: 'unbounded' },
                 );
             }),
