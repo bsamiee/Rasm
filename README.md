@@ -36,7 +36,7 @@ Rasm/
 ├── infra/                    # Pulumi programs for cloud resources and local services
 ├── plugins/                  # Agent harness plugins, shared or per host
 ├── docs/                     # Repo guidelines and standards
-├── flake.nix                 # Development environments and delivery toolchains
+├── flake.nix                 # Generator packages and delivery toolchains
 ├── flake.lock                # Forge and toolchain inputs
 ├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance

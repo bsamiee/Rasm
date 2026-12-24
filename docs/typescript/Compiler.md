@@ -16,7 +16,7 @@ Native Go `tsc` and `tsgo` toolchain, `@effect/tsgo` coupling, compiler flags an
 Classic-API loaders are the emit list of `@rasm/nx-typescript:build`, `@nx/eslint-plugin` through `@nx/oxlint` (peer `^5.8.0 || ^6.0.0`), `@typescript-eslint/*`, `@pulumi/pulumi` (peer `>= 3.8.3 < 7`), and `@nx/js` paths calling `requireClassicTypescript`, while Nx core reads `@typescript/native` >= 7.1 through `nx/dist/src/plugins/js/utils/typescript-backend.js`.
 
 Coupling and configuration constraints:
-- Every importer declaring `@typescript/native` also declares `typescript`, so the optional `nx` peer binds 6.0 there and not the alias
+- Every pnpm workspace member declaring `@typescript/native` also declares `typescript`, so the optional `nx` peer binds 6.0 there and not the alias
 - `@effect/tsgo`, `@typescript/native`, `oxlint`, and `tsrs` move together to releases `@effect/tsgo` supports
 - `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`
@@ -39,7 +39,7 @@ Native Go compiler flags control parallel checking, project reference builds, an
 
 Flag behavior in workspace builds:
 - `--checkers 1` or `--singleThreaded` isolates nondeterministic cache contention during profiling
-- Nx targets compile through `@typescript/native/async` in one process, where programs share the syntax trees of open snapshots
+- Nx opens one `@typescript/native/async` process per compiler and solution in each batch. Its programs share the syntax trees of open snapshots
 - One checker per program takes the least CPU, as each checker checks shared declarations again
 - Programs diagnose the files they are asked for. `tsc -p` also checks every workspace source its files import
 - `getGlobalDiagnostics` alone reports a missing global type (TS2318), and declaration emit returns its own diagnostics

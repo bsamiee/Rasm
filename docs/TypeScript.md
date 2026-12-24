@@ -94,12 +94,13 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 |  [13]   | `@rasm/uxp/tsconfig.base.json`         | Published UXP options, extending nothing outside the tarball             |
 
 Each check compiles the files one project owns under each runtime listing them:
-- Files take their runtime from their folder or suffix. A file more than one runtime lists is checked under each
+- Files take their runtime from their folder or suffix. Each runtime that lists a file checks it. Only the first runtime in dependency order emits the file
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
 - New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
+- Builds hash reachable runtime configs without editor plugins. Oxlint reads the full configs, including plugins
 - Editors and Oxlint pick a file's program through the references of `tsconfig.json`, which requires `composite` in each runtime
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
@@ -107,7 +108,7 @@ Each check compiles the files one project owns under each runtime listing them:
 |  [01]   | `target` / `lib`                     | `esnext` / `["esnext"]`   | Matches Node ESM runtime and unlowered syntax                   |
 |  [02]   | `module`                             | `nodenext` or `preserve`  | `nodenext` for Node and libraries, `preserve` for bundled apps  |
 |  [03]   | `composite`                          | `true`                    | Lets the solution reference each runtime                        |
-|  [04]   | `outDir`                             | `.cache/.build/tsc`       | Keeps declarations and build information out of the sources     |
+|  [04]   | `declarationDir`                     | `.cache/.build/tsc`       | Keeps declarations out of the sources     |
 |  [05]   | `verbatimModuleSyntax`               | `true`                    | Enforces type-only imports and implies `isolatedModules`        |
 |  [06]   | `erasableSyntaxOnly`                 | `true`                    | Refuses syntax Node type stripping rejects (`enum`, namespaces) |
 |  [07]   | `exactOptionalPropertyTypes`         | `true`                    | Distinguishes absent keys from `undefined`                      |
@@ -151,14 +152,14 @@ Each check compiles the files one project owns under each runtime listing them:
 - Published packages compile in `build` and others in `check--typescript`, which writes declarations once no diagnostic is left
 - Private packages write them under `.cache/.build/tsc/<project>/dist`
 - Programs read the declarations of dependencies, and dependents hash them, so an edit to a function body reruns its own project alone
-- One compiler process serves every project of a run and parses each file once
+- Each batch shares one compiler process per solution and compiler package
 - `build` of a hosted web app writes its Cloudflare Worker and Node server from one client bundle
 - Package `files` allowlists include JavaScript, declarations and any required assets, schemas or executables
-- Nx rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
+- Nx rewrites module paths in `exports`, `imports`, `bin`, `main`, `module` and `sideEffects` in the staged manifest
 - Declaration and asset paths stay intact
-- `pack` writes one `<name>.tgz`, keyed by the package folder, its dependencies' products, sibling versions, catalogs and root package metadata
+- `pack` writes one `<name>.tgz`, keyed by its package files, dependency products, sibling versions, referenced catalog entries and root package metadata
 - `publint` and releases alone depend on `pack`
-- `pack` copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
+- `pack` fills missing `license` and `repository` from the root manifest and derives the inherited `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
