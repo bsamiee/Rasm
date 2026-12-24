@@ -59,7 +59,7 @@ const installPrefix = Effect.fnUntraced(function* (root: string, project: Projec
     yield* install([[staged, prefix]]);
 }, Effect.scoped);
 
-const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: Engine) => install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host)] as const));
+const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: Engine) => (Record.isEmptyReadonlyRecord(packages) ? Effect.void : install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host)] as const)));
 
 const runAutomation = Effect.fnUntraced(function* (root: string, name: string, folder: string, editors: readonly Engine[], extra: readonly string[], shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' }) {
     const fs = yield* FileSystem.FileSystem;
@@ -101,6 +101,21 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
     const folders = Record.keys(manifest.nx.packages);
     const ignored = new Set(folders.flatMap((within) => HOST_NAMES.map((host) => posix.join(name, within, host, '.gitignore'))));
     const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
+    const keepEntry = ([file]: readonly [string, string]) => !ignored.has(file) && extname(file) !== '.map';
+    const checkPaths = (archived: readonly string[]) => {
+        const segments = archived.map((file) => file.split('/'));
+        return [
+            ...archived.flatMap((file) => (/\.(?:exe|msi)$/iv.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
+            ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/v.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
+            ...archived.flatMap((file, index) => (BUILD_FOLDERS.has(segments[index]?.[1] ?? '') ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
+            ...Array.dedupe(segments.flatMap((parts) => (parts.length > 2 ? parts.slice(1, 2) : []))).flatMap((folder) =>
+                FAB_FOLDERS.has(folder) || BUILD_FOLDERS.has(folder) || Record.has(FilterPlugin, `/${folder}/...`) ? [] : [`${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`],
+            ),
+            ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
+        ];
+    };
+    const baseEntries = [...place(dir)(sources), [posix.join(name, base), plugin] as const].filter(keepEntry);
+    const baseKeys = new Set(baseEntries.map(([file]) => file));
     const stated = [
         ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
         ...manifest.Modules.flatMap(({ Name, PlatformAllowList, PlatformDenyList }) => ((PlatformAllowList?.length ?? 0) === 0 && (PlatformDenyList?.length ?? 0) === 0 ? [`module ${Name} lists no platforms (Fab 4.3.6.b)`] : [])),
@@ -108,24 +123,15 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
         ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
         ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
         ...folders.flatMap((folder) => (NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder)) ? [] : [`installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`])),
+        ...checkPaths([...baseKeys]),
     ];
     const inspected = yield* Effect.forEach(
         engines,
         Effect.fnUntraced(function* ({ version }) {
             const packaging = resolve(root, builds, version, name);
-            const libraries = yield* Effect.forEach(folders, (within) => Effect.map(install.files(join(packaging, within)), place(packaging, within)), { concurrency: 'unbounded' });
-            const entries = new Map([...libraries.flat(), ...place(dir)(sources), [posix.join(name, base), plugin] as const].filter(([file]) => !ignored.has(file) && extname(file) !== '.map'));
-            const archived = [...entries.keys()];
-            const segments = archived.map((file) => file.split('/'));
-            const findings = [
-                ...archived.flatMap((file) => (/\.(?:exe|msi)$/iv.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
-                ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/v.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
-                ...archived.flatMap((file, index) => (BUILD_FOLDERS.has(segments[index]?.[1] ?? '') ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
-                ...Array.dedupe(segments.flatMap((parts) => (parts.length > 2 ? parts.slice(1, 2) : []))).flatMap((folder) =>
-                    FAB_FOLDERS.has(folder) || BUILD_FOLDERS.has(folder) || Record.has(FilterPlugin, `/${folder}/...`) ? [] : [`${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`],
-                ),
-                ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
-            ];
+            const libraries = (yield* Effect.forEach(folders, (within) => Effect.map(install.files(join(packaging, within)), place(packaging, within)), { concurrency: 'unbounded' })).flat().filter(keepEntry);
+            const entries = new Map([...libraries, ...baseEntries]);
+            const findings = checkPaths(Array.dedupe(libraries.map(([file]) => file).filter((file) => !baseKeys.has(file))));
             return { version, entries, findings };
         }),
         { concurrency: 'unbounded' },
@@ -191,27 +197,35 @@ const runDescriptor = Effect.fnUntraced(function* (root: string, descriptor: str
               Effect.fnUntraced(function* (engine) {
                   const destination = resolve(root, pkg.folder, engine.version, name);
                   yield* fs.makeDirectory(dirname(destination), { recursive: true });
-                  const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(destination) });
+                  const stage = yield* fs.makeTempDirectoryScoped({ directory: dirname(destination) });
+                  const staged = join(stage, name);
+                  yield* fs.makeDirectory(staged);
                   yield* stagePackages(root, packages, engine);
-                  yield* run([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${staging}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...__unparsed__], { ...shell, env: { uebp_LogFolder: resolve(root, pkg.log, engine.version) } });
-                  yield* install([[staging, destination]]);
-              }),
+                  yield* run([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${staged}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...__unparsed__], { ...shell, env: { uebp_LogFolder: resolve(root, pkg.log, engine.version) } });
+                  yield* install([[staged, destination]]);
+              }, Effect.scoped),
               { discard: true },
           );
     yield* report === undefined ? Effect.void : runAutomation(root, name, report, editors, __unparsed__, shell);
     yield* checkFab === true || archive !== undefined ? packageFab(root, descriptor, plugin, text, manifest, options, engines) : Effect.void;
     const skipped = new Set(skips.map(Struct.get('project')));
-    yield* users.length === 0
-        ? Effect.void
-        : install(
-              yield* Effect.forEach(
-                  users.map((at) => resolve(root, at)).filter((at) => !skipped.has(at)),
-                  Effect.fnUntraced(function* (at) {
-                      const { version } = editors.find((editor) => editor.project === at) ?? (yield* Engine.find(at));
-                      return [resolve(root, builds, version, name), join(dirname(at), 'Plugins', name)] as const;
-                  }),
-              ),
-          );
+    yield* Array.match(
+        users.map((at) => resolve(root, at)).filter((at) => !skipped.has(at)),
+        {
+            onEmpty: () => Effect.void,
+            onNonEmpty: (targets) =>
+                Effect.flatMap(
+                    Effect.forEach(
+                        targets,
+                        Effect.fnUntraced(function* (at) {
+                            const { version } = editors.find((editor) => editor.project === at) ?? (yield* Engine.find(at));
+                            return [resolve(root, builds, version, name), join(dirname(at), 'Plugins', name)] as const;
+                        }),
+                    ),
+                    (pairs) => install(pairs, (staged) => fs.writeFileString(join(staged, '.gitignore'), '*\n')),
+                ),
+        },
+    );
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

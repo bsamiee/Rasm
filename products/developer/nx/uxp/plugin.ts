@@ -8,7 +8,7 @@ import { Effect, FileSystem, Option, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Marker = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown })));
+const Marker = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown, addon: Schema.optionalKey(Schema.Unknown) })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -23,42 +23,45 @@ const plugin = Plugin({
         (file) =>
             FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))).pipe(
                 Effect.flatMap((text) =>
-                    Option.isNone(Marker(text))
-                        ? Effect.succeed<ReturnType<typeof unregistered>>({ sources: [escapeGlob(file)] })
-                        : NxWorkspace.decode(
-                              UxpManifest.Package,
-                              file,
-                          )(text).pipe(
-                              Effect.map(({ id }) => {
-                                  const root = posix.dirname(file);
-                                  const built = [targetName('build'), `^${targetName('build')}`];
-                                  const name = readProjectName(root, id);
-                                  return {
-                                      projects: {
-                                          [root]: {
-                                              name,
-                                              metadata: { host: 'adobe', platforms: ['darwin', 'win32'] },
-                                              release: { version: {} },
-                                              targets: [
-                                                  pack(root, { name: `${id}${UxpPackage.archive}`, outputPath: options.outputPath, projectName: name, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
-                                                  install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
-                                                  {
-                                                      verb: 'serve',
-                                                      target: {
-                                                          executor: executor('serve'),
-                                                          continuous: true,
-                                                          dependsOn: built,
-                                                          inputs: [{ dependentTasksOutputFiles: '**/*' }],
-                                                          metadata: { description: 'Serves the unpacked Adobe UXP plugin build to running hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit' },
-                                                      },
-                                                  },
-                                              ],
-                                          },
-                                      },
-                                      ...(isProject(root) ? { sources: [escapeGlob(file)] } : unregistered(root, [escapeGlob(file)])),
-                                  };
-                              }),
-                          ),
+                    Option.match(Marker(text), {
+                        onNone: () => Effect.succeed<ReturnType<typeof unregistered>>({ sources: [escapeGlob(file)] }),
+                        onSome: ({ addon }) =>
+                            NxWorkspace.decode(
+                                UxpManifest.Package,
+                                file,
+                            )(text).pipe(
+                                Effect.map(({ id }) => {
+                                    const root = posix.dirname(file);
+                                    const build = targetName('build');
+                                    const built = [build, ...(addon === undefined ? [] : [`^${build}`])];
+                                    const name = readProjectName(root, id);
+                                    return {
+                                        projects: {
+                                            [root]: {
+                                                name,
+                                                metadata: { host: 'adobe', platforms: ['darwin', 'win32'] },
+                                                release: { version: {} },
+                                                targets: [
+                                                    pack(root, { name: `${id}${UxpPackage.archive}`, outputPath: options.outputPath, projectName: name, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
+                                                    install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
+                                                    {
+                                                        verb: 'serve',
+                                                        target: {
+                                                            executor: executor('serve'),
+                                                            continuous: true,
+                                                            dependsOn: built,
+                                                            inputs: [{ dependentTasksOutputFiles: '**/*' }],
+                                                            metadata: { description: 'Serves the unpacked Adobe UXP plugin build to running hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit' },
+                                                        },
+                                                    },
+                                                ],
+                                            },
+                                        },
+                                        ...(isProject(root) ? { sources: [escapeGlob(file)] } : unregistered(root, [escapeGlob(file)])),
+                                    };
+                                }),
+                            ),
+                    }),
                 ),
             ),
 });

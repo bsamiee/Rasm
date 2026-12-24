@@ -94,7 +94,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
                     );
                     const installations = { ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed };
                     const release = Engine.release(value);
-                    const keys = [value, value.replace(/^UE_/v, ''), ...Option.toArray(release)].flatMap((key) => [key, `UE_${key}`]);
+                    const keys = Array.dedupe([value, ...Array.dedupe([value.replace(/^UE_/v, ''), ...Option.toArray(release)]).flatMap((key) => [key, `UE_${key}`])]);
                     const registered = Array.findFirst(keys, (key) => Option.map(Record.get(installations, key), (at) => resolve(at.trim())));
                     const fallback = Option.all([Option.fromUndefinedOr(host.shared), release]).pipe(Option.map(([folder, v]) => join(folder, `UE_${v}`)));
                     return { located: Option.orElse(registered, () => fallback), searched: [ini, launcher] };

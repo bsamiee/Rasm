@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
 import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
@@ -74,12 +74,23 @@ describe('build', () => {
 
     it('packages the plug-in per engine release after staging each prefix under the engine host folder, its logs in a folder of that release', async ({ workspace, running }) => {
         const log = join(workspace.root, 'commands.log');
-        workspace.commands({ 'RunUAT.sh': `printf '%s\n' "$uebp_LogFolder" "$*" >> '${log}'` }, { folder: 'Engine/Engine/Build/BatchFiles' });
+        workspace.commands({ 'RunUAT.sh': `printf '%s\\n' "$uebp_LogFolder" "$*" >> '${log}'\nfor word in "$@"; do case "$word" in -Package=*) pkg="\${word#-Package=}" ;; esac; done\nmkdir -p "$pkg/Binaries/Mac"\nprintf 'built' > "$pkg/Binaries/Mac/Marker.dylib"` }, { folder: 'Engine/Engine/Build/BatchFiles' });
 
         await running('build', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), [join(prefix, 'lib/native.a')]: 'lib' });
 
-        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([join(workspace.root, output('Marker', 'log', '5.6')), `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=${join(workspace.root, packaged)} -StrictIncludes`, '']);
-        expect(readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'), 'utf-8')).toBe('lib');
+        const [logFolder = '', invocation = ''] = readFileSync(log, 'utf-8').trimEnd().split('\n');
+        const packageDir = /-Package=(?<at>\S+)/v.exec(invocation)?.groups?.['at'] ?? '';
+        const target = join(workspace.root, packaged);
+
+        expect({
+            logFolder,
+            invocation: invocation.replace(packageDir, '<staged>'),
+            stagedUnique: packageDir !== target && dirname(dirname(packageDir)) === dirname(target),
+            productName: basename(packageDir),
+            installed: readdirSync(dirname(target)).toSorted(),
+            artifact: readFileSync(join(target, 'Binaries/Mac/Marker.dylib'), 'utf-8'),
+            native: readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'), 'utf-8'),
+        }).toStrictEqual({ logFolder: join(workspace.root, output('Marker', 'log', '5.6')), invocation: `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=<staged> -StrictIncludes`, stagedUnique: true, productName: 'Marker', installed: ['Marker'], artifact: 'built', native: 'lib' });
     });
 
     it.for([
