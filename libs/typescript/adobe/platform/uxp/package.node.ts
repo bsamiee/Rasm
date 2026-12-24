@@ -44,9 +44,22 @@ const readRegistry = Effect.fnUntraced(function* (file: string) {
 });
 
 const UxpPackage = {
-    archive: '.ccx',
     Machine,
     adobeFolder,
+    unpacked: Effect.fnUntraced(function* (files: readonly string[]) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        return yield* Effect.filterMapEffect(
+            files.filter((file) => path.basename(file) === UxpManifest.file),
+            (file) =>
+                fs.readFileString(file).pipe(
+                    Effect.flatMap(Schema.decodeEffect(UxpManifest.Package)),
+                    Effect.bindTo('manifest'),
+                    Effect.let('folder', () => path.dirname(file)),
+                    Effect.result,
+                ),
+            { concurrency: 'unbounded' },
+        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`no ${UxpManifest.file} of a UXP plugin among ${files.length} files`)));
+    }),
     planInstall: Effect.fnUntraced(function* ({ id: packageId, name, version, host }: typeof UxpManifest.Package.Type) {
         const [fs, path, root, id] = yield* Effect.all([FileSystem.FileSystem, Path.Path, adobeFolder, installId(packageId)]);
         const externalFolder = path.join(root, 'UXP', 'Plugins', 'External');
