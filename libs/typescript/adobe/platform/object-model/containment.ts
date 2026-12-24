@@ -60,7 +60,7 @@ class Containment<const Name extends string = string> {
         );
 
     readonly #root: object;
-    readonly kinds: Readonly<Record<Name, Kind>>;
+    readonly kinds: Readonly<Partial<Record<Name, Kind>>>;
 
     constructor(root: object, kinds: Containment<Name>['kinds']) {
         this.#root = root;
