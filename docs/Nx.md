@@ -16,7 +16,7 @@ Workspace configuration and operations for Nx plugins.
 - Suites, benchmarks and rows with `channels` use `@rasm/nx/launch` for a private home, channels and seed. The host's `OTEL_*` stays outside
 - Run `hk check` once to repair and format edited files. Nx runs compilers and project checkers
 - TypeScript batches compile projects in dependency order. A consumer reads the declarations its dependencies emit
-- Consumers reading a dependency's outputs wait for its run, then take their hash and their cached result
+- Consumers reading the outputs of a dependency in their batch run with it and take their hash once it ends. They wait and look up first where the outputs on disk give a cached key, or are absent while other members of the batch hit
 - Tests take their seed from the task hash or an explicit `--seed`. The `explore` target draws and prints a fresh seed
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
@@ -69,7 +69,7 @@ Workspace configuration and operations for Nx plugins.
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
-- Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
+- `pnpm-lock.yaml` alone decides what an edited override moved. Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
 - Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
@@ -84,8 +84,8 @@ Workspace configuration and operations for Nx plugins.
 - `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
 - `weight` estimates busy threads from CPU time divided by elapsed time. Single-threaded tools use the default
-- Batches hold the slots of the tasks they run together. Continuous tasks hold none
-- Batches cache their tasks when they end, also those finished before a crash or an interrupt
+- Batches hold the slots of members whose dependencies ended, so slots return as members finish. Continuous tasks hold none
+- Batches cache each member when it ends, so a crash or an interrupt keeps what finished. Dependents outside the batch start once it ends
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
