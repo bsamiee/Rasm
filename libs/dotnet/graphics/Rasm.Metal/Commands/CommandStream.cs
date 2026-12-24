@@ -367,7 +367,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _ = Interlocked.Exchange(ref _copyOutput, value: null);
         Fin<Option<IMTLCommandBuffer>> root = Try.lift(() => Handle == NativeHandle.Zero ? None : Some(Settled().RootCommandBuffer)).Run();
         return IO.lift(root).Bind(command => command.Match(
-                Some: static buffer => IO.liftAsync(() => ObserveAsync(buffer, buffer.Status)).Map(unit),
+                Some: static buffer => IO.liftAsync(environment => SubmitAsync(buffer, environment.Token)).Map(unit),
                 None: static () => IO.pure(unit)))
             .Ensuring(_ => Joined()).Ensuring(release)
             .Ensuring(IO.lift(() => ignore(_completion.TrySetResult(Errors.Closed))));
