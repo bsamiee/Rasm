@@ -207,6 +207,7 @@ Catalog rules (`Directory.Packages.props`):
 - `Rhino Tests` and `Rhino Benchmarks` inherit C# defaults and map `Release` to `Interface` and `Headless` respectively
 - Set `RestoreUseStaticGraphEvaluation` in `Directory.Solution.props` for the solution wrapper and `Directory.Build.props` for individual projects
 - `Workspace.slnx` becomes Nx project `rasm`, which owns `restore` for its members and `upgrade`
+- A build, pack, format, test or benchmark that needs to run requests its owner's restore. Workers share a successful restore for the same configuration and options within that Nx invocation. A run served entirely from cache skips restore
 
 ## [04]-[SETTINGS]
 

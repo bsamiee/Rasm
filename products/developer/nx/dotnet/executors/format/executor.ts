@@ -6,6 +6,8 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Formatter, Option, Order, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
+import { restore } from '#/restore';
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStrings = Schema.decodeUnknownOption(Schema.Array(Schema.String));
@@ -22,7 +24,7 @@ const format = executor.batch(
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet before the subject it formats' }),
         env: executor.env,
     }).annotate({ description: 'Runs dotnet format over the batched projects of one command and every target framework of theirs in one workspace load, failing the projects its findings name' }),
-    (tasks, { root }) =>
+    (tasks, context) =>
         Stream.fromIterable(
             Record.values(
                 Array.groupBy(tasks, ({ options: { command, env = {}, __unparsed__ }, project }) => {
@@ -35,6 +37,8 @@ const format = executor.batch(
         ).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
+                    const { root } = context;
+                    yield* restore(context, group);
                     const fs = yield* FileSystem.FileSystem;
                     const { command, env, __unparsed__ } = Array.headNonEmpty(group).options;
                     const directory = yield* fs.makeTempDirectoryScoped();

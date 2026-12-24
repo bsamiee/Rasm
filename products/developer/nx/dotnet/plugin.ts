@@ -75,7 +75,7 @@ const plugin = Plugin({
         const buildName = context.targetName('build');
         const packName = context.targetName('pack');
         const restoreName = context.targetName('restore');
-        const buildDependencies = [`^${buildName}`];
+        const prerequisites = [`^${buildName}`];
         const restore = (subject: string, cwd: string, modes: readonly string[], inputs: NonNullable<TargetConfiguration['inputs']>) => {
             const command = ['dotnet', 'restore', subject, ...(isProject(subject) ? ['--no-dependencies'] : [])];
             return {
@@ -86,7 +86,6 @@ const plugin = Plugin({
                     options: { commands: [command], cwd, env: MsbuildAnalyzer.environment },
                     configurations: Record.fromIterableWith(modes, (configuration) => [configuration.toLowerCase(), { commands: [[...command, `-p:Configuration=${configuration}`]] }] as const),
                     cache: false,
-                    parallelism: false,
                     inputs,
                     metadata: { description: `Restores NuGet packages for ${posix.basename(subject)}, writing its lock files outside CI` },
                 },
@@ -182,7 +181,6 @@ const plugin = Plugin({
                             inputs: hashed,
                         });
                         const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
-                        const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
                         const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                         const format = (...command: readonly [string, ...string[]]) => ({
                             executor: context.executor('format'),
@@ -212,6 +210,7 @@ const plugin = Plugin({
                                     projectType: node.projectType,
                                     metadata: {
                                         technologies: ['dotnet', node.language],
+                                        nuget: { project: Option.getOrElse(restorer, () => node.name), target: restoreName },
                                         ...(node.platforms.length > 0 && { platforms: node.platforms }),
                                         ...(runtimeHost !== null && { host: runtimeHost }),
                                         ...(compilerDependencies.length > 0 && { compilerDependencies }),
@@ -257,7 +256,7 @@ const plugin = Plugin({
                                                           cache: true,
                                                           dependsOn: [buildName],
                                                           inputs: [...formatInputs, '^default', context.platformInput],
-                                                          ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
+                                                          ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
                                                           metadata: { description: `Reports ${node.name} build diagnostics${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
                                                       },
                                                   },

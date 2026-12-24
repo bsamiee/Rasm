@@ -63,7 +63,7 @@ describe('format project', () => {
 
         await format('fix');
 
-        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check', 'a:check--dotnet', 'a:restore']);
+        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check', 'a:check--dotnet']);
         expect(tasks('fix')).not.toContain('a:build');
         expect(before.success).toBe(false);
         expect(before.terminalOutput).toContain('IDE0005');
@@ -148,13 +148,10 @@ describe('test host, benchmark, and affected discovery', () => {
             return new Set([...affectedTaskIds].filter((id) => id.startsWith('Installed:')));
         };
 
-        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:check--dotnet', 'Installed:fix', 'Installed:build', 'Installed:restore', 'Core:build', 'Core:restore']));
+        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:check--dotnet', 'Installed:fix', 'Installed:build', 'Core:build']));
         await expect(affected('apps/Plugin/Plugin.cs')).resolves.toStrictEqual(new Set(['Installed:test-host']));
         await expect(affected('libs/Core/Core.cs')).resolves.toStrictEqual(new Set(['Installed:build', 'Installed:check', 'Installed:fix', 'Installed:test-host']));
-        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
-            tasks: new Set(['Installed:test-host', 'Installed:build', 'Installed:restore', 'Core:build', 'Core:restore', 'Plugin:pack', 'Plugin:build', 'Plugin:restore']),
-            hostTest: new Set(['Installed:build', 'Plugin:pack']),
-        });
+        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({ tasks: new Set(['Installed:test-host', 'Installed:build', 'Core:build', 'Plugin:pack', 'Plugin:build']), hostTest: new Set(['Installed:build', 'Plugin:pack']) });
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {

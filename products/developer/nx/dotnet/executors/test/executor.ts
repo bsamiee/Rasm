@@ -3,6 +3,8 @@ import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
 import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
+import { restore } from '#/restore';
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const runTests = executor(
@@ -11,7 +13,9 @@ const runTests = executor(
         configuration: Schema.NonEmptyString.annotate({ description: 'MSBuild configuration to test' }),
         resultsDirectory: Schema.NonEmptyString.annotate({ description: 'Crash and hang dump directory of this configuration, relative to the workspace root' }),
     }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run" }),
-    function* ({ configuration, project, resultsDirectory, __unparsed__ }, { root }) {
+    function* ({ configuration, project, resultsDirectory, __unparsed__ }, context) {
+        const { root } = context;
+        yield* restore(context, [context]);
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const projectFile = path.resolve(root, project);
         const reports = yield* Effect.fromOption(

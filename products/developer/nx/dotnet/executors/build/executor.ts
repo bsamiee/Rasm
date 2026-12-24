@@ -9,6 +9,8 @@ import { Array, Console, Deferred, Effect, FileSystem, Formatter, Option, Record
 import { Xml } from 'effect/encoding';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
+import { restore } from '#/restore';
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 const TARGETS = ['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'];
@@ -28,7 +30,8 @@ const build = executor.batch(
         buildProjectReferences: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Whether MSBuild builds referenced projects within each batch' }),
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents' }),
     }).annotate({ description: 'Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command that wait for no other task of the batch, in one MSBuild run reporting each project as it ends. Nx looks the others up again once their dependencies are built' }),
-    (tasks, { root, taskGraph }) => {
+    (tasks, context) => {
+        const { root, taskGraph } = context;
         const members = new Set(tasks.map(Struct.get('id')));
         const ready = tasks.filter(({ id }) => !(taskGraph?.dependencies[id] ?? []).some((dependency) => members.has(dependency.id))).map((task) => ({ ...task, file: resolve(root, task.options.project), result: Deferred.makeUnsafe<typeof Outcome.Type>() }));
         const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof ready)[number]>) {
@@ -42,6 +45,7 @@ const build = executor.batch(
                     __unparsed__,
                 },
             } = Array.headNonEmpty(group);
+            yield* restore(context, group);
             const maxCpuCount = yield* MsbuildAnalyzer.maxCpuCount;
             yield* Effect.forEach(group.map(({ options }) => join(workspaceDataDirectoryForWorkspace(root), 'msbuild', `${options.project}.lock`)).toSorted(), Runtime.hold, { discard: true });
             const single = group.length === 1;
