@@ -120,7 +120,10 @@
 
     <Target Name="EmbedPlugInMessages" BeforeTargets="AssignTargetPaths" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
         <ItemGroup>
-            <_PlugInMessageFile Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+            <_PlugInMessageFile Include="messages/*.json" WithCulture="false" />
+            <_PlugInMessageFile>
+                <LogicalName>messages/%(Filename)%(Extension)</LogicalName>
+            </_PlugInMessageFile>
             <_PlugInMessageFile Remove="@(EmbeddedResource)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_PlugInMessageFile)' != '' and '@(EmbeddedResource)' != ''" />
             <_PlugInMessageFile Remove="@(EmbeddedResource)" MatchOnMetadata="LogicalName" MatchOnMetadataOptions="CaseInsensitive" Condition="'@(_PlugInMessageFile)' != '' and '@(EmbeddedResource)' != ''" />
             <EmbeddedResource Include="@(_PlugInMessageFile)" Condition="'@(_PlugInMessageFile)' != ''" />
