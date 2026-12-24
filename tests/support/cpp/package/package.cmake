@@ -79,12 +79,6 @@ function(test_package target)
 
     # --- [CONFIGURATION]
 
-    get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-    if(multi_config)
-        set(config_variable CMAKE_CONFIGURATION_TYPES)
-    else()
-        set(config_variable CMAKE_BUILD_TYPE)
-    endif()
     get_directory_property(producer_variables DIRECTORY "${binary}" VARIABLES)
     set(settings "")
     foreach(
@@ -140,7 +134,7 @@ if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
 set(CACHE{CMAKE_TOOLCHAIN_FILE} VALUE [==[@toolchain@]==])
-set(CACHE{@config_variable@} VALUE [==[$<CONFIG>]==])
+set(CACHE{CMAKE_BUILD_TYPE} VALUE [==[$<CONFIG>]==])
 set(CACHE{CMAKE_PREFIX_PATH} VALUE [==[@prefix@]==])
 set(CACHE{CMAKE_MODULE_PATH} VALUE [==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@]==])
 set(CACHE{CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH} VALUE OFF)
@@ -159,19 +153,6 @@ set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
         PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/inventory.cmake"
     )
 
-    # --- [GENERATOR]
-
-    set(generator_options --build-generator "${CMAKE_GENERATOR}")
-    if(CMAKE_GENERATOR_PLATFORM)
-        list(APPEND generator_options --build-generator-platform "${CMAKE_GENERATOR_PLATFORM}")
-    endif()
-    if(CMAKE_GENERATOR_TOOLSET)
-        list(APPEND generator_options --build-generator-toolset "${CMAKE_GENERATOR_TOOLSET}")
-    endif()
-    if(CMAKE_MAKE_PROGRAM)
-        list(APPEND generator_options --build-makeprogram "${CMAKE_MAKE_PROGRAM}")
-    endif()
-
     # --- [REGISTRATION]
 
     add_custom_target(${name}-package ALL)
@@ -181,8 +162,9 @@ set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
     add_test(
         NAME ${name}
         COMMAND
-            "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/consumer" "${root}/build" ${generator_options} --build-noclean --build-options -C "${initial_cache}"
-            ${consumer_BUILD_OPTIONS} --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure --no-tests=error
+            "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/consumer" "${root}/build" --build-generator "${CMAKE_GENERATOR}" --build-makeprogram
+            "${CMAKE_MAKE_PROGRAM}" --build-noclean --build-options -C "${initial_cache}" ${consumer_BUILD_OPTIONS} --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure
+            --no-tests=error
     )
     add_test(
         NAME ${name}-clean

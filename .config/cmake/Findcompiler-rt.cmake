@@ -11,10 +11,7 @@ find_path(
     NO_DEFAULT_PATH
     NO_CACHE
 )
-set(compiler-rt_fuzzer_FOUND FALSE)
-if(compiler-rt_fuzzer_INCLUDE_DIR)
-    set(compiler-rt_fuzzer_FOUND TRUE)
-endif()
+set(compiler-rt_fuzzer_FOUND "${compiler-rt_fuzzer_INCLUDE_DIR}")
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(compiler-rt REQUIRED_VARS compiler-rt_RESOURCE_DIR HANDLE_COMPONENTS)

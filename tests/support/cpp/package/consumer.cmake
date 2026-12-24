@@ -203,15 +203,12 @@ function(test_consumer package)
         execute_process(COMMAND xcrun ${sdk_options} --show-sdk-path OUTPUT_VARIABLE sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     endif()
     list(JOIN TOOLCHAIN_SANITIZERS "," sanitizers)
-    set(compile_context "")
-    if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
-        set_property(TARGET public_headers PROPERTY EXPORT_COMPILE_COMMANDS ON)
-        set(compile_context "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json" "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>")
-    endif()
+    set_property(TARGET public_headers PROPERTY EXPORT_COMPILE_COMMANDS ON)
     add_test(
         NAME exports
         COMMAND
             "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dsymbols=${consumer_SYMBOLS}" "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}"
-            "-Dapi=${api}" "-Dhost_dependencies=${host_dependencies}" ${compile_context} -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            "-Dapi=${api}" "-Dhost_dependencies=${host_dependencies}" "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json"
+            "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
     )
 endfunction()

@@ -49,18 +49,13 @@ describe('projects', () => {
     });
 
     test.for([
-        { stated: 'a literal', named: 'project(kit LANGUAGES CXX)\n', project: 'kit' },
-        { stated: 'a variable', named: 'project(${named} LANGUAGES CXX)\n', project: 'nested' },
-    ])('names a tree $project where its project() call takes $stated', async ({ named, project }, { workspace }) => {
-        const { nodes } = await workspace.write({ 'nested/CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }), 'nested/CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\n${named}` }).graph(cpp);
+        { stated: 'a literal', lists: { 'nested/CMakeLists.txt': 'project(kit LANGUAGES CXX)\n' }, names: ['kit'] },
+        { stated: 'a variable', lists: { 'nested/CMakeLists.txt': 'project(${named} LANGUAGES CXX)\n' }, names: ['nested'] },
+        { stated: 'no list file', lists: {}, names: [] },
+    ])('names a tree $names where its project() call takes $stated', async ({ lists, names }, { workspace }) => {
+        const { nodes } = await workspace.write({ 'nested/CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }), ...lists }).graph(cpp);
 
-        expect(Record.keys(nodes)).toStrictEqual([project]);
-    });
-
-    test('infers no project where no CMakeLists.txt stands beside the presets', async ({ graphed }) => {
-        const { nodes } = await graphed(Struct.omit(TREE, ['CMakeLists.txt']));
-
-        expect(nodes).toStrictEqual({});
+        expect(Record.keys(nodes)).toStrictEqual(names);
     });
 
     test('keeps every project after cmake refuses a list file', async ({ workspace, graphed }) => {
