@@ -13,7 +13,6 @@
                 <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
                 <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
                 <RestoreLockedMode>false</RestoreLockedMode>
-                <GenerateDocumentationFile>false</GenerateDocumentationFile>
                 <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
             </PropertyGroup>
         </When>
