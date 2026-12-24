@@ -1,4 +1,4 @@
-import { isAbsolute, posix } from 'node:path';
+import { posix } from 'node:path';
 import { parse, patch } from '@decimalturn/toml-patch';
 import { joinPathFragments } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
@@ -95,7 +95,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
         const index = yield* UndefinedOr.match(options.registry, {
             onUndefined: () => Effect.succeed(new URL('https://index.crates.io/')),
             onDefined: (registry) =>
-                CargoConfig.load(tree.root, root, (at) => (isAbsolute(at) ? NxWorkspace.read(at) : Effect.succeed(Option.fromNullishOr(tree.read(at, 'utf-8'))))).pipe(
+                CargoConfig.load(tree.root, root).pipe(
                     Effect.flatMap((config) => Effect.fromOption(config.registryIndex(registry), () => NxError.of({ _tag: 'Missing', expected: `registries.${registry}.index` }, root))),
                     Effect.flatMap(Schema.decodeUnknownEffect(Schema.TemplateLiteralParser(['sparse+', Schema.URLFromString]))),
                     Effect.map(([, url]) => url),
