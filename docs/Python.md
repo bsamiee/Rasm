@@ -198,18 +198,20 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [25]   | `rules.all = "error"`, one run per `environments` platform | Both roots `[tool.ty]` | Every rule at error on every platform            |
 |  [26]   | `project-manager` `uv`                                     | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
 |  [27]   | `respect-type-ignore-comments = false`                     | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
-|  [28]   | `src.exclude`                                              | Root `[tool.ty]`       | Blender folders and templates outside root `ty`  |
-|  [29]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
-|  [30]   | `--disable-plugin-autoload` with `-p` rows                 | Root `[tool.pytest]`   | Named plugins alone                              |
-|  [31]   | `--import-mode=importlib`                                  | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
-|  [32]   | `collect_imported_tests = false`                           | Root `[tool.pytest]`   | Tests collected from their defining module alone |
-|  [33]   | `--disable-socket`, `--allow-unix-socket`                  | Root `[tool.pytest]`   | No network inside tests                          |
-|  [34]   | `strict`, `filterwarnings`, `empty_parameter_set_mark`     | Root `[tool.pytest]`   | Strict markers, failing warnings and empty sets  |
-|  [35]   | `parametrize_long_str_id_strategy = "disallow"`            | Root `[tool.pytest]`   | Long string parameters need explicit ids         |
-|  [36]   | `cache_dir`, `timeout`, `tmp_path_retention_policy`        | Root `[tool.pytest]`   | Cache folder, deadline, failed-test folders      |
+|  [28]   | `return-type-inference = "always"`                         | Both roots `[tool.ty]` | Inferred returns of unannotated functions        |
+|  [29]   | `src.exclude`                                              | Root `[tool.ty]`       | Blender folders and templates outside root `ty`  |
+|  [30]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
+|  [31]   | `--disable-plugin-autoload` with `-p` rows                 | Root `[tool.pytest]`   | Named plugins alone                              |
+|  [32]   | `--import-mode=importlib`                                  | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
+|  [33]   | `collect_imported_tests = false`                           | Root `[tool.pytest]`   | Tests collected from their defining module alone |
+|  [34]   | `--disable-socket`, `--allow-unix-socket`                  | Root `[tool.pytest]`   | No network inside tests                          |
+|  [35]   | `strict`, `filterwarnings`, `empty_parameter_set_mark`     | Root `[tool.pytest]`   | Strict markers, failing warnings and empty sets  |
+|  [36]   | `parametrize_long_str_id_strategy = "disallow"`            | Root `[tool.pytest]`   | Long string parameters need explicit ids         |
+|  [37]   | `cache_dir`, `timeout`, `tmp_path_retention_policy`        | Root `[tool.pytest]`   | Cache folder, deadline, failed-test folders      |
 
 Tool behavior that decides where each setting sits:
 - `ty` reads the first `[tool.ty]` above a file with no inheritance, and each root states `environment`, `project-manager`, `rules`, and `analysis`
+- `ty` reads `~/.config/ty/ty.toml` beneath a root's tables, so each root states every setting a verdict depends on
 - `mypy` walks up to `.git` past `pyproject.toml` files without `[tool.mypy]`, and one root table serves both roots
 - `pytest` reads the first config above its arguments, and one root `[tool.pytest]` serves every suite
 - `@rasm/nx-python` starts mypy, refurb and vulture in the folder of a member's nearest settings, and names refurb's manifest
