@@ -41,7 +41,7 @@
         <RuntimeHostConfigurationOption Include="ArtifactConfiguration" Value="$(Configuration.ToLowerInvariant())" />
         <RuntimeHostConfigurationOption Include="FrameArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'frames', '$(MSBuildProjectName)'))" />
         <RuntimeHostConfigurationOption Include="PackagedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(PackageOutputPath)', '..', '..'))" />
-        <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsPublishOutputName)'))" />
+        <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsBinOutputName)'))" />
     </ItemGroup>
 
     <ItemGroup Label="Output Files">
