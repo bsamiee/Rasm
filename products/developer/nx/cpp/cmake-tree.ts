@@ -25,6 +25,9 @@ const HOSTS = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows' } as const;
 const VCPKG_CACHES = ['VCPKG_DEFAULT_BINARY_CACHE', 'VCPKG_DOWNLOADS', 'X_VCPKG_REGISTRIES_CACHE'] as const;
 const TIDY_WRAPPERS = new Set(['clang-tidy-cache', 'ctcache']);
 const LANGUAGES = ['C', 'CXX', 'OBJC', 'OBJCXX'] as const;
+const IDENTITY = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'VCPKG_ABI_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET', 'LINUX_MULTIARCH_ROOT', 'LDFLAGS', 'CMAKE_GENERATOR', 'CMAKE_GENERATOR_PLATFORM', 'CMAKE_GENERATOR_TOOLSET', 'CMAKE_TOOLCHAIN_FILE'].concat(
+    LANGUAGES.flatMap((language) => [language === 'C' ? 'CC' : language, `${language}FLAGS`]),
+);
 const INITIAL = [...LANGUAGES.map((language) => `CMAKE_${language}_COMPILER_LAUNCHER`), 'TOOLCHAIN_LTO_CACHE_DIR', ...Record.values(OVERLAYS)];
 const STEP = /(?=^\[\d+\/\d+\] )/mv;
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
@@ -109,9 +112,6 @@ const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependen
 // --- [CONFIGURATION]
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string; readonly environment?: Record.ReadonlyRecord<string, string> }> {
-    static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'VCPKG_ABI_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET', 'LINUX_MULTIARCH_ROOT', 'LDFLAGS', 'CMAKE_GENERATOR', 'CMAKE_GENERATOR_PLATFORM', 'CMAKE_GENERATOR_TOOLSET', 'CMAKE_TOOLCHAIN_FILE'].concat(
-        LANGUAGES.flatMap((language) => [language === 'C' ? 'CC' : language, `${language}FLAGS`]),
-    );
     static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
 
     get presets() {
@@ -353,8 +353,8 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                   return [[file, doc] as const, ...nested.flat()];
               });
     const user = posix.join(tree, 'CMakeUserPresets.json');
-    const project = yield* follow(posix.join(tree, 'CMakePresets.json'));
-    const read = Record.fromEntries([...project, ...(yield* follow(user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([]))))]);
+    const read = Record.fromEntries([...(yield* follow(posix.join(tree, 'CMakePresets.json'))), ...(yield* follow(user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([]))))]);
+    const presetFiles = Array.dedupe([user, ...Record.keys(read)]);
     const indexKind = (kind: Step) => {
         const entries = new Map(Record.toEntries(read).flatMap(([file, doc]) => (doc[`${kind}Presets`] ?? []).map((preset) => [preset.name, { preset, fileDir: join(workspaceRoot, posix.dirname(file)) }] as const)));
         return new Map(entries.keys().map((name) => [name, presetLineage(entries, name)] as const));
@@ -471,9 +471,8 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             return { ...plain, name: kinds.configure.has(name) && name !== plain.configure ? `workflow-${name}` : name, build: pick('build'), test: pick('test'), package: pick('package') };
         });
     return {
-        read,
-        user,
-        tracked: project.map(([file]) => file),
+        inputs: [...presetFiles.filter(NxWorkspace.isContained).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })), ...IDENTITY.map((env) => ({ env })), { runtime: 'cmake --version' }],
+        installed: presetFiles.map((at) => join(workspaceRoot, at)),
         configures,
         planned: [...configures.map((configure) => workflows.find(({ name }) => name === configure) ?? plainPlan(configure)), ...workflows.filter(({ name, configure }) => name !== configure)],
         platforms: Record.collect(HOSTS, (platform, system) => ({ platform, held: [...kinds.configure.keys()].some((name) => visible('configure', name, system)) })).flatMap(({ platform, held }) => (held ? [platform] : [])),
@@ -509,7 +508,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         caches: (name: string) => VCPKG_CACHES.map((key) => effective.get(name)?.env(key) ?? '').filter(String.isNonEmpty),
         settings: (name: string, files: readonly string[]) => {
             const { cache, env, environment, install } = effective.get(name) ?? {};
-            return hashObject([sourceDir, name, (['generator', 'architecture', 'toolset'] as const).map((key) => valueOf('configure', name, key)), cache, environment, install, [...CMakeTree.identity, ...INITIAL].map((key) => env?.(key)), files.map((file) => hashFile(join(workspaceRoot, file)))]);
+            return hashObject([sourceDir, name, (['generator', 'architecture', 'toolset'] as const).map((key) => valueOf('configure', name, key)), cache, environment, install, [...IDENTITY, ...INITIAL].map((key) => env?.(key)), files.map((file) => hashFile(join(workspaceRoot, file)))]);
         },
         buildJobs: (name: string | undefined) => Option.liftPredicate(name === undefined ? 0 : (valueOf('build', name, 'jobs') ?? 0), (jobs) => jobs > 0).pipe(Option.getOrUndefined),
         testJobs: (name: string) => {

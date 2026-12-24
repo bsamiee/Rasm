@@ -125,12 +125,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
             .toSorted()
             .map((at) => NxWorkspace.fileset(at));
     const shared = stated.files.filter((at) => owner(at) === tree);
-    const host = [...CMakeTree.identity.map((env) => ({ env })), { runtime: 'cmake --version' }, context.platformInput];
-    const trackedPresets = new Set(presets.tracked);
-    const presetInputs = Record.keys(presets.read)
-        .filter(NxWorkspace.isContained)
-        .map((at) => (trackedPresets.has(at) ? NxWorkspace.fileset(at) : { fileset: NxWorkspace.fileset(at), includeIgnored: true }));
-    const treeInputs = [...presetInputs, ...filesets(shared), ...stated.modulePath.filter(NxWorkspace.isContained).map((folder) => NxWorkspace.fileset(folder, '*.cmake')), ...host];
+    const treeInputs = [...presets.inputs, ...filesets(shared), ...stated.modulePath.filter(NxWorkspace.isContained).map((folder) => NxWorkspace.fileset(folder, '*.cmake')), context.platformInput];
     const toolchains = (selected: readonly (typeof plans)[number][]) => filesets(selected.flatMap(({ vcpkg }) => vcpkg.sources));
     const matches = Record.collect(options.hostLinks, (pattern, name) => ({ name, regex: new RegExp(pattern, 'u') }));
     const packaged = Record.collect({ ...DEFAULT_HOST_PACKAGES, ...options.hostPackages }, (namespace, name) => ({ name, test: (word: string) => word.startsWith(`${namespace}::`) }));
@@ -232,11 +227,16 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                     suites.some((call) => call.name === 'catch_discover_tests') ? { sampling: { environment: 'TEST_RANDOM_SEED' } } : undefined,
                 ),
             ),
-            ...when(benched ? releases : [], (held) => {
-                const { defaultConfiguration, ...base } = configured(held, ({ configure, folder }) => ({ tree, preset: configure, outputDir: outputAt(folder, 'bench', 'bench') }));
-                const row = Plugin.bench(context, { weight: buildWeight(held), ...base, dependsOn: [targetName('build')], inputs: scopedInputs(held), description: `Runs Release Google Benchmark executables of ${name} and of its merge base in interleaved rounds and compares them`, help: 'cmake --build' });
-                return { ...row, target: { ...row.target, defaultConfiguration } };
-            }),
+            ...when(benched ? releases : [], (held) =>
+                Plugin.bench(context, {
+                    weight: buildWeight(held),
+                    ...configured(held, ({ configure, folder }) => ({ tree, preset: configure, outputDir: outputAt(folder, 'bench', 'bench') })),
+                    dependsOn: [targetName('build')],
+                    inputs: scopedInputs(held),
+                    description: `Runs Release Google Benchmark executables of ${name} and of its merge base in interleaved rounds and compares them`,
+                    help: 'cmake --build',
+                }),
+            ),
             ...when(installable.includes(root) ? configurations : [], (held) => {
                 const prerequisites = members.filter(({ root: at }) => installs.has(at) && dependenciesByRoot[root]?.includes(at) === true).map(Struct.get('name'));
                 return rowOf('install', {
@@ -335,9 +335,9 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                 targets: [...built.targets, ...workspaceRows],
             },
         },
-        sources: Array.dedupe([...presets.tracked, ...stated.files, ...layouts.flatMap(({ vcpkg }) => vcpkg.sources), ...ports.map(Struct.get('manifest'))].filter(NxWorkspace.isContained)),
+        sources: Array.dedupe([...stated.files, ...layouts.flatMap(({ vcpkg }) => vcpkg.sources), ...ports.map(Struct.get('manifest'))].filter(NxWorkspace.isContained)),
         listings: Array.dedupe([...layouts.flatMap(({ vcpkg }) => vcpkg.overlays).map((at) => `${escapeGlob(at)}/*/{vcpkg.json,CONTROL}`), ...outside.map(([, at]) => escapeGlob(at))]),
-        installed: Array.difference(Array.dedupe([presets.user, ...Record.keys(presets.read)]), presets.tracked).map((at) => join(workspaceRoot, at)),
+        installed: presets.installed,
         environment: presets.environment,
         edges,
     };

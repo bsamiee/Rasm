@@ -58,7 +58,7 @@ Workspace configuration and operations for Nx plugins.
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - Consumers of generated files run after `codegen` and `^codegen`. Each generator also depends on `^codegen`
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
-- `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
+- `{ fileset, includeIgnored: true }` hashes tracked, gitignored and symlinked paths on disk, and `nx affected` selects its tasks by changes to tracked ones
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
 - Cargo tasks hash the digest `resolve` writes for their crate in place of `Cargo.lock` and the root manifest
 - Python editable builds hash declared import links and typing markers, and wheel builds hash packaged sources

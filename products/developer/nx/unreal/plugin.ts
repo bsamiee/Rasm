@@ -95,24 +95,14 @@ const plugin = Plugin({
                               ),
                           );
                           const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
-                          const read = Record.keys(presets.read);
-                          const sources = [...presets.tracked, ...['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file))];
-                          const installed = Array.difference(Array.dedupe([presets.user, ...read]), presets.tracked).map((at) => join(workspaceRoot, at));
+                          const sources = ['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file));
                           return yield* Effect.forEach(
                               packages,
                               Effect.fnUntraced(function* ({ owner, configuration, destination }) {
                                   const ports = (yield* presets.ports(configuration)).sources.filter(NxWorkspace.isContained);
                                   const folder = posix.join(outputOf(root, name), 'prefix', configuration);
-                                  const inputs = [
-                                      input(root),
-                                      `^${input(root)}`,
-                                      platformInput,
-                                      ...CMakeTree.identity.map((env) => ({ env })),
-                                      { runtime: 'cmake --version' },
-                                      ...read.filter(NxWorkspace.isContained).map((at) => (presets.tracked.includes(at) ? NxWorkspace.fileset(at) : { fileset: NxWorkspace.fileset(at), includeIgnored: true })),
-                                      ...unique(ports).map((at) => NxWorkspace.fileset(at)),
-                                  ];
-                                  return loadersOf(owner).flatMap((loader) => releases(loader).map((release) => ({ owner, loader, root, name, tree, configuration, release, target: `${install}--${configuration}-${release}`, folder, destination, inputs, sources: [...sources, ...ports], installed })));
+                                  const inputs = [input(root), `^${input(root)}`, platformInput, ...presets.inputs, ...unique(ports).map((at) => NxWorkspace.fileset(at))];
+                                  return loadersOf(owner).flatMap((loader) => releases(loader).map((release) => ({ owner, loader, root, name, tree, configuration, release, target: `${install}--${configuration}-${release}`, folder, destination, inputs, sources: [...sources, ...ports], ...Struct.pick(presets, ['installed', 'environment']) })));
                               }),
                           );
                       }),
@@ -123,6 +113,7 @@ const plugin = Plugin({
         const installs = Record.map(Array.groupBy(prefixes, Struct.get('root')), (rows) => ({
             sources: rows.flatMap(Struct.get('sources')),
             installed: rows.flatMap(Struct.get('installed')),
+            environment: rows.flatMap(Struct.get('environment')),
             targets: Record.collect(Array.groupBy(rows, Struct.get('target')), (target, held): Plugin['TargetRow'] => {
                 const [{ name, tree, configuration, release, folder, inputs }] = held;
                 const digests = unique(held.flatMap(({ loader }) => loaded(loader)).map(Struct.get('digest')));
@@ -227,7 +218,7 @@ const plugin = Plugin({
                 sources: [DESCRIPTOR_GLOB, ...[...nested, ...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((at) => posix.join(at, 'CMakePresets.json')), ...staged.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
                 listings: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern])],
                 installed: [...[...loaders, ...prefixes.filter((prefix) => roots.includes(prefix.root)).map(Struct.get('loader'))].flatMap(({ probe: held }) => held?.stampFiles ?? []), ...Record.values(native).flatMap(Struct.get('installed'))],
-                environment: Engine.environment,
+                environment: Array.dedupe([...Engine.environment, ...Record.values(native).flatMap(Struct.get('environment'))]),
                 edges: roots.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
             };
         });
