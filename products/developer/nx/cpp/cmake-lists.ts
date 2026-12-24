@@ -1,14 +1,13 @@
 import { globSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Data, Match, Record, String, Struct } from 'effect';
+import { Array, Data, Match, Record, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ROOT = '{workspaceRoot}';
 const SYSTEMS: Record.ReadonlyRecord<string, readonly (typeof NxWorkspace.Platform.Type)[]> = { APPLE: ['darwin'], LINUX: ['linux'], UNIX: ['darwin', 'linux'], WIN32: ['win32'], linux: ['linux'], osx: ['darwin'], windows: ['win32'] };
 const TOKEN = /\s+|#?\[(?<equals>=*)\[(?:\r?\n)?(?<bracket>[\s\S]*?)\]\k<equals>\]|#[^\n\r]*|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|(?<paren>[\(\)])|(?:\\[\s\S]|[^\s"#\(\)\\])+/dgvy;
-const SOURCE_FIELDS = new Set(['BASE_DIRS', 'FILE_SET', 'FILES', 'INTERFACE', 'PRIVATE', 'PUBLIC', 'TYPE']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -132,15 +131,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         const calls = (held: typeof units) => held.flatMap((unit) => perform({ ...unit, commands: unit.commands.filter(({ definition }) => definition === undefined) }));
         const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binary, project, conditions, active } }) => ({ root: folder, binary, name: project, file, conditions, within: active.slice(0, -1).map((each) => posix.dirname(each)) }));
         const stated = calls(units);
-        const sources = stated.filter(({ name }) => name === 'target_sources');
-        const bases = sources.flatMap(({ words, folder }) => {
-            const [, paths] = Array.mapAccum(words.slice(1), false, (inside, word) => {
-                const field = SOURCE_FIELDS.has(word);
-                return [field ? word === 'BASE_DIRS' : inside, inside && !field ? word.split(';') : []] as const;
-            });
-            return paths.flatMap((values) => values.filter((path) => String.isNonEmpty(path) && !path.includes('$')).map((path) => CMakeLists.locate(path, folder)));
-        });
-        return { calls: stated, included: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), modulePath, bases: Array.dedupe(bases) };
+        return { calls: stated, included: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), modulePath };
     }
 }
 

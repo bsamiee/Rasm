@@ -40,7 +40,7 @@ const runBench = executor(
             project.name,
         );
         const measured = Effect.fnUntraced(function* (at: string) {
-            const { benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: at, tree }).configure(preset), ({ member }) => member(project));
+            const { benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: at, tree }).open(preset), ({ member }) => member(project));
             return { suites: Record.fromIterableWith(benchmarks, (executable) => [basename(executable).replace(/\.exe$/iv, ''), executable]) };
         }, Effect.scoped);
         const latest = yield* measured(root);

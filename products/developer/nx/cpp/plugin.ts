@@ -243,10 +243,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                     executor: context.executor('install'),
                     weight: 1,
                     cache: false,
-                    ...configured(held, (plan) => {
-                        const { kept, omitted } = written(plan);
-                        return { tree, preset: plan.step, built: buildable ? [...kept, ...omitted.map((at) => `!${at}`)] : [] };
-                    }),
+                    ...configured(held, ({ step }) => ({ tree, preset: step })),
                     dependsOn: [...(buildable ? [targetName('build')] : []), ...(prerequisites.length > 0 ? [{ projects: prerequisites, target: targetName('install'), params: 'forward' as const }] : [])],
                     inputs: scopedInputs(held),
                     metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),

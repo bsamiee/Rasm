@@ -3479,9 +3479,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/nx-cpp':
-        specifier: workspace:*
-        version: link:../cpp
       '@rasm/nx-swift':
         specifier: workspace:*
         version: link:../swift
