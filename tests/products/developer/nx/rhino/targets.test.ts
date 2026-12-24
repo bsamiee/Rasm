@@ -8,7 +8,7 @@ import { Formatter, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -30,6 +30,8 @@ describe('pack', () => {
         },
         { case: 'a plug-in stating no platform', files: { 'Arches/Arches.csproj': rhinoPlugIn() }, platform: 'any' },
     ])('packs for the Yak platform $platform from $case', async ({ files, platform }, { workspace }) => {
+        vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+
         const graph = await workspace.write(files).graph(plugin, { outputPath: 'out/package' });
 
         await expect(workspace.targetOptions(packYak.options, { graph, project: 'Arches', target: 'pack' })).resolves.toMatchObject({ platform });

@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import type { executor } from '@rasm/nx/executor';
 import { Effect, FileSystem, Schema } from 'effect';
@@ -13,8 +13,7 @@ const publishFolder = Object.assign(
     Effect.fnUntraced(function* ({ files, project, root }: Pick<Parameters<Parameters<typeof executor>[1]>[1], 'files' | 'project' | 'root'>, source?: string) {
         const fs = yield* FileSystem.FileSystem;
         const candidates = source === undefined ? yield* files : (yield* fs.glob(MANIFEST, { root: resolve(root, source) })).map((file) => join(source, file));
-        const manifests = candidates.filter((file) => basename(file) === MANIFEST);
-        const manifest = yield* NxError.single(manifests, join(source ?? 'publish output', MANIFEST), project.name);
+        const manifest = yield* NxError.single(candidates, join(source ?? 'publish output', MANIFEST), project.name);
         return dirname(resolve(root, manifest));
     }),
     { option: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: `Published project directory containing ${MANIFEST} and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted` }) },
