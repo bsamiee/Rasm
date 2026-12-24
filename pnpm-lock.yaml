@@ -3460,6 +3460,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
+      which:
+        specifier: 'catalog:'
+        version: 7.0.0
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
@@ -3467,6 +3470,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@types/which':
+        specifier: 'catalog:'
+        version: 3.0.5
       nx:
         specifier: 'catalog:'
         version: 24.2.1(patch_hash=dfbf51427f4eb8e7ff849945120364815e7174fd9b9c6ef859231b77a01a0981)(@typescript/typescript6@6.0.2)
@@ -3597,6 +3603,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/nx-dotnet':
+        specifier: workspace:*
+        version: link:../dotnet
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process

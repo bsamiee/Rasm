@@ -58,7 +58,6 @@ import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
 import { Generator } from '#/generator';
 import type { Launch } from '#/launch';
-import type { MSBuild } from '#/msbuild';
 import { Reach } from '#/reach';
 import type { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
@@ -129,9 +128,8 @@ const isPlatform = Schema.is(NxWorkspace.Platform);
 
 // --- [GRAPH_MEMORY]
 
-const createGraphMemory = (evaluations: Parameters<typeof MSBuild.evaluate>[0]['evaluations'] = new Map()) => ({
+const createGraphMemory = () => ({
     cores: availableParallelism(),
-    evaluations,
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     listings: new Map<string, Promise<readonly string[]>>(),
@@ -420,7 +418,6 @@ const makePluginContext = <Options>(
     return {
         ...context,
         options,
-        evaluations: memory().evaluations,
         get cores() {
             observed.add('cores');
             return host.cores;

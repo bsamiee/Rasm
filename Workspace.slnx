@@ -44,12 +44,12 @@
         <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
-    <Folder Name="/libs/typescript/developer/nx/msbuild/">
-        <Project Path="libs/typescript/developer/nx/msbuild/MsbuildAnalyzer.csproj" />
-    </Folder>
     <Folder Name="/products/apps/rhino/">
         <Project Path="products/apps/rhino/Arches/Arches.csproj" />
         <Project Path="products/apps/rhino/Darkroom/Darkroom.csproj" />
+    </Folder>
+    <Folder Name="/products/developer/nx/dotnet/msbuild/">
+        <Project Path="products/developer/nx/dotnet/msbuild/MsbuildAnalyzer.csproj" />
     </Folder>
     <Folder Name="/products/developer/rhino/">
         <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
@@ -118,15 +118,15 @@
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/libs/typescript/developer/nx/">
-        <Project Path="tests/libs/typescript/developer/nx/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
-    </Folder>
     <Folder Name="/tests/products/ai/derang/fixtures/dotnet/">
         <Project Path="tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj" />
     </Folder>
     <Folder Name="/tests/products/apps/rhino/">
         <Project Path="tests/products/apps/rhino/Arches/Arches.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" Type="Rhino Tests" />
+    </Folder>
+    <Folder Name="/tests/products/developer/nx/dotnet/">
+        <Project Path="tests/products/developer/nx/dotnet/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />

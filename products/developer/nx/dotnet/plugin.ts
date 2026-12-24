@@ -2,11 +2,10 @@ import { basename, posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
-import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Option, Order, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Order, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -37,33 +36,21 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
-        const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/msbuild'), import('@rasm/nx/msbuild-analyzer')]));
+        const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('#/msbuild'), import('#/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
-        const { report, stamp, upgrade: upgradeSolution } = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions))).pipe(Effect.flatMap((analysis) => Effect.fromResult(analysis).pipe(Effect.mapError(Struct.get('error')))));
+        const evaluation = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions)));
+        const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
-        const nodes = report.nodes.map((node) => {
-            const benchmarkEntries = node.test
-                ? []
-                : node.benchmarks.flatMap((benchmark) => {
-                      const hosts = benchmark.platform === '' ? node.platforms : Option.match(NxWorkspace.platform(benchmark.platform), { onNone: () => undefined, onSome: (os) => (node.platforms.length === 0 || node.platforms.includes(os) ? [os] : []) });
-                      return hosts === undefined || (node.platforms.length > 0 && hosts.length === 0) ? [] : [{ benchmark, hosts }];
-                  });
-            const benchPlatforms = benchmarkEntries.some(({ hosts }) => hosts.length === 0) ? [] : Array.dedupe(benchmarkEntries.flatMap(Struct.get('hosts')));
-            const runnableBenchmarks = benchmarkEntries.filter(({ hosts }) => hosts.length === 0 || hosts.some((host) => host === platform)).map(Struct.get('benchmark'));
-            return { ...node, root: posix.dirname(node.file), released: node.version !== null && node.packable, benchmarkEntries, benchPlatforms, runnableBenchmarks };
+        const nodes = evaluation.nodes.map((node) => {
+            const benchmarks = node.benchmarks.filter((benchmark) => {
+                const hosts = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
+                return !node.test && (hosts.some((host) => host === platform) || (benchmark.platform === '' && hosts.length === 0));
+            });
+            return { ...node, benchmarks, root: posix.dirname(node.file), released: node.version !== null && node.packable };
         });
-        const benchProfiles: (host?: string) => readonly string[] = yield* nodes.some(({ runnableBenchmarks }) => runnableBenchmarks.length > 0)
-            ? Effect.promise(() => import('#/executors/bench/executor')).pipe(
-                  Effect.map(
-                      ({ bench }) =>
-                          (host?: string): readonly string[] =>
-                              bench.runnable(host).profiles,
-                  ),
-              )
-            : Effect.succeed(() => Array.empty<string>());
+        const runnable = nodes.some(({ benchmarks }) => benchmarks.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => bench.runnable)) : undefined;
         const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
-        const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
-        const configByName = new Map(context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const));
+        const named = new Map([...context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
         const linkings = nodes.flatMap((node) => node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, node, target }))));
         const linkingsOf = Map.groupBy(linkings, Struct.get('node'));
         const edges = linkings.map(({ node, target }) => [node, target] as const);
@@ -76,8 +63,7 @@ const plugin = Plugin({
             nodes,
             edges.filter(([, target]) => !target.released),
         );
-        const missedSet = new Set(missed);
-        const owners = new Map(Array.sortWith(Record.toEntries(report.solutions), ([file]) => file, Order.flip(Order.String)).flatMap(([file, { members }]) => members.map((member) => [member, file] as const)));
+        const owners = new Map(Array.sortWith(Record.toEntries(evaluation.solutions), ([file]) => file, Order.flip(Order.String)).flatMap(([file, { members }]) => members.map((member) => [member, file] as const)));
         const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
         const workloadOwner = UndefinedOr.map(options.workloads, (at) => NxWorkspace.ancestorsOrSelf(posix.dirname(at)).find((folder) => solutionRoots.has(folder)));
         const buildName = context.targetName('build');
@@ -100,8 +86,7 @@ const plugin = Plugin({
             };
         };
         const results = {
-            ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => new Cause.UnknownError(file, message)] as const),
-            ...Record.map(report.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
+            ...Record.map(evaluation.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
                 const members = stated.filter(NxWorkspace.isContained);
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
@@ -115,7 +100,7 @@ const plugin = Plugin({
                                 restore(solution, root, configurations, [...declared, { runtime: 'dotnet --version' }]),
                                 context.upgrade({
                                     weight: context.cores,
-                                    options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
+                                    options: { cwd: root, commands: [evaluation.upgrade(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                     inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
                                     description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
                                 }),
@@ -126,7 +111,7 @@ const plugin = Plugin({
                 };
             }),
             ...Record.fromIterableWith(
-                nodes.filter(({ file }) => missedSet.has(file)),
+                nodes,
                 (node) => [
                     node.file,
                     () => {
@@ -192,14 +177,14 @@ const plugin = Plugin({
                         const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                         const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                         const nested = closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`);
-                        const formatSources = Array.dedupe([`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()) && (!NxWorkspace.isContained(posix.relative(node.root, at)) || nested.some((dir) => NxWorkspace.isContained(posix.relative(dir, at)))))]);
-                        const format = (...command: readonly [string, ...string[]]) => ({ executor: context.executor('format'), weight: buildWeight, ...configure(({ configuration }) => ({ project: node.file, sources: formatSources, nested, command, env: { Configuration: configuration } })) });
+                        const sources = [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()))];
+                        const format = (...command: readonly [string, ...string[]]) => ({ executor: context.executor('format'), weight: buildWeight, ...configure(({ configuration }) => ({ project: node.file, sources, nested, command, env: { Configuration: configuration } })) });
                         const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                         const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                         const known = new Set([...ownImports, ...node.locks]);
-                        const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
+                        const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap((notes) => Record.values(notes))].map(escapeGlob));
+                        const releaseNotes = Array.fromNullishOr(node.releases).flatMap((notes) => Record.values(notes));
                         const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
-                        const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
                         const hostIndependent = node.portable && node.implicit.length === 0 && node.nativeRuntimes.length === 0 && node.externalPaths.length === 0 && runtimeHost === null && !node.publishable && !node.test && node.checks.length === 0;
                         const hostInputs = hostIndependent ? [] : [context.platformInput];
                         const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
@@ -243,7 +228,7 @@ const plugin = Plugin({
                                                   { verb: 'fix', target: { ...format('format'), parallelism: false, dependsOn: prerequisites, inputs: formatInputs, metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` } } },
                                               ]
                                             : []),
-                                        ...(node.checks.length > 0
+                                        ...(node.checks.length > 0 || !supportsFormatting
                                             ? [
                                                   {
                                                       verb: 'check',
@@ -253,15 +238,12 @@ const plugin = Plugin({
                                                           executor: context.nxExecutor('run'),
                                                           cache: true,
                                                           dependsOn: [buildName],
-                                                          inputs: [...formatInputs, '^default', context.platformInput],
+                                                          inputs: [...formatInputs, ...(node.checks.length > 0 ? ['^default', context.platformInput] : hostInputs)],
                                                           ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
-                                                          metadata: { description: `Reports ${node.name} build diagnostics and runs ${node.checks.join(', ')}` },
+                                                          metadata: { description: [`Reports ${node.name} build diagnostics`, ...Array.match(node.checks, { onEmpty: () => [], onNonEmpty: (checks) => [`runs ${checks.join(', ')}`] })].join(' and ') },
                                                       },
                                                   },
                                               ]
-                                            : []),
-                                        ...(!supportsFormatting && node.checks.length === 0
-                                            ? [{ verb: 'check', technology: 'msbuild', merge: true, target: { executor: 'nx:noop', dependsOn: [buildName], inputs: [...formatInputs, ...hostInputs], metadata: { description: `Reports ${node.name} build diagnostics` } } }]
                                             : []),
                                         ...(node.test
                                             ? [
@@ -284,10 +266,9 @@ const plugin = Plugin({
                                                   },
                                               ]
                                             : []),
-                                        ...Array.match(node.benchmarkEntries, {
+                                        ...Array.match(node.benchmarks, {
                                             onEmpty: () => [],
-                                            onNonEmpty: (entries) => {
-                                                const benchmarks = Array.match(node.runnableBenchmarks, { onEmpty: () => Array.map(entries, Struct.get('benchmark')), onNonEmpty: (runnable) => runnable });
+                                            onNonEmpty: (benchmarks) => {
                                                 const configured = ({ configuration, arguments: words, suite }: (typeof benchmarks)[number]) => ({
                                                     configuration,
                                                     frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
@@ -301,20 +282,20 @@ const plugin = Plugin({
                                                     inputs: readInputs(inputs, 'default', '^default', context.platformInput),
                                                     options: {
                                                         project: node.file,
-                                                        ...configured(Array.findFirst(benchmarks, ({ configuration }) => configuration === node.evaluated.configuration).pipe(Option.getOrElse(() => Array.headNonEmpty(benchmarks)))),
+                                                        ...configured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
                                                         outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
                                                         ...(node.benchHost !== null && { benchHost: node.benchHost }),
                                                     },
                                                     configurations: {
                                                         ...Record.fromIterableWith(
-                                                            benchProfiles(node.benchHost ?? undefined).filter((profile) => profile !== 'default'),
+                                                            (runnable?.(node.benchHost ?? undefined).profiles ?? []).filter((profile) => profile !== 'default'),
                                                             (profile) => [profile, { profile }] as const,
                                                         ),
                                                         ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
                                                     },
                                                     description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
                                                 });
-                                                return [{ ...row, platforms: node.benchPlatforms, target: { ...row.target, cache: false } }];
+                                                return [{ ...row, target: { ...row.target, cache: false } }];
                                             },
                                         }),
                                         ...(node.packable
@@ -355,7 +336,7 @@ const plugin = Plugin({
                             edges: [
                                 ...external.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: name, type: DependencyType.implicit })),
                                 ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
-                                ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: names[name] ?? configByName.get(name) ?? name, type: DependencyType.implicit })),
+                                ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: named.get(name) ?? name, type: DependencyType.implicit })),
                                 ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                 ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                             ],
@@ -366,7 +347,7 @@ const plugin = Plugin({
                 ],
             ),
         };
-        return (file: string) => results[file]?.() ?? (isProject(file) ? NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild') : stamp(posix.dirname(file), { files: [file] }));
+        return (file: string) => results[file]?.() ?? evaluation.refuse(file);
     }),
 });
 

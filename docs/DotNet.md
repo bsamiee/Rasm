@@ -42,7 +42,7 @@ Files of the .NET workspace and the change each owns:
 |  [32]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
 |  [33]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
 |  [34]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
-|  [35]   | `libs/typescript/developer/nx/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx/msbuild` for both plugins              |
+|  [35]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
 |  [36]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
 |  [37]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
 

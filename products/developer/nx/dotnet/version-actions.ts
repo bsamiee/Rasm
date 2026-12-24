@@ -1,4 +1,4 @@
-import { MSBuild } from '@rasm/nx/msbuild';
+import { MSBuild } from '#/msbuild';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';

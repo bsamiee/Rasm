@@ -15,6 +15,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../../../libs/typescript/developer/nx/msbuild/MsbuildAnalyzer.csproj" />
+        <ProjectReference Include="../../../../../../products/developer/nx/dotnet/msbuild/MsbuildAnalyzer.csproj" />
     </ItemGroup>
 </Project>

@@ -464,53 +464,30 @@ internal static partial class Workspace {
 
     private static Seq<string> SolutionImports(SolutionFile solution, string path, string folder, IDictionary<string, string> properties, EvaluationContext context, ProjectCollection collection) {
         ProjectRootElement wrapper = ProjectRootElement.Create(path + ".metaproj", collection);
-        string solutionName = Path.GetFileName(path);
-        string hookName = Path.ChangeExtension(solutionName, ".sln");
-        ProjectPropertyGroupElement Properties() {
+        void State(Seq<(string Name, string Value)> rows) {
             ProjectPropertyGroupElement group = wrapper.CreatePropertyGroupElement();
             wrapper.AppendChild(group);
-            return group;
+            rows.Iter(row => group.AddProperty(row.Name, row.Value).Condition = $"'$({row.Name})' == ''");
         }
 
-        void Hook(string position) {
-            string directory = $"$(MSBuildExtensionsPath)/$(MSBuildToolsVersion)/SolutionFile/Import{position}";
-            wrapper.AddImport(directory + "/*").Condition = $"'$(ImportByWildcardBeforeSolution)' != 'false' and Exists('{directory}')";
-        }
-
-        void DirectoryImport(string kind, string extension) {
-            string enabled = $"ImportDirectorySolution{kind}";
-            string location = $"DirectorySolution{kind}Path";
-            string name = $"_DirectorySolution{kind}File";
-            string directory = $"_DirectorySolution{kind}BasePath";
-            ProjectPropertyGroupElement defaults = Properties();
-            defaults.Condition = $"'$({enabled})' != 'false' and '$({location})' == ''";
-            defaults.AddProperty(name, $"Directory.Solution.{extension}").Condition = $"'$({name})' == ''";
-            defaults.AddProperty(directory, $"$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildProjectDirectory), '$({name})'))").Condition = $"'$({directory})' == ''";
-            defaults.AddProperty(location, $"$([System.IO.Path]::Combine('$({directory})', '$({name})'))").Condition = $"'$({directory})' != '' and '$({name})' != ''";
-            wrapper.AddImport($"$({location})").Condition = $"'$({enabled})' != 'false' and Exists('$({location})')";
-        }
-
-        void LocalImport(string position) {
-            string local = ProjectCollection.Escape(Path.Combine(folder, $"{position}.{hookName}.targets"));
+        void Import(string kind, string extension, string position) {
+            string shared = $"$(DirectorySolution{kind}Path)";
+            string local = ProjectCollection.Escape(Path.Combine(folder, $"{position}.{Path.ChangeExtension(Path.GetFileName(path), ".sln.targets")}"));
+            State([($"DirectorySolution{kind}Path", $"$([MSBuild]::GetPathOfFileAbove('Directory.Solution.{extension}', '$(MSBuildProjectDirectory)'))")]);
+            wrapper.AddImport(shared).Condition = $"'$(ImportDirectorySolution{kind})' != 'false' and Exists('{shared}')";
             wrapper.AddImport(local).Condition = $"Exists('{local}')";
         }
 
-        Hook("Before");
-        DirectoryImport("Props", "props");
-        LocalImport("before");
-        ProjectPropertyGroupElement configuration = Properties();
-        configuration.AddProperty("Configuration", ProjectCollection.Escape(solution.GetDefaultConfigurationName())).Condition = "'$(Configuration)' == ''";
-        configuration.AddProperty("Platform", ProjectCollection.Escape(solution.GetDefaultPlatformName())).Condition = "'$(Platform)' == ''";
-        configuration.AddProperty("AspNetConfiguration", "$(Configuration)").Condition = "'$(AspNetConfiguration)' == ''";
-        configuration.AddProperty("SolutionDir", ProjectCollection.Escape(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar));
-        configuration.AddProperty("SolutionExt", ProjectCollection.Escape(Path.GetExtension(path)));
-        configuration.AddProperty("SolutionFileName", ProjectCollection.Escape(solutionName));
-        configuration.AddProperty("SolutionName", ProjectCollection.Escape(Path.GetFileNameWithoutExtension(path)));
-        configuration.AddProperty("SolutionPath", ProjectCollection.Escape(path));
-        configuration.AddProperty("TargetFrameworkVersion", "v4.0").Condition = "'$(TargetFrameworkVersion)' == ''";
-        Hook("After");
-        DirectoryImport("Targets", "targets");
-        LocalImport("after");
+        Import("Props", "props", "before");
+        State(Seq(
+            ("Configuration", solution.GetDefaultConfigurationName()),
+            ("Platform", solution.GetDefaultPlatformName()),
+            ("SolutionDir", folder + Path.DirectorySeparatorChar),
+            ("SolutionExt", Path.GetExtension(path)),
+            ("SolutionFileName", Path.GetFileName(path)),
+            ("SolutionName", Path.GetFileNameWithoutExtension(path)),
+            ("SolutionPath", path)).Map(static row => (row.Item1, ProjectCollection.Escape(row.Item2))));
+        Import("Targets", "targets", "after");
         return toSeq(ProjectInstance.FromProjectRootElement(wrapper, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition }).ImportPaths).Strict();
     }
 

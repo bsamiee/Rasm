@@ -6,11 +6,15 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
+        "msbuild/dist/*.dll",
+        "msbuild/dist/*.deps.json",
+        "msbuild/dist/*.runtimeconfig.json",
         "executors/*/schema.json"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
+        "#/*.dll": "./*.dll",
         "#/*": "./*.ts"
     },
     "exports": {
@@ -18,6 +22,7 @@
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./executors/bench/decode": "./executors/bench/decode.ts",
+        "./msbuild": "./msbuild.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
@@ -25,11 +30,13 @@
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "which": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
+        "@types/which": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {
@@ -43,5 +50,20 @@
             "optional": true
         }
     },
-    "executors": "./executors.json"
+    "executors": "./executors.json",
+    "nx": {
+        "targets": {
+            "pack": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "MsbuildAnalyzer"
+                        ],
+                        "target": "build"
+                    }
+                ]
+            }
+        }
+    }
 }

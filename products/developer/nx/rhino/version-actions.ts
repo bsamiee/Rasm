@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { MSBuild } from '@rasm/nx/msbuild';
+import { MSBuild } from '@rasm/nx-dotnet/msbuild';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Effect, flow, Option, Predicate, Schema, String, Struct } from 'effect';

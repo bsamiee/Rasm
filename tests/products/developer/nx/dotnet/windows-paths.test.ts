@@ -15,7 +15,6 @@ vi.mock(import('node:path'), async (actual) => {
 test('states posix roots, inputs, outputs, and edges for nested and parent-relative projects under Windows path separators', async ({ workspace, report }) => {
     const graph = await workspace
         .write({
-            'Workspace.slnx': '<Solution />\n',
             'build/Shared.props': '<Project />\n',
             ...report({
                 'src/apps/App/App.csproj': {
