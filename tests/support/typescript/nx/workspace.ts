@@ -44,6 +44,7 @@ type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; read
 
 class Workspace {
     readonly #held;
+    readonly #temporary;
     readonly #environment;
     readonly #entered = Effect.acquireDisposable(Effect.sync(() => this.#enter()));
     readonly #fileMaps = new WeakMap<ProjectGraph, FileMapCache>();
@@ -52,17 +53,17 @@ class Workspace {
     constructor() {
         using held = new DisposableStack();
         this.root = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path;
-        const temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-temporary-'))).path;
+        this.#temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-temporary-'))).path;
         this.#environment = {
             NX_DAEMON: 'false',
             ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')),
-            NUGET_PACKAGES: join(temporary, 'nuget', 'packages'),
-            SCCACHE_BASEDIRS: [this.root, temporary].join(delimiter),
+            NUGET_PACKAGES: join(this.#temporary, 'nuget', 'packages'),
+            SCCACHE_BASEDIRS: [this.root, this.#temporary].join(delimiter),
             BASH_ENV: undefined,
-            XDG_CONFIG_HOME: temporary,
-            TMPDIR: temporary,
-            TMP: temporary,
-            TEMP: temporary,
+            XDG_CONFIG_HOME: this.#temporary,
+            TMPDIR: this.#temporary,
+            TMP: this.#temporary,
+            TEMP: this.#temporary,
         };
         held.use(this.#enter());
         this.#held = held.move();
@@ -156,9 +157,16 @@ class Workspace {
         return this;
     }
     nested({ graph, project, target, configuration }: Task, run = 'exit 0') {
-        const plan = join(this.root, '.bin', 'plan.json');
+        const folder = join(this.#temporary, 'nested');
+        const plan = join(folder, 'plan.json');
         const answer = `case "$*" in *--graph=stdout) exec cat '${plan}' ;; esac\n${run}`;
-        return this.write({ '.bin/plan.json': Formatter.formatJson({ tasks: createTaskGraph(graph, {}, [project], [target], configuration, {}) }) }).commands({ npm: answer, npx: answer, pnpm: answer });
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(plan, Formatter.formatJson({ tasks: createTaskGraph(graph, {}, [project], [target], configuration, {}) }));
+        const existing = (process.env['PATH'] ?? '').split(delimiter).filter(String.isNonEmpty);
+        const [local, external] = Array.partition(existing, (entry) => (entry === this.root || entry.startsWith(`${this.root}${sep}`) ? Result.succeed(entry) : Result.fail(entry)));
+        this.commands({ npm: answer, npx: answer, pnpm: answer, yarn: answer, bun: answer, bunx: answer }, { folder, path: external.join(delimiter) });
+        vi.stubEnv('PATH', Array.dedupe([...local, folder, ...external]).join(delimiter));
+        return this;
     }
     environment(set: NodeJS.ProcessEnv = {}) {
         const inherited = Record.filter(process.env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
@@ -232,16 +240,36 @@ class Workspace {
     cached(task: Task) {
         return new Set(getFilesForOutputsBatch(this.root, [Workspace.outputs(task)]).flat());
     }
-    hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
-        const { graph } = task;
-        const { tasks, rows } = scheduled(task);
+    #hash(graph: ProjectGraph, tasks: ReturnType<typeof createTaskGraph>, rows: readonly ReturnType<typeof createTaskGraph>['tasks'][string][], variables: NodeJS.ProcessEnv = process.env) {
         return this.#entered.pipe(
             Effect.andThen(Effect.promise(() => getNxWorkspaceFilesFromContext(this.root, Object.fromEntries(createProjectRootMappings(graph.nodes)), false))),
-            Effect.flatMap(({ externalReferences }) => Effect.forEach(rows, (row) => Effect.promise(() => new InProcessTaskHasher(graph, readNxJsonFromDisk(this.root), externalReferences ?? null, {}).hashTask(row, tasks, variables, this.root)))),
-            Effect.map((hashes) => hashes.map(Struct.get('value')).join()),
+            Effect.flatMap(({ externalReferences }) => {
+                const hasher = new InProcessTaskHasher(graph, readNxJsonFromDisk(this.root), externalReferences ?? null, {});
+                const envs = Record.fromIterableWith(rows, ({ id }) => [id, variables]);
+                return Effect.promise(() => hasher.hashTasks([...rows], tasks, envs, this.root));
+            }),
             Effect.scoped,
             Effect.runPromise,
         );
+    }
+    #stamp(graph: ProjectGraph, tasks: ReturnType<typeof createTaskGraph>, rows: readonly ReturnType<typeof createTaskGraph>['tasks'][string][]) {
+        const needed = rows.filter(({ target }) => {
+            const meta = graph.nodes[target.project]?.data.targets?.[target.target]?.metadata;
+            const launch: unknown = meta?.['launch'];
+            return meta?.['requiresTaskHash'] === true || (Predicate.hasProperty(launch, 'sampling') && !Predicate.hasProperty(launch, 'fresh'));
+        });
+        return Array.match(needed, {
+            onEmpty: () => Promise.resolve(tasks),
+            onNonEmpty: (items) =>
+                this.#hash(graph, tasks, items).then((hashes) => {
+                    const stamped = Record.fromIterableWith(Array.zip(items, hashes), ([{ id }, { value, details }]) => [id, { hash: value, hashDetails: details }]);
+                    return { ...tasks, tasks: Record.map(tasks.tasks, (entry, id) => ({ ...entry, ...stamped[id] })) };
+                }),
+        });
+    }
+    hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
+        const { tasks, rows } = scheduled(task);
+        return this.#hash(task.graph, tasks, rows, variables).then((hashes) => hashes.map(Struct.get('value')).join());
     }
     planned(task: Task) {
         const { target, id } = scheduled(task).task;
@@ -273,10 +301,12 @@ class Workspace {
     }
     execute<O, R>(executor: (options: O, context: ExecutorContext) => AsyncIterable<R>, task: Task, overrides?: object): Promise<R>;
     execute<O>(executor: (options: O, context: ExecutorContext) => Promise<{ readonly success: boolean }> | AsyncIterable<{ readonly success: boolean }>, task: Task, overrides?: object): Promise<{ readonly success: boolean }>;
-    execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R | { readonly success: boolean }> {
-        const running = Array.map(scheduled(task).rows, (row): Promise<R | { readonly success: boolean }> => {
+    async execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R | { readonly success: boolean }> {
+        const { tasks, rows } = scheduled(task);
+        const stamped = await this.#stamp(task.graph, tasks, rows);
+        const running = Array.map(rows, (row): Promise<R | { readonly success: boolean }> => {
             const { target } = row;
-            const context = this.context({ ...task, target: target.target });
+            const context = this.context({ ...task, target: target.target, configuration: target.configuration }, stamped);
             const options = { ...readTargetOptions<O & object>(target, context), ...overrides };
             const native = getExecutorNameForTask(row, task.graph) === 'nx:run-commands';
             const ran = native
@@ -286,7 +316,8 @@ class Workspace {
                 : executor(options, context);
             return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
         });
-        return Promise.all(running).then((ended) => ended.find((each) => Predicate.hasProperty(each, 'success') && !each.success) ?? Array.lastNonEmpty(ended));
+        const ended = await Promise.all(running);
+        return ended.find((each) => Predicate.hasProperty(each, 'success') && !each.success) ?? Array.lastNonEmpty(ended);
     }
     batch<R extends { readonly success: boolean }>(
         executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>,
@@ -294,13 +325,15 @@ class Workspace {
         overrides: object = {},
     ) {
         const taskGraph = createTaskGraph(graph, {}, [...projects], [target], undefined, {});
-        const context = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }, taskGraph), ['projectName', 'targetName']);
+        const baseContext = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }, taskGraph), ['projectName', 'targetName']);
         const run = async (tasks: ReturnType<typeof createTaskGraph>): Promise<readonly (readonly [string, R])[]> => {
-            const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, { ...context, projectName: each.target.project }), ...overrides }));
-            const results = await globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
+            const stamped = await this.#stamp(graph, tasks, Record.values(tasks.tasks));
+            const context = { ...baseContext, taskGraph: stamped };
+            const options = Record.map(stamped.tasks, (each) => ({ ...readTargetOptions<object>(each.target, { ...context, projectName: each.target.project }), ...overrides }));
+            const results = await globalThis.Array.fromAsync(executor(stamped, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
             const [passed, failed] = Array.partition(results, ([task, { success }]) => (success ? Result.succeed(task) : Result.fail(task)));
-            const dependents = calculateReverseDeps(tasks);
-            const left = removeTasksFromTaskGraph(tasks, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
+            const dependents = calculateReverseDeps(stamped);
+            const left = removeTasksFromTaskGraph(stamped, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
             return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await run(left))];
         };
         return run(taskGraph).then(Record.fromEntries);

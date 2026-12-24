@@ -64,6 +64,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         workspace.commands({
             caffeinate: '[ "$1" = "-dims" ] || exit 17\nshift\nexec "$@"',
             dotnet: [
+                '[ "$1" = "restore" ] && exit 0',
                 '[ "$1" = "run" ] && [ "$2" = "--no-build" ] || exit 18',
                 'case " $* " in *" --project "*" --framework net10.0 -- --artifacts $ARTIFACTS_DIR --exporters fulljson "*) ;; *) exit 19 ;; esac',
                 'case "$BENCH_PROFILE" in default|proxy) ;; *) exit 20 ;; esac',
