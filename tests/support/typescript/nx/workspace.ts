@@ -61,6 +61,7 @@ class Workspace {
             NUGET_PACKAGES: join(this.#temporary, 'nuget', 'packages'),
             SCCACHE_BASEDIRS: [this.root, this.#temporary].join(delimiter),
             BASH_ENV: undefined,
+            TERM: 'dumb',
             XDG_CONFIG_HOME: this.#temporary,
             TMPDIR: this.#temporary,
             TMP: this.#temporary,
