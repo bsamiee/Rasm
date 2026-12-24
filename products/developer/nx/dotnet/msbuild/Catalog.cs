@@ -29,7 +29,10 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
         => new VersionRange(version, includeMinVersion: true, Range.MaxVersion, Range.IsMaxInclusive).Satisfies(version)
             && !(version.IsPrerelease && Range is { IsMaxInclusive: false, MaxVersion: { IsPrerelease: false } bound } && version.Version == bound.Version);
 
-    public string Spelled(NuGetVersion version) => new VersionRange(version, Range.IsMinInclusive, Range.MaxVersion, Range.IsMaxInclusive).ToShortString();
+    public string Spelled(NuGetVersion version)
+        => Optional(Range.MinVersion?.OriginalVersion)
+            .Map(stated => (Start: Written.IndexOf(stated, StringComparison.Ordinal), stated.Length))
+            .Match(Some: stated => $"{Written.AsSpan(0, stated.Start)}{version.ToNormalizedString()}{Written.AsSpan(stated.Start + stated.Length)}", None: () => Written);
 }
 
 internal sealed record Manifest(string Id, string Written, NuGetVersion Version, string Band) {

@@ -217,6 +217,7 @@
             NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
             RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
           };
+          links.".cache/nuget-local" = "${config.packages.nuget-local}";
           setup = lib.optionalAttrs isDarwin {
             workloads = ''
               TMPDIR=$(mktemp -d)

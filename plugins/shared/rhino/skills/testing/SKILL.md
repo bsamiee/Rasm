@@ -249,7 +249,7 @@ Template project and its `testconfig.json` hold every other setting:
 
 In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locally through Nx.
 
-- Enter the development shell before restore. NuGet source `local` reads daily SDK packages from `NUGET_LOCAL_SOURCE`
+- Enter the development shell once before the first restore. It links the daily SDK packages at `.cache/nuget-local`, which every later restore reads
 - Run portable suites with `nx test <project>` and hosted suites with `nx test-host <project>`
 - For windowless in-process runs, use `nx test-host <project> -c headless`
 - Import the parent `Directory.Build.props` before `RhinoHost.props` so the harness can set `Configuration` before the SDK reads it

@@ -156,7 +156,6 @@
     <Target Name="FetchFiles" BeforeTargets="CoreCompile" Condition="'@(FetchedFile)' != '' and '$(DesignTimeBuild)' != 'true'">
         <DownloadFile SourceUrl="%(FetchedFile.Identity)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="%(FetchedFile.Sha256)" Retries="3" Condition="!Exists('$(_FetchedStore)%(FetchedFile.Sha256)')" />
         <VerifyFileHash File="$(IntermediateOutputPath)%(FetchedFile.Sha256)" Hash="%(FetchedFile.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedFile.Sha256)')" />
-        <MakeDir Directories="$(_FetchedStore)" Condition="!Exists('$(_FetchedStore)')" />
         <Move SourceFiles="$(IntermediateOutputPath)%(FetchedFile.Sha256)" DestinationFiles="$(_FetchedStore)%(FetchedFile.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedFile.Sha256)')" />
     </Target>
 
