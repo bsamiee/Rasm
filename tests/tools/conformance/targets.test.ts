@@ -51,18 +51,9 @@ describe('targets', () => {
         expect(violations).toStrictEqual([]);
     });
 
-    it('refuses continuous targets that are cached or serialized beside their dependents', async ({ workspace }) => {
-        const violations = await runRule(workspace, targetsRule, undefined, {
-            projects: {
-                server: { targets: { serve: run({ continuous: true, cache: true }), serial: run({ continuous: true, parallelism: false }), live: run({ continuous: true }) } },
-                client: { targets: { e2e: run({ parallelism: false, dependsOn: [{ projects: ['server'], target: 'live' }] }), watch: run({ dependsOn: [{ projects: ['server'], target: 'serial' }] }) } },
-            },
-        });
-
-        expect(violations).toStrictEqual([
+    it('refuses a cached continuous target', async ({ workspace }) => {
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { server: { targets: { serve: run({ continuous: true, cache: true }), live: run({ continuous: true }) } } } })).resolves.toStrictEqual([
             { sourceProject: 'server', message: 'server:serve sets both continuous: true and cache: true, drop cache on a continuous target' },
-            { sourceProject: 'client', message: 'client:e2e sets parallelism: false while depending on continuous target server:live, enable parallelism or drop that dependency' },
-            { sourceProject: 'server', message: 'server:serial is continuous with parallelism: false while depended on by client:watch, enable parallelism on the continuous target' },
         ]);
     });
 

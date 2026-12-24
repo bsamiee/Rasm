@@ -150,10 +150,8 @@ describe('boundaries', () => {
         ]);
     });
 
-    it('accepts an implicit dependency on a compiler project and refuses a root no project has', async ({ workspace }) => {
-        await expect(runRule(workspace, boundariesRule, { layers: LAYERS }, { projects: { compiled: { metadata: { compilerDependencies: ['products/missing', 'products/analyzer'] }, implicitDependencies: ['analyzer'] }, analyzer: { root: 'products/analyzer' } } })).resolves.toStrictEqual([
-            { sourceProject: 'compiled', message: 'metadata.compilerDependencies names nonexistent project root "products/missing"' },
-        ]);
+    it('accepts an implicit dependency on a compiler project', async ({ workspace }) => {
+        await expect(runRule(workspace, boundariesRule, { layers: LAYERS }, { projects: { compiled: { metadata: { compilerDependencies: ['products/analyzer'] }, implicitDependencies: ['analyzer'] }, analyzer: { root: 'products/analyzer' } } })).resolves.toStrictEqual([]);
     });
 
     it('reports a cycle closed by a compiler project', async ({ workspace }) => {

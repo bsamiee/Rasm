@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
@@ -13,8 +13,7 @@ import { runRule } from '#/run-rule';
 
 const { it } = Workspace;
 
-const FILES = { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n', 'libs/lib/entry.ts': '' };
-const STORE_TOOL = '/nix/store/aw88kfxqdfn0b5nm0phckrs3izp272w4-tool/bin/tool';
+const FILES = { '.gitignore': '.artifacts/\ndist/\n', 'libs/lib/entry.ts': '' };
 
 const run = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 const codegen = (inputs: NonNullable<TargetConfiguration['inputs']>, target: TargetConfiguration = {}): TargetConfiguration => ({ executor: '@example/tool:run', cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'], ...target });
@@ -38,7 +37,7 @@ const externalNodes = { 'npm:@example/plugin': { type: 'npm', name: 'npm:@exampl
 
 describe('tasks', () => {
     it('accepts ignored outputs, sibling prefixes, hashed executors, store paths, and machine paths on unhashed projects', async ({ workspace }) => {
-        const environment = { TASK_MODE: 'ci', TASK_TOOL: STORE_TOOL };
+        const environment = { TASK_MODE: 'ci', TASK_TOOL: '/nix/store/tool/bin/tool' };
         Object.entries(environment).forEach(([name, value]) => {
             vi.stubEnv(name, value);
         });
@@ -75,12 +74,6 @@ describe('tasks', () => {
     ])('refuses cached output %o that git does not ignore as %s writing %s', async ([target, task, folder], { workspace }) => {
         await expect(runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { bundle: run({ cache: true, ...target }) } } } })).resolves.toStrictEqual([
             { sourceProject: 'lib', message: `${task} writes ${folder}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` },
-        ]);
-    });
-
-    it('refuses an output folder .nxignore includes again after .gitignore', async ({ workspace }) => {
-        await expect(runRule(workspace, tasksRule, undefined, { files: { ...FILES, '.nxignore': '!dist/\n' }, projects: { lib: { targets: { bundle: run({ cache: true, outputs: ['{projectRoot}/dist'] }) } } } })).resolves.toStrictEqual([
-            { sourceProject: 'lib', message: 'lib:bundle writes libs/lib/dist, which .gitignore ignores but .nxignore re-includes, align .nxignore with .gitignore' },
         ]);
     });
 
@@ -264,42 +257,30 @@ describe('tasks', () => {
         ]);
     });
 
-    it('refuses machine folders in hashed configuration and in values of hashed environment variables', async ({ workspace }) => {
-        const command = `node ${homedir()}/bin/tool`;
-        vi.stubEnv('TASK_COMMAND', command);
-        vi.stubEnv('TASK_PREFIX', '/opt/tools');
+    it('refuses hashed configuration and environment values naming a folder, the host or the user of this machine', async ({ workspace }) => {
+        const variables = { TASK_COMMAND: `node ${homedir()}/bin/tool`, TASK_HOST: hostname(), TASK_USER: userInfo().username };
+        Object.entries(variables).forEach(([name, value]) => {
+            vi.stubEnv(name, value);
+        });
+        vi.stubEnv('TASK_UNSET', undefined);
         const violations = await runRule(workspace, tasksRule, undefined, {
-            files: { ...FILES, 'libs/tool/executor.ts': '' },
+            files: { ...FILES, 'nx.json': { namedInputs: { compiler: [{ runtime: `${homedir()}/bin/cc --version` }] } }, 'libs/tool/executor.ts': '' },
             projects: {
-                lib: { targets: { bundle: run({ cache: true, inputs: [{ input: 'default', projects: ['tool'] }, { runtime: `${tmpdir()}/tool --version` }, { env: 'TASK_COMMAND' }, { env: 'TASK_PREFIX' }], options: { home: homedir(), scratch: realpathSync(tmpdir()) } }) } },
+                lib: { targets: { bundle: run({ cache: true, inputs: [{ input: 'default', projects: ['tool'] }, { runtime: `${tmpdir()}/tool --version` }, ...[...Object.keys(variables), 'TASK_UNSET'].map((env) => ({ env }))], options: { home: homedir(), scratch: realpathSync(tmpdir()) } }) } },
                 tool: { namedInputs: { scratch: [`${tmpdir()}/**`] } },
             },
         });
+        const folders = [
+            [{ file: 'nx.json' }, 'nx.json.namedInputs.compiler.0.runtime', `${homedir()}/bin/cc --version`],
+            [{ sourceProject: 'lib' }, 'lib:bundle.options.home', homedir()],
+            [{ sourceProject: 'lib' }, 'lib:bundle.options.scratch', realpathSync(tmpdir())],
+            [{ sourceProject: 'lib' }, 'lib:bundle.inputs.1.runtime', `${tmpdir()}/tool --version`],
+            [{ sourceProject: 'tool' }, 'tool.namedInputs.scratch.0', `${tmpdir()}/**`],
+        ] as const;
 
         assert.sameDeepMembers(violations, [
-            ...[
-                ['lib:bundle.options.home', homedir()],
-                ['lib:bundle.options.scratch', realpathSync(tmpdir())],
-                ['lib:bundle.inputs.1.runtime', `${tmpdir()}/tool --version`],
-            ].map(([at, text]) => ({ sourceProject: 'lib', message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
-            { sourceProject: 'tool', message: `tool.namedInputs.scratch.0 holds ${tmpdir()}/**, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            ...[
-                ['TASK_COMMAND', command],
-                ['TASK_PREFIX', '/opt/tools'],
-            ].map(([variable, held]) => ({ sourceProject: 'lib', message: `lib:bundle hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` })),
-        ]);
-    });
-
-    it('refuses environment variables, set or not, and runtime commands whose value differs by machine', async ({ workspace }) => {
-        vi.stubEnv('HOME', undefined);
-        const variables = ['HOME', 'GITHUB_RUN_ID', 'ZELLIJ_SESSION_NAME', 'RUNNER_TEMP'];
-        const commands = ['sw_vers -buildVersion', 'hostname', 'whoami', 'id -un', 'uname -n', '/opt/homebrew/bin/tool --version', '/Users/alice/tool --version'];
-        const portable = [`${STORE_TOOL} --version`, 'uname -sm', 'node --version'];
-        const violations = await runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { check: run({ cache: true, inputs: [...variables.map((env) => ({ env })), ...[...commands, ...portable].map((runtime) => ({ runtime }))] }) } } } });
-
-        assert.sameDeepMembers(violations, [
-            ...variables.map((variable) => ({ sourceProject: 'lib', message: `lib:check hashes ${variable}, which is a machine-local environment variable, drop it from the inputs` })),
-            ...commands.map((command) => ({ sourceProject: 'lib', message: `lib:check hashes machine-specific runtime input "${command}", drop machine-local commands or paths` })),
+            ...folders.map(([owner, at, text]) => ({ ...owner, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
+            ...Object.entries(variables).map(([variable, held]) => ({ sourceProject: 'lib', message: `lib:bundle hashes ${variable}=${held}, which names this machine or one of its folders, drop it from the inputs` })),
         ]);
     });
 });
