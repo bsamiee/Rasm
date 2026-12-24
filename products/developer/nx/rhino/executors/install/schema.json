@@ -2,8 +2,7 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "version": 2,
     "type": "object",
-    "properties": { "name": { "type": "string", "minLength": 1, "description": "Name of the Rhino package being installed" }, "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
-    "required": ["name"],
+    "properties": { "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
     "additionalProperties": true,
     "description": "Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager"
 }

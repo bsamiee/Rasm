@@ -132,7 +132,7 @@ local configured: Mapping<String, Step> = new {
         shopt -s globstar
         printf -v classpath '%s:' "${GHIDRA_INSTALL_DIR:?}"/Ghidra/**/lib/*.jar
         javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
-          -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (nix develop)}" \
+          -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing outside the development shell}" \
           "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
           -Xlint:all,-path -d "$classes" -cp "$classpath$JAVAC_PLUGINS" \
           -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}} |& tee "$classes/output"

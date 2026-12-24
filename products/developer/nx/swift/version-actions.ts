@@ -2,7 +2,7 @@ import { extname } from 'node:path';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { XcodeProject } from '#/xcode-project';
@@ -16,8 +16,6 @@ const STRING_ELEMENT = /^<string\b[^>]*(?:\/>|>[^<]*<\/string\s*>)/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString), feed: Schema.optionalKey(Schema.NonEmptyString) });
-
-const decodeFeedMetadata = Schema.decodeUnknownOption(Schema.Struct({ feed: Schema.NonEmptyString }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,49 +41,43 @@ const SwiftVersionActions = versionActions({
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest),
     writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version) : Effect.succeed(XcodeProject.writeVersion(text, version))),
-    readRegistry: ({ options }, metadata) =>
-        Option.match(
-            decodeFeedMetadata(metadata).pipe(
-                Option.map(Struct.get('feed')),
-                Option.orElse(() => Option.fromUndefinedOr(options.feed)),
-            ),
-            {
-                onNone: () => Effect.succeed(null),
-                onSome: Effect.fnUntraced(function* (url) {
-                    const body = yield* HttpClient.get(url).pipe(
-                        Effect.flatMap(
-                            HttpClientResponse.matchStatus({
-                                404: () => Effect.succeedNone,
-                                orElse: Function.flow(
-                                    HttpClientResponse.filterStatusOk,
-                                    Effect.flatMap((response) => response.text),
-                                    Effect.asSome,
-                                ),
-                            }),
-                        ),
+    readRegistry: ({ options: { feed } }) =>
+        UndefinedOr.match(feed, {
+            onUndefined: () => Effect.succeed(null),
+            onDefined: Effect.fnUntraced(function* (url) {
+                const body = yield* HttpClient.get(url).pipe(
+                    Effect.flatMap(
+                        HttpClientResponse.matchStatus({
+                            404: () => Effect.succeedNone,
+                            orElse: Function.flow(
+                                HttpClientResponse.filterStatusOk,
+                                Effect.flatMap((response) => response.text),
+                                Effect.asSome,
+                            ),
+                        }),
+                    ),
+                );
+                const items = yield* Option.match(body, { onNone: () => Effect.succeed(Array.empty<Xml.Element>()), onSome: (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])), Stream.runCollect) });
+                const versions = items.flatMap((item) => {
+                    const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
+                    const enclosure = children.find(({ name }) => name === 'enclosure')?.attributes;
+                    return Option.toArray(
+                        Array.findFirst(['shortVersionString', 'version'], (key) => {
+                            const qualified = `sparkle:${key}`;
+                            const element = children.find(({ name }) => name === key || name === qualified);
+                            return Array.findFirst([element?.children.filter(Predicate.isString).join(''), enclosure?.[qualified]], (text) => Option.fromUndefinedOr(text).pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)));
+                        }),
                     );
-                    const items = yield* Option.match(body, { onNone: () => Effect.succeed(Array.empty<Xml.Element>()), onSome: (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])), Stream.runCollect) });
-                    const versions = items.flatMap((item) => {
-                        const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
-                        const enclosure = children.find(({ name }) => name === 'enclosure')?.attributes;
-                        return Option.toArray(
-                            Array.findFirst(['shortVersionString', 'version'], (key) => {
-                                const qualified = `sparkle:${key}`;
-                                const element = children.find(({ name }) => name === key || name === qualified);
-                                return Array.findFirst([element?.children.filter(Predicate.isString).join(''), enclosure?.[qualified]], (text) => Option.fromUndefinedOr(text).pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)));
-                            }),
-                        );
-                    });
-                    return (
-                        Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
-                        Array.head(versions).pipe(
-                            Option.map((currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` })),
-                            Option.getOrNull,
-                        )
-                    );
-                }),
-            },
-        ),
+                });
+                return (
+                    Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
+                    Array.head(versions).pipe(
+                        Option.map((currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` })),
+                        Option.getOrNull,
+                    )
+                );
+            }),
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
@@ -7,7 +8,7 @@ import { Manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const isArchive = Schema.is(Schema.Struct({ source: Schema.Literal('archive') }));
+const decodeArchive = Schema.decodeUnknownOption(Schema.Struct({ source: Schema.Literal('archive'), url: Schema.NonEmptyString }));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -15,17 +16,13 @@ const ClaudeCodeVersionActions: versionActions['Class'] = versionActions({ optio
     readVersion: ({ manifest, file }) => Effect.fromNullishOr(manifest.version).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'version' }, file))),
     writeVersion: ({ text, file }, next) => Effect.map(versionActions.requireStableSemver(next, file), (version) => NxWorkspace.editJson(text, [[['version'], version]])),
     updateVersion: Effect.fnUntraced(
-        function* ({ actions: { projectGraphNode, releaseGroup }, tree, options: { marketplace }, read }, version) {
-            const [
-                text,
-                {
-                    manifest: { name },
-                },
-            ] = yield* Effect.all([versionActions.readText(tree, marketplace), read()]);
-            const index = yield* Effect.flatMap(NxWorkspace.decode(Manifest.Marketplace, marketplace)(text), ({ plugins }) => Effect.fromOption(Array.findFirstIndex(plugins, (row) => row.name === name && isArchive(row.source))));
+        function* ({ manifest: { name } }, version, { actions: { projectGraphNode, releaseGroup }, tree, options: { marketplace } }) {
+            const text = yield* versionActions.readText(tree, marketplace);
+            const { plugins } = yield* NxWorkspace.decode(Manifest.Marketplace, marketplace)(text);
+            const { index, archive } = yield* Effect.fromOption(Array.findFirst(plugins, (row, at) => (row.name === name ? Option.map(decodeArchive(row.source), (source) => ({ index: at, archive: posix.basename(source.url) })) : Option.none())));
             const { hostname, slug } = yield* Release.githubRepo(releaseGroup, marketplace);
             const gitTag = Release.gitTag({ version, releaseTagPattern: releaseGroup.releaseTag.pattern, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name });
-            const url = `https://${hostname}/${slug}/releases/download/${gitTag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(`${name}.zip`)}`;
+            const url = `https://${hostname}/${slug}/releases/download/${gitTag.split('/').map(encodeURIComponent).join('/')}/${archive}`;
             return [
                 {
                     file: marketplace,

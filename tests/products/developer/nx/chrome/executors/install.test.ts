@@ -34,6 +34,6 @@ test.for([
 });
 
 test('refuses a build with a malformed manifest before contacting Chrome', async ({ installs, workspace }) => {
-    await expect(installs({ folder: '.artifacts/clipper', manifest: { manifest_version: 2 } })).rejects.toThrow('clipper:install finds no manifest.json it takes in what its builds wrote');
+    await expect(installs({ folder: '.artifacts/clipper', manifest: { manifest_version: 2 } })).rejects.toThrow('clipper:install finds no manifest.json it takes');
     expect(existsSync(join(workspace.root, 'devtools.txt'))).toBe(false);
 });

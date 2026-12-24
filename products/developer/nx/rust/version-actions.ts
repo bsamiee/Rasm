@@ -118,7 +118,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
             const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
             return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
         }),
-    updateVersion: ({ read }, newVersion) => Effect.map(read(), ({ manifest: { patch, version } }) => patch([{ ...version, value: newVersion }])),
+    updateVersion: ({ manifest: { patch, version } }, newVersion) => Effect.succeed(patch([{ ...version, value: newVersion }])),
     updateDependencies: Effect.fnUntraced(function* ({ actions, read }, { projectGraph, dependenciesToUpdate }) {
         const { manifest } = yield* read();
         const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);

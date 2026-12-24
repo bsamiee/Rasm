@@ -1,16 +1,13 @@
-import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Listing } from '@rasm/web-extension/listing';
 import { Manifest } from '@rasm/web-extension/manifest';
-import { readManifest } from '@rasm/web-extension/manifest.node';
 import { WebStore } from '@rasm/web-extension/web-store';
-import { Cause, Effect, Option, Pull, Schema, SemVer, Struct } from 'effect';
+import { Cause, Effect, Option, Pull, Schema, SemVer } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeReleased = Schema.decodeUnknownOption(Schema.Struct({ file: Schema.NonEmptyString }));
 const isVersionCore = Schema.is(Manifest.fields.version);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -31,7 +28,7 @@ const ChromeVersionActions: versionActions['Class'] = versionActions({ manifests
         ]);
     }),
     readRegistry: Effect.fnUntraced(
-        function* ({ tree, root, options, read }, metadata) {
+        function* ({ tree, root, options, read }) {
             const storePath = joinPathFragments(root, Listing.file);
             const listing = yield* Effect.fromOption(Option.fromNullishOr(tree.read(storePath, 'utf-8')), () => Cause.Done(`${storePath} does not exist`)).pipe(Effect.flatMap(NxWorkspace.decode(Listing.Json, storePath, Listing.decoding)));
             const item = yield* Effect.fromOption(Option.fromNullishOr(listing.item), () => Cause.Done(`${storePath} states no item`));
@@ -39,12 +36,12 @@ const ChromeVersionActions: versionActions['Class'] = versionActions({ manifests
                 WebStore.connect(options),
                 Effect.fromOption(() => Cause.Done(`${options.credential} or ${options.publisher} not set`)),
             );
-            const local = yield* Option.match(decodeReleased(metadata), { onSome: ({ file }) => Effect.asSome(readManifest(resolve(tree.root, file))), onNone: () => read().pipe(Effect.map(Struct.get('manifest')), Effect.option) });
+            const local = yield* Effect.option(read());
             const status = yield* store.status(item);
             return {
                 currentVersion: local.pipe(
-                    Option.filter(({ version }) => status.live.includes(version)),
-                    Option.match({ onNone: () => status.latest, onSome: ({ display }) => display }),
+                    Option.filter(({ manifest: { version } }) => status.live.includes(version)),
+                    Option.match({ onNone: () => status.latest, onSome: ({ manifest: { display } }) => display }),
                 ),
                 logText: `${WebStore.dashboard}: ${status.summary}`,
             };

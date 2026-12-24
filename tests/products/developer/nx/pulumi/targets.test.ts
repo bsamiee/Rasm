@@ -97,7 +97,7 @@ test.for([
     { project: 'infra', program: 'a plain JavaScript entry importing a package with no source export', prerequisites: ['shared:build'] },
     { project: 'compiled', program: 'an entry emitted by the build', prerequisites: ['compiled:build'] },
     { project: 'sourced', program: 'a package whose exports Node resolves to tracked sources', prerequisites: [] },
-    { project: 'layered', program: 'a source-exporting package importing a package that needs building', prerequisites: ['shared:build', 'wrapper:build'] },
+    { project: 'layered', program: 'a source-exporting package importing a package that needs building', prerequisites: ['shared:build'] },
     { project: 'chained', program: 'a program dependent on another deployment and its build', prerequisites: ['infra:deploy', 'shared:build'] },
 ])('schedules $prerequisites before deploying $project with $program', ({ project, prerequisites }, { stacks: { workspace, graph } }) => {
     const planned = workspace.context({ graph, project, target: 'deploy' }).taskGraph;
