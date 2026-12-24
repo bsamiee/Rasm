@@ -1,0 +1,64 @@
+import { basename, dirname, format, join, parse, posix } from 'node:path';
+import { arch, platform } from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { escapeGlob, hashArray } from '@nx/devkit';
+import { NxError } from '@rasm/nx/errors';
+import { Runtime } from '@rasm/nx/runtime';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { run } from '@rasm/process/child/run';
+import { Boolean, Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
+import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
+import { hashWithWorkspaceContext } from 'nx/src/utils/workspace-context';
+import which from 'which';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnostics_IPC: '0' } as const;
+const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
+const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Limits = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const settings = (folder: string) => NxWorkspace.ancestorsOrSelf(folder).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}'));
+
+const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const missing = (expected: string) => NxError.of({ _tag: 'Missing', expected }, 'MSBuild');
+    const dotnet = yield* Effect.promise(() => which('dotnet', { nothrow: true })).pipe(
+        Effect.flatMap(Effect.fromNullishOr),
+        Effect.mapError(() => missing('dotnet')),
+    );
+    const cwd = dirname(PROJECT);
+    const folder = NxWorkspace.relativize(workspaceRoot, cwd);
+    const [packaged, source] = yield* Effect.all([fs.exists(PACKAGED), fs.exists(PROJECT)], { concurrency: 'unbounded' });
+    const editable = source && NxWorkspace.isContained(folder);
+    const shipped = packaged ? Effect.succeed({ dotnet, binary: PACKAGED, sources: [], installed: [PACKAGED] }) : missing(NxWorkspace.relativize(workspaceRoot, PACKAGED));
+    const published = Effect.gen(function* () {
+        const sources = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,packages.lock.json}'), ...settings(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.targets'];
+        const options = ['-property:RunAnalyzers=false'];
+        const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), run([dotnet, '--version'], { cwd, env: ENVIRONMENT }), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
+        const store = join(dirname(sharedDataDirectory(workspaceRoot, 'cache')), parse(PROJECT).name);
+        const directory = join(store, hashArray([host, sdk.stdout.trim(), platform, arch, ...options, digest]));
+        const binary = join(directory, basename(PACKAGED));
+        const absent = Effect.map(fs.exists(binary), Boolean.not);
+        const publish = Effect.gen(function* () {
+            const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
+            const output = join(stage, 'publish');
+            yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, ...options], { cwd, env: ENVIRONMENT });
+            yield* fs.rename(output, directory);
+        });
+        yield* Runtime.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
+        return { dotnet, binary, sources, installed: [] };
+    });
+    return yield* editable ? Effect.scoped(published) : shipped;
+});
+
+const MsbuildAnalyzer = { environment: ENVIRONMENT, variables: Struct.keys(Limits.fields), maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))), settings, locate } as const;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { MsbuildAnalyzer };

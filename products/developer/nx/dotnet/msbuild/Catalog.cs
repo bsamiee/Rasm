@@ -1,9 +1,6 @@
 using System.Collections.Generic;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Xml;
-using System.Xml.Linq;
 using LanguageExt.ClassInstances;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
@@ -219,27 +216,9 @@ internal static partial class Catalog {
     }
 
     private static int Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
-        (string Path, Encoding Encoding, string Text)[] edits =
-            [.. from file in moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject.FullPath, StringComparer.Ordinal)
-                let encoding = file.First().Pin.Element.ContainingProject.Encoding
-                let pins = file.ToFrozenDictionary(static move => (move.Pin.Element.Location.Line, move.Pin.Element.Location.Column), static move => (move.Pin.Range, move.Spelled))
-                select (file.Key, encoding, Aligned(string.Concat(Edited(file.Key, File.ReadAllText(file.Key, encoding), pins))))];
-        toSeq(edits).Filter(_ => !dry).Iter(static file => {
-            string staging = Path.Combine(Path.GetDirectoryName(file.Path.AsSpan()).ToString(), Path.GetRandomFileName());
-            FileStream stream = new(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            try {
-                using (stream) {
-                    using StreamWriter output = new(stream, file.Encoding, leaveOpen: true);
-                    output.Write(file.Text);
-                }
-
-                if (!OperatingSystem.IsWindows())
-                    File.SetUnixFileMode(staging, File.GetUnixFileMode(file.Path));
-                File.Replace(staging, file.Path, destinationBackupFileName: null);
-            } finally {
-                File.Delete(staging);
-            }
-        });
+        toSeq(moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject, static move => (move.Pin.Element.Location, move.Pin.Written, move.Spelled)))
+            .Filter(_ => !dry)
+            .Iter(static file => File.WriteAllText(file.Key.FullPath, Aligned(Edited(File.ReadAllText(file.Key.FullPath, file.Key.Encoding), file)), file.Key.Encoding));
         moves.Iter(static move => Console.Out.WriteLine($"{string.Join(", ", move.Pin.Ids)}: {move.Pin.Written} -> {move.Spelled}"));
         return 0;
     }
@@ -249,30 +228,11 @@ internal static partial class Catalog {
         return Commented.Replace(text, match => match.Groups["row"].Value.PadRight(column));
     }
 
-    private static Seq<ReadOnlyMemory<char>> Edited(string path, string text, FrozenDictionary<(int Line, int Column), (VersionRange Range, string Spelled)> spelled) {
-        int[] lines = [0, .. text.Index().Where(at => at.Item is '\n' || (at.Item is '\r' && (at.Index + 1 == text.Length || text[at.Index + 1] is not '\n'))).Select(static at => at.Index + 1)];
-        int Offset(IXmlLineInfo at) => lines[at.LineNumber - 1] + at.LinePosition - 1;
-        (XObject Node, string Version)[] selected =
-            [.. from element in XDocument.Parse(text, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Descendants()
-                from node in element.Attributes().Append<XObject>(element)
-                let location = (IXmlLineInfo)node
-                let pin = spelled.GetValueOrDefault((location.LineNumber, location.LinePosition - 1))
-                where pin.Range is { } before && VersionRange.TryParse(node is XAttribute attribute ? attribute.Value : element.Value, out VersionRange? range) && range.Equals(before)
-                select (node, pin.Spelled)];
-        if (selected.Length != spelled.Count)
-            throw new InvalidDataException($"{path} changed while resolving its catalog versions.");
-        (int Start, int End, string Version)[] edits =
-            [.. from position in selected
-                let quote = position.Node is XAttribute ? text.IndexOfAny(['"', '\''], Offset(position.Node)) : -1
-                from part in position.Node is XElement owner
-                    ? owner.Nodes().OfType<XText>().Where(static value => !string.IsNullOrWhiteSpace(value.Value)).Index()
-                        .Select(held => (Start: Offset(held.Item), Close: held.Item is XCData ? "]]>" : "<", Version: held.Index is 0 ? position.Version : ""))
-                    : [(Start: quote + 1, Close: text[quote].ToString(), position.Version)]
-                let end = text.IndexOf(part.Close, part.Start, StringComparison.Ordinal)
-                let content = text.AsMemory(part.Start, end - part.Start).TrimStart()
-                select (end - content.Length, end - content.Length + content.TrimEnd().Length, part.Version)];
-        return toSeq(edits.Append((Start: text.Length, End: text.Length, Version: "")).Index())
-            .Bind(held => Seq(text.AsMemory((held.Index is 0 ? 0 : edits[held.Index - 1].End)..held.Item.Start), held.Item.Version.AsMemory()))
-            .Strict();
+    private static string Edited(string text, IEnumerable<(ElementLocation Location, string Written, string Spelled)> moves) {
+        int[] lines = [0, .. text.Index().Where(static at => at.Item is '\n').Select(static at => at.Index + 1)];
+        return moves
+            .Select(move => (Start: text.IndexOf(move.Written, lines[move.Location.Line - 1] + move.Location.Column - 1, StringComparison.Ordinal), move.Written, move.Spelled))
+            .OrderByDescending(static move => move.Start)
+            .Aggregate(text, static (held, move) => held.Remove(move.Start, move.Written.Length).Insert(move.Start, move.Spelled));
     }
 }

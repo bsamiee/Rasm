@@ -7,16 +7,12 @@
         "dist/**/*.d.ts",
         "executors.json",
         "generators.json",
-        "msbuild/dist/*.dll",
-        "msbuild/dist/*.deps.json",
-        "msbuild/dist/*.runtimeconfig.json",
         "executors/*/schema.json",
         "generators/*/schema.json"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*.dll": "./*.dll",
         "#/*": "./*.ts"
     },
     "exports": {
@@ -33,8 +29,6 @@
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
         "./launch": "./launch.ts",
-        "./msbuild": "./msbuild.ts",
-        "./msbuild-analyzer": "./msbuild-analyzer.ts",
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
         "./release": "./release.ts",
@@ -76,20 +70,5 @@
         }
     },
     "executors": "./executors.json",
-    "generators": "./generators.json",
-    "nx": {
-        "targets": {
-            "pack": {
-                "dependsOn": [
-                    "...",
-                    {
-                        "projects": [
-                            "MsbuildAnalyzer"
-                        ],
-                        "target": "build"
-                    }
-                ]
-            }
-        }
-    }
+    "generators": "./generators.json"
 }

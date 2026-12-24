@@ -10,6 +10,9 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
@@ -19,6 +22,7 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
+        "@rasm/nx-dotnet": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },

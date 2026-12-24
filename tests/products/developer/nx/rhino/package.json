@@ -31,7 +31,7 @@
                     "...",
                     "{workspaceRoot}/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
                     {
-                        "dependentTasksOutputFiles": "libs/typescript/developer/nx/msbuild/dist/**"
+                        "dependentTasksOutputFiles": "products/developer/nx/dotnet/msbuild/dist/**"
                     },
                     {
                         "runtime": "dotnet --version"

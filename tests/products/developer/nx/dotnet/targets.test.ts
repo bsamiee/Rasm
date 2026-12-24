@@ -6,7 +6,7 @@ import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { format as formatter } from '@rasm/nx-dotnet/executors/format/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Option, Record, Schema, Struct } from 'effect';
+import { Option, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -123,45 +123,20 @@ describe('format project', () => {
         await expect(checked('release')).rejects.toThrow(/refused in Release/v);
     });
 
-    it('groups format style runs by compilerDependencies, isolates failing siblings, and fails projects reported only in report.json', async ({ workspace, report, scratch }) => {
-        const graph = await workspace
-            .write({
-                'libs/Clean/Clean.cs': 'namespace Clean;\ninternal static class Clean;\n',
-                'libs/Dirty/Dirty.cs': 'namespace Dirty;\nstatic class Dirty;\n',
-                'libs/Reported/Reported.cs': 'namespace Reported;\nstatic class Reported;\n',
-                'libs/Extra/Extra.cs': 'namespace Extra;\ninternal static class Extra;\n',
-                ...report({
-                    'libs/Clean/Clean.csproj': { references: [{ root: 'tools/A', declared: 'libs/Clean/Clean.csproj', linked: false, copied: false, namedOutput: true }] },
-                    'libs/Dirty/Dirty.csproj': { references: [{ root: 'tools/A', declared: 'libs/Dirty/Dirty.csproj', linked: false, copied: false, namedOutput: true }] },
-                    'libs/Reported/Reported.csproj': { references: [{ root: 'tools/A', declared: 'libs/Reported/Reported.csproj', linked: false, copied: false, namedOutput: true }] },
-                    'libs/Extra/Extra.csproj': { references: [{ root: 'tools/B', declared: 'libs/Extra/Extra.csproj', linked: false, copied: false, namedOutput: true }] },
-                }),
-            })
-            .graph(plugin);
+    it('groups format style runs by compilerDependencies and fails the projects its findings name', async ({ workspace, report, scratch }) => {
+        const analyzed = { Clean: 'tools/A', Dirty: 'tools/A', Extra: 'tools/B' };
+        const graph = await workspace.write(report(Record.mapEntries(analyzed, (root, name) => [`libs/${name}/${name}.csproj`, { references: [{ root, declared: `libs/${name}/${name}.csproj`, linked: false, copied: false, namedOutput: true }] }]))).graph(plugin);
         const log = join(scratch('dotnet-format-cohorts-'), 'runs.log');
-        const dirtyProject = join(workspace.root, 'libs/Dirty/Dirty.csproj');
-        const reportedFile = join(workspace.root, 'libs/Reported/Reported.cs');
-        const reportJson = Formatter.formatJson([{ FilePath: reportedFile, FileChanges: [{ LineNumber: 2, CharNumber: 1, FormatDescription: 'warning IDE0040: Accessibility modifiers required' }] }]);
-        workspace.commands({
-            dotnet: [
-                '[ "$1" = "--version" ] && echo 10.0.100 && exit 0',
-                '[ "$1" = "restore" ] && exit 0',
-                'report=""',
-                'prev=""',
-                'for arg in "$@"; do [ "$prev" = "--report" ] && report="$arg"; prev="$arg"; done',
-                `printf '%s\\n' "$*" >> '${log}'`,
-                `case " $* " in *" libs/Dirty/ "*) printf '%s\\n' '${dirtyProject}(2,1): warning IDE0040: Accessibility modifiers required [${dirtyProject}]' >&2; [ -n "$report" ] && printf '%s' '${reportJson}' > "$report"; exit 2 ;; esac`,
-            ].join('\n'),
-        });
+        const dirty = join(workspace.root, 'libs/Dirty/Dirty.csproj');
+        const finding = `${join(workspace.root, 'libs/Dirty/Dirty.cs')}(2,1): warning IDE0040: Accessibility modifiers required [${dirty}]`;
+        workspace.commands({ dotnet: `[ "$1" = "format" ] || exit 0\nprintf '%s\\n' "$*" >> '${log}'\ncase " $* " in *" libs/Dirty/ "*) printf '%s\\n' '${finding}' >&2; exit 2 ;; esac` });
 
         const checkGraph = { ...graph, nodes: Record.map(graph.nodes, (node) => ({ ...node, data: { ...node.data, targets: Record.map(node.data.targets ?? {}, (config, name) => (name === 'check--dotnet' ? { ...config, dependsOn: [] } : config)) } })) };
-        const ran = await workspace.batch(formatter, { graph: checkGraph, projects: ['Clean', 'Dirty', 'Reported', 'Extra'], target: 'check--dotnet' });
-        const runs = readFileSync(log, 'utf-8').trim().split('\n');
+        const ran = await workspace.batch(formatter, { graph: checkGraph, projects: ['Clean', 'Dirty', 'Extra'], target: 'check--dotnet' });
 
-        expect({ runs: runs.length, outcomes: Record.map(ran, ({ success }) => success), reportedOutput: ran['Reported:check--dotnet']?.terminalOutput }).toStrictEqual({
+        expect({ runs: readFileSync(log, 'utf-8').trim().split('\n').length, outcomes: Record.map(ran, Struct.pick(['success', 'terminalOutput'])) }).toStrictEqual({
             runs: 2,
-            outcomes: { 'Clean:check--dotnet': true, 'Dirty:check--dotnet': false, 'Reported:check--dotnet': false, 'Extra:check--dotnet': true },
-            reportedOutput: `${reportedFile}(2,1): warning IDE0040: Accessibility modifiers required`,
+            outcomes: { 'Clean:check--dotnet': { success: true, terminalOutput: '' }, 'Dirty:check--dotnet': { success: false, terminalOutput: finding }, 'Extra:check--dotnet': { success: true, terminalOutput: '' } },
         });
     });
 });

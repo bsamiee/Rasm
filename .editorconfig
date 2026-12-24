@@ -109,7 +109,7 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.MA0004.severity = none
 
-[libs/typescript/developer/nx/msbuild/Program.cs]
+[products/developer/nx/dotnet/msbuild/Program.cs]
 # MSBuild loads public logger classes alone
 dotnet_diagnostic.CA1515.severity = none
 

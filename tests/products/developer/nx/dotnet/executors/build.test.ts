@@ -186,12 +186,8 @@ describe('one MSBuild run per batch', () => {
 });
 
 describe('batch order', () => {
-    test.for([
-        { label: 'topological', order: ['c', 'b', 'a', 'd'] as const },
-        { label: 'reverse', order: ['a', 'b', 'c', 'd'] as const },
-    ])('runs together the projects waiting for no other task and leaves the rest to the next run ($label input)', async ({ order }, { workspace, analyzer }) => {
+    const it = test.extend('runs', ({ analyzer }) => {
         const log = join(analyzer.folder, 'runs.log');
-        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
         analyzer.command(`exec "${execPath}" --input-type=module -e '
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -199,35 +195,33 @@ const [, log, , subject] = process.argv;
 const listed = basename(subject) === "batch.proj" ? readFileSync(join(dirname(subject), "projects"), "utf-8").split("\\n") : [];
 appendFileSync(log, (listed.length > 0 ? listed : [subject]).map((file) => basename(file)).join(" ") + "\\n");
 listed.forEach((project) => console.error(JSON.stringify({ project, success: true, terminalOutput: "", startTime: 0, endTime: 0 })));' "${log}" "$@"`);
+        return () => [...String.linesIterator(readFileSync(log, 'utf-8'))];
+    });
+
+    it.for([
+        { label: 'topological', order: ['c', 'b', 'a', 'd'] as const },
+        { label: 'reverse', order: ['a', 'b', 'c', 'd'] as const },
+    ])('runs together the projects waiting for no other task and leaves the rest to the next run ($label input)', async ({ order }, { workspace, runs }) => {
+        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
 
         const built = await workspace.batch(build, { graph, projects: order, target: 'build' });
 
         expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'a:build': true, 'b:build': true, 'c:build': true, 'd:build': true });
-        expect([...String.linesIterator(readFileSync(log, 'utf-8'))]).toStrictEqual(['c.csproj d.csproj', 'b.csproj', 'a.csproj']);
+        expect(runs()).toStrictEqual(['c.csproj d.csproj', 'b.csproj', 'a.csproj']);
     });
 
-    test('batches projects with compatible solution configurations together and splits conflicting mappings', async ({ workspace, analyzer }) => {
-        const log = join(analyzer.folder, 'solution-runs.log');
+    it('batches projects reaching different projects of one configuration, apart from those building every project in it', async ({ workspace, runs }) => {
+        const solutions = { first: { 'first/first.csproj': 'Interface|AnyCPU', 'shared/shared.csproj': 'Release|AnyCPU' }, second: { 'second/second.csproj': 'Interface|AnyCPU' }, uniform: {} };
         const graph = await workspace
             .write({
                 ...BUILD_CHECK,
-                ...Record.mapEntries(
-                    { first: { 'first/first.csproj': 'Interface|AnyCPU', 'shared/shared.csproj': 'Release|AnyCPU' }, second: { 'second/second.csproj': 'Interface|AnyCPU', 'shared/shared.csproj': 'Release|AnyCPU' }, conflict: { 'conflict/conflict.csproj': 'Interface|AnyCPU', 'shared/shared.csproj': 'Debug|AnyCPU' } },
-                    (solution, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { build: { executor: '@rasm/nx-dotnet:build', options: { project: `${name}/${name}.csproj`, command: ['msbuild', '-t:Build', '-p:Configuration=Interface'], solution } } } })],
-                ),
+                ...Record.mapEntries(solutions, (solution, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { build: { executor: '@rasm/nx-dotnet:build', options: { project: `${name}/${name}.csproj`, command: ['msbuild', '-t:Build', '-p:Configuration=Interface'], solution } } } })]),
             })
             .graph({});
-        analyzer.command(`exec "${execPath}" --input-type=module -e '
-import { appendFileSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-const [, log, , subject] = process.argv;
-const listed = basename(subject) === "batch.proj" ? readFileSync(join(dirname(subject), "projects"), "utf-8").split("\\n") : [];
-appendFileSync(log, (listed.length > 0 ? listed : [subject]).map((file) => basename(file)).join(" ") + "\\n");
-listed.forEach((project) => console.error(JSON.stringify({ project, success: true, terminalOutput: "", startTime: 0, endTime: 0 })));' "${log}" "$@"`);
 
-        const built = await workspace.batch(build, { graph, projects: ['first', 'second', 'conflict'], target: 'build' });
+        const built = await workspace.batch(build, { graph, projects: ['first', 'second', 'uniform'], target: 'build' });
 
-        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'conflict:build': true });
-        expect([...String.linesIterator(readFileSync(log, 'utf-8'))]).toStrictEqual(['first.csproj second.csproj', 'conflict.csproj']);
+        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'uniform:build': true });
+        expect(runs()).toStrictEqual(['first.csproj second.csproj', 'uniform.csproj']);
     });
 });
