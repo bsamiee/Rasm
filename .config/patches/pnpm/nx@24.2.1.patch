@@ -639,3 +639,33 @@ index d38a35703a42e99bc99465a63d26e97599aec7b4..f020028b515d109a3274bfd14c97e5cc
 diff --git a/readme-template.md b/readme-template.md
 deleted file mode 100644
 index 8ecc43fa4f383931d0e995d9c16998906aaa5da1..0000000000000000000000000000000000000000
+diff --git a/schemas/nx-schema.json b/schemas/nx-schema.json
+index a6f290c7be4c462bfeb088bf5f79a7c969de6e85..1d7b961e60bd632de5617a2a9f9102efde830dcf 100644
+--- a/schemas/nx-schema.json
++++ b/schemas/nx-schema.json
+@@ -1189,6 +1189,10 @@
+                     "type": "string",
+                     "description": "The name of the target."
+                   },
++                  "configuration": {
++                    "type": "string",
++                    "description": "The configuration the dependency runs under, in place of the one the command names."
++                  },
+                   "params": {
+                     "type": "string",
+                     "description": "Configuration for params handling.",
+diff --git a/schemas/project-schema.json b/schemas/project-schema.json
+index 3196262c0ee7c085c7ac6565a1f4e8a19d8a1111..9318177f2bded6852ab0ca84b05679e0dcb2affe 100644
+--- a/schemas/project-schema.json
++++ b/schemas/project-schema.json
+@@ -102,6 +102,10 @@
+                       "type": "string",
+                       "description": "The name of the target."
+                     },
++                    "configuration": {
++                      "type": "string",
++                      "description": "The configuration the dependency runs under, in place of the one the command names."
++                    },
+                     "params": {
+                       "type": "string",
+                       "description": "Configuration for params handling.",
