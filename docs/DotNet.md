@@ -351,6 +351,7 @@ Commands:
 Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
 - `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
+- Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host runs on the system loader, which loads a Nix runtime on NixOS alone
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
 - Suites fail on skips, warnings, or fewer than one test. Crashes and hangs write a dump, and the run prints its path
 - `test` and `test-host` seed xUnit from the task hash, `explore` prints a fresh seed uncached, and `--seed=<n>` on `test` replays it
