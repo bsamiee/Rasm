@@ -15,6 +15,7 @@ recheck_after_fix = true
 
 local configured: Mapping<String, Step> = new {
   local bash = "bash -o errexit -o pipefail -c"
+  local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
 
   local function reads(run: String): CommandSpec = new CommandSpec {
     command = run
@@ -32,7 +33,7 @@ local configured: Mapping<String, Step> = new {
     local scan = "ast-grep scan --error=no-suppress-all --error=unused-suppression --format sarif"
     glob =
       List(
-        "**/*.{bash,sh,bats,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp,swift,swiftinterface,json,jsonc}",
+        "**/*.{bash,sh,bats,\(cFamily),swift,swiftinterface,json,jsonc}",
         "sgconfig.yml",
         "tools/ast-grep/**/*.{yml,yaml}",
       )
@@ -237,7 +238,7 @@ local configured: Mapping<String, Step> = new {
   // --- [C_FAMILY]
 
   ["clang-format"] = new Step {
-    glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
+    glob = "**/*.{\(cFamily)}"
     batch = true
     depends = "ast-grep"
     check = reads("clang-format --fail-on-incomplete-format --dry-run -Werror {{files}}")

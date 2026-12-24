@@ -19,7 +19,7 @@ cache-mode: none
 
 defaults:
     run:
-        shell: nix develop --no-update-lock-file .#deploy --command bash --noprofile --norc -eo pipefail {0}
+        shell: bash -c "nix develop --no-update-lock-file .#deploy --command bash --noprofile --norc -eo pipefail $0" {0}
 
 # --- [JOBS] -----------------------------------------------------------------------------
 
@@ -106,10 +106,6 @@ jobs:
                   NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |-
-                  packages=(harfbuzz icu4x page-validation typography-data)
-                  outputs="$(nix build --out-link "${RUNNER_TEMP}/generator" --print-out-paths "${packages[@]/#/.#packages.x86_64-linux.}")"
-                  mapfile -t paths <<< "${outputs}"
-                  "${NIKS3}" push --auth-token-script "${TOKEN}" "${paths[@]}"
-                  for index in "${!packages[@]}"; do
-                      "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${packages[index]}" "${paths[index]}"
-                  done
+                  generators="$(nix build --out-link "${RUNNER_TEMP}/generators" --print-out-paths .#generators)"
+                  "${NIKS3}" push --auth-token-script "${TOKEN}" "${generators}"
+                  "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-generators" "${generators}"

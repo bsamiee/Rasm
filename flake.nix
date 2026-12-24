@@ -65,13 +65,7 @@
                   postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
                 };
             };
-          in
-          {
-            packages = {
-              inherit (pkgs) claude-code;
-              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
-            }
-            // lib.optionalAttrs (system == "x86_64-linux") {
+            generators = {
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
               icu4x = product ./libs/typescript/typography/icu/icu4x.nix {
@@ -79,6 +73,15 @@
               };
               page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
+          in
+          {
+            packages = {
+              inherit (pkgs) claude-code;
+              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
+            }
+            // lib.optionalAttrs (system == "x86_64-linux") (
+              generators // { generators = pkgs.linkFarmFromDrvs "generators" (lib.attrValues generators); }
+            );
           };
       }
     );

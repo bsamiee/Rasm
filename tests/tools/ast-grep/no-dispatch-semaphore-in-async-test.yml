@@ -1,0 +1,17 @@
+id: no-dispatch-semaphore-in-async
+valid:
+    - 'struct Queue { let gate: Gate; func run() async { self.gate.wait() } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() { gate.wait() } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run(gate: Gate) async { gate.wait() } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { let gate = Gate(); gate.wait() } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { guard let gate = next() else { return }; gate.wait() } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { if let gate = next() { gate.wait() } } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { for gate in gates { gate.wait() } } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { each { gate in gate.wait() } } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { Task { [gate = next()] in gate.wait() } } }'
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { other.gate.wait() } }'
+invalid:
+    - 'final class Queue { let gate: DispatchSemaphore; func run() async { gate.wait() } }'
+    - 'final class Queue { let gate = DispatchSemaphore(value: 0); func run() async { Task { self.gate.wait() } } }'
+    - 'final class Queue { static let shared: DispatchSemaphore; func run() async { Queue.shared.wait() } }'
+    - 'func run(gate: DispatchSemaphore) async { gate.wait() }'

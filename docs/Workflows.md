@@ -17,7 +17,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Infrastructure applies before the apps, which read its outputs. Tailscale repeats a webhook event for 24 hours, so a moved path loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
-- Daily runs push and pin the four flake packages generators build for Linux alone, as the Nix cache drops unpinned paths after 30 days
+- Daily runs push and pin flake package `generators`, which links each package code generation builds on Linux, as the Nix cache drops unpinned paths after 30 days
 - Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
 
 ## [02]-[RELEASE]
@@ -52,7 +52,7 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [03]-[RUNNERS]
 
-- Jobs run on GitHub's Linux and macOS runners. Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml) installs Nix, and `defaults.run.shell` runs each step in the workflow's flake shell, whose scripts Arbitre reads without ShellCheck
+- Jobs run on GitHub's Linux and macOS runners. Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml) installs Nix, and `defaults.run.shell` runs each step in the workflow's flake shell. The template opens with `bash`, the shell Arbitre hands to ShellCheck
 - Deploy reads and writes the Nx task cache, and Release builds without it
 - Run native, browser, Blender, and Rhino suites through `nx test` and `nx test-host` in the environment each suite declares
 

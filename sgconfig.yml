@@ -22,6 +22,7 @@ languageGlobs:
     python: ['*.py3', '*.pyi']
     cpp: ['*.c', '*.m', '*.mm', '*.metal', '*.h', '*.cppm']
     swift: ['*.swiftinterface']
+    typescript: ['*.js', '*.mjs', '*.cjs']
 
 # --- [INJECTIONS] -----------------------------------------------------------------------
 
