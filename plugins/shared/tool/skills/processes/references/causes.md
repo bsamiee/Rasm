@@ -93,8 +93,9 @@ Agent command forms that leak, spin, or spawn take their replacement:
 |  [13]   | Rebuild of another agent's output     | Reuse of the built output                             |
 
 Agent runs behave in these ways:
-- For each child, name the owner that waits for its exit and the event that ends its work. Cancellation needs a bounded wait for the process group even when the job has no deadline. A killed owner cannot run its finalizers
-- A debugger launch takes the terminal's foreground group. A stdio adapter belongs to the debug session that holds its state
+- For each child, name the owner that waits for its exit and the event that ends its work
+- Cancellation needs a bounded wait for the process group even when the job has no deadline, and a killed owner cannot run its finalizers
+- Debugger launches take the terminal's foreground group, and a stdio adapter belongs to the debug session that holds its state
 - Concurrent git operations contend on `index.lock`, and a commit by path takes other sessions' hunks in the same file
 - Your own hunks of a shared file stage alone through `git apply --cached --unidiff-zero` of those hunks from `git diff -U0`
 - Builds sharing a database or graph cache collide, and isolated output paths trade the collision for scratch growth
@@ -138,5 +139,5 @@ Counts that look high hold by design, and each takes a `held` row naming its uni
 - `ssh: <socket> [mux]` at PID 1 -> SSH control masters, exiting after `ControlPersist`
 - Stdio servers under each agent CLI -> one per configured row per session
 - `git fsmonitor--daemon` under a live agent with working folder `$HOME` -> the harness's own watcher, gone with its session
-- `VBCSCompiler` with a live parent -> a shared compiler server, exiting on its idle timeout
+- `VBCSCompiler` -> a compiler server shared by one user's builds, exiting on its idle timeout
 - Simulator and WebKit XPC services with nothing booted -> launchd ends them on demand
