@@ -124,7 +124,7 @@ Family toolchains:
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
 - `clang.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
-- `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
+- `unreal.cmake` builds both macOS architectures with Apple's `clang++`, `ar` and `ranlib` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
 
 ## [03]-[MANIFESTS]
