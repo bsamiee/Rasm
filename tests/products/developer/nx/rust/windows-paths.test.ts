@@ -28,7 +28,7 @@ const crates = {
 
 describe('Windows path separators', () => {
     test('states roots, inputs, outputs, working folders, and the lock as workspace-relative posix paths, and links each path dependency to the project at its folder', async ({ workspace }) => {
-        const graph = await workspace.write(crates).graph(rust);
+        const graph = await workspace.write({ ...crates, 'Cargo.toml': null }).graph(rust);
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
         expect(Workspace.unportable(graph)).toStrictEqual([]);

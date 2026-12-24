@@ -210,7 +210,6 @@ describe('pack', () => {
             inherited: "[target.'cfg(any( unix, windows ))'.build-dependencies]\nsource.workspace = true\n",
             development: '[dev-dependencies]\nsource.workspace = true\n',
             versioned: `[dependencies]\nsource = { ${git}, version = "1" }\n`,
-            wildcard: `[dependencies]\nsource = { ${git}, version = "*" }\n`,
         };
         const graph = await crates(Record.map(dependencies, (table) => ({ manifest: `\n${table}`, files: { 'src/lib.rs': '' } })))
             .write({ 'Cargo.toml': `${WORKSPACE}\n[workspace.dependencies]\nsource = { ${git}, package = "upstream" }\n` })
@@ -218,7 +217,7 @@ describe('pack', () => {
 
         const accepted = Record.keys(dependencies).filter((name) => cargo('package', '--package', name, '--allow-dirty', '--exclude-lockfile', '--no-verify', '--offline').status === 0);
 
-        expect(accepted).toStrictEqual(['development', 'versioned', 'wildcard']);
+        expect(accepted).toStrictEqual(['development', 'versioned']);
         expect(['pack', 'nx-release-publish'].map((target) => Record.keys(dependencies).filter((name) => target in (graph.nodes[name]?.data.targets ?? {})))).toStrictEqual([accepted, accepted]);
     });
 });

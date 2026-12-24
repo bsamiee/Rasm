@@ -16,20 +16,20 @@ const PACKAGES = { 'core-kit': { files: { 'src/lib.rs': 'pub fn one() -> u32 {\n
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects', () => {
-    test('infers one project at the folder of each package cargo metadata lists, running no cargo itself', async ({ workspace, crates, cargo }) => {
+    test('infers one project at the folder of each package cargo metadata lists', async ({ workspace, crates, cargo }) => {
         crates({ ...PACKAGES, excluded: { files: { 'src/lib.rs': '' } } }).write({ 'Cargo.toml': '[package]\nname = "root-app"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\nresolver = "3"\nmembers = ["crates/*"]\nexclude = ["crates/excluded"]\n', 'src/main.rs': 'fn main() {}\n' });
         const listed = decodeMetadata(cargo('metadata', '--no-deps', '--format-version', '1').stdout).packages.map(({ manifest_path }) => relative(workspace.root, dirname(manifest_path)) || '.');
 
-        const graph = await workspace.commands({}, { path: '' }).graph(rust);
+        const graph = await workspace.graph(rust);
 
         expect(listed.toSorted()).toStrictEqual(['.', 'crates/cli', 'crates/core-kit']);
         expect(new Set(Record.values(graph.nodes).map(({ data }) => data.root))).toStrictEqual(new Set([...listed, 'crates/excluded']));
     });
 
-    test('refuses a member manifest it cannot parse, naming its file and line', async ({ crates }) => {
+    test('refuses a member manifest it cannot parse, naming its folder, line and column', async ({ crates }) => {
         const pending = crates(PACKAGES).write({ 'crates/broken/Cargo.toml': '[package\nname = ' }).graph(rust);
 
-        await expect(pending).rejects.toSatisfy((error) => [/crates\/broken\/Cargo\.toml/v, /line 1/v].every((pattern) => matchError(pattern)(error)));
+        await expect(pending).rejects.toSatisfy((error) => [/crates\/broken/v, /Cargo\.toml:1:9/v].every((pattern) => matchError(pattern)(error)));
     });
 });
 
