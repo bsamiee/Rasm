@@ -190,9 +190,9 @@ describe('batch order', () => {
         const log = join(analyzer.folder, 'runs.log');
         analyzer.command(`exec "${execPath}" --input-type=module -e '
 import { appendFileSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 const [, log, , subject] = process.argv;
-const listed = basename(subject) === "batch.proj" ? readFileSync(join(dirname(subject), "projects"), "utf-8").split("\\n") : [];
+const listed = basename(subject) === "batch.proj" ? [...readFileSync(subject, "utf-8").matchAll(/<Subject Include="([^"]+)"/gv)].map(([, file]) => file) : [];
 appendFileSync(log, (listed.length > 0 ? listed : [subject]).map((file) => basename(file)).join(" ") + "\\n");
 listed.forEach((project) => console.error(JSON.stringify({ project, success: true, terminalOutput: "", startTime: 0, endTime: 0 })));' "${log}" "$@"`);
         return () => [...String.linesIterator(readFileSync(log, 'utf-8'))];
@@ -201,8 +201,8 @@ listed.forEach((project) => console.error(JSON.stringify({ project, success: tru
     it.for([
         { label: 'topological', order: ['c', 'b', 'a', 'd'] as const },
         { label: 'reverse', order: ['a', 'b', 'c', 'd'] as const },
-    ])('runs together the projects waiting for no other task and leaves the rest to the next run ($label input)', async ({ order }, { workspace, runs }) => {
-        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
+    ])('runs together the projects of one command whose dependencies are built or in that run ($label input)', async ({ order }, { workspace, runs }) => {
+        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: ['c'] }, { b: 'Release' })).graph({});
 
         const built = await workspace.batch(build, { graph, projects: order, target: 'build' });
 

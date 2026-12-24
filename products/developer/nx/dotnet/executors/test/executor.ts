@@ -3,7 +3,7 @@ import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
 import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
-import { restore } from '#/restore';
+import { restore } from '#/executors/restore/executor';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const runTests = executor(
     }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run" }),
     function* ({ configuration, project, resultsDirectory, __unparsed__ }, context) {
         const { root } = context;
-        yield* restore(context, [context]);
+        yield* restore.prepare(context);
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const projectFile = path.resolve(root, project);
         const reports = yield* Effect.fromOption(

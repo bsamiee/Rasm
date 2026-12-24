@@ -54,8 +54,7 @@ ${body}`,
             })),
             solutions: {},
             failures: [],
-            probed: [],
-            variables: [],
+            ...Struct.Record(['missing', 'present', 'variables'], []),
         }),
     }));
 

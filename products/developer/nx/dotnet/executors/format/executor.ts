@@ -1,11 +1,10 @@
-import { join, posix, resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct } from 'effect';
-import { Xml } from 'effect/encoding';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
-import { restore } from '#/restore';
+import { restore } from '#/executors/restore/executor';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -22,15 +21,12 @@ const format = executor.batch(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const { root } = context;
-                    yield* restore(context, group);
                     const fs = yield* FileSystem.FileSystem;
                     const { command, env, __unparsed__ } = Array.headNonEmpty(group).options;
                     const directory = yield* fs.makeTempDirectoryScoped();
-                    const solution = join(directory, 'batch.slnx');
-                    yield* Stream.fromIterable(Xml.toEvents({ name: 'Solution', attributes: {}, children: group.map(({ options }) => ({ name: 'Project', attributes: { Path: resolve(root, options.project) }, children: [] })) })).pipe(
-                        Stream.pipeThroughChannel(Xml.encodeString()),
-                        Stream.mkString,
-                        Effect.flatMap((text) => fs.writeFileString(solution, text)),
+                    const solution = yield* restore.writeSolution(
+                        directory,
+                        group.map(({ options }) => resolve(root, options.project)),
                     );
                     const nested = Array.difference(
                         group.flatMap(({ options }) => options.nested),
@@ -52,6 +48,7 @@ const format = executor.batch(
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,
+            Stream.onStart(restore.prepare(context)),
         ),
 );
 
