@@ -325,7 +325,7 @@ const plugin = Plugin({
                                         options: { cwd, package: name, targets: benchmarks, outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
                                         configurations: Record.fromIterableWith(benchmarks, ({ profile: mode }) => [mode, { profile: mode }]),
                                     })
-                                  : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false, inputs: benchInputs }) },
+                                  : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { parallelism: false, inputs: benchInputs }) },
                           ]),
                     ...(products.length === 0
                         ? []
