@@ -79,6 +79,7 @@
     <PropertyGroup Label="Restore">
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
         <NuGetAudit>false</NuGetAudit>
+        <RestoreFallbackFolders Condition="Exists('$(RepositoryRoot).cache/nuget-local')">$(RepositoryRoot).cache/nuget-local</RestoreFallbackFolders> <!-- Shells link the feed, whose expanded packages a restore outside any shell reads in place -->
         <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
