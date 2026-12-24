@@ -72,7 +72,7 @@ Workspace configuration and operations for Nx plugins.
 - `pnpm-lock.yaml` alone decides what an edited override moved. Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
 - Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
+- Markdown is outside the default task inputs. `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
 
 ## [04]-[EXECUTION]
@@ -150,12 +150,11 @@ export default {
 ## [07]-[RUN_RECORDS]
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
-- `nx.tasks` counts tasks by target and outcome, `local_kept` naming a hit with outputs already in place
+- `nx.tasks` counts tasks by outcome, `local_kept` naming a hit with outputs already in place
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks
+- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks and exports metrics
 - Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
 - Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
 - Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within 500 ms of run end. `sum_over_time` totals the metric deltas
-- `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none

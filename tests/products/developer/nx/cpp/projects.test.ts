@@ -227,12 +227,14 @@ describe('build folders', () => {
 });
 
 describe('list files', () => {
-    test('lose the project and edges of one deleted since', async ({ workspace, graphed }) => {
-        await graphed(TREE);
+    test('lose the project and edges of one deleted since, and hold them again once it is back', async ({ workspace, graphed }) => {
+        const before = await graphed(TREE);
 
         const { nodes, dependencies } = await workspace.write({ 'libs/tool/CMakeLists.txt': null }).graph(cpp);
+        const restored = await workspace.write({ 'libs/tool/CMakeLists.txt': TREE['libs/tool/CMakeLists.txt'] }).graph(cpp);
 
         expect([Record.keys(nodes).toSorted(), dependencies]).toStrictEqual([['core', 'examples', 'kit'], { core: [], examples: [], kit: [] }]);
+        expect([restored.nodes, restored.dependencies]).toStrictEqual([before.nodes, before.dependencies]);
     });
 
     test('are found from a subfolder of the workspace', async ({ workspace, graphed, onTestFinished }) => {

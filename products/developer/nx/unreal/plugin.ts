@@ -25,7 +25,7 @@ interface Descriptor {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const folders = ({ AdditionalPluginDirectories }: Manifest) => ['Plugins', ...AdditionalPluginDirectories.map(normalizePath)];
-const loaded = ({ probe }: Descriptor) => Option.toArray(probe?.engine ?? Option.none());
+const loaded = ({ probe }: Descriptor) => probe?.engines ?? [];
 const releases = (loader: Descriptor) => Array.match(loaded(loader), { onEmpty: () => Option.toArray(Engine.release(loader.manifest.EngineAssociation)), onNonEmpty: Array.map(Struct.get('version')) });
 const unique = <A extends string>(items: readonly A[]) => Array.dedupe(items).toSorted();
 const dep = (projects: readonly Descriptor[], target: string): TargetDependencyConfig[] => {
@@ -43,18 +43,17 @@ const plugin = Plugin({
     versionActions: true,
     dependencies: true,
     nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, cores, configFiles, options, executor, targetName, input, isProject, readProjectName, glob, resolveOutput, platformInput }) {
-        const descriptors = Array.getSomes(
-            yield* Effect.forEach(
-                Array.sort(configFiles, Order.String),
-                Effect.fnUntraced(function* (file) {
-                    const manifest = yield* NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot });
-                    const { dir, name, ext } = posix.parse(file);
-                    const probe = ext === '.uproject' ? yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) : undefined;
-                    return Option.liftPredicate({ file, root: dir || '.', name, manifest, probe }, (descriptor): descriptor is Descriptor => !descriptor.manifest.Installed);
-                }),
-                { concurrency: 'unbounded' },
-            ),
+        const read = yield* Effect.forEach(
+            Array.sort(configFiles, Order.String),
+            Effect.fnUntraced(function* (file) {
+                const manifest = yield* NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot });
+                const { dir, name, ext } = posix.parse(file);
+                const probe = ext === '.uproject' ? yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) : undefined;
+                return { file, root: dir || '.', name, manifest, probe };
+            }),
+            { concurrency: 'unbounded' },
         );
+        const descriptors: readonly Descriptor[] = read.filter(({ manifest }) => !manifest.Installed);
         const [projects, plugins] = Array.partition(descriptors, (descriptor) => (descriptor.probe === undefined ? Result.fail(descriptor) : Result.succeed(descriptor)));
         const uses = Array.cartesianWith(plugins, descriptors, (used, user) => ({
             used,
@@ -68,14 +67,14 @@ const plugin = Plugin({
             uses.map(({ used, user }) => [used, user] as const),
         );
         const loadersOf = (descriptor: Descriptor) => Array.intersection(projects, graph.reach([descriptor]));
-        const outputOf = (root: string, name = readProjectName(root)) => {
+        const outputOf = (root: string, name: string) => {
             const resolved = resolveOutput(options.outputPath, root, name);
             return resolved === '.' ? posix.join(root, 'Saved') : resolved;
         };
         const build = targetName('build');
         const install = targetName('install');
         const unreal = executor('unreal');
-        const row = (verb: string, description: string, target: TargetConfiguration, release?: boolean): Plugin['TargetRow'] => ({ verb, ...(release !== undefined && { release }), target: { executor: unreal, parallelism: false, ...target, metadata: { description } } });
+        const row = (verb: string, description: string, target: TargetConfiguration, release = false): Plugin['TargetRow'] => ({ verb, release, target: { executor: unreal, parallelism: false, ...target, metadata: { description } } });
         const stated = plugins.flatMap((owner) => Record.toEntries(owner.manifest.nx.packages).map(([at, { root, configuration }]) => ({ owner, root, configuration, destination: posix.join(owner.root, at) })));
         const prepared = yield* stated.length === 0
             ? Effect.succeed([])
@@ -102,7 +101,9 @@ const plugin = Plugin({
                                   const ports = (yield* presets.ports(configuration)).sources.filter(NxWorkspace.isContained);
                                   const folder = posix.join(outputOf(root, name), 'prefix', configuration);
                                   const inputs = [input(root), `^${input(root)}`, platformInput, ...presets.inputs, ...unique(ports).map((at) => NxWorkspace.fileset(at))];
-                                  return loadersOf(owner).flatMap((loader) => releases(loader).map((release) => ({ owner, loader, root, name, tree, configuration, release, target: `${install}--${configuration}-${release}`, folder, destination, inputs, sources: [...sources, ...ports], ...Struct.pick(presets, ['installed', 'environment']) })));
+                                  return loadersOf(owner).flatMap((loader) =>
+                                      releases(loader).map((release) => ({ owner, loader, root, name, tree, configuration, release, target: `${install}--${configuration}-${release}`, folder, destination, inputs, sources: [...sources, ...ports], ...Struct.pick(presets, ['installed', 'environment']) })),
+                                  );
                               }),
                           );
                       }),
@@ -215,8 +216,7 @@ const plugin = Plugin({
                         ...(loaders.length > 0 && { targets: isProjectFile ? projectTargets : pluginTargets }),
                     },
                 },
-                sources: [DESCRIPTOR_GLOB, ...[...nested, ...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((at) => posix.join(at, 'CMakePresets.json')), ...staged.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
-                listings: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern])],
+                sources: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern]), ...[...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((at) => posix.join(at, 'CMakePresets.json')), ...staged.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
                 installed: [...[...loaders, ...prefixes.filter((prefix) => roots.includes(prefix.root)).map(Struct.get('loader'))].flatMap(({ probe: held }) => held?.stampFiles ?? []), ...Record.values(native).flatMap(Struct.get('installed'))],
                 environment: Array.dedupe([...Engine.environment, ...Record.values(native).flatMap(Struct.get('environment'))]),
                 edges: roots.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
