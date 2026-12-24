@@ -11,7 +11,10 @@ namespace Rasm.RhinoCommon.Host;
 
 public static class GrasshopperHost {
     private static readonly Lazy<Fin<Seq<Fin<Type>>>> s_registered =
-        new(static () => Try.lift(static () => PluginShell.Registered(toSeq(Registered.Hosted))).Run());
+        new(static () => Try.lift(static () => PluginShell.Registered(toSeq(Registered.Hosted).Filter(static item => item switch {
+            Hosted.Object declared => declared.Host().IsSucc,
+            Hosted.Plugin or Hosted.Data => true,
+        }))).Run());
 
     public static IO<Document> Inert
         => Scopes.Acquired(
