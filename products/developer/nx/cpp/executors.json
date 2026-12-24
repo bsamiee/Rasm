@@ -5,9 +5,9 @@
             "batchImplementation": "./dist/executors/cmake/executor#runCmake",
             "preferBatch": true,
             "schema": "./executors/cmake/schema.json",
-            "description": "Configures CMake presets, records File API replies, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
+            "description": "Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
         },
-        "install": { "implementation": "./dist/executors/install/executor#runInstall", "schema": "./executors/install/schema.json", "description": "Installs the build folder of a project, generating installed files its build target does not keep and replacing each installed file whole" },
+        "install": { "implementation": "./dist/executors/install/executor#runInstall", "schema": "./executors/install/schema.json", "description": "Builds a project and installs its build folder, replacing each installed file whole" },
         "bench": { "implementation": "./dist/executors/bench/executor#runBench", "schema": "./executors/bench/schema.json", "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process" }
     }
 }

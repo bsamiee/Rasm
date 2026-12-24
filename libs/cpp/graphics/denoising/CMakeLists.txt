@@ -33,6 +33,7 @@ target_sources(
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES errors.hpp
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api})
+target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_metal_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")

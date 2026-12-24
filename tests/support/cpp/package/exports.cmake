@@ -62,7 +62,7 @@ function(declaration_command command directory)
     set(${directory} "${working_directory}" PARENT_SCOPE)
 endfunction()
 
-function(require_declarations architecture expected)
+function(read_declarations architecture out)
     execute_process(
         COMMAND ${declaration_args} -arch "${architecture}" -fsyntax-only -Xclang -ast-dump=json
         WORKING_DIRECTORY "${declaration_directory}"
@@ -86,7 +86,10 @@ function(require_declarations architecture expected)
         endif()
     endforeach()
     list(REMOVE_DUPLICATES declared)
-    require_inventory("Installed C declarations (${architecture})" "${expected}" "${declared}")
+    if(NOT declared)
+        message(FATAL_ERROR "No C function of ${api} takes the prefix ${symbols} (${architecture})")
+    endif()
+    set(${out} "${declared}" PARENT_SCOPE)
 endfunction()
 
 # --- [MACH_O]
@@ -265,15 +268,6 @@ endif()
 
 string(REGEX QUOTE symbol_prefix "${symbols}")
 set(public_symbol "^_${symbol_prefix}")
-file(STRINGS "${expected_exports}" expected ENCODING UTF-8)
-if(NOT expected)
-    message(FATAL_ERROR "Empty generated export list: ${expected_exports}")
-endif()
-set(private "${expected}")
-list(FILTER private EXCLUDE REGEX "${public_symbol}")
-if(private)
-    message(FATAL_ERROR "Non-public symbols in ${expected_exports}: ${private}")
-endif()
 
 # --- [ARCHITECTURES]
 
@@ -302,6 +296,6 @@ foreach(architecture IN LISTS architectures)
     string(REGEX MATCHALL "\n[ \t]+0x[0-9A-Fa-f]+[ \t]+[^\n]+" actual "${census}")
     list(TRANSFORM actual REPLACE "^\n[ \t]+0x[0-9A-Fa-f]+[ \t]+" "")
     list(TRANSFORM actual REPLACE " \\[(weak-def|function-variants-table#[0-9]+|dynamic-resolver=0x[0-9A-Fa-f]+)\\]$" "")
-    require_inventory("Mach-O exports (${library}, ${architecture})" "${expected}" "${actual}")
-    require_declarations("${architecture}" "${expected}")
+    read_declarations("${architecture}" declared)
+    require_inventory("Mach-O exports (${library}, ${architecture})" "${declared}" "${actual}")
 endforeach()
