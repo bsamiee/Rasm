@@ -86,6 +86,7 @@ public sealed class StandingTests {
         ArchState state = new(Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, Keystone = true, Projection = 0.5 },
         }, [], 1d);
+        _ = await Standing.Places(state).RunAsync(TestContext.Current.CancellationToken);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale;
         Landmark middle = Assert.Single(scale.Landmarks, static mark => mark.Name is "Middle third");
         Arch arch = ArchParameters.Ring.Written(state, middle.At).ThrowIfFail().Arch;
