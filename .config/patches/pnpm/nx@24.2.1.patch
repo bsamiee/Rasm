@@ -178,6 +178,29 @@ index 10a82166d9cfb06ef37831dab5dac4d37b8ca300..ac90fb005a91acf637f4e355215dbd0c
          return (0, plugins_1.createNodesFromFiles)((packageJsonPath, options, context) => {
              const isInPackageManagerWorkspaces = isInPackageJsonWorkspaces(packageJsonPath);
              if (!isInPackageManagerWorkspaces &&
+diff --git a/dist/src/project-graph/affected/affected-tasks.js b/dist/src/project-graph/affected/affected-tasks.js
+index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd38ff8a87 100644
+--- a/dist/src/project-graph/affected/affected-tasks.js
++++ b/dist/src/project-graph/affected/affected-tasks.js
+@@ -4,6 +4,7 @@
+ exports.taskGranularityRequirement = taskGranularityRequirement;
+ exports.computeAffectedTasks = computeAffectedTasks;
+ exports.selectAffectedTasks = selectAffectedTasks;
++const node_path_1 = require("node:path");
+ const native_1 = require("../../native");
+ const overrides_1 = require("../../ultracache/overrides");
+ const native_task_hasher_impl_1 = require("../../hasher/native-task-hasher-impl");
+@@ -206,7 +207,9 @@
+         explain: request.explain ?? false,
+         changedFileStatuses: request.changedFileStatuses,
+     };
+-    const selection = (0, native_1.affectedTasks)(planningContext.projectGraphRef, plans, taskGraph, request.changedFiles, options, projectFiles);
++    const extended = nxJson.extends && require.resolve(nxJson.extends, { paths: [workspace_root_1.workspaceRoot] });
++    const changedFiles = request.changedFiles.some((file) => (0, node_path_1.resolve)(workspace_root_1.workspaceRoot, file) === extended) ? [...request.changedFiles, 'nx.json'] : request.changedFiles;
++    const selection = (0, native_1.affectedTasks)(planningContext.projectGraphRef, plans, taskGraph, changedFiles, options, projectFiles);
+     // The run builds from the owning projects, so only their requested tasks
+     // take the CLI overrides there; every other task is a dependency.
+     const owning = new Set(selection.affected.map((id) => taskGraph.tasks[id].target.project));
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
 index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..c4ea672933148d7cf98b36af71396a3a28158c14 100644
 --- a/dist/src/tasks-runner/cache.js

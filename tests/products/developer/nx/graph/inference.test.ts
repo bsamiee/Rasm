@@ -4,7 +4,8 @@ import { delimiter, dirname, join } from 'node:path';
 import { execPath } from 'node:process';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readJsonFile, workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit';
+import { readNxJsonFromDisk } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Cause, Duration, Formatter, Option, Predicate, Record, Schema } from 'effect';
@@ -14,13 +15,12 @@ import { InferenceReport } from '#/inference-report';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodePlugins = Schema.decodeUnknownSync(Schema.Struct({ plugins: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ plugin: Schema.String })])) }));
 const decodeReport = Schema.decodeOption(Schema.fromJsonString(InferenceReport));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const CHECKOUT = workspaceRoot;
-const PLUGINS = decodePlugins(readJsonFile(join(CHECKOUT, 'nx.json'))).plugins.map((entry) => (Predicate.isString(entry) ? entry : entry.plugin));
+const PLUGINS = (readNxJsonFromDisk(CHECKOUT).plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.plugin));
 const LOCK = Formatter.formatJson({ name: 'repository', lockfileVersion: 3, requires: true, packages: { '': { name: 'repository' } } });
 
 const manifestOf = (name: string) => Option.getOrThrow(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(CHECKOUT, 'package.json'))));
