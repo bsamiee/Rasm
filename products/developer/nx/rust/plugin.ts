@@ -57,7 +57,7 @@ const Metadata = Schema.fromJsonString(
     }),
 );
 const CargoManifest = Schema.Struct({
-    package: Schema.optionalKey(Schema.Struct({ name: Schema.String })),
+    package: Schema.optionalKey(Schema.Struct({ name: Schema.String, ...Struct.Record(['default-target', 'forced-target'], Schema.optionalKey(Schema.String)) })),
     profile: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     patch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ path: Schema.optionalKey(Schema.String) })])))),
 });
@@ -112,7 +112,7 @@ const plugin = Plugin({
                 };
             });
             const readFile = (at: string) => NxWorkspace.read(resolve(workspaceRoot, at));
-            const [{ patch = {}, profile = {} }, config, installConfigs] = yield* Effect.all(
+            const [{ patch = {}, profile = {} }, config, installConfigs, packageTables] = yield* Effect.all(
                 [
                     NxWorkspace.decodeFile(CargoManifest, manifest, { root: workspaceRoot, parse: Toml.parse }),
                     CargoConfig.load(workspaceRoot, cwd, readFile, context.env),
@@ -121,6 +121,10 @@ const plugin = Plugin({
                             crates.filter(({ kinds, versioned }) => versioned && kinds('bin').length > 0),
                             ({ root }) => [root, CargoConfig.load(workspaceRoot, cwd, readFile, context.env, root)] as const,
                         ),
+                        { concurrency: 'unbounded' },
+                    ),
+                    Effect.all(
+                        Record.fromIterableWith(crates, ({ root, manifestPath }) => [root, Effect.map(NxWorkspace.decodeFile(CargoManifest, manifestPath, { root: workspaceRoot, parse: Toml.parse }), Struct.get('package'))] as const),
                         { concurrency: 'unbounded' },
                     ),
                 ],
@@ -231,7 +235,7 @@ const plugin = Plugin({
                 const [registry] = publish?.length === 1 ? publish.filter((stated) => stated !== 'crates-io') : [];
                 const registryFlags = registry === undefined ? [] : ['--registry', registry];
                 const products = kinds('lib', 'bin').filter((target) => Array.difference(target.crate_types, INTERMEDIATES).length > 0);
-                const produced = (profileName: string) => Array.cartesian(artifacts, config.triples).flatMap(([artifact, triple]) => products.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
+                const produced = (profileName: string) => Array.cartesian(artifacts, config.triples(packageTables[root])).flatMap(([artifact, triple]) => products.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
                 const flagsOf = (field: 'doc' | 'name') => [...(kinds('lib').some((target) => target[field]) ? ['--lib'] : []), ...(kinds('bin').some((target) => target[field]) ? ['--bins'] : [])];
                 const tested = kinds('lib', 'bin', 'test', 'bench').some(Struct.get('test'));
                 const doctested = kinds('lib').some(Struct.get('doctest'));
