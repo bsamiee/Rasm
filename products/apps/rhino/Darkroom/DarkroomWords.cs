@@ -2,6 +2,8 @@ using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue.Planning;
+using Humanizer.Configuration;
+using Humanizer.Localisation;
 using Humanizer;
 using NodaTime.Text;
 using NodaTime;
