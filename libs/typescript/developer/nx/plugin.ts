@@ -66,7 +66,6 @@ import { NxWorkspace } from '#/workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const activeGraph = new AsyncLocalStorage<ReturnType<typeof createGraphMemory>>();
-const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
 const NX_RUN = 'nx:run-commands';
@@ -83,7 +82,7 @@ const TS_SOURCE = /\.[cm]?tsx?$/v;
 
 type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
 type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
-type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'dryRun'> & { readonly [Field in (typeof CLEAN_TARGET_FIELDS)[number]]?: TargetConfiguration[Field] };
+type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'dryRun'> & Pick<TargetConfiguration, 'dependsOn' | 'parallelism' | 'metadata'> & { readonly cwd?: string };
 type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
@@ -99,7 +98,6 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
 type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
 type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metadata'> & { readonly metadata?: ProjectConfiguration['metadata'] & Pick<TargetRow, 'channels'>; readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[]; readonly clean?: CleanContribution };
 type StampTrackers = { readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables: readonly string[] };
-type GraphSettings = { readonly cores: number; readonly cacheRoot: string };
 type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.ReadonlyRecord<string, ProjectDefinition>; readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>; readonly edges?: readonly RawProjectGraphDependency[]; readonly warnings?: readonly string[] };
 type PluginContext<Options> = ReturnType<typeof makePluginContext<Options>>;
 type PackageClosure = { readonly workspace: readonly { readonly name: string; readonly root: string }[]; readonly packages: readonly string[]; readonly installed: readonly string[] };
@@ -197,35 +195,16 @@ const joinInputs = (inputs: NonNullable<TargetConfiguration['inputs']>): NonNull
     return [...Array.dedupe(kept), ...(external.length > 0 ? [{ externalDependencies: Array.dedupe(external.flat()) }] : [])];
 };
 
-const spreadTarget = (target: TargetConfiguration, allArrays = false): TargetConfiguration => {
-    const stated: unknown = target.options;
-    const scoped = SEQUENCED_EXECUTORS.has(target.executor ?? '') && Predicate.isObject(stated) && (Array.isArray(stated['commands']) || Array.isArray(stated['cacheCommands']));
-    const cwd = scoped && Predicate.isString(stated['cwd']) ? stated['cwd'] : undefined;
-    const shared = scoped && Predicate.isObject(stated['env']) ? stated['env'] : undefined;
-    const spreadRecord = (record: Record.ReadonlyRecord<string, unknown>, scopeCommands: boolean) =>
-        Record.filterMap(record, (v, k) => {
-            const shouldSpread = (allArrays || SPREAD_OPTION_KEYS.has(k)) && Array.isArray(v);
-            const entries =
-                shouldSpread && scopeCommands && (k === 'commands' || k === 'cacheCommands') && (cwd !== undefined || shared !== undefined)
-                    ? v.map((e: unknown) => {
-                          const cmd = Array.isArray(e) ? { command: e } : e;
-                          const ownCwd = Predicate.hasProperty(cmd, 'cwd') && Predicate.isString(cmd.cwd) ? cmd.cwd : cwd;
-                          const ownEnv = Predicate.hasProperty(cmd, 'env') && Predicate.isObject(cmd.env) ? { ...shared, ...cmd.env } : shared;
-                          return e === '...' || !Predicate.isObject(cmd) || 'executor' in cmd ? e : { ...cmd, ...(ownCwd !== undefined && { cwd: ownCwd }), ...(ownEnv !== undefined && { env: ownEnv }) };
-                      })
-                    : v;
-            return scopeCommands && ((k === 'cwd' && cwd !== undefined) || (k === 'env' && shared !== undefined)) ? Result.failVoid : Result.succeed(shouldSpread && Array.isArray(entries) ? extendDependencies(entries) : v);
-        });
+const spreadTarget = (target: TargetConfiguration, shared: (option: string) => boolean = (option) => SPREAD_OPTION_KEYS.has(option)): TargetConfiguration => {
+    const spread = (options: object) => Record.map({ ...options }, (value: unknown, option) => (shared(option) && Array.isArray(value) ? extendDependencies(value) : value));
     return {
         ...target,
-        ...(target.dependsOn !== undefined && { dependsOn: extendDependencies(target.dependsOn) }),
-        ...(target.inputs !== undefined && { inputs: extendDependencies(target.inputs) }),
-        ...(target.outputs !== undefined && { outputs: extendDependencies(target.outputs) }),
-        ...(allArrays && target.syncGenerators !== undefined && { syncGenerators: extendDependencies(target.syncGenerators) }),
-        ...(Predicate.isObject(stated) && { options: spreadRecord(stated, true) }),
-        ...(allArrays && target.configurations !== undefined && { configurations: Record.map(target.configurations, (c: unknown) => (Predicate.isObject(c) ? spreadRecord(c, false) : c)) }),
+        ...Record.map(Struct.pick(target, ['dependsOn', 'inputs', 'outputs', 'syncGenerators']), (held) => extendDependencies<unknown>(held ?? [])),
+        ...(Predicate.isObject(target.options) && { options: spread(target.options) }),
+        ...(target.configurations !== undefined && { configurations: Record.map(target.configurations, (held: object) => spread(held)) }),
     };
 };
+const within = <Entry extends object>(entries: readonly Entry[] = [], cwd?: string): Entry[] => entries.map((entry) => (cwd === undefined || 'executor' in entry ? entry : { cwd, ...(Array.isArray(entry) ? { command: entry } : entry) }));
 
 // --- [INPUTS]
 
@@ -395,8 +374,7 @@ const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEff
 const makePluginContext = <Options>(
     options: Options,
     { context, files, pluginName, raw, isProject }: { readonly context: CreateNodesContext; readonly files: readonly string[]; readonly pluginName: string; readonly raw: unknown; readonly isProject: (root: string) => boolean },
-    host: GraphSettings,
-    observed: Set<keyof GraphSettings>,
+    host: { readonly cores: number; readonly cacheRoot: string },
 ) => {
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
@@ -420,11 +398,8 @@ const makePluginContext = <Options>(
     return {
         ...context,
         options,
+        ...host,
         evaluations: memory().evaluations,
-        get cores() {
-            observed.add('cores');
-            return host.cores;
-        },
         configFiles: files,
         pluginName,
         isProject,
@@ -503,10 +478,6 @@ const makePluginContext = <Options>(
             };
         }),
         env: (n: string) => Option.liftPredicate(process.env[n] ?? '', String.isNonEmpty),
-        get cacheRoot() {
-            observed.add('cacheRoot');
-            return host.cacheRoot;
-        },
         unregistered: (root: string, extraSources: readonly string[] = []): NodeResult => ({ sources: Array.dedupe([...PROJECT_MANIFESTS.map((n) => escapeGlob(posix.join(NxWorkspace.normalizeRoot(root), n))), ...NxWorkspace.MANIFESTS, ...extraSources]) }),
         glob: (globs: readonly string[], exclude: readonly string[] = []) =>
             Effect.forEach(globs, (p) => Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, [p, ...exclude.map((i) => (i.startsWith('!') ? i : `!${i}`))]), catch: (c) => new Cause.UnknownError(c, `workspace glob ${p}`) }), { concurrency: 'unbounded' }),
@@ -542,10 +513,19 @@ const makePluginContext = <Options>(
                 metadata: { ...describe(row, { options: { dryRun: true } }), credentials: (row.executor === undefined ? row.options.credentials : row.credentials) ?? [] },
             },
         }),
-        upgrade: (row: Described & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
+        upgrade: (
+            row: Described & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: Pick<(typeof upgrade)['options']['Encoded'], 'commands'> & { readonly cwd?: string } },
+        ): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             verb: 'upgrade',
-            target: { executor: `${NxWorkspace.library.name}:upgrade`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...Struct.pick(row, ['parallelism', 'weight']), inputs: [...row.inputs], options: row.options, metadata: describe(row, { options: { dryRun: true } }) },
+            target: {
+                executor: `${NxWorkspace.library.name}:upgrade`,
+                ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
+                ...Struct.pick(row, ['parallelism', 'weight']),
+                inputs: [...row.inputs],
+                options: { commands: within(row.options.commands, row.options.cwd) },
+                metadata: describe(row, { options: { dryRun: true } }),
+            },
         }),
     };
 };
@@ -610,15 +590,9 @@ const Plugin = Object.assign(
             const cachePath = `${cachePrefix}.hash`;
             const host = { cores: memory().cores, cacheRoot: NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')) };
             const readCache = () =>
-                new PluginCache<{
-                    readonly workspaceRoot?: string;
-                    readonly code: string;
-                    readonly groups: readonly {
-                        readonly settings: Partial<GraphSettings>;
-                        readonly environment: StampTrackers['environment'];
-                        readonly nodes: readonly (Omit<StampTrackers, 'environment'> & { readonly file: string; readonly stamp: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] })[];
-                    }[];
-                }>(cachePath);
+                new PluginCache<{ readonly workspaceRoot?: string; readonly code: string; readonly nodes: readonly (StampTrackers & { readonly file: string; readonly stamp: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] })[] }>(
+                    cachePath,
+                );
             const digest = UndefinedOr.match(spec.module, {
                 onUndefined: () => hashArray([pluginName, NxWorkspace.library.version ?? '']),
                 onDefined: (url) => {
@@ -653,14 +627,13 @@ const Plugin = Object.assign(
             });
             const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
             const code = hashObject({ digest, namedInputs: context.nxJsonConfiguration.namedInputs ?? {} });
-            const slot = dependencyKey(workspaceRoot, raw);
+            const slot = hashObject([dependencyKey(workspaceRoot, raw), host]);
             const prior = readCache().get(slot);
             const wanted = new Set(files);
-            const stored = current && prior?.code === code ? prior.groups.flatMap(({ environment, settings, nodes }) => nodes.map((node) => ({ ...node, environment, settings }))) : [];
-            const candidates = stored.filter(({ file, settings }) => wanted.has(file) && Struct.keys(settings).every((key) => settings[key] === host[key]));
+            const stored = current && prior?.code === code ? prior.nodes : [];
+            const candidates = stored.filter(({ file }) => wanted.has(file));
             const stamps = Array.isArrayNonEmpty(candidates) ? yield* computeStamps(workspaceRoot, candidates) : [];
             const hits = new Map(candidates.flatMap((entry, i) => (entry.stamp === stamps[i] ? [[entry.file, entry] as const] : [])));
-            const observed = new Set<keyof GraphSettings>();
             const isProject = (root: string) => {
                 const folder = NxWorkspace.normalizeRoot(root);
                 const manifest = posix.join(folder, 'package.json');
@@ -672,7 +645,7 @@ const Plugin = Object.assign(
                 {
                     onEmpty: () => Effect.succeed({ readings: Array.empty<{ readonly file: string; readonly stated: NodeResult }>(), errors: Array.empty<[string, Error]>() }),
                     onNonEmpty: Effect.fnUntraced(function* (missed) {
-                        const node = yield* toEffect(spec.nodes(missed, makePluginContext(decodeOptions(raw), { context, files, pluginName, raw, isProject }, host, observed)));
+                        const node = yield* toEffect(spec.nodes(missed, makePluginContext(decodeOptions(raw), { context, files, pluginName, raw, isProject }, host)));
                         const [found, failed] = yield* Effect.partition(
                             missed,
                             (file) =>
@@ -717,7 +690,7 @@ const Plugin = Object.assign(
                         const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
                         const annotated = { ...(row.portable === true && { portable: true }), ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         const policy = { module: `${NxWorkspace.library.name}/launch`, ...Struct.pick(row, ['sampling', 'toolchain']) };
-                        const details = launch ? { ...annotated, launch: policy, ...(row.sampling !== undefined && { requiresTaskHash: true }) } : annotated;
+                        const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
                     });
@@ -744,15 +717,13 @@ const Plugin = Object.assign(
                         return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((i) => `{options.outputs.${i}}`) }), ...target };
                     });
                     const releaseTargets = Array.dedupe(rows.filter(Struct.get('release')).map(Struct.get('name')));
-                    const cleaned: CleanContribution = clean ?? {};
-                    const cacheExtras = [cleaned.cacheCommands, cleaned.cachePatterns].some((l) => (l?.length ?? 0) > 0);
-                    const cacheBase = Predicate.isObject(cleaned.configurations?.['cache']) ? cleaned.configurations['cache'] : undefined;
-                    const cleanOptions = Struct.omit(cleaned, CLEAN_TARGET_FIELDS);
-                    const cleanConfigs = cleaned.configurations !== undefined || cacheExtras || cacheBase !== undefined ? { ...cleaned.configurations, ...((cacheExtras || cacheBase !== undefined) && { cache: { ...(cacheExtras && { cache: true }), ...cacheBase } }) } : undefined;
-                    const cleanBase: TargetConfiguration = { executor: `${NxWorkspace.library.name}:clean`, ...Struct.pick(cleaned, ['dependsOn', 'parallelism', 'metadata']), ...(Struct.keys(cleanOptions).length > 0 && { options: cleanOptions }), ...(cleanConfigs !== undefined && { configurations: cleanConfigs }) };
+                    const { cwd, commands, cacheCommands, patterns, cachePatterns, ...cleaned }: CleanContribution = clean ?? {};
+                    const removals = { ...(commands !== undefined && { commands: within(commands, cwd) }), ...(patterns !== undefined && { patterns }), ...(cacheCommands !== undefined && { cacheCommands: within(cacheCommands, cwd) }), ...(cachePatterns !== undefined && { cachePatterns }) };
                     const extra: Record.ReadonlyRecord<string, TargetConfiguration> = {
                         ...(releaseTargets.length > 0 && { [resolveTargetName(raw, 'attach')]: { executor: `${NxWorkspace.library.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } } }),
-                        ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || clean !== undefined) && { [resolveTargetName(raw, 'clean')]: { ...spreadTarget(cleanBase), inputs: [] } }),
+                        ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || clean !== undefined) && {
+                            [resolveTargetName(raw, 'clean')]: { ...spreadTarget({ executor: `${NxWorkspace.library.name}:clean`, ...cleaned, options: removals, configurations: { cache: { cache: true } } }), inputs: [] },
+                        }),
                     };
                     const combined = Record.union(declared, extra, mergeTargetConfigurations);
                     const suppressed = new Set(rows.filter(Struct.get('suppressed')).map(Struct.get('name')));
@@ -823,23 +794,19 @@ const Plugin = Object.assign(
             const ordered = files.flatMap((file) => Array.fromNullishOr(hits.get(file) ?? evaluatedByFile.get(file)).map((entry) => [file, entry] as const));
             ordered.flatMap(([, entry]) => entry.warnings).forEach((warning) => emitPluginWorkerLog('warn', warning));
             inferredEdges.set(
-                slot,
+                dependencyKey(workspaceRoot, raw),
                 ordered.flatMap(([, entry]) => entry.edges),
             );
             const freshEntries = evaluated.filter(({ cacheable }) => current && cacheable);
             const freshStamps = Array.isArrayNonEmpty(freshEntries) ? yield* computeStamps(workspaceRoot, freshEntries.map(Struct.get('entry'))) : [];
-            const settings = Struct.pick(host, [...observed]);
-            const fresh = freshEntries.map(({ file, entry }, i) => ({ ...entry, file, settings, stamp: freshStamps[i] ?? '' }));
+            const fresh = freshEntries.map(({ file, entry }, i) => ({ ...entry, file, stamp: freshStamps[i] ?? '' }));
             const dirty = fresh.length > 0 || stored.length !== hits.size;
             const write = Effect.gen(function* () {
-                const identity = Function.memoize(hashObject);
-                const byEnvironment = Array.groupBy([...hits.values(), ...fresh], (node) => `${identity(node.environment)}:${identity(node.settings)}`);
-                const groups = Record.values(byEnvironment).map((nodes) => ({ ...Struct.pick(nodes[0], ['environment', 'settings']), nodes: nodes.map(Struct.omit(['environment', 'settings'])) }));
                 const { Runtime } = yield* Effect.promise(() => import('#/runtime'));
                 const publish = Effect.sync(() => {
                     const { entries } = readCache().toSerializable();
                     const active = Record.filter(entries, (entry, key) => key !== slot && (entry.workspaceRoot === workspaceRoot ? entry.code === code : entry.workspaceRoot !== undefined && existsSync(entry.workspaceRoot)));
-                    const next = { ...active, [slot]: { workspaceRoot, code, groups } };
+                    const next = { ...active, [slot]: { workspaceRoot, code, nodes: [...hits.values(), ...fresh] } };
                     new PluginCache(cachePath, next, Struct.keys(next)).writeToDisk();
                 }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === envGen)));
                 yield* Runtime.provide(Runtime.hold(`${cachePath}.lock`).pipe(Effect.andThen(publish)));

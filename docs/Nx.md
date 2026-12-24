@@ -17,7 +17,6 @@ Workspace configuration and operations for Nx plugins.
 - Run `hk check` once to repair and format edited files. Nx runs compilers and project checkers
 - TypeScript batches compile projects in dependency order. A consumer reads the declarations its dependencies emit
 - Where a consumer looks cached before a dependency runs, Nx waits for the new outputs and hashes the consumer again before restoring it
-- Targets with `metadata.requiresTaskHash` join batches once their dependencies finish so they receive the final hash
 - Tests take their seed from the task hash or an explicit `--seed`. The `explore` target draws and prints a fresh seed
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
@@ -43,7 +42,7 @@ Workspace configuration and operations for Nx plugins.
 
 ## [02]-[HASHING]
 
-- Plugins retain one inference per workspace and compare the host settings they read. Projects with identical environment inputs share a list
+- Plugins retain one inference per workspace, options and host settings, each entry with the files and environment it read
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read

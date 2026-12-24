@@ -69,7 +69,7 @@ describe('clean executor', () => {
         const { failure, kept } = await cleaned({
             targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } },
             files: { 'lib/packed/lib.out': '' },
-            options: (recorded) => ({ commands: [recorded('first.out', 'swept'), { command: recorded('second.out', 'scoped'), cwd: 'other' }], cwd: 'lib', __unparsed__: ['--verbose'] }),
+            options: (recorded) => ({ commands: [{ command: recorded('first.out', 'swept'), cwd: 'lib' }, { command: recorded('second.out', 'scoped'), cwd: 'other' }], __unparsed__: ['--verbose'] }),
         });
 
         expect([failure, kept, readFileSync(join(workspace.root, 'lib/first.out'), 'utf-8'), readFileSync(join(workspace.root, 'other/second.out'), 'utf-8')]).toStrictEqual([undefined, ['lib/first.out', 'other/kept.txt', 'other/second.out'], 'swept,--verbose', 'scoped,--verbose']);

@@ -17,17 +17,16 @@ const parentDirs = (at: string) => NxWorkspace.ancestors(at).filter((dir) => dir
 const clean = executor(
     Schema.Struct({
         commands: executor.defaulted(Schema.Array(ExecutorCommand.Entry), [], 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env'),
-        cwd: executor.defaulted(Schema.String, '.', 'Default folder commands run in, relative to the workspace root'),
         patterns: executor.defaulted(Schema.Array(Schema.String), [], 'Globs removed beside declared target outputs, relative to the workspace root, each led by ! keeping its matches from every other glob'),
         cache: executor.defaulted(Schema.Boolean, false, 'Includes cacheCommands and cachePatterns when true'),
         cacheCommands: executor.defaulted(Schema.Array(ExecutorCommand.Entry), [], 'Additional commands run when cache is true'),
         cachePatterns: executor.defaulted(Schema.Array(Schema.String), [], 'Additional globs removed when cache is true, joining patterns and its ! exclusions'),
         dryRun: executor.dryRun.annotate({ description: 'Prints planned commands and removals without modifying files, default from NX_DRY_RUN' }),
     }).annotate({ description: 'Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files' }),
-    function* ({ commands, cwd, patterns, cache, cacheCommands, cachePatterns, dryRun, __unparsed__ }, { project, projectGraph, root }) {
+    function* ({ commands, patterns, cache, cacheCommands, cachePatterns, dryRun, __unparsed__ }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
-        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => ExecutorCommand.run(entry, { root, cwd, dryRun, __unparsed__ }), { discard: true });
+        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => ExecutorCommand.run(entry, { root, cwd: '.', dryRun, __unparsed__ }), { discard: true });
         const targetOutputs = Record.toEntries(project.data.targets ?? {})
             .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
             .map(([target, config]) => {

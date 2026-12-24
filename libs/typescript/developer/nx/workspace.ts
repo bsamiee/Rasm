@@ -12,7 +12,6 @@ import { NxError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MACHINE_COMMAND = /\b(?:hostname|sw_vers|whoami)\b|\bid\s+-un\b|\buname\s+-n\b|\/(?:Users|opt\/homebrew)\//v;
 const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'HOME',
     'USER',
@@ -89,7 +88,6 @@ const NxWorkspace = {
     isContained,
     isWorkspacePath: (rel: string): boolean => isContained(rel) && !normalizePath(rel).split('/').includes('node_modules'),
     isMachineVariable: (variable: string): boolean => MACHINE_VARIABLES.has(variable.toUpperCase()),
-    isMachineCommand: (command: string): boolean => MACHINE_COMMAND.test(command),
     isStorePath: (path: string): boolean => STORE_PATH.test(path),
     normalizeRoot,
     ancestors,

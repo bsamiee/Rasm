@@ -88,11 +88,7 @@ const codegen = executor.batch(
                                       Array.match(producer.commands, {
                                           onEmpty: () => Effect.succeed(join(tree, output)),
                                           onNonEmpty: (commands) =>
-                                              install([[tree, stage]], install.writable).pipe(
-                                                  Effect.andThen(link),
-                                                  Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, cwd: '.', __unparsed__: [] }), { discard: true })),
-                                                  Effect.as(join(workspace, at)),
-                                              ),
+                                              install([[tree, stage]]).pipe(Effect.andThen(link), Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, cwd: '.', __unparsed__: [] }), { discard: true })), Effect.as(join(workspace, at))),
                                       }),
                                   )
                                 : Effect.gen(function* () {

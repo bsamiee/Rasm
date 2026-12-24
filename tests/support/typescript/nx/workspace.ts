@@ -254,9 +254,8 @@ class Workspace {
     }
     #stamp(graph: ProjectGraph, tasks: ReturnType<typeof createTaskGraph>, rows: readonly ReturnType<typeof createTaskGraph>['tasks'][string][]) {
         const needed = rows.filter(({ target }) => {
-            const meta = graph.nodes[target.project]?.data.targets?.[target.target]?.metadata;
-            const launch: unknown = meta?.['launch'];
-            return meta?.['requiresTaskHash'] === true || (Predicate.hasProperty(launch, 'sampling') && !Predicate.hasProperty(launch, 'fresh'));
+            const launch: unknown = graph.nodes[target.project]?.data.targets?.[target.target]?.metadata?.['launch'];
+            return Predicate.hasProperty(launch, 'sampling') && !Predicate.hasProperty(launch, 'fresh');
         });
         return Array.match(needed, {
             onEmpty: () => Promise.resolve(tasks),
