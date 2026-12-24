@@ -68,7 +68,7 @@ Sources of each tool and variable:
 |  [07]   | Forge `python` row         | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`                                        |
 |  [08]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files |
 
-Shells `default` and `release` require environment `python`, and shell `blender` replaces it with the Blender root's interpreters.
+Shells `default` and `release` require environment `python`, and shell `blender` replaces it with the Blender root's interpreters. Environment `blender` requires `dotnet`, as Nx evaluates every .NET project through MSBuild while it builds the graph of any target.
 
 Nix and uv ownership:
 - Forge pins uv, Ruff, ty, Blender’s CLI and both daily builds in `modules/packages/pins.json`. Its nixpkgs input supplies CPython
