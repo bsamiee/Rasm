@@ -109,10 +109,11 @@ type ImportResult = PackageClosure & { readonly files: readonly string[]; readon
 type Plugin<Options = unknown> = { readonly Context: PluginContext<Options>; readonly CleanContribution: CleanContribution; readonly ProjectDefinition: ProjectDefinition; readonly TargetRow: TargetRow; readonly NodeResult: NodeResult };
 
 const Limits = Schema.Struct({ os: NxWorkspace.listOf(Schema.String), ...NxWorkspace.dependencyFields });
+const UNLIMITED = Schema.decodeSync(Limits)({});
+const PackageSettings = Schema.Struct({ nx: Schema.Unknown });
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
-const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
-const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
-const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
+const ProjectTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown) });
+const ProjectSettings = Schema.Struct({ metadata: Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString), platforms: NxWorkspace.listOf(NxWorkspace.Platform) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), implicitDependencies: NxWorkspace.listOf(Schema.String) });
 const Words = Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^(?!.*\{args)/sv)));
 const Surroundings = Schema.Struct({ cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array) });
@@ -134,6 +135,7 @@ const createGraphMemory = () => ({
     cores: availableParallelism(),
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
+    globs: new Map<string, string>(),
     listings: new Map<string, Promise<readonly string[]>>(),
     installed: new Map<string, string>(),
     exec: new Map<string, string>(),
@@ -151,14 +153,13 @@ const realpathMemo = (at: string): string => memory().realpaths.getOrInsertCompu
 const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly Stamped[], matched: readonly string[], isProject: (root: string) => boolean) {
     const mem = memory();
     const beside = Map.groupBy(matched, posix.dirname);
-    const sources = Effect.promise(() =>
-        hashMultiGlobWithWorkspaceContext(
-            workspaceRoot,
-            entries.map((entry) => [...entry.sources]),
-        ),
-    );
+    const unhashed = Array.dedupe(entries.flatMap(Struct.get('sources'))).filter((glob) => !mem.globs.has(glob));
+    const sources = Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, unhashed.map(Array.of)));
     const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
-    const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => e.executables.length > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
+    const [hashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => e.executables.length > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
+    Array.zip(unhashed, hashes).forEach(([glob, hash]) => {
+        mem.globs.set(glob, hash);
+    });
     const expand = entries.some(({ environment }) => environment.some((variable) => !Predicate.isString(variable) || variable.endsWith('*')));
     const env = expand ? Array.sortWith(Record.toEntries(Record.filter(process.env, Predicate.isString)), ([name]) => name, Order.String) : [];
     const names = Map.groupBy(env, ([name]) => name.toUpperCase());
@@ -167,13 +168,13 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
         Match.orElse(({ ignoreCase }) => names.get(ignoreCase.toUpperCase()) ?? []),
     );
     const variables = Function.memoize((environment: StampTrackers['environment']) => hashObject(environment.flatMap(select)));
-    return entries.map(({ file, result, installed, environment, executables }, i) => {
+    return entries.map(({ file, result, sources: globs, installed, environment, executables }, i) => {
         const registered = [posix.dirname(file), ...Record.keys(result.projects ?? {})].map((root) => `${isProject(root)}`);
         const siblings = beside.get(posix.dirname(file)) ?? [];
         const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, realpathMemo(at), hashFileMemo(at)])));
         const bins =
             executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
-        return hashArray([sourceHashes[i] ?? '', hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), ...registered, ...siblings, ...bins]);
+        return hashArray([hashArray(globs.map((glob) => mem.globs.get(glob) ?? '')), hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), ...registered, ...siblings, ...bins]);
     });
 });
 
@@ -399,12 +400,14 @@ const makePluginContext = <Options>(
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
     const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.liftThrowable(readJsonFile)(resolve(workspaceRoot, file)).pipe(Option.flatMap(Schema.decodeUnknownOption(schema)));
+    const readStated = <A>(root: string, schema: Schema.Decoder<A, never>): readonly A[] => Array.getSomes([Option.flatMap(readJson(posix.join(root, 'package.json'), PackageSettings), ({ nx }) => Schema.decodeUnknownOption(schema)(nx)), readJson(posix.join(root, 'project.json'), schema)]);
+    const readLimits = (root: string) => Option.getOrElse(readJson(posix.join(root, 'package.json'), Limits), () => UNLIMITED);
     const readProjectName = (root: string, fallback?: string): string =>
         Option.getOrElse(
             declaredNames.getOrInsertComputed(NxWorkspace.normalizeRoot(root), (dir) =>
-                readJson(posix.join(dir, 'project.json'), ProjectName).pipe(
+                Array.last(readStated(dir, ProjectName)).pipe(
+                    Option.orElse(() => readJson(posix.join(dir, 'package.json'), ProjectName)),
                     Option.map(Struct.get('name')),
-                    Option.orElse(() => Option.map(readJson(posix.join(dir, 'package.json'), PackageName), (d) => ('nx' in d ? d.nx.name : d.name))),
                 ),
             ),
             () => fallback ?? (NxWorkspace.normalizeRoot(root) === '.' ? basename(workspaceRoot) : posix.basename(NxWorkspace.normalizeRoot(root))),
@@ -414,7 +417,6 @@ const makePluginContext = <Options>(
     const codegen = targetName('codegen');
     const realRoot = realpathMemo(workspaceRoot);
     const platformInput = 'platform' in (context.nxJsonConfiguration.namedInputs ?? {}) ? ('platform' as const) : PLATFORM_INPUT;
-    const limitsOf = (root: string) => Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), Limits), { onNone: () => ({ os: Array.empty<string>(), declared: Array.empty<string>() }), onSome: ({ os, ...held }) => ({ os, declared: NxWorkspace.dependencyNames(held) }) });
     return {
         ...context,
         options,
@@ -431,11 +433,19 @@ const makePluginContext = <Options>(
         nxExecutor: (n: string) => `${NxWorkspace.library.name}:${n}`,
         targetName,
         relativize: (abs: string) => NxWorkspace.relativize(workspaceRoot, abs),
-        readDeclaredTargets: (root: string): Record.ReadonlyRecord<string, unknown> => ({
-            ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), PackageTargets), { onNone: Record.empty, onSome: ({ nx }) => nx.targets }),
-            ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'project.json'), DeclaredTargets), { onNone: Record.empty, onSome: Struct.get('targets') }),
-        }),
-        generatorAt: (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at)) && NxWorkspace.platforms(limitsOf(root).os).some((system) => system === process.platform)).pipe(Option.map((module) => ({ module }))),
+        readDeclaredTargets: (root: string) => Array.reduce(readStated(root, ProjectTargets), Record.empty<string, unknown>(), (held, { targets }) => ({ ...held, ...targets })),
+        settings: (root: string) => {
+            const { os, ...sections } = readLimits(root);
+            const stated = readStated(root, ProjectSettings);
+            const platforms = stated.flatMap(({ metadata }) => metadata.platforms);
+            return {
+                ...sections,
+                host: stated.findLast(({ metadata }) => metadata.host !== undefined)?.metadata.host,
+                platforms: Array.intersection(NxWorkspace.platforms(os), platforms.length > 0 ? platforms : NxWorkspace.Platform.literals),
+                implicitDependencies: Array.dedupe(stated.flatMap(Struct.get('implicitDependencies'))).filter((name) => !name.startsWith('!')),
+            };
+        },
+        generatorAt: (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at)) && NxWorkspace.platforms(readLimits(root).os).some((system) => system === process.platform)).pipe(Option.map((module) => ({ module }))),
         codegen: Effect.fnUntraced(function* ({
             root,
             technology,
@@ -447,7 +457,7 @@ const makePluginContext = <Options>(
             const { outputs, sources, binaries } = yield* evaluate({ worker: import.meta.resolve('#/generator'), reply: Generator.Description, source: { workspaceRoot, file: NxWorkspace.relativize(workspaceRoot, Generator.resolve(workspaceRoot, generator.module)) }, task: { generators: [generator] } });
             const packages = sources.filter((source) => 'package' in source);
             const tasks = sources.filter((source) => 'target' in source);
-            const { os, declared } = limitsOf(home);
+            const { os, ...sections } = readLimits(home);
             const [folders, modules] = Array.partition(
                 sources.flatMap((source) => ('file' in source ? [posix.join(home, source.file)] : [])),
                 Filter.fromPredicate((at) => statSync(join(workspaceRoot, at), { throwIfNoEntry: false })?.isDirectory() === true),
@@ -457,7 +467,7 @@ const makePluginContext = <Options>(
             const installed =
                 binaries.length === 0
                     ? []
-                    : declared.flatMap((name) =>
+                    : NxWorkspace.dependencyNames(sections).flatMap((name) =>
                           Array.fromNullishOr(manifestFor(name, manifest))
                               .filter((at) => isInstalled(realpathMemo(at)))
                               .map((at) => {

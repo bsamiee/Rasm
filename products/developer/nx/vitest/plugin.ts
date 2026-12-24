@@ -12,9 +12,6 @@ const BROWSER_PACKAGES = /^(?:@playwright\/|@vitest\/browser|playwright(?:-core)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString), platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.optionalKey) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
-const PackageSettings = Schema.Struct({ nx: ProjectSettings });
-const Limits = Schema.Struct({ ...NxWorkspace.dependencyFields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const decodeExecutor = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
 const FilePatterns = Schema.Struct(Struct.Record(['include', 'exclude'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
@@ -44,7 +41,7 @@ const plugin = Plugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
+        const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, settings, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
         const codegen = targetName('codegen');
         const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
         return (file: string) => {
@@ -89,13 +86,10 @@ const plugin = Plugin({
                               const sharedJsonCache = new Map();
                               const evaluatedSuites = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
-                                  const { metadata: { host, platforms: declaredPlatforms } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () => readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx')))).pipe(
-                                      Option.getOrElse((): typeof ProjectSettings.Type => ({})),
-                                  );
-                                  const manifest = readJson(posix.join(root, 'package.json'), Limits);
-                                  const platforms = Array.intersection(NxWorkspace.platforms(Option.getOrUndefined(manifest)?.os ?? []), declaredPlatforms ?? NxWorkspace.Platform.literals);
-                                  const browserPackages = Option.toArray(host === 'browser' ? manifest : Option.none()).flatMap((held) => NxWorkspace.dependencyNames(held, ['dependencies', 'devDependencies', 'optionalDependencies']).filter((name) => BROWSER_PACKAGES.test(name)));
-                                  const { packages, installed } = Plugin.imports({ workspaceRoot, files: [Option.isSome(manifest) ? posix.join(root, 'package.json') : file, ...loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at)))], specifiers: ['vitest', ...browserPackages] });
+                                  const { host, platforms, implicitDependencies, ...sections } = settings(root);
+                                  const present = Array.filter<string>((at) => existsSync(join(workspaceRoot, at)));
+                                  const browserPackages = host === 'browser' ? NxWorkspace.dependencyNames(sections, ['dependencies', 'devDependencies', 'optionalDependencies']).filter((name) => BROWSER_PACKAGES.test(name)) : [];
+                                  const { packages, installed } = Plugin.imports({ workspaceRoot, files: [...Array.take(present([posix.join(root, 'package.json'), file]), 1), ...present(loadedConfigFiles)], specifiers: ['vitest', ...browserPackages] });
                                   const configInput = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen, jsonCache: sharedJsonCache });
                                   const sharedInputs = Array.dedupe([
                                       ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap(NxWorkspace.filesIn),
@@ -105,7 +99,6 @@ const plugin = Plugin({
                                   ]);
                                   const runtimeInput = (providers: readonly string[]) => ((providers.length > 0 || host === 'browser') && 'browser' in (nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput);
                                   const benched = benches.filter((patterns) => patterns.files.length > 0);
-                                  const builtProjects = implicitDependencies.filter((name) => !name.startsWith('!'));
                                   const benchExecutor = Option.map(decodeExecutor(readDeclaredTargets(root)[targetName('bench')]), Struct.get('executor'));
                                   const benchmarkProviders = Array.dedupe(group.flatMap(({ benchmark }) => Array.fromNullishOr(benchmark.provider).flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained)))));
                                   const step = (selected: readonly string[], at = output) => ({ config: file, projects: selected, ...(at !== undefined && { attachmentsDir: posix.join(at, 'attachments') }) });
@@ -114,7 +107,7 @@ const plugin = Plugin({
                                       const run = tests.filter((patterns) => names.has(patterns.project) && patterns.kept.length > 0 && (patterns.files.length > 0 || (benched.length === 0 && Option.isNone(benchExecutor))));
                                       return run.length > 0 ? [{ pool, held, projects: Array.dedupe(run.map(Struct.get('project'))), files: new Set(run.flatMap(Struct.get('files'))) }] : [];
                                   });
-                                  const buildDeps = builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [];
+                                  const buildDeps = implicitDependencies.length > 0 ? [{ projects: implicitDependencies, target: targetName('build') }] : [];
                                   const targets = [
                                       ...pools.map(({ pool, held, projects: selected, files }) => {
                                           const mixed = pools.length > 1;
@@ -136,15 +129,7 @@ const plugin = Plugin({
                                                   options: stated,
                                                   cache: true,
                                                   dependsOn: [...configInput.dependsOn, ...buildDeps],
-                                                  inputs: Array.dedupe([
-                                                      testRootInput,
-                                                      ...sharedInputs,
-                                                      runtimeInput(providers),
-                                                      ...excluded.map((at) => {
-                                                          const rel = posix.relative(root, at);
-                                                          return `!${NxWorkspace.isContained(rel) ? posix.join('{projectRoot}', rel) : posix.join('{workspaceRoot}', at)}`;
-                                                      }),
-                                                  ]),
+                                                  inputs: Array.dedupe([testRootInput, ...sharedInputs, runtimeInput(providers), ...excluded.map((at) => NxWorkspace.excluded(root, at))]),
                                                   outputs: written.flatMap((at) => (Array.isReadonlyArrayEmpty(Array.intersection(written, NxWorkspace.ancestors(at))) ? [NxWorkspace.fileset(at)] : [])),
                                                   metadata: { help: Plugin.help(`${exec()} vitest run --help`, '--reporter', 'verbose') },
                                               },

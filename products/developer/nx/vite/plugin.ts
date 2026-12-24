@@ -10,8 +10,6 @@ import { Array, Cache, Effect, Glob, Option, Predicate, Record, Result, Schema, 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)));
-const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.optionalKey) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
-const Manifest = Schema.Struct({ ...NxWorkspace.dependencyFields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(ProjectSettings) });
 const Exports = Schema.Struct({ exports: Schema.Unknown });
 const Input = Schema.Union([Schema.Struct({ runtime: Schema.String }), Schema.Struct({ env: Schema.String }), Schema.Struct({ fileset: Schema.String, includeIgnored: Schema.optionalKey(Schema.Boolean) }), Schema.Struct({ externalDependencies: Schema.Array(Schema.String).pipe(Schema.mutable) })]);
 const Environment = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
@@ -41,7 +39,7 @@ const plugin = Plugin({
     technology: 'vite',
     options: Options,
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, glob, generatorAt, codegen } = context;
+        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, settings, relativize, resolveOutput, glob, generatorAt, codegen } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         const packages = yield* Cache.make({
             capacity: Infinity,
@@ -63,24 +61,24 @@ const plugin = Plugin({
             return isProject(root)
                 ? Effect.gen(function* () {
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
-                      const manifest = readJson(posix.join(root, 'package.json'), Manifest);
-                      const projectSettings = readJson(posix.join(root, 'project.json'), ProjectSettings);
-                      const declaredPlatforms = Option.orElse(projectSettings, () => Option.flatMapNullishOr(manifest, Struct.get('nx'))).pipe(
-                          Option.flatMapNullishOr(({ metadata }) => metadata?.platforms),
-                          Option.getOrElse(() => NxWorkspace.Platform.literals),
-                      );
-                      const platforms = Array.intersection(NxWorkspace.platforms(Option.getOrUndefined(manifest)?.os ?? []), declaredPlatforms);
-                      const bundled = manifest.pipe(Option.match({ onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held, ['dependencies', 'optionalDependencies']) }));
+                      const { platforms, implicitDependencies, ...sections } = settings(root);
                       const build = targetName('build');
-                      const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite', ...bundled], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
-                      const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: Option.match(manifest, { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.dependencyNames(held) }) });
+                      const { evaluated, ...loaded } = yield* Plugin.config({
+                          context,
+                          file,
+                          worker: import.meta.resolve('#/worker'),
+                          reply: Reply,
+                          specifiers: ['vite', ...NxWorkspace.dependencyNames(sections, ['dependencies', 'optionalDependencies'])],
+                          task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) },
+                          codegen: targetName('codegen'),
+                      });
+                      const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: NxWorkspace.dependencyNames(sections) });
                       const linked = yield* Effect.forEach(
                           workspace.filter((held) => held.root !== root && isProject(held.root)),
                           (held) => Cache.get(packages, held.root),
                           { concurrency: 'unbounded' },
                       );
-                      const stated = [projectSettings, Option.flatMapNullishOr(manifest, Struct.get('nx'))].flatMap(Option.toArray).flatMap(({ implicitDependencies = [] }) => implicitDependencies.filter((name) => !name.startsWith('!')));
-                      const prerequisites = Array.dedupe([...stated, ...linked.filter(Struct.get('built')).map((held) => NxWorkspace.projectAt(held.root))]);
+                      const prerequisites = Array.dedupe([...implicitDependencies, ...linked.filter(Struct.get('built')).map((held) => NxWorkspace.projectAt(held.root))]);
                       const prerequisiteDeps = prerequisites.length > 0 ? [{ projects: prerequisites, target: build }] : [];
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const { files, keys } = evaluated.building;
