@@ -15,66 +15,46 @@ recheck_after_fix = true
 
 local configured: Mapping<String, Step> = new {
   local bash = "bash -o errexit -o pipefail -c"
-  local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 
-  local function command(run: String | List<String>, access: CommandEffect): CommandSpec = new CommandSpec {
-    command = if (run is String) run else new Command { argv = run }
-    effect = access
+  local function reads(run: String): CommandSpec = new CommandSpec {
+    command = run
+    effect = "read"
   }
 
-  local function formatDiff(formatter: List<String>, options: List<String>): CommandSpec =
-    command(
-      List("hk", "util", "format-diff") + options + List("{{files}}", "--") + formatter,
-      "read",
-    )
+  local function writes(run: String): CommandSpec = new CommandSpec {
+    command = run
+    effect = "write"
+  }
 
   // --- [FILES]
 
   ["ast-grep"] = new Step {
-    local scan =
-      List(
-        "ast-grep",
-        "scan",
-        "--error=no-suppress-all",
-        "--error=unused-suppression",
-        "--format",
-        "sarif",
-      )
+    local scan = "ast-grep scan --error=no-suppress-all --error=unused-suppression --format sarif"
     glob =
       List(
         "**/*.{bash,sh,bats,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp,swift,swiftinterface,json,jsonc}",
         "sgconfig.yml",
         "tools/ast-grep/**/*.{yml,yaml}",
       )
-    exclude = List("**/packages*.lock.json")
-    check = command(scan + List("{{files}}"), "read")
-    fix = command(scan + List("--update-all", "{{files}}"), "write")
+    exclude = "**/packages*.lock.json"
+    check = reads("\(scan) {{files}}")
+    fix = writes("\(scan) --update-all {{files}}")
     diagnostic_format = "sarif"
   }
 
   ["check-case-conflict"] = Builtins.check_case_conflict
-  ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
-    types = List("executable")
-  }
-
-  ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
+  ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
+  ["check-merge-conflict"] = Builtins.check_merge_conflict
   ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
-  ["check-symlinks"] = (Builtins.check_symlinks) {
-    types = List("symlink")
-  }
-
-  ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
-    check = command(List("hk", "util", "destroyed-symlinks", "{{files}}"), "read")
-  }
+  ["check-symlinks"] = Builtins.check_symlinks
+  ["destroyed-symlinks"] = Builtins.destroyed_symlinks
 
   // --- [WORKFLOWS]
 
   ["arbitre"] = (Builtins.arbitre) {
-    local arbitre = List("arbitre", "--ruff=ruff")
-    local sarif = arbitre + List("--format", "sarif", "{{files}}")
-    check { command { argv = sarif } }
-    check_diff { command { argv = List("hk", "util", "sarif-diff", "--") + sarif } }
-    fix { command { argv = arbitre + List("--fix", "{{files}}") } }
+    check = reads("arbitre --ruff=ruff --format sarif {{files}}")
+    check_diff = reads("hk util sarif-diff -- arbitre --ruff=ruff --format sarif {{files}}")
+    fix = writes("arbitre --ruff=ruff --fix {{files}}")
   }
 
   // --- [FORMATS]
@@ -86,11 +66,7 @@ local configured: Mapping<String, Step> = new {
 
   ["nix-fmt"] = Builtins.nix_fmt
 
-  ["pkl-format"] = (Builtins.pkl_format) {
-    shell = null
-    check_list_files = command(List("pkl", "format", "--diff-name-only", "{{files}}"), "read")
-    fix = command(List("pkl", "format", "--write", "{{files}}"), "write")
-  }
+  ["pkl-format"] = Builtins.pkl_format
 
   ["oxfmt"] = (Builtins.oxfmt) {
     glob =
@@ -101,22 +77,10 @@ local configured: Mapping<String, Step> = new {
   }
 
   ["tombi"] = (Builtins.tombi) {
-    check {
-      command {
-        argv =
-          List(
-            "tombi",
-            "lint",
-            "--quiet",
-            "--error-on-warnings",
-            "--diagnostics-format",
-            "sarif",
-            "--diagnostics-file",
-            "/dev/stdout",
-            "{{files}}",
-          )
-      }
-    }
+    check =
+      reads(
+        "tombi lint --quiet --error-on-warnings --diagnostics-format sarif --diagnostics-file /dev/stdout {{files}}",
+      )
     diagnostic_format = "sarif"
   }
 
@@ -133,11 +97,10 @@ local configured: Mapping<String, Step> = new {
 
   // --- [JAVA]
 
-  ["google-java-format"] = (Builtins.google_java_format) {
-    local formatter = List("google-java-format", "--aosp")
-    check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
-    check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
-    fix { command { argv = formatter + List("--replace", "{{files}}") } }
+  ["google-java-format"] = new Step {
+    glob = "**/*.java"
+    check = reads("google-java-format --aosp --dry-run --set-exit-if-changed {{files}}")
+    fix = writes("google-java-format --aosp --replace {{files}}")
   }
 
   ["java"] = new Step {
@@ -161,7 +124,7 @@ local configured: Mapping<String, Step> = new {
     glob = "**/*.java"
     shell = bash
     check =
-      command(
+      writes(
         #"""
         classes=$(mktemp -d)
         trap 'rm -rf -- "$classes"' EXIT
@@ -175,7 +138,6 @@ local configured: Mapping<String, Step> = new {
           --aux-classpath "$classes:${JAVA_HOME:?}/lib/jrt-fs.jar:$classpath" {{files}} | sd '^([^\t]+:\d+:)\t(\w+):\t(.*)$' '$1 error: $3 [$2]'
         [[ ! -s $classes/output ]]
         """#,
-        "write",
       )
     diagnostic_format = "gcc"
   }
@@ -197,7 +159,7 @@ local configured: Mapping<String, Step> = new {
     """#
 
   local function perEnvironment(checker: String, options: String): CommandSpec =
-    command(
+    writes(
       #"""
       \#(selectScripts)
       status=0
@@ -209,7 +171,6 @@ local configured: Mapping<String, Step> = new {
       [[ "{{workspace}}" != . || -z ${modules[*]} ]] || \#(checker) "${!modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
       exit "$status"
       """#,
-      "write",
     )
 
   ["ruff"] = (Builtins.ruff) {
@@ -222,12 +183,11 @@ local configured: Mapping<String, Step> = new {
 
   ["uv-lock-scripts"] = (scripts) {
     check =
-      command(
+      writes(
         #"""
         \#(selectScripts)
         [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv sync --locked --quiet --no-config --script
         """#,
-        "write",
       )
   }
 
@@ -247,13 +207,12 @@ local configured: Mapping<String, Step> = new {
   ["ty-scripts"] = (scripts) {
     env { ["UV_FROZEN"] = "1" }
     check =
-      command(
+      writes(
         #"""
         \#(selectScripts)
         [[ -z ${scripts[*]} ]] || yq -p toml -o tsv '[.tool.uv.environments[] | capture("sys_platform\\s*==\\s*[\\x27\"](?P<os>[^\\x27\"]+)[\\x27\"]").os] | unique | .[]' pyproject.toml |
           xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
         """#,
-        "write",
       )
     diagnostic_format = Builtins.ty.diagnostic_format
   }
@@ -261,179 +220,130 @@ local configured: Mapping<String, Step> = new {
   ["vulture"] = new Step {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"
-    check = command(#"[ "{{workspace}}" != . ] || vulture {{files}}"#, "read")
+    check = reads(#"[ "{{workspace}}" != . ] || vulture {{files}}"#)
     diagnostic_format = "gcc"
   }
 
   // --- [DOTNET]
 
   ["dotnet-format"] = new Step {
-    local whitespace = List("dotnet", "format", "whitespace", "--folder")
     glob = "**/*.cs"
     env { ["DOTNET_EnableDiagnostics"] = "0" }
-    check = command(whitespace + List("--verify-no-changes", "--include", "{{files}}"), "read")
-    fix = command(whitespace + List("--include", "{{files}}"), "write")
+    check = reads("dotnet format whitespace --folder --verify-no-changes --include {{files}}")
+    fix = writes("dotnet format whitespace --folder --include {{files}}")
   }
 
   // --- [C_FAMILY]
 
-  ["clang-format"] = (Builtins.clang_format) {
-    local clangFormat = List("clang-format", "--fail-on-incomplete-format")
+  ["clang-format"] = new Step {
     glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
     batch = true
-    apply_check_diff = false
     depends = "ast-grep"
-    check { command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") } }
-    check_diff = formatDiff(clangFormat + List("--assume-filename={}"), List())
-    fix { command { argv = clangFormat + List("-i", "{{files}}") } }
+    check = reads("clang-format --fail-on-incomplete-format --dry-run -Werror {{files}}")
+    fix = writes("clang-format --fail-on-incomplete-format -i {{files}}")
+    diagnostic_format = "gcc"
   }
 
   local function standaloneClang(pattern: String, flags: String): Step = new Step {
-    glob = pattern
-    shell = bash
     local sdk =
       if (platform.current.operatingSystem.name == "macOS")
-        #"-isysroot "$(xcrun --sdk macosx --show-sdk-path)" -resource-dir "$(xcrun --sdk macosx clang -print-resource-dir)""#
+        #"--extra-arg="-isysroot$(xcrun --sdk macosx --show-sdk-path)" --extra-arg="-resource-dir=$(xcrun --sdk macosx clang -print-resource-dir)""#
       else
         ""
+    glob = pattern
     check =
-      command(
-        #"""
-        export CTCACHE_STRIP="$PWD" CTCACHE_STRIP_SRC=1 CTCACHE_HASH_INCLUDED_FILES=1 CTCACHE_SAVE_OUTPUT=1
-        files=({{files}})
-        \#(flags)
-        clang-tidy-cache clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks=custom-* --quiet "${files[@]}" -- "${args[@]}" \#(sdk)
-        """#,
-        "read",
+      reads(
+        "clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet \(sdk) {{files}} \(flags)",
       )
     diagnostic_format = "gcc"
   }
 
-  ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", "args=(-std=c++2d)")
+  ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", "-- -std=c++2d")
 
   ["gersemi"] = new Step {
-    local definitions = List(".config/cmake", "libs/cpp/rhino/values", "tests/support/cpp")
-    glob = "**/\(cmakeFiles)"
     local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
-        + " "
-        + definitions.join(" ")
-    check = command("\(gersemi) --check --diff {{files}}", "read")
-    fix = command("\(gersemi) --in-place {{files}}", "write")
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE" .config/cmake libs/cpp/rhino/values tests/support/cpp"#
+    glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
+    check = reads("\(gersemi) --check --diff {{files}}")
+    fix = writes("\(gersemi) --in-place {{files}}")
   }
 
   ["vcpkg"] = new Step {
     glob = "**/vcpkg.json"
     check_diff =
-      formatDiff(
-        List(
-          "sh",
-          "-c",
-          #"dir="$(mktemp -d)" && trap 'rm -rf "$dir"' EXIT && cp "$1" "$dir/vcpkg.json" && vcpkg format-manifest "$dir/vcpkg.json" >&2 && cat "$dir/vcpkg.json""#,
-          "sh",
-          "{}",
-        ),
-        List("--no-stdin"),
+      reads(
+        #"hk util format-diff --no-stdin {{files}} -- sh -c 'dir="$(mktemp -d)" && trap "rm -rf \"$dir\"" EXIT && cp "$1" "$dir/vcpkg.json" && vcpkg format-manifest "$dir/vcpkg.json" >&2 && cat "$dir/vcpkg.json"' sh {}"#,
       )
-    fix = command(List("vcpkg", "format-manifest", "{{files}}"), "write")
+    fix = writes("vcpkg format-manifest {{files}}")
   }
 
   // --- [RUST]
 
-  ["rustfmt"] = (Builtins.rustfmt) {
-    local rustfmt = List("rustfmt", "--config", "skip_children=true")
+  ["rustfmt"] = new Step {
+    glob = "**/*.rs"
     batch = true
-    check { command { argv = rustfmt + List("--check", "{{files}}") } }
-    check_list_files {
-      command { argv = rustfmt + List("--check", "--files-with-diff", "{{files}}") }
-    }
-    fix { command { argv = rustfmt + List("{{files}}") } }
+    check = reads("rustfmt --config skip_children=true --check {{files}}")
+    fix = writes("rustfmt --config skip_children=true {{files}}")
+    diagnostic_format = "rustfmt"
   }
 
   // --- [APPLE]
 
   local swiftlint =
-    List(
-      "swiftlint",
-      "lint",
-      "--quiet",
-      "--force-exclude",
-      "--config",
-      ".config/swiftlint.yml",
-      "--cache-path",
-      ".cache/.build/swiftlint",
-    )
+    "swiftlint lint --quiet --force-exclude --config .config/swiftlint.yml --cache-path .cache/.build/swiftlint"
 
   when (platform.current.operatingSystem.name == "macOS") {
-    ["clang-tidy-sdk"] =
-      standaloneClang(
-        "libs/typescript/macos/darwin/sdk.cpp",
-        #"""
-        cd "${files[0]%/*}"
-        files=("${files[0]##*/}")
-        mapfile -t args < compile_flags.txt
-        """#,
-      )
+    ["clang-tidy-sdk"] = standaloneClang("libs/typescript/macos/darwin/sdk.cpp", "")
 
     ["clang-tidy-templates"] =
       standaloneClang(
         "plugins/**/templates/**/*.m",
-        "args=(-std=c2y -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror)",
+        "-- -std=c2y -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror",
       )
 
     ["plutil"] = new Step {
       glob = "**/*.{plist,entitlements}"
-      check = command(List("plutil", "-lint", "-s", "{{files}}"), "read")
+      check = reads("plutil -lint -s {{files}}")
     }
 
-    ["swiftlint-fix"] = (Builtins.swiftlint) {
-      check = null
-      fix = command(swiftlint + List("--fix", "{{files}}"), "write")
+    ["swiftlint-fix"] = new Step {
+      glob = "**/*.swift"
+      fix = writes("\(swiftlint) --fix {{files}}")
     }
 
-    ["swiftlint"] = (Builtins.swiftlint) {
-      fix = null
-      check { command { argv = swiftlint + List("{{files}}") } }
+    ["swiftlint"] = new Step {
+      glob = "**/*.swift"
+      check = reads("\(swiftlint) {{files}}")
       diagnostic_format = "gcc-paren"
     }
 
     ["swift-format"] = new Step {
-      local options = List("--parallel", "{{files}}")
       glob = "**/*.swift"
       depends = List("swiftlint-fix", "ast-grep")
-      check = command(List("swift", "format", "lint", "--strict") + options, "read")
-      fix = command(List("swift", "format", "format", "--in-place") + options, "write")
+      check = reads("swift format lint --strict --parallel {{files}}")
+      fix = writes("swift format format --in-place --parallel {{files}}")
       diagnostic_format = "gcc"
     }
 
     ["xcprojformatter"] = new Step {
       glob = "**/project.xcproj"
-      check_diff = formatDiff(List("xcrun", "xcprojformatter"), List())
+      check_diff = reads("hk util format-diff {{files}} -- xcrun xcprojformatter")
     }
   }
 
   // --- [WEB]
 
   ["oxlint"] = (Builtins.ox_lint) {
-    local lint =
-      List(
-        "oxlint",
-        "--config",
-        "oxlint.config.ts",
-        "--format",
-        "stylish",
-        "--no-error-on-unmatched-pattern",
-      )
+    local lint = "oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
+    check = reads("\(lint) {{files}}")
+    fix = writes("\(lint) --fix {{files}}")
     diagnostic_format = "stylish"
-    check { command { argv = lint + List("{{files}}") } }
-    fix { command { argv = lint + List("--fix", "{{files}}") } }
   }
 
   ["stylelint"] = (Builtins.stylelint) {
-    local lint = List("stylelint", "--config", ".config/stylelint.config.ts")
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check { command { argv = lint + List("{{files}}") } }
-    fix { command { argv = lint + List("--fix", "{{files}}") } }
+    check = reads("stylelint --config .config/stylelint.config.ts {{files}}")
+    fix = writes("stylelint --config .config/stylelint.config.ts --fix {{files}}")
   }
 }
 
