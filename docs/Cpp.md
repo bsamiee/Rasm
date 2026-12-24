@@ -122,7 +122,7 @@ Family toolchains:
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
-- `clang.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
+- `package.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
 - `unreal.cmake` builds both macOS architectures with Apple's `clang++`, `ar` and `ranlib` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
@@ -188,7 +188,7 @@ Settings in force beyond tool defaults:
 |  [10]   | `-fstrict-flex-arrays=3`                       | `clang.cmake`                | Bounded trailing arrays                                |
 |  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`   | `clang.cmake`                | No fused multiply-add, traps abort                     |
 |  [12]   | `_FORTIFY_SOURCE=3`                            | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
-|  [13]   | `-g`                                           | `clang.cmake`                | Release debug info                                     |
+|  [13]   | `-gline-tables-only`                           | `clang.cmake`                | Release line tables for stack traces and dSYMs         |
 |  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`  | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
 |  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`    | `clang.cmake`                | Apple links drop unused code and load commands         |
 |  [16]   | `TOOLCHAIN_SANITIZERS`                         | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
