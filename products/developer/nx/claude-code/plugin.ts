@@ -3,7 +3,7 @@ import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Effect, Schema } from 'effect';
+import { Array, Effect, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
