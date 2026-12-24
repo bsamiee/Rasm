@@ -40,8 +40,8 @@ const plugin = Plugin({
                                               target: {
                                                   executor: nxExecutor('run'),
                                                   cache: true,
-                                                  inputs: [input(root)],
-                                                  options: { commands: [{ command: ['claude', 'plugin', 'validate', '--strict', root], cwd: '.' }], parallel: true },
+                                                  inputs: [input(root), { runtime: 'claude --version' }],
+                                                  options: { commands: [{ command: ['claude', 'plugin', 'validate', '--strict', root], cwd: '.' }] },
                                                   metadata: { description: `Validates ${name} through claude plugin validate --strict`, help: Plugin.help('claude plugin validate --help') },
                                               },
                                           },
