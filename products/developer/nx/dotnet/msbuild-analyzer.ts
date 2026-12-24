@@ -1,3 +1,4 @@
+import { userInfo } from 'node:os';
 import { basename, dirname, format, join, parse, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,8 @@ import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Boolean, Cache, Config, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
+import { spawn } from '@rasm/process/child/spawn';
+import { Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
 import { hashWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -17,6 +19,7 @@ import which from 'which';
 const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
+const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
 const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(run(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), Struct.get('stdout')), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,6 +70,21 @@ const MsbuildAnalyzer = {
     escape: (text: string) => text.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`),
     settings,
     sdkVersion: (workspaceRoot: string) => Cache.get(sdkVersions, workspaceRoot),
+    startCompilerServer: (workspaceRoot: string) =>
+        Effect.all([Cache.get(sdkVersions, workspaceRoot), run(['dotnet', '--list-sdks'], { cwd: workspaceRoot, env: ENVIRONMENT })], { concurrency: 'unbounded' }).pipe(
+            Effect.map(([version, { stdout }]) =>
+                Iterable.findFirst(stdout.matchAll(SDK_ROW), ({ groups }) => groups?.['version'] === version.trim()).pipe(
+                    Option.flatMapNullishOr(({ groups }) => groups?.['folder']),
+                    Option.map((folder) => join(folder, version.trim(), 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
+                    Option.map((server) => ({ server, pipe: hashArray([userInfo().username, server]) })),
+                    Option.map(({ server, pipe }) => spawn(['dotnet', server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe))),
+                ),
+            ),
+            Effect.flatMap(Effect.transposeOption),
+            Effect.scoped,
+            Effect.when(Config.withDefault(Config.Boolean('UseSharedCompilation'), true)),
+            Effect.map(Option.flatten),
+        ),
     locate,
 } as const;
 

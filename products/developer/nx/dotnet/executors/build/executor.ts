@@ -36,7 +36,7 @@ const build = executor.batch(
             Stream.flattenIterable,
             Stream.mergeEffect(
                 Effect.gen(function* () {
-                    const [maxCpuCount, analyzer] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locate(root)), restore.prepare(context)]);
+                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locate(root)), MsbuildAnalyzer.startCompilerServer(root), restore.prepare(context)]);
                     const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Member>) {
                         const fs = yield* FileSystem.FileSystem;
                         const {
@@ -73,7 +73,18 @@ const build = executor.batch(
                                   ]);
                                   return [solution, `-logger:Outcomes,${(yield* analyzer).binary}`, '-p:OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration=false'];
                               });
-                        const command = ['dotnet', verb, ...subject, '-check', '-mt:false', ...Option.toArray(maxCpuCount).map((count) => `-m:${count}`), ...switches, ...Array.fromNullishOr(buildProjectReferences).map((enabled) => `-p:BuildProjectReferences=${enabled}`), ...__unparsed__] as const;
+                        const command = [
+                            'dotnet',
+                            verb,
+                            ...subject,
+                            '-check',
+                            '-mt:false',
+                            ...Option.toArray(maxCpuCount).map((count) => `-m:${count}`),
+                            ...Option.toArray(compilerPipe).map((pipe) => `-p:SharedCompilationId=${pipe}`),
+                            ...switches,
+                            ...Array.fromNullishOr(buildProjectReferences).map((enabled) => `-p:BuildProjectReferences=${enabled}`),
+                            ...__unparsed__,
+                        ] as const;
                         const handle = yield* spawn(command, { cwd: root, env: MsbuildAnalyzer.environment, stdin: 'ignore' });
                         const [stdout, rows, reason] = yield* Effect.all(
                             [

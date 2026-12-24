@@ -190,6 +190,24 @@ describe('one MSBuild run per batch', () => {
     });
 });
 
+describe('compiler server', () => {
+    test('starts the compiler server of the selected SDK under the pipe its build names, where shared compilation is on', async ({ workspace, analyzer }) => {
+        vi.stubEnv('UseSharedCompilation', 'true');
+        const calls = join(analyzer.folder, 'calls.log');
+        const server = join(analyzer.folder, 'sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll');
+        analyzer.command(`case "$1" in --list-sdks) printf '%s\\n' '9.0.100 [${analyzer.folder}/sdk]' '10.0.100 [${analyzer.folder}/sdk]'; exit ;; esac\necho "$*" >> '${calls}'`);
+        const graph = await workspace.write({ '.stub/dotnet/sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll': '', ...declared({ lib: [] }) }).graph({});
+
+        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' })).resolves.toMatchObject({ success: true });
+        await expect.poll(() => [...String.linesIterator(readFileSync(calls, 'utf-8'))]).toHaveLength(2);
+
+        const said = readFileSync(calls, 'utf-8');
+        const served = new RegExp(`^${RegExp.escape(server)} -pipename:(?<pipe>\\S+)$`, 'mv').exec(said)?.groups?.['pipe'];
+
+        expect([served === undefined, said.includes(` -p:SharedCompilationId=${served} `)]).toStrictEqual([false, true]);
+    });
+});
+
 describe('batch order', () => {
     const it = test.extend('runs', ({ analyzer }) => {
         const log = join(analyzer.folder, 'runs.log');
