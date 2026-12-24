@@ -5,11 +5,10 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getEnvPathsForTask, getGraphTimeDotEnvForTask, getServerAddress } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cache, Effect, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Effect, Glob, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)));
 const Exports = Schema.Struct({ exports: Schema.Unknown });
 const Input = Schema.Union([Schema.Struct({ runtime: Schema.String }), Schema.Struct({ env: Schema.String }), Schema.Struct({ fileset: Schema.String, includeIgnored: Schema.optionalKey(Schema.Boolean) }), Schema.Struct({ externalDependencies: Schema.Array(Schema.String).pipe(Schema.mutable) })]);
 const Environment = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
@@ -37,7 +36,7 @@ const plugin = Plugin({
     module: import.meta.url,
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
-    options: Options,
+    options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot, exec, targetName, isProject, input, readJson, settings, relativize, resolveOutput, glob, generatorAt, codegen } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
@@ -63,26 +62,17 @@ const plugin = Plugin({
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
                       const { platforms, implicitDependencies, ...sections } = settings(root);
                       const build = targetName('build');
-                      const { evaluated, ...loaded } = yield* Plugin.config({
-                          context,
-                          file,
-                          worker: import.meta.resolve('#/worker'),
-                          reply: Reply,
-                          specifiers: ['vite', ...NxWorkspace.dependencyNames(sections, ['dependencies', 'optionalDependencies'])],
-                          task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) },
-                          codegen: targetName('codegen'),
-                      });
+                      const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite'], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
                       const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: NxWorkspace.dependencyNames(sections) });
                       const linked = yield* Effect.forEach(
                           workspace.filter((held) => held.root !== root && isProject(held.root)),
                           (held) => Cache.get(packages, held.root),
                           { concurrency: 'unbounded' },
                       );
-                      const prerequisites = Array.dedupe([...implicitDependencies, ...linked.filter(Struct.get('built')).map((held) => NxWorkspace.projectAt(held.root))]);
+                      const prerequisites = [...implicitDependencies, ...linked.filter(Struct.get('built')).map((held) => NxWorkspace.projectAt(held.root))];
                       const prerequisiteDeps = prerequisites.length > 0 ? [{ projects: prerequisites, target: build }] : [];
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const { files, keys } = evaluated.building;
-                      const presentFiles = files.filter(existsSync);
                       const folders = Array.dedupe(evaluated.written.map(relativize));
                       const targets = evaluated.buildable
                           ? [
@@ -94,8 +84,18 @@ const plugin = Plugin({
                                         options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
                                         dependsOn: [...loaded.dependsOn, ...prerequisiteDeps],
                                         cache: true,
-                                        inputs: [input(root), ...loaded.inputs, ...presentFiles.flatMap((at) => Option.toArray(contained(at))).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })), ...keys.toSorted().map((env) => ({ env })), { env: 'NODE_ENV' }, ...evaluated.inputs],
-                                        outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
+                                        inputs: [
+                                            input(root),
+                                            ...loaded.inputs,
+                                            ...files
+                                                .filter(existsSync)
+                                                .flatMap((at) => Option.toArray(contained(at)))
+                                                .map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
+                                            ...keys.toSorted().map((env) => ({ env })),
+                                            { env: 'NODE_ENV' },
+                                            ...evaluated.inputs,
+                                        ],
+                                        outputs: folders.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(folders, NxWorkspace.ancestors(at)))).map((at) => NxWorkspace.fileset(at)),
                                         metadata: { description: 'Bundles every environment of the project with Vite', help: Plugin.help(`${exec()} vite build --help`, '--mode', 'production') },
                                     } satisfies TargetConfiguration,
                                 },
@@ -119,7 +119,6 @@ const plugin = Plugin({
                             ]
                           : [];
                       const environments = [evaluated.building, ...evaluated.serving];
-                      const [insideOwner, outsideOwner] = Array.partition(Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href)), (at) => Result.fromOption(contained(at), () => at));
                       return {
                           projects: {
                               [root]: {
@@ -128,9 +127,9 @@ const plugin = Plugin({
                                   ...Option.match(contained(evaluated.cache), { onNone: () => ({}), onSome: (cache) => ({ clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }) }),
                               },
                           },
-                          sources: Array.dedupe([...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...insideOwner.map(escapeGlob), ...workspace.map((held) => escapeGlob(posix.join(held.root, 'package.json'))), ...linked.flatMap(Struct.get('sources'))]),
-                          listings: Array.dedupe(linked.flatMap(Struct.get('listings'))),
-                          installed: Array.dedupe([...loaded.installed, ...environments.flatMap(Struct.get('files')), ...getEnvPathsForTask(root, build).map((at) => join(workspaceRoot, at)), ...outsideOwner]),
+                          sources: [...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...workspace.map((held) => escapeGlob(posix.join(held.root, 'package.json'))), ...linked.flatMap(Struct.get('sources'))],
+                          listings: linked.flatMap(Struct.get('listings')),
+                          installed: [...loaded.installed, ...environments.flatMap(Struct.get('files')), ...getEnvPathsForTask(root, build).map((at) => join(workspaceRoot, at)), ...Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))],
                           environment: ['NODE_ENV', ...environments.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
                       };
                   })
