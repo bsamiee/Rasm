@@ -48,22 +48,6 @@ File-to-language resolution:
 - `-l` never forces a parser in path mode, it selects files already resolved to that language, `languageGlobs` or `--stdin` changes the parser
 - Rule languages widen the walk to every host injecting them, through `languageGlobs` hosts as well
 
-`customLanguages` rows claim their extensions from built-in languages, and a rule naming the built-in language matches none of those files:
-- `libraryPath` takes one path or a map keyed by target triple (`aarch64-apple-darwin`), a triple the map lacks fails the load
-- One cache path per grammar (`<cache>/<grammar>.so`) that each host's setup writes serves every platform as one string
-- Native libraries load under `--custom-languages allow` or a trust store listing the canonical config path
-- Default `ignore` warns on stderr, exits 0, and parses with built-in languages
-- No config field or variable sets the policy, `AST_GREP_TRUST_DIR` names the folder holding the store
-  - Store file `trusted-configs.json` is a JSON list of config paths
-- `trust` refuses a non-interactive terminal at exit 7, so no CI job or agent shell records trust through it
-- Projects write their canonical config path into the store at install, CI included
-- Callers inheriting `AST_GREP_TRUST_DIR` load custom languages with no flag
-- Missing libraries then fail every command at exit 79
-- Missing stores fail `scan` at exit 1 on a util naming a custom language, `run` and `outline` parse with built-in parsers
-- Rules over a claimed extension name the custom language, `--inspect entity` printing `appliedRuleCount=0` for one naming the built-in language
-- `tree-sitter build --output <library>` compiles each grammar into that path, an extended `grammar.js` running `tree-sitter generate` first
-- Custom rows parsing `.ts` files with the TSX grammar read an angle-bracket assertion (`<T>x`) as JSX, an `ERROR` that can swallow the lines after it
-
 ## [03]-[YAML]
 
 `sgconfig.yml`, rule files, and catalogs share one `serde-saphyr` budget, catalogs at 250,000 nodes, 1,000,000 events, and 64 nesting levels:
@@ -127,7 +111,7 @@ Entries capture embedded source as `$CONTENT` and name its parser in `injected`,
 - `constraints` filter entries, `utils` qualify them, entries load no `utilDirs` and rules read no entry `utils`
 
 Host resolution:
-- `hostLanguage` compares a file's resolved language, `ts` skips `.tsx` and every file a custom row claims
+- `hostLanguage` compares a file's resolved language, `ts` skips `.tsx`
 - `ts` and `TypeScript` entries merge on one host
 - Hosts with a string content child capture it (JSON `string_content`), a hidden content token takes an alias first, else `$CONTENT` holds delimiters
 - `hostLanguage: HTML` adds to native extraction, a `style` entry beside `<style>` gives a second CSS document

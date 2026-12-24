@@ -102,8 +102,8 @@
 
               base = {
                 node = { };
-                ast-grep.grammars = ./tools/ast-grep/grammars;
                 packages = [
+                  pkgs.ast-grep
                   pkgs.local.hk
                   pkgs.local.uv
                   pkgs.bash
@@ -170,7 +170,6 @@
                   pkgs.shfmt
                   pkgs.local.ruff
                   pkgs.local.tombi
-                  pkgs.tree-sitter
                 ];
               };
 

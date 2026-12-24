@@ -31,21 +31,16 @@ local configured: Mapping<String, Step> = new {
   // --- [FILES]
 
   ["ast-grep"] = new Step {
-    exclude = List("**/pnpm-lock.yaml", "**/packages*.lock.json")
-    check =
-      command(
-        List(
-          "ast-grep",
-          "scan",
-          "--error=no-suppress-all",
-          "--error=unused-suppression",
-          "--format",
-          "sarif",
-          "{{files}}",
-        ),
-        "read",
+    local scan = List("ast-grep", "scan", "--error=no-suppress-all", "--error=unused-suppression", "--format", "sarif")
+    glob =
+      List(
+        "**/*.{bash,sh,bats,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp,swift,swiftinterface,json,jsonc}",
+        "sgconfig.yml",
+        "tools/ast-grep/**/*.{yml,yaml}",
       )
-    fix = command(List("ast-grep", "scan", "--update-all", "{{files}}"), "write")
+    exclude = List("**/packages*.lock.json")
+    check = command(scan + List("{{files}}"), "read")
+    fix = command(scan + List("--update-all", "{{files}}"), "write")
     diagnostic_format = "sarif"
   }
 
@@ -200,7 +195,7 @@ local configured: Mapping<String, Step> = new {
   }
 
   ["ruff-format"] = (Builtins.ruff_format) {
-    depends = List("ruff", "ast-grep")
+    depends = "ruff"
   }
 
   ["uv-lock-scripts"] = (scripts) {
@@ -251,7 +246,6 @@ local configured: Mapping<String, Step> = new {
   ["dotnet-format"] = new Step {
     local whitespace = List("dotnet", "format", "whitespace", "--folder")
     glob = "**/*.cs"
-    depends = "ast-grep"
     env { ["DOTNET_EnableDiagnostics"] = "0" }
     check = command(whitespace + List("--verify-no-changes", "--include", "{{files}}"), "read")
     fix = command(whitespace + List("--include", "{{files}}"), "write")

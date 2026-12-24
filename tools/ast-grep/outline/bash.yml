@@ -1,5 +1,5 @@
 id: bash-function
-language: bashlang
+language: bash
 role: item
 symbolType: function
 rule: { kind: function_definition, has: { field: name, pattern: $NAME } }
@@ -7,7 +7,7 @@ name: $NAME
 signature: $NAME()
 ---
 id: bash-import
-language: bashlang
+language: bash
 role: item
 symbolType: module
 rule:
@@ -19,9 +19,10 @@ rule:
 name: $NAME
 signature: source $NAME
 isImport: true
+isExported: false
 ---
 id: bash-constant
-language: bashlang
+language: bash
 role: item
 symbolType: constant
 utils:
@@ -39,7 +40,7 @@ name: $NAME
 isExported: { matches: exported }
 ---
 id: bash-variable
-language: bashlang
+language: bash
 role: item
 symbolType: variable
 utils:

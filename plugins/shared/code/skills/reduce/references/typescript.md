@@ -56,17 +56,17 @@ Maps list what each file declares and exports, who imports each symbol, and wher
 
 ```bash
 ast-grep outline <paths> --view expanded
-rg -n '^export (const|function|class|type|interface)\s+\w+' <paths> | sort
-rg -n '^export const [A-Z0-9_]+\b' <paths>
-rg -n "from ['\"].*<module>['\"]" <roots>
+ast-grep outline <paths> --items exports --view signatures --json=stream | jq -r '.path as $p | .items[]
+    | [$p, .range.start.line + 1, .symbolType, .name, .signature] | @tsv'
+ast-grep run -l ts -k 'import_statement, export_statement' <roots> | rg -F '<module>'
 rg -nw '<name>' .
-rg -n '\b(if|switch|for|while|catch)\s*\(|\b(else|try|do)\s*\{' <paths>
+ast-grep run -l ts -k 'if_statement, switch_statement, for_statement, for_in_statement, while_statement, do_statement, try_statement' <paths>
 ```
 
 Command outputs read by their own rules:
 - Outline: run once over all target paths together for one list of symbols
-- Importers: confirm text matches with compiler symbol resolution (`tsc --noEmit` after trial edits or language-service references)
-- Nesting: the branch regex finds statement levels alone, and callback and expression depth read from the outline
+- Importers: resolve references through the language service, including re-exports, type queries and dynamic imports
+- Nesting: inspect callbacks and expressions inside each statement, including the return expression of a function
 
 ## [04]-[MECHANISMS]
 

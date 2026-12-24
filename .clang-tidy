@@ -79,7 +79,6 @@ Checks:
     - -readability-inconsistent-ifelse-braces
     # Compiler precedence diagnostics cover mixed logical and bitwise operators
     - -readability-math-missing-parentheses
-    # `clang-format` handles enum commas and `ast-grep` handles other trailing commas
     - -readability-trailing-comma
     # `clang-format` sets numeric suffix case
     - -readability-uppercase-literal-suffix

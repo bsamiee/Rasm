@@ -2,7 +2,8 @@ id: yaml-rule-body
 language: yaml
 rule:
     kind: block_mapping, flow_mapping
+    has: { kind: &pair 'block_mapping_pair, flow_pair', has: { field: key, regex: '^["'']?rule["'']?$' } }
     any:
         - inside: { kind: 'block_node, flow_node', inside: { kind: document } }
-          has: { kind: &pair 'block_mapping_pair, flow_pair', has: { field: key, regex: '^["'']?language["'']?$' } }
+          has: { kind: *pair, has: { field: key, regex: '^["'']?language["'']?$' } }
         - has: { kind: *pair, has: { field: key, regex: '^["'']?hostLanguage["'']?$' } }

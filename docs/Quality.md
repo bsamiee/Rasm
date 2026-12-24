@@ -77,7 +77,7 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [02]   | Ban on a construct with a wrapper form (`if`, `null`) | Same decision inside a combinator | Rule naming wrapped form as defect    |
 |  [03]   | Ban whose shortest escape is a sibling form           | `switch` replacing a refused `if` | Rule covering every sibling form      |
 |  [04]   | Pattern over names another scope can define           | Renamed binding                   | Rule reading scopes and import source |
-|  [05]   | Rule for one past mistake at one site                 | Nothing, its site is gone         | Deletion                              |
+|  [05]   | Rule hardcoded to one site                            | Renaming the site                 | Rule over the defective construct     |
 |  [06]   | Copy of a native rule                                 | Native rule's fix                 | Native row                            |
 |  [07]   | Rule requiring a declaration, annotation, or comment  | Text no reader needs              | Type failing without the fact         |
 |  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason     |
@@ -96,29 +96,27 @@ Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `S
 
 Checks that need types, symbols, or resolved names use a rule API. Syntax patterns cannot resolve aliased imports, re-exports, or shadowed names.
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
-- Rules state one construct with a `message` naming the replacement and no `note`, which SARIF and short reports drop (`no-note`)
 - Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
-- `sgconfig.yml` languages pick each rule's files from every file `hk` passes, and SARIF output brings rule ids to diagnostics
+- `hk` sends only `sgconfig.yml` and the ast-grep catalogs, rules and utilities to the YAML rules. Arbitre handles workflows and shell blocks
 - `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
-- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, adding to ast-grep's own extractors for built-in languages and holding the whole outline of each custom language
-- Custom languages load grammars newer than ast-grep bundles, as Bash 5.3 substitutions parse in the custom `bashlang` grammar alone
+- `outlineRules` extend the bundled extractors for navigation. The compiler and language server resolve symbols and references
 
 ## [04]-[LANGUAGES]
 
 New rules go to the first owner of their language able to express them, and each row names the file holding them, a name without a folder sitting under `.config/` or at root:
 
-| [INDEX] | [LANGUAGE] | [COMPILER]                    | [LINTER]                       | [CUSTOM_RULES]                    | [FORMATTER]           |
-| :-----: | :--------- | :---------------------------- | :----------------------------- | :-------------------------------- | :-------------------- |
-|  [01]   | TypeScript | `.config/typescript/base.json`  | `oxlint.config.ts`             | Oxlint plugin product             | `.oxfmtrc.json`       |
-|  [02]   | CSS        | None                          | `.config/stylelint.config.ts`  | Stylelint plugin product          | `.config/dprint.json` |
-|  [03]   | C#         | `Directory.Build.props`       | `.config/dotnet/.globalconfig` | Roslyn analyzer product           | `.editorconfig`       |
-|  [04]   | Rust       | `[workspace.lints.rust]`      | `[workspace.lints.clippy]`     | Dylint library product            | `.rustfmt.toml`       |
-|  [05]   | Python     | `[tool.ty]`, `[tool.mypy]`    | `[tool.ruff.lint]`             | Refurb plugin product, `ast-grep` | `[tool.ruff]`         |
-|  [06]   | Swift      | `swiftSettings`               | `.config/swiftlint.yml`        | `ast-grep`                        | `.swift-format`       |
-|  [07]   | C++        | `.config/cmake/package.cmake` | `.clang-tidy`                  | `CustomChecks`, `ast-grep`        | `.clang-format`       |
-|  [08]   | Java       | `java` step of `hk`           | `.config/pmd.xml`              | PMD `XPathRule`                   | `google-java-format`  |
-|  [09]   | Shell      | None                          | `shellcheck`                   | `ast-grep`                        | `shfmt`               |
-|  [10]   | Metal      | `.config/metal.cfg`           | Metal static analyzer          | `ast-grep`                        | `.clang-format`       |
+| [INDEX] | [LANGUAGE] | [COMPILER]                     | [LINTER]                       | [CUSTOM_RULES]             | [FORMATTER]           |
+| :-----: | :--------- | :----------------------------- | :----------------------------- | :------------------------- | :-------------------- |
+|  [01]   | TypeScript | `.config/typescript/base.json` | `oxlint.config.ts`             | Oxlint plugin product      | `.oxfmtrc.json`       |
+|  [02]   | CSS        | None                           | `.config/stylelint.config.ts`  | Stylelint plugin product   | `.config/dprint.json` |
+|  [03]   | C#         | `Directory.Build.props`        | `.config/dotnet/.globalconfig` | Roslyn analyzer product    | `.editorconfig`       |
+|  [04]   | Rust       | `[workspace.lints.rust]`       | `[workspace.lints.clippy]`     | Dylint library product     | `.rustfmt.toml`       |
+|  [05]   | Python     | `[tool.ty]`, `[tool.mypy]`     | `[tool.ruff.lint]`             | Refurb plugin product      | `[tool.ruff]`         |
+|  [06]   | Swift      | `swiftSettings`                | `.config/swiftlint.yml`        | `ast-grep`                 | `.swift-format`       |
+|  [07]   | C++        | `.config/cmake/package.cmake`  | `.clang-tidy`                  | `CustomChecks`, `ast-grep` | `.clang-format`       |
+|  [08]   | Java       | `java` step of `hk`            | `.config/pmd.xml`              | PMD `XPathRule`            | `google-java-format`  |
+|  [09]   | Shell      | None                           | `shellcheck`                   | `ast-grep`                 | `shfmt`               |
+|  [10]   | Metal      | `.config/metal.cfg`            | Metal static analyzer          | `ast-grep`                 | `.clang-format`       |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation for editors and the formatters that read it
@@ -126,6 +124,8 @@ Settings with an owner outside their linter:
 - Members banned by name go to restriction rows: `no-restricted-imports`, Ruff `banned-api`, Clippy `disallowed-*`, `BannedSymbols` files
 
 ### [04.1]-[TYPESCRIPT]
+
+Keep `oxlint.config.ts` at the root. Its ignore patterns cover only files below the config directory. Moving it to `.config/` includes the generated Darwin SDK and the benchmark fixtures that contain deliberate violations. Nx, hk and VS Code read the same file. The TypeScript and Oxc extensions run on the SSH host when editing remotely.
 
 Owners in order: `.config/typescript/base.json` option, oxlint native row, `effecttsgo` row, restriction row, oxlint product rule, review.
 
@@ -166,7 +166,7 @@ Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, revi
 
 ### [04.5]-[PYTHON]
 
-Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
+Owners in order: `ty`, `mypy`, Ruff, refurb plugin, review. Checkers divide by what each one resolves:
 - `ty` owns types and exhaustive matches per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary)
 - Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy, eager, and relative imports
 - `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
@@ -186,7 +186,6 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
-- Lists end without a trailing comma, which pins one element per line: `EnumTrailingComma` clears enums, `ast-grep` `no-trailing-comma` braced lists
 - Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`
 
 ### [04.8]-[CROSS_LANGUAGE]

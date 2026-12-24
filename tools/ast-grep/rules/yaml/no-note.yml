@@ -1,7 +1,0 @@
-language: yaml
-severity: error
-rule:
-    kind: &pair block_mapping_pair, flow_pair
-    has: { field: key, regex: '^["'']?note["'']?$' }
-    inside: { matches: yaml-rule-body, not: { has: { kind: *pair, has: { field: key, regex: '^["'']?role["'']?$' } } } }
-message: 'Rule `note` reaches neither SARIF nor short reports, state the required form in the rule `message` after a comma'

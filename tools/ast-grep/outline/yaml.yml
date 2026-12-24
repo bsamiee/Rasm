@@ -4,38 +4,55 @@ role: item
 symbolType: property
 rule: { kind: 'block_mapping_pair, flow_pair', has: { field: key, pattern: $NAME }, inside: { kind: 'block_mapping, flow_mapping', inside: { kind: 'block_node, flow_node', inside: { kind: document } } } }
 name: $NAME
+isExported: false
 ---
 id: yaml-sequence
 language: yaml
 role: item
 symbolType: array
-rule: { kind: 'block_sequence_item', inside: { kind: block_sequence, inside: { kind: block_node, inside: { kind: document } } }, pattern: $NAME }
-transform: { LINE: "replace($NAME, replace='(?s)\\n.*$', by='')" }
+rule: { kind: block_sequence_item, inside: { kind: block_sequence, inside: { kind: block_node, inside: { kind: document } } }, pattern: $NAME }
+transform: { LINE: { replace: { source: $NAME, replace: '(?s)\n.*$', by: '' } } }
 name: $LINE
+isExported: false
 ---
 id: yaml-member
 language: yaml
 role: member
 parentRuleIds: [yaml-entry, yaml-sequence]
 symbolType: property
-rule: { kind: 'plain_scalar, single_quote_scalar, double_quote_scalar', pattern: $NAME, inside: { kind: flow_node, inside: { kind: 'block_mapping_pair, flow_pair', field: key, pattern: $PAIR, inside: { kind: 'block_mapping, flow_mapping', inside: { kind: 'block_node, flow_node', not: { inside: { kind: document } } } } } } }
-transform: { SIGNATURE: "replace($PAIR, replace='(?s)[ \\t]*\\n.*$', by='')" }
-name: $NAME
-signature: $SIGNATURE
----
-id: yaml-error
-language: yaml
-role: item
-symbolType: 'null'
-rule: { kind: ERROR, not: { has: { stopBy: end, kind: 'block_mapping_pair, flow_pair' } } }
-name: ERROR
-signature: ERROR
----
-id: yaml-member-error
-language: yaml
-role: member
-parentRuleIds: [yaml-entry, yaml-sequence]
-symbolType: 'null'
-rule: { kind: ERROR, not: { has: { stopBy: end, kind: 'block_mapping_pair, flow_pair' } } }
-name: ERROR
-signature: ERROR
+rule:
+    kind: 'plain_scalar, single_quote_scalar, double_quote_scalar'
+    pattern: $NAME
+    inside:
+        kind: flow_node
+        inside:
+            kind: 'block_mapping_pair, flow_pair'
+            field: key
+            pattern: $PAIR
+            inside:
+                kind: 'block_mapping, flow_mapping'
+                inside:
+                    kind: 'block_node, flow_node'
+                    not: { inside: { kind: document } }
+                    any:
+                        - inside: { stopBy: end, kind: 'block_mapping_pair, flow_pair', has: { field: key, pattern: $OWNER } }
+                        - not: { any: [] }
+rewriters:
+    - id: lineage
+      rule:
+          kind: 'block_node, flow_node'
+          pattern: $SELF
+          inside:
+              kind: 'block_mapping_pair, flow_pair'
+              field: key
+              any:
+                  - inside: { stopBy: end, kind: 'block_mapping_pair, flow_pair', has: { field: key, pattern: $UP } }
+                  - not: { any: [] }
+      transform:
+          ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } }
+      fix: $ABOVE$SELF.
+transform:
+    PATH: { rewrite: { source: $OWNER, rewriters: [lineage], joinBy: '' } }
+    SIGNATURE: { replace: { source: $PAIR, replace: '(?s)[ \t]*\n.*$', by: '' } }
+name: $PATH$NAME
+signature: $PATH$SIGNATURE

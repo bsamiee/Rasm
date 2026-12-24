@@ -58,7 +58,7 @@ Reads hold by root:
 Maps list what each target file declares and exports and who reads it, one command per step, each run once over `<paths>`:
 1. Exports: `__all__` size per file and module-level names it omits, each traced to signatures of listed names
 2. Name families: module-level names differing by case, underscore, plural, or joined builder word, each family read whole before judging it
-3. Constants: upper-case module names with lines naming each in its file, 2 meaning one reader
+3. Constants: upper-case module names with syntax references in the file, including reads inside nested scopes
 4. Classes: instance fields, static methods, and methods per class, leads for namespace classes and data classes
 5. Operations: module functions with first parameter taking a class their own file declares, each a lead for a member of the class
 6. Importers: files importing each unit module, siblings in its distribution apart from other packages and applications
@@ -67,27 +67,42 @@ Maps list what each target file declares and exports and who reads it, one comma
 9. Nesting: block depth per site past one level, deepest first, then local `def` depth per function
 
 ```bash
-<python> -c "import ast, sys; [print(p, len(a), ' '.join(sorted(d - a)), sep='\t') for p in sys.argv[1:] for b in [ast.parse(open(p, encoding='utf-8').read()).body] for a in [{n for s in b if isinstance(s, ast.Assign) and ast.unparse(s.targets[0]) == '__all__' for n in ast.literal_eval(s.value)}] for d in [{ast.unparse(getattr(s, 'name', None) or s.target) if isinstance(s, (ast.TypeAlias, ast.AnnAssign)) else s.name for s in b if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.TypeAlias, ast.AnnAssign))} | {ast.unparse(t) for s in b if isinstance(s, ast.Assign) for t in s.targets} - {'__all__'}] for d in [{n for n in d if not n.startswith('_')}]]" <paths>
-ast-grep outline <paths> --items structure --json=stream | jq -nr '[inputs | (.path | split("/") | last) as $f | .items[] | select(.name != "__all__") | {name, $f}] | unique
+<python> -c 'import ast, collections, pathlib, sys, symtable
+for path in map(pathlib.Path, sys.argv[1:]):
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    body = tree.body
+    classes = {s.name for s in body if isinstance(s, ast.ClassDef)}
+    functions = [s for s in body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    scope = symtable.symtable(source, str(path), "exec")
+    public = {s.get_name() for s in scope.get_symbols() if s.is_assigned() and not s.get_name().startswith("_")}
+    exports = next((set(ast.literal_eval(s.value)) for s in body if isinstance(s, (ast.AnnAssign, ast.Assign))
+                    and any(isinstance(t, ast.Name) and t.id == "__all__" for t in (s.targets if isinstance(s, ast.Assign) else [s.target]))), public)
+    print(path, len(exports), sorted(public - exports), sep="\t")
+    reads = collections.Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load))
+    for name in sorted(scope.get_identifiers()):
+        if name.isupper() and scope.lookup(name).is_assigned():
+            print(path, name, reads[name], sep="\t")
+    for fn in functions:
+        match [*fn.args.posonlyargs, *fn.args.args]:
+            case [ast.arg(annotation=ast.Name(id=name)), *_] if name in classes:
+                print(path, fn.name, name, sep="\t")' <paths>
+ast-grep outline <paths> --items structure --view expanded --json=stream > <dir>/symbols.jsonl
+jq -nr '[inputs | (.path | split("/") | last) as $f | .items[] | select(.name != "__all__") | {name, $f}] | unique
     | group_by(.name | ascii_downcase | sub("^_+"; "") | sub("^(make|run|to|from|new|create|build|get|with|as)_"; "") | sub("(_of|_for|_from|s)$"; "") | gsub("_"; ""))[]
-    | select(length > 1) | "\(length)\t\(map("\(.name)@\(.f)") | join(" "))"' | sort -rn
-Const.uses() { printf '%s\t%s\n' "${ rg -cw -- "${2#*$'\t'}" "${2%%$'\t'*}";}" "$2"; }
-mapfile -t -C Const.uses -c 1 constants < <(ast-grep outline <paths> --items structure --json=stream |
-    jq -r '.path as $p | .items[] | select(.name | test("^_?[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"') | sort -n
-ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType == "class")
+    | select(length > 1) | "\(length)\t\(map("\(.name)@\(.f)") | join(" "))"' <dir>/symbols.jsonl | sort -rn
+jq -r '.path as $p | .items[] | select(.symbolType == "class")
     | [.members[]? | select(.name | contains(".") | not)] as $m | ($m | map(select(.symbolType == "method"))) as $f
-    | [($m | map(select(.symbolType == "field" and (.signature | test("ClassVar") | not))) | length), ($f | map(select(.signature | test("^@staticmethod"))) | length), ($f | length), $p, .name] | @tsv'
-ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | [.items[] | select(.symbolType == "class") | .name] as $c | .items[] | select(.symbolType == "function")
-    | (.signature | capture("^(async )?def \\w+(\\[[^]]*\\])?\\(\\*?\\w+: (?<t>\\w+)").t // "") as $t | select(IN($c[]; $t)) | "\($p)\t\(.name)\t\($t)"'
+    | [($m | map(select(.symbolType == "field" and (.signature | test("ClassVar") | not))) | length), ($f | map(select(.signature | test("^@staticmethod"))) | length), ($f | length), $p, .name] | @tsv' <dir>/symbols.jsonl
 ruff analyze graph --direction dependents <roots> | jq -r '[.[$ARGS.positional[]][]?] - $ARGS.positional | unique[]' --args <paths>
 rg -nw '<name>' .
 ruff check --select PLR1702 --config 'lint.pylint.max-nested-blocks=1' --output-format json <paths> |
     jq -r --arg r "$PWD/" '.[] | [(.message | capture("\\((?<n>[0-9]+) > ").n), (.filename | ltrimstr($r)), .location.row] | @tsv' | sort -rn
-ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | (.name, .members[]?.name) | select(contains(".")) | "\(split(".") | length - 1)\t\($p)\t\(.)"' | sort -rn
+jq -r '.path as $p | .items[] | (.name, .members[]?.name) | select(contains(".")) | "\(split(".") | length - 1)\t\($p)\t\(.)"' <dir>/symbols.jsonl | sort -rn
 ```
 
 Commands read by their own rules:
-- Exports: names siblings alone import stay omitted, and a type a listed signature names joins the list
+- Exports: read literal `__all__` declarations with `ast.parse`. Trace computed exports and types used in public signatures separately
 - Families: class, its default instance, and its builder print as one family (`Clock`, `CLOCK`, `clock`), one concept under each name
 - Classes: columns count fields (`ClassVar` none, `__slots__` one), static methods, and methods, `0` fields beside static methods marking a namespace
 - Nesting: ruff `PLR1702` counts `if`, `for`, `while`, `try`, `with`, and `match` blocks, exiting 1 on sites past `max-nested-blocks`

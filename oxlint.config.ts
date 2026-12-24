@@ -312,7 +312,7 @@ export default defineConfig({
     ignorePatterns: ['libs/typescript/macos/darwin/sdk.ts', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
     overrides: [
         {
-            files: ['**/*.config.ts', '**/codegen.ts', '**/server/main{,.worker}.ts', '**/nx/*/{icons,plugin,sdks,worker-types}.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'],
+            files: ['**/*.config.ts', '**/codegen.ts', '**/server/main{,.worker}.ts', '**/nx/*/{icons,plugin,sdks,worker-types}.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tests/support/typescript/bench/browser-provider.ts'],
             rules: { 'import/no-anonymous-default-export': 'off', 'import/no-default-export': 'off' },
         },
         { files: ['**/web/media/view/*.ts'], rules: { 'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }] } },
@@ -421,6 +421,5 @@ export default defineConfig({
             },
         },
         { files: ['**/plugins/claude/*/workflows/*.js'], rules: { 'import/exports-last': 'off', 'unicorn/prefer-module': 'off' } },
-        { files: ['**/tools/ast-grep/grammars/*.js'], rules: { 'no-underscore-dangle': 'off' } },
     ],
 });

@@ -1,8 +1,8 @@
-language: bashlang
+language: bash
 severity: error
 rule:
     kind: command_substitution
-    not: { any: [{ regex: '^\$\{\|' }, { has: { nthChild: 2 } }] }
+    not: { has: { nthChild: 2 } }
     has:
         kind: command
         pattern: $FORK

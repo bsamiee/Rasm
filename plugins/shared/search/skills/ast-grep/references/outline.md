@@ -23,7 +23,7 @@ Modes and views print by resolved value:
 - `digest` lists member names per `symbolType` with public first, member `signature` is `""` there, member signatures need `expanded`
 - `--pub-members` acts in `digest` and `expanded`, where a rule `isPublic` drops false matches and prunes their subtrees
 - Without `--pub-members`, members with a false `isPublic` stay dim
-- `ast-grep outline <dir> --view expanded --pub-members` prints a package's public API with every signature
+- `ast-grep outline <dir> --view expanded --pub-members` lists likely exports. Use compiler symbols for visibility and references
 - `--type` folds case, `-`, and `_`, exits 1 on an unknown type, a skipped container stops pruning and can raise cost
 - `--match <regex>` tests item names and signatures alone, renders item signatures in every view, and saves no member work, member lookups read JSON
 - Item filters never reach members, members follow their item
@@ -76,24 +76,21 @@ Config is found from the working directory, never from a target path:
 
 Rows compare by key, a broken file still yields partial rows and a diff reads them as false removals:
 - Consumers key rows by `(symbolType, owner, name)`, a key holds a bag because overloads and owners local to them repeat
-- Catalogs holding parse failure documents print a `symbolType` `null` row named `ERROR` for `ERROR` and `MISSING` nodes
-- Error rows mark their file unknown, its other rows neither removed nor unchanged
-- Error rows print under `--items all` and `structure`, `digest` and `expanded` list one as a private member of an item whose walked body failed
-- Bundled extractors print no error row, rows inside an `ERROR` region of newest syntax go missing and the file reads as complete
+- Parsers can skip declarations around unrecognized syntax without an error row, even when other rows look complete
+- Resolve apparent removals and visibility changes in the language server or compiler before editing a caller
 
 ## [03]-[LOADING]
 
 Every command loads and compiles before it walks:
-- Bundled catalog, each top-level and `customLanguages` `outlineRules` file, then each `--outline-rules` file deserialize in full
+- Bundled catalog, each configured `outlineRules` file, then each `--outline-rules` file deserialize in full
 - Documents group by `language` and every group compiles less the documents a flag skips, input paths and `-l` narrow the walk alone
 - Top-level `outlineRules` maps one built-in language name or alias (`yml`) to one file relative to the config directory, read with no CLI flag
 - Other names and list values fail config load with `Cannot parse configuration` at exit 8, a directory fails with `Is a directory`
 - Bundled documents load first and claim a node before project documents under the same built-in language name
-- Project catalogs add rows only for constructs the bundled catalog leaves unclaimed
+- Project catalogs add rows for unclaimed constructs, or match a wrapper (`decorated_definition`, `lexical_declaration`) before bundled child rules
+- Under `--items exports`, skipped bundled literal `isExported: false` rules let project `isExported: true` rules claim those kinds and parent ids
 - `--no-default-outline-rules` drops every bundled language at once, project documents then claim every node they match
-- Project member documents attach to bundled item ids, a member naming `rust-function` extends a bundled extractor with no replacement
-- `customLanguages` rows take an `outlineRules` file whose documents name the row's language, no bundled document claims a node before them
-- Custom rows reusing a built-in name (`typescript`) print `items: []`, a custom language takes a name of its own
+- Project member documents attach to bundled item ids, a member naming `rust-trait` extends a bundled extractor with no replacement
 - Repeated paths compile their documents again and add no rows
 - Missing `outlineRules` files fail every outline command at exit 1, `run` and `scan` never read them, empty documents are skipped
 
@@ -122,7 +119,7 @@ Documents hold extractor keys and rule-core keys alone:
 - Ids need no uniqueness, a member naming a repeated id attaches under every item holding it
 - Documents hold every util, rewriter, and transform they use, YAML anchors stop at `---` and `utilDirs` never load
 
-`symbolType` takes any LSP symbol kind, one kind per construct family across every catalog keeps rows comparable, `file`, `namespace`, `package`, `operator`, `typeParameter`, and data-file `string`, `number`, `boolean`, `array`, `key` name their construct, quoted `'null'` names a parse failure:
+`symbolType` takes any LSP symbol kind, one kind per construct family across every catalog keeps rows comparable, `file`, `namespace`, `package`, `operator`, `typeParameter`, and data-file `string`, `number`, `boolean`, `array`, `key` name their construct:
 
 | [INDEX] | [SYMBOL_TYPE] | [DECLARATIONS]                           |
 | :-----: | :------------ | :--------------------------------------- |
@@ -152,8 +149,8 @@ Documents follow these forms:
 - Empty names keep their row (`function:  ×2`)
 - Rows stay unique in a file and stable across edits, imports unquoted from their module root
 - Repeated elements (array tables, sequence items) name their rows by a stable key (`name`, `id`), keyless ones fold into their parent's row
-- Export flags test bare `pub` or `export`, a restricted visibility (`pub(crate)`) exports nothing
-- Clauses restating declarations (`export { … }` with no source) emit no row
+- Restrict Rust exports to bare `pub` in project rules. Bundled extractors can include `pub(crate)` and `pub(super)`
+- Local `export { … }` can emit a module row beside its declarations. Read `--items exports` for declarations exported at the end
 - Flags constant across a document (imports, injection-only catalogs, containers whose inner declarations appear under exports) take a literal
 
 Flags reach across a run of sibling attributes with a rule stop, default `follows` sees the adjacent sibling alone:
@@ -204,9 +201,9 @@ name: $NAME
 isExported: {matches: listed}
 ```
 
-Over `__all__ = ["run", "Kept"]`, `def run`, `def plain`, `class Kept`, `class Hidden`, `def _private`, `--items exports --view names` prints `function: run, Kept`.
+With `--no-default-outline-rules` over `__all__ = ["run", "Kept"]`, `def run`, `def plain`, `class Kept`, `class Hidden`, `def _private`, `--items exports --view names` prints `function: run, Kept`.
 
-Module items under the built-in Rust grammar, its `\s` extras reading ASCII, take a member matching each `impl` type token and qualified function members:
+Standalone Rust catalogs can name each `impl` by type and qualify methods with their owner.
 
 ```yaml
 id: rust-mod
@@ -217,7 +214,7 @@ rule:
     kind: mod_item
     has: {field: name, pattern: $NAME}
 name: $NAME
-isExported: {has: {kind: visibility_modifier}}
+isExported: {has: {kind: visibility_modifier, regex: '^pub$'}}
 ---
 id: rust-mod-impl
 language: Rust
@@ -257,10 +254,10 @@ transform:
     SIGNATURE: {replace: {source: $LINE, replace: '[\t\n\v\f\r ,]+$', by: ''}}
 name: $QUALIFIER$NAME
 signature: $SIGNATURE
-isPublic: {has: {kind: visibility_modifier}}
+isPublic: {has: {kind: visibility_modifier, regex: '^pub$'}}
 ```
 
-Over `pub mod store` holding `pub struct Store`, an `impl Store` with a `pub fn get<T>` under a multi-line `where` clause and a private `fn evict`, and a `pub fn open`, beside a private `mod private {}`, `--items exports --pub-members --view expanded` prints:
+With `--no-default-outline-rules` over `pub mod store` holding `pub struct Store`, an `impl Store` with a `pub fn get<T>` under a multi-line `where` clause and a private `fn evict`, and a `pub fn open`, beside a private `mod private {}`, `--items exports --pub-members --view expanded` prints:
 
 ```text
  1: pub mod store {
@@ -277,7 +274,6 @@ One cursor walk from the root serves items and members:
 - Wrapper kinds (`export_statement`, `decorated_definition`) match before inner declarations in the top-down walk
 - Unmatched nodes are descended, items appear below unmatched blocks, conditionals, and containers at any depth
 - Matched items without member documents prune their subtree, items never nest and need no guard against an ancestor item
-- One failed token roots a file at `ERROR`
 - Items that must not appear inside unmatched blocks take `inside: {kind: '<root>, ERROR', stopBy: {not: {kind: '<wrappers>'}}}`
 - Matched items with member documents walk their subtree, the first member match on each path prunes that path at any depth
 - Root-kind items claim the whole file, every member at any depth attaches to that row, an item on a root `ERROR` costs every other row
@@ -356,7 +352,7 @@ name: $NAME
 signature: def $NAME$ARGS
 ```
 
-Over `def fn(alpha, beta=1, *rest, gamma: int = 2):` and `def none(): pass`, `--items all --view signatures` prints:
+With `--no-default-outline-rules` over `def fn(alpha, beta=1, *rest, gamma: int = 2):` and `def none(): pass`, `--items all --view signatures` prints:
 
 ```text
 1: def fn(alpha, beta=…, *rest, gamma: int = …)
@@ -366,30 +362,10 @@ Over `def fn(alpha, beta=1, *rest, gamma: int = 2):` and `def none(): pass`, `--
 ## [07]-[CATALOGS]
 
 Catalogs load as checked in, with no build expanding them:
-- YAML has no bundled extractors, its whole outline comes from a project catalog
-- Custom-language catalogs load with their `customLanguages` row alone, a run outside that config printing bundled rows at exit 0
 - Name declaration kinds alone, as one kind a grammar release drops stops `outline` for every language
 - Kinds and fields of a built-in language come from `node-types.json` of the grammar crate the ast-grep release pins
-- Kinds and fields of a custom language come from `src/node-types.json` of the package or build its `libraryPath` loads
-- Every declaration kind a body accepts, supertypes expanded through `subtypes`, holds a document, expression, statement, and text kinds hold none
-- Every catalog covers items, members, nested owners, visibility, signatures, and parse failures, a failed parse never reading as absence
-- Parse failure documents match an `ERROR` holding at no depth a node their rows need
-- Row nodes count by kind or by the field or owner test making them rows (Bash `command` by `name`)
-- Tests on node naming (`$_`, `$$_`) swallow a token-only construct's row or print none for a punctuation-only failure
-- Parse failure items also match the named leaf opening any other `ERROR`, the leaf and each ancestor below it first
-- Members take that arm where owner-body failures open on a non-row leaf, failures at the item or closed by zero-width and all-rows arms need none
-- Opening leaves are first named children that are no row kind, `ERROR`, or statement wrapping a row, a later row-free sibling opens nothing
-- Opening leaves test a kind-only climb to the nearest `ERROR`, statement list, or root first, so clean files pay one climb per walked leaf
-- Leaf row documents end their ordered `all:` with `not: {has: {stopBy: end, any: [{kind: ERROR}, {regex: '^$'}]}}` to reach the failure
-- Kinded tests miss anonymous `MISSING` tokens
-- Failures whose named children are all rows print one, the `ERROR` itself or its first row child giving up its rows
-- `MISSING` tokens closing a row or row container match one regex-first arm, `{regex: '^$', any: [<named kinds>, {pattern: <token>}]}`
-- Regex-first arms leave out kinds that are zero-width when valid
-- Recovery inserts any terminal, keywords included
-- Tokens the regex-first arm misses under a deletion fuzz mark through the node they close, a `<nonterminals less row kinds and row containers>` kind
-- Deletion fuzz arms hold `all: [{has: {regex: '^$'}}, {not: {has: {stopBy: end, matches: <row util>}}}]` beside that kind
-- Parse failure documents precede their role's row documents and claim a zero-width token a row arm matches
-- Parse failure documents take `name: ERROR`, `signature: ''`, and literal false flags
+- Built-in language extensions omit constructs bundled extractors cover, keeping only unclaimed declarations, members, and visibility rules
+- Languages lacking bundled extractors (YAML, Bash) supply a full catalog
 - Catalogs classify by local syntax with no import resolution or shadowing analysis, a library call shape enters only as a callee test
 - Injected roots run the same documents as native roots, a catalog serving injected roots alone sets literal `isExported: false` on every item
 - Catalogs serving native files as well cannot mark injected rows, those rows enter host exports
@@ -398,7 +374,7 @@ Catalogs load as checked in, with no build expanding them:
 - Sites holding a host hole (`def ${name}(): pass`) yield no row
 - Scan rules report root keys the loader skips through `{field: key, regex: '^["'']?<key>["'']?$'}` under a root `block_mapping` or `flow_mapping`
 
-Kinds a body list accepts, less the kinds a catalog names, print each accepted kind with no document, every one of them holding no declaration, the catalog listing reads each word of a `kind` selector or `selector` value:
+`comm -23` lists named kinds missing from a catalog. Read the bundled extractors before adding a declaration.
 
 ```bash
 jq -r --arg body '<body kinds>' 'INDEX(.[] | select(.named); .type) as $t | def leaf: $t[.type].subtypes as $s | ($s | values | .[] | leaf), (select($s == null) | .type); [.[] | select(.type | IN($body | split(", ")[])) | ((.children.types // []) + [.fields[]?.types[]])[] | select(.named) | leaf] | unique[]' <grammar>/src/node-types.json | sort > <accepted>
@@ -406,7 +382,7 @@ yq -N '.. | select(key == "kind" or key == "selector") | select(tag == "!!str") 
 comm -23 <accepted> <named>
 ```
 
-Drafts load through `--outline-rules`, a draft of a registered language runs under `-c <config>`, a copy without its `outlineRules` entry, since registered documents match first:
+Use `--outline-rules` for drafts. Remove the existing entry from the temporary config so it cannot claim the same nodes.
 
 ```bash
 ast-grep outline -c <config> --outline-rules <catalog> --items all --view expanded --json=stream <path>

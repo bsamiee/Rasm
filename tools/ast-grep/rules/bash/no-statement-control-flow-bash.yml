@@ -1,4 +1,4 @@
-language: bashlang
+language: bash
 severity: error
 utils:
     variable-test:

@@ -1,5 +1,5 @@
 id: no-unquoted-replacement
-language: bashlang
+language: bash
 severity: error
 ignores: ['**/*.json']
 rule: { matches: bash-replacement-data, pattern: $DATA }
@@ -7,7 +7,7 @@ message: 'Unquoted replacement `$DATA` reads `&` in its value as the matched tex
 fix: '"$DATA"'
 ---
 id: no-unquoted-replacement-json
-language: bashlang
+language: bash
 severity: error
 files: ['**/*.json']
 rule: { matches: bash-replacement-data, pattern: $DATA }

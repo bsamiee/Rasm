@@ -1,7 +1,0 @@
-language: cpp
-severity: error
-rule: { kind: initializer_list, pattern: $LIST, regex: ',(?:\s|//[^\n]*|/\*(?s:.*?)\*/)*\}$' }
-transform:
-    OPEN: { replace: { source: $LIST, replace: ',((?:\s|//[^\n]*|/\*(?s:.*?)\*/)*)\}$', by: '$1}' } }
-message: 'A trailing comma pins clang-format to one element per line, end the list without it so clang-format wraps it by width'
-fix: $OPEN

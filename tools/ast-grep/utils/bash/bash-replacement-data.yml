@@ -1,5 +1,5 @@
 id: bash-replacement-data
-language: bashlang
+language: bash
 rule:
     matches: bash-string-expansion
     any:

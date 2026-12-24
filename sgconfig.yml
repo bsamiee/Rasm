@@ -5,98 +5,30 @@ utilDirs: [tools/ast-grep/utils]
 testConfigs: [{ testDir: tests/tools/ast-grep }]
 noIgnore: [hidden]
 outlineRules:
+    bash: tools/ast-grep/outline/bash.yml
     cpp: tools/ast-grep/outline/cpp.yml
+    csharp: tools/ast-grep/outline/csharp.yml
     java: tools/ast-grep/outline/java.yml
+    javascript: tools/ast-grep/outline/javascript.yml
+    python: tools/ast-grep/outline/python.yml
+    rust: tools/ast-grep/outline/rust.yml
     swift: tools/ast-grep/outline/swift.yml
     typescript: tools/ast-grep/outline/typescript.yml
     yaml: tools/ast-grep/outline/yaml.yml
 
 # --- [LANGUAGES] ------------------------------------------------------------------------
 
-customLanguages:
-    bashlang:
-        libraryPath: .cache/.build/ast-grep/bash.so
-        languageSymbol: tree_sitter_bash
-        extensions: [sh, bash]
-        expandoChar: µ
-        outlineRules: tools/ast-grep/outline/bash.yml
-    csharplang:
-        libraryPath: .cache/.build/ast-grep/c-sharp.so
-        languageSymbol: tree_sitter_c_sharp
-        extensions: [cs, csx]
-        expandoChar: µ
-        outlineRules: tools/ast-grep/outline/csharp.yml
-    pythonlang:
-        libraryPath: .cache/.build/ast-grep/python.so
-        languageSymbol: tree_sitter_python
-        extensions: [py, py3, pyi]
-        expandoChar: µ
-        outlineRules: tools/ast-grep/outline/python.yml
-    rustlang:
-        libraryPath: .cache/.build/ast-grep/rust.so
-        languageSymbol: tree_sitter_rust
-        extensions: [rs]
-        expandoChar: µ
-        outlineRules: tools/ast-grep/outline/rust.yml
-
 languageGlobs:
+    csharp: ['*.csx']
+    python: ['*.py3', '*.pyi']
     cpp: ['*.c', '*.m', '*.mm', '*.metal', '*.h', '*.cppm']
     swift: ['*.swiftinterface']
 
 # --- [INJECTIONS] -----------------------------------------------------------------------
 
 languageInjections:
-    - hostLanguage: yaml
-      injected: bashlang
-      rule:
-          matches: run
-          has: { field: value, has: { kind: plain_scalar, pattern: $CONTENT, not: { regex: '[\r\n]|\$\{\{' } } }
-          inside: { matches: step-map }
-      utils:
-          hidden-key: { any: [{ kind: alias }, { kind: double_quote_scalar, any: [{ has: { kind: escape_sequence } }, { regex: '[\r\n]' }] }] }
-          literal-map:
-              kind: &map block_mapping, flow_mapping
-              not: { has: { kind: &pair 'block_mapping_pair, flow_pair', has: { field: key, has: { matches: hidden-key } } } }
-          root-map: { kind: 'document > :is(block_node, flow_node) > :is(block_mapping, flow_mapping)' }
-          top-pair: { kind: *pair, inside: { matches: root-map } }
-          run: { kind: *pair, has: { field: key, has: { regex: '^["'']?run["'']?$' } } }
-          shell: { kind: *pair, has: { field: key, has: { regex: '^["'']?shell["'']?$' } } }
-          defaults: { kind: *pair, has: { field: key, has: { regex: '^["'']?defaults["'']?$' } } }
-          job-map: { kind: *map, inside: { kind: &node 'block_node, flow_node', inside: { kind: *pair, inside: { kind: *map, inside: { kind: *node, inside: { matches: top-pair, has: { field: key, has: { regex: '^["'']?jobs["'']?$' } } } } } } } }
-          composite-map:
-              kind: *map
-              inside: { kind: *node, inside: { matches: top-pair, has: { field: key, has: { regex: '^["'']?runs["'']?$' } } } }
-              has: { kind: *pair, all: [{ has: { field: key, has: { regex: '^["'']?using["'']?$' } } }, { has: { field: value, has: { regex: '^["'']?(?i-u:composite)["'']?$' } } }] }
-          bash-shell:
-              matches: shell
-              has: { field: value, has: { kind: 'plain_scalar, single_quote_scalar, double_quote_scalar', regex: '^(?:(?:[^\t\n\v\f\r "''\\/]*/)*bash(?: [^\r\n]*)?|"(?:[^\t\n\v\f\r "''\\/]*/)*bash(?: [^"\\\r\n]*)?"|''(?:[^\t\n\v\f\r "''\\/]*/)*bash(?: [^''\r\n]*)?'')$', not: { regex: '\$\{\{' } } }
-          shell-free-defaults: { matches: defaults, has: { field: value, has: { matches: literal-map, not: { has: { matches: run, not: { has: { field: value, has: { matches: literal-map, not: { has: { matches: shell } } } } } } } } } }
-          shell-free-map: { matches: literal-map, not: { has: { matches: defaults, not: { matches: shell-free-defaults } } } }
-          bash-defaults: { matches: defaults, has: { field: value, has: { matches: literal-map, has: { matches: run, has: { field: value, has: { matches: literal-map, has: { matches: bash-shell } } } } } } }
-          bash-runner:
-              has:
-                  {
-                      kind: *pair,
-                      has: { field: key, has: { regex: '^["'']?runs-on["'']?$' } },
-                      all: [{ has: { field: value, has: { stopBy: end, kind: &scalar 'plain_scalar, single_quote_scalar, double_quote_scalar' } } }, { not: { has: { field: value, has: { stopBy: end, any: [{ kind: 'alias, block_mapping, flow_mapping' }, { kind: *scalar, regex: '(?i-u:windows)|\$\{\{' }] } } } }]
-                  }
-              not: { has: { kind: *pair, has: { field: key, has: { regex: '^["'']?container["'']?$' } } } }
-          step-map:
-              kind: *map
-              inside: { kind: *node, inside: { kind: 'block_sequence_item, flow_sequence', inside: { stopBy: { kind: *pair }, kind: *pair, has: { field: key, has: { regex: '^["'']?steps["'']?$' } }, any: [{ inside: { matches: job-map } }, { inside: { matches: composite-map } }] } } }
-              any:
-                  - has: { matches: bash-shell }
-                  - matches: literal-map
-                    not: { has: { matches: shell } }
-                    inside:
-                        matches: job-map
-                        stopBy: end
-                        any:
-                            - has: { matches: bash-defaults }
-                            - { matches: shell-free-map, inside: { matches: root-map, stopBy: end, has: { matches: bash-defaults } } }
-                            - { matches: shell-free-map, all: [{ matches: bash-runner }, { inside: { stopBy: end, all: [{ matches: root-map }, { matches: shell-free-map }] } }] }
     - hostLanguage: json
-      injected: bashlang
+      injected: bash
       rule:
           any:
               - kind: pair

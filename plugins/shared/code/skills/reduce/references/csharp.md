@@ -1,6 +1,6 @@
 # [CSHARP]
 
-C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, and `<nesting rule>` the analyzer ID reporting nesting depth.
+C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, and `<build-log>` the compiler output and `<nesting rule>` the nesting diagnostic ID.
 
 ## [01]-[SKILLS]
 
@@ -43,7 +43,7 @@ rg -n 'Label=|<PackageVersion (Include|Update)=' Directory.Packages.props
 
 ```bash
 ilspycmd -l cisde <dll> | rg '^\S+ <Namespace>\.'
-dotnet build <project> -p:EmitCompilerGeneratedFiles=true && fd -g '*.g.cs' <obj>/generated
+fd -g '*.g.cs' <obj>/generated
 fd -g '<Namespace>.<Type>.<Facet>.g.cs' <obj>/generated -X cat
 rg -o 'ProjectReference Include="[^"]+"' <project>/<name>.csproj
 ```
@@ -71,38 +71,45 @@ Maps list what each file of the target declares at which level and who reads it,
 8. Nesting: sites past the repository's nesting rule, read whole
 
 ```bash
-ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | . as $t
+ast-grep outline <paths> --items structure --view expanded --json=stream > <dir>/symbols.jsonl
+jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | . as $t
     | ([$t] + [($t.members // [])[] | select(.astKind != "parameter" and .astKind != "local_function_statement")])[]
     | ((.signature // "") | sub("^(\\[[^]]*\\]\\s*)+"; "") | sub("^extension(<[^>]*>)?\\([^)]*\\)\\s*"; "")
         | capture("^(?<v>public|internal|protected|private|file)\\b").v // "implied") as $v
-    | [$p, .range.start.line + 1, first((select($v == "public" and ($t.isExported | not)) | "internal"), $v), .symbolType, .name] | @tsv' > <dir>/visibility.tsv
+    | [$p, .range.start.line + 1, first((select($v == "public" and ($t.isExported | not)) | "internal"), $v), .symbolType, .name] | @tsv' <dir>/symbols.jsonl > <dir>/visibility.tsv
 cut -f1,3 <dir>/visibility.tsv | sort | uniq -c
-ast-grep outline <paths> --items structure --view expanded --json=stream | jq -nr '[inputs | .items[] | select(.symbolType != "namespace")
+jq -nr '[inputs | .items[] | select(.symbolType != "namespace")
     | .name, ((.members // [])[] | select(.symbolType | test("class|struct|interface|enum")) | .name)] | unique
-    | group_by(sub("^I(?=[A-Z][a-z])"; "") | sub("(Extensions|Helpers|Utilities|Factory|Builder|Ops|s)$"; ""))[] | select(length > 1) | join(" ")'
-ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | (.name | sub("<.*"; "")) as $t
+    | group_by(sub("^I(?=[A-Z][a-z])"; "") | sub("(Extensions|Helpers|Utilities|Factory|Builder|Ops|s)$"; ""))[] | select(length > 1) | join(" ")' <dir>/symbols.jsonl
+jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | (.name | sub("<.*"; "")) as $t
     | (.members // [])[] | select((.signature // "") | test("^(\\[[^]]*\\]\\s*)*(public|internal)\\b[^(=]*\\b(const|static readonly)\\b"))
     | (.name | split(".") | first(select(length > 1)[-2], $t)) as $o
-    | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"'
+    | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"' <dir>/symbols.jsonl
 fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
 rg -nw '<name>' .
-dotnet build <project> | rg -F '<nesting rule>'
+rg -F '<nesting rule>' <build-log>
 ```
 
 ```bash
 rg -nw --type cs '<Member>' <roots> <obj>/generated
 ast-grep run -l csharp -p '$RECEIVER.<Method>($$$ARGS)' <roots>
-rg -n --type cs '(class|struct|record|interface)\s+\w+[^{]*:[^{]*\b<Interface>\b' <roots>
-rg -n --type cs '\[(\w+\.)*<Attribute>(Attribute)?[(\],]' <roots>
-rg -n --type cs 'typeof\(<Type>\)|nameof\(<Type>|GetType\("[^"]*<Type>' <roots>
-cut -f5 <dir>/visibility.tsv | sort -u | while read -r name; do printf '%s\t%s\n' "$(rg -cw --type cs "$name" <roots> <obj>/generated | awk -F: '{s+=$2} END {print s+0}')" "$name"; done | sort -n
+ast-grep scan --inline-rules 'id: readers
+language: csharp
+rule:
+    any:
+        - {kind: base_list, has: {stopBy: end, regex: "^<Interface>$"}}
+        - {kind: attribute, has: {field: name, regex: "(?:^|[.])<Attribute>(?:Attribute)?$"}}
+        - {kind: typeof_expression, has: {field: type, regex: "^<Type>$"}}
+        - {kind: invocation_expression, any: [{pattern: "nameof(<Type>)"}, {pattern: "$OBJECT.GetType($$$ARGS)"}, {pattern: "GetType($$$ARGS)"}]}' --report-style short <roots>
+cut -f5 <dir>/visibility.tsv | sort -u | rg -v '^$' | rg -owF --no-filename --type cs -f - <roots> <obj>/generated | sort | uniq -c | sort -n
 ```
 
 Command outputs read by their own rules:
 - Visibility: `implied` rows hold enum members, interface members, and explicit interface implementations, positional record parameters staying out
 - Families: plural pairs are collection types beside their element or operations classes beside their type, and only reading both tells them apart
-- Constants: nested members print as `<Nested>.<Member>`, and fields typed as their own declaring type (smart enum item, union case) stay out
-- Readers: name matches include overloads and same-named members, and a count of 1 is the declaration alone, which a library's public API keeps
+- Constants: nested enum members print as `<Enum>.<Member>`, and fields typed as their own declaring type (smart enum item, union case) stay out
+- Readers: Roslyn resolves overloads, extension members, generated code and partial types that syntax searches can miss
+- Reflection: trace the arguments of `GetType` calls to their source, including names assembled at runtime
 - Generated: matches under `<obj>/generated` are generators' own reads, such as smart enum items read by `Items` alone
 
 ## [04]-[MECHANISMS]

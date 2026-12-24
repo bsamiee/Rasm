@@ -1,106 +1,129 @@
-id: rust-use
-language: rustlang
+id: rust-extern-crate
+language: rust
 role: item
 symbolType: module
-rule: { kind: 'use_declaration, extern_crate_declaration', any: [{ has: { field: argument, pattern: $NAME } }, { has: { field: name, pattern: $NAME } }], inside: { kind: source_file } }
-transform: { LINE: "replace($NAME, replace='\\s*\\n\\s*', by=' ')" }
-name: $LINE
+rule: { kind: extern_crate_declaration, has: { field: name, pattern: $NAME }, inside: { kind: source_file } }
+name: $NAME
 isImport: true
 isExported: { has: { kind: visibility_modifier, regex: '^pub$' } }
 ---
-id: rust-item
-language: rustlang
+id: rust-type
+language: rust
 role: item
 symbolType: struct
-rule:
-    kind: 'mod_item, struct_item, enum_item, union_item, trait_item, trait_alias, impl_item, type_item, foreign_mod_item'
-    any: [{ has: { field: name, pattern: $NAME } }, { has: { field: type, pattern: $NAME } }, { has: { kind: extern_modifier, pattern: $NAME } }]
-name: $NAME
-isExported: { has: { kind: visibility_modifier, regex: '^pub' } }
----
-id: rust-value
-language: rustlang
-role: item
-symbolType: constant
-rule: { kind: 'const_item, static_item', has: { field: name, pattern: $NAME } }
-name: $NAME
-isExported: { has: { kind: visibility_modifier, regex: '^pub' } }
----
-id: rust-function
-language: rustlang
-role: item
-symbolType: function
-rule: { kind: function_item, has: { field: name, pattern: $NAME }, pattern: $DECLARATION }
+rule: { kind: type_item, has: { field: name, pattern: $NAME }, pattern: $DECLARATION }
 transform:
-    HEADER: "replace($DECLARATION, replace='\\s*\\{[\\s\\S]*$', by='')"
-    LINE: "replace($HEADER, replace='\\s*\\n\\s*', by=' ')"
-    SIGNATURE: "replace($LINE, replace='([(<\\[]) |,? ([)>\\]])', by='$1$2')"
+    LINE: { replace: { source: $DECLARATION, replace: '[\t\n\v\f\r ]*\n[\t\n\v\f\r ]*', by: ' ' } }
+    SIGNATURE: { replace: { source: $LINE, replace: ';[\t\r ]*$', by: '' } }
 name: $NAME
 signature: $SIGNATURE
-isExported: { has: { kind: visibility_modifier, regex: '^pub' } }
+isExported: { has: { kind: visibility_modifier, regex: '^pub$' } }
 ---
 id: rust-macro
-language: rustlang
+language: rust
 role: item
 symbolType: event
-rule: { kind: 'macro_definition, macro_invocation', any: [{ has: { field: name, pattern: $NAME } }, { has: { field: macro, pattern: $NAME } }] }
+rule: { kind: macro_definition, has: { field: name, pattern: $NAME } }
 name: $NAME!
+isExported: { follows: { kind: attribute_item, regex: 'macro_export', stopBy: { not: { kind: attribute_item } } } }
 ---
-id: rust-member-arm
-language: rustlang
+id: rust-trait-type
+language: rust
 role: member
-parentRuleIds: [rust-macro]
-symbolType: function
-rule: { kind: macro_rule, has: { field: left, pattern: $NAME } }
-name: $NAME
----
-id: rust-member-type
-language: rustlang
-role: member
-parentRuleIds: [rust-item, rust-function]
+parentRuleIds: [rust-trait]
 symbolType: struct
-rule: { kind: 'type_identifier, scoped_type_identifier, generic_type', pattern: $NAME, inside: { kind: 'struct_item, enum_item, union_item, trait_item, impl_item', pattern: $DECLARATION, any: [{ has: { field: name, pattern: $NAME } }, { has: { field: type, pattern: $NAME } }], inside: { kind: 'declaration_list, block' } } }
-transform: { SIGNATURE: "replace($DECLARATION, replace='(?s)[ \\t]*\\n.*$', by='')" }
+rule: { kind: associated_type, has: { field: name, pattern: $NAME } }
+name: $NAME
+---
+id: rust-trait-const
+language: rust
+role: member
+parentRuleIds: [rust-trait]
+symbolType: constant
+rule: { kind: const_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME
+---
+id: rust-impl-type
+language: rust
+role: member
+parentRuleIds: [rust-impl]
+symbolType: struct
+rule: { kind: type_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME
+isPublic: { any: [{ has: { kind: visibility_modifier, regex: '^pub$' } }, { inside: { kind: declaration_list, inside: { kind: impl_item, has: { field: trait, kind: 'type_identifier, scoped_type_identifier, generic_type' } } } }] }
+---
+id: rust-impl-const
+language: rust
+role: member
+parentRuleIds: [rust-impl]
+symbolType: constant
+rule: { kind: const_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME
+isPublic: { any: [{ has: { kind: visibility_modifier, regex: '^pub$' } }, { inside: { kind: declaration_list, inside: { kind: impl_item, has: { field: trait, kind: 'type_identifier, scoped_type_identifier, generic_type' } } } }] }
+---
+id: rust-mod-member-trait
+language: rust
+role: member
+parentRuleIds: [rust-mod]
+symbolType: interface
+rule: { kind: trait_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } }, pattern: $DECLARATION }
+transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
 name: $NAME
 signature: $SIGNATURE
-isPublic: { inside: { has: { kind: visibility_modifier, regex: '^pub' } } }
+isPublic: { has: { kind: visibility_modifier, regex: '^pub$' } }
 ---
-id: rust-member-function
-language: rustlang
+id: rust-mod-member-impl
+language: rust
 role: member
-parentRuleIds: [rust-item, rust-function]
-symbolType: method
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: 'function_item, function_signature_item', pattern: $DECLARATION, inside: { kind: 'declaration_list, block' } } }
-transform:
-    HEADER: "replace($DECLARATION, replace='\\s*(?:\\{[\\s\\S]*|;)$', by='')"
-    LINE: "replace($HEADER, replace='\\s*\\n\\s*', by=' ')"
-    SIGNATURE: "replace($LINE, replace='([(<\\[]) |,? ([)>\\]])', by='$1$2')"
+parentRuleIds: [rust-mod]
+symbolType: object
+rule: { kind: impl_item, has: { field: type, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } }, pattern: $DECLARATION }
+transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
 name: $NAME
 signature: $SIGNATURE
-isPublic: { inside: { has: { kind: visibility_modifier, regex: '^pub' } } }
+isPublic: false
 ---
-id: rust-member-value
-language: rustlang
+id: rust-mod-member-type
+language: rust
 role: member
-parentRuleIds: [rust-item, rust-function]
-symbolType: field
-rule: { kind: 'field_declaration, enum_variant, const_item, static_item, type_item, associated_type, macro_definition, use_declaration, mod_item', any: [{ has: { field: name, pattern: $NAME } }, { has: { field: argument, pattern: $NAME } }], not: { inside: { kind: source_file } } }
+parentRuleIds: [rust-mod]
+symbolType: struct
+rule: { kind: type_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
 name: $NAME
-isPublic: { has: { kind: visibility_modifier, regex: '^pub' } }
+isPublic: { has: { kind: visibility_modifier, regex: '^pub$' } }
 ---
-id: rust-error
-language: rustlang
-role: item
-symbolType: 'null'
-rule: { kind: ERROR, not: { has: { stopBy: end, kind: 'function_item, struct_item, enum_item, trait_item, impl_item, mod_item, const_item, use_declaration, field_declaration' } } }
-name: ERROR
-signature: ERROR
----
-id: rust-member-error
-language: rustlang
+id: rust-mod-member-const
+language: rust
 role: member
-parentRuleIds: [rust-item, rust-function]
-symbolType: 'null'
-rule: { kind: ERROR, not: { has: { stopBy: end, kind: 'function_item, struct_item, enum_item, trait_item, impl_item, mod_item, const_item, use_declaration, field_declaration' } } }
-name: ERROR
-signature: ERROR
+parentRuleIds: [rust-mod]
+symbolType: constant
+rule: { kind: const_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME
+isPublic: { has: { kind: visibility_modifier, regex: '^pub$' } }
+---
+id: rust-mod-member-static
+language: rust
+role: member
+parentRuleIds: [rust-mod]
+symbolType: variable
+rule: { kind: static_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME
+isPublic: { has: { kind: visibility_modifier, regex: '^pub$' } }
+---
+id: rust-mod-member-mod
+language: rust
+role: member
+parentRuleIds: [rust-mod]
+symbolType: module
+rule: { kind: mod_item, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME
+isPublic: { has: { kind: visibility_modifier, regex: '^pub$' } }
+---
+id: rust-mod-member-macro
+language: rust
+role: member
+parentRuleIds: [rust-mod]
+symbolType: event
+rule: { kind: macro_definition, has: { field: name, pattern: $NAME }, not: { inside: { kind: block, stopBy: end } } }
+name: $NAME!
+isPublic: { follows: { kind: attribute_item, regex: 'macro_export', stopBy: { not: { kind: attribute_item } } } }

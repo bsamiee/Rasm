@@ -1,81 +1,169 @@
-id: python-import
-language: pythonlang
+id: python-type-alias
+language: python
 role: item
-symbolType: module
-rule: { kind: 'import_statement, import_from_statement, future_import_statement', any: [{ has: { field: module_name, pattern: $NAME } }, { has: { field: name, pattern: $NAME } }, { pattern: $NAME }] }
+symbolType: struct
+utils:
+    all-decl: { kind: expression_statement, has: { kind: assignment, has: { field: left, regex: '^__all__$' } } }
+    has-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl } } }
+    in-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
+rule: { kind: type_alias_statement, has: { field: left, has: { kind: identifier, pattern: $NAME } }, not: { inside: { stopBy: end, kind: 'class_definition, function_definition' } } }
 name: $NAME
-isImport: true
+isExported: { any: [{ matches: in-all }, { all: [{ not: { matches: has-all } }, { has: { field: left, has: { kind: identifier, not: { regex: '^_' } } } }] }] }
 ---
-id: python-class
-language: pythonlang
+id: python-decorated-class
+language: python
 role: item
 symbolType: class
-rule: { kind: class_definition, has: { field: name, pattern: $NAME } }
+utils:
+    all-decl: { kind: expression_statement, has: { kind: assignment, has: { field: left, regex: '^__all__$' } } }
+    has-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl } } }
+    in-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
+rule: { kind: decorated_definition, has: { field: definition, kind: class_definition, has: { field: name, pattern: $NAME } }, not: { inside: { stopBy: end, kind: 'class_definition, function_definition' } }, pattern: $DECLARATION }
+rewriters:
+    - { id: body, rule: { kind: block, inside: { kind: class_definition, field: body } }, fix: '' }
+transform:
+    HEADER: { rewrite: { source: $DECLARATION, rewriters: [body] } }
+    LINE: { replace: { source: $HEADER, replace: '[\t\n\v\f\r ]*\n[\t\n\v\f\r ]*', by: ' ' } }
+    SIGNATURE: { replace: { source: $LINE, replace: '[\t\r ]+$', by: '' } }
 name: $NAME
+signature: $SIGNATURE
+isExported: { any: [{ matches: in-all }, { all: [{ not: { matches: has-all } }, { has: { field: definition, has: { field: name, not: { regex: '^_' } } } }] }] }
 ---
-id: python-function
-language: pythonlang
+id: python-decorated-function
+language: python
 role: item
 symbolType: function
-rule: { kind: function_definition, has: { field: name, pattern: $NAME }, pattern: $DECLARATION }
+utils:
+    all-decl: { kind: expression_statement, has: { kind: assignment, has: { field: left, regex: '^__all__$' } } }
+    has-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl } } }
+    in-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
+rule: { kind: decorated_definition, has: { field: definition, kind: function_definition, has: { field: name, pattern: $NAME } }, not: { inside: { stopBy: end, kind: 'class_definition, function_definition' } }, pattern: $DECLARATION }
+rewriters:
+    - { id: body, rule: { kind: block, inside: { kind: function_definition, field: body } }, fix: '' }
 transform:
-    HEADER: "replace($DECLARATION, replace='(?s)^((?:async\\s+)?def\\s.*?[:)\\]\\w]:)[ \\t]*(?:#[^\\n]*)?\\n.*$', by='$1')"
-    LINE: "replace($HEADER, replace='\\s*\\n\\s*', by=' ')"
-    SIGNATURE: "replace($LINE, replace='([(\\[]) |,? ([)\\]])', by='$1$2')"
+    HEADER: { rewrite: { source: $DECLARATION, rewriters: [body] } }
+    LINE: { replace: { source: $HEADER, replace: '[\t\n\v\f\r ]*\n[\t\n\v\f\r ]*', by: ' ' } }
+    SIGNATURE: { replace: { source: $LINE, replace: '([(\[]) |,? ([)\]])|[\t\r ]+$', by: '$1$2' } }
 name: $NAME
 signature: $SIGNATURE
+isExported: { any: [{ matches: in-all }, { all: [{ not: { matches: has-all } }, { has: { field: definition, has: { field: name, not: { regex: '^_' } } } }] }] }
 ---
-id: python-binding
-language: pythonlang
+id: python-constant
+language: python
+role: item
+symbolType: constant
+utils:
+    all-decl: { kind: expression_statement, has: { kind: assignment, has: { field: left, regex: '^__all__$' } } }
+    has-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl } } }
+    in-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
+rule:
+    kind: expression_statement
+    has: { kind: assignment, has: { field: left, kind: identifier, regex: '^[A-Z_][A-Z0-9_]*$', pattern: $NAME } }
+    not: { inside: { stopBy: end, kind: 'class_definition, function_definition' } }
+name: $NAME
+isExported: { any: [{ matches: in-all }, { all: [{ not: { matches: has-all } }, { has: { kind: assignment, has: { field: left, kind: identifier, not: { regex: '^_' } } } }] }] }
+---
+id: python-variable
+language: python
 role: item
 symbolType: variable
-rule: { kind: 'assignment, type_alias_statement', has: { field: left, pattern: $NAME }, not: { inside: { stopBy: end, kind: 'function_definition, lambda' } } }
+utils:
+    all-decl: { kind: expression_statement, has: { kind: assignment, has: { field: left, regex: '^__all__$' } } }
+    has-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl } } }
+    in-all: { inside: { kind: module, stopBy: end, regex: __all__, has: { matches: all-decl, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
+rule:
+    kind: expression_statement
+    has: { kind: assignment, has: { field: left, kind: identifier, not: { regex: '^[A-Z_][A-Z0-9_]*$' }, pattern: $NAME } }
+    not: { inside: { stopBy: end, kind: 'class_definition, function_definition' } }
 name: $NAME
+isExported: { any: [{ matches: in-all }, { all: [{ not: { matches: has-all } }, { has: { kind: assignment, has: { field: left, kind: identifier, not: { regex: '^_' } } } }] }] }
 ---
-id: python-member-type
-language: pythonlang
+id: python-member-decorated-method
+language: python
 role: member
-parentRuleIds: [python-class, python-function]
-symbolType: class
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: class_definition, pattern: $DECLARATION, inside: { kind: 'block, decorated_definition' } } }
-transform: { SIGNATURE: "replace($DECLARATION, replace='(?s)[ \\t]*\\n.*$', by='')" }
-name: $NAME
-signature: $SIGNATURE
----
-id: python-member-function
-language: pythonlang
-role: member
-parentRuleIds: [python-class, python-function]
+parentRuleIds: [python-class, python-decorated-class, python-function, python-async-function, python-decorated-function]
 symbolType: method
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: function_definition, pattern: $DECLARATION, inside: { stopBy: end, kind: 'class_definition, function_definition' } } }
+rule: { kind: decorated_definition, has: { field: definition, kind: function_definition, has: { field: name, pattern: $NAME } }, inside: { kind: block }, pattern: $DECLARATION }
+rewriters:
+    - { id: body, rule: { kind: block, inside: { kind: function_definition, field: body } }, fix: '' }
 transform:
-    HEADER: "replace($DECLARATION, replace='(?s)^((?:async\\s+)?def\\s.*?[:)\\]\\w]:)[ \\t]*(?:#[^\\n]*)?\\n.*$', by='$1')"
-    LINE: "replace($HEADER, replace='\\s*\\n\\s*', by=' ')"
-    SIGNATURE: "replace($LINE, replace='([(\\[]) |,? ([)\\]])', by='$1$2')"
+    HEADER: { rewrite: { source: $DECLARATION, rewriters: [body] } }
+    LINE: { replace: { source: $HEADER, replace: '[\t\n\v\f\r ]*\n[\t\n\v\f\r ]*', by: ' ' } }
+    SIGNATURE: { replace: { source: $LINE, replace: '([(\[]) |,? ([)\]])|[\t\r ]+$', by: '$1$2' } }
 name: $NAME
 signature: $SIGNATURE
+isPublic: { all: [{ not: { inside: { kind: block, inside: { kind: function_definition } } } }, { has: { field: definition, has: { field: name, not: { regex: '^_' } } } }] }
+---
+id: python-member-method
+language: python
+role: member
+parentRuleIds: [python-decorated-class]
+symbolType: method
+rule: { kind: function_definition, has: { field: name, pattern: $NAME }, inside: { kind: block, inside: { kind: class_definition, field: body } }, pattern: $DECLARATION }
+rewriters:
+    - { id: body, rule: { kind: block, inside: { kind: function_definition, field: body } }, fix: '' }
+transform:
+    HEADER: { rewrite: { source: $DECLARATION, rewriters: [body] } }
+    LINE: { replace: { source: $HEADER, replace: '[\t\n\v\f\r ]*\n[\t\n\v\f\r ]*', by: ' ' } }
+    SIGNATURE: { replace: { source: $LINE, replace: '([(\[]) |,? ([)\]])|[\t\r ]+$', by: '$1$2' } }
+name: $NAME
+signature: $SIGNATURE
+isPublic: { has: { field: name, not: { regex: '^_' } } }
+---
+id: python-member-class
+language: python
+role: member
+parentRuleIds: [python-decorated-class]
+symbolType: class
+rule: { kind: class_definition, has: { field: name, pattern: $NAME }, inside: { kind: block, inside: { kind: class_definition, field: body } } }
+name: $NAME
+isPublic: { has: { field: name, not: { regex: '^_' } } }
 ---
 id: python-member-field
-language: pythonlang
+language: python
 role: member
-parentRuleIds: [python-class]
+parentRuleIds: [python-class, python-decorated-class]
 symbolType: field
-rule: { kind: 'assignment, type_alias_statement', has: { field: left, pattern: $NAME }, any: [{ inside: { kind: expression_statement, inside: { kind: block, inside: { kind: class_definition } } } }, { kind: type_alias_statement }, { has: { field: left, kind: attribute, regex: '^self\.\w+$' } }] }
+rule: { kind: expression_statement, has: { kind: assignment, has: { field: left, kind: identifier, pattern: $NAME } }, inside: { kind: block, inside: { kind: class_definition, field: body } } }
 name: $NAME
+isPublic: { has: { kind: assignment, has: { field: left, kind: identifier, not: { regex: '^_' } } } }
 ---
-id: python-error
-language: pythonlang
-role: item
-symbolType: 'null'
-rule: { kind: ERROR, not: { has: { stopBy: end, kind: 'function_definition, class_definition, assignment, import_statement, import_from_statement' } } }
-name: ERROR
-signature: ERROR
----
-id: python-member-error
-language: pythonlang
+id: python-member-nested-function
+language: python
 role: member
-parentRuleIds: [python-class, python-function]
-symbolType: 'null'
-rule: { kind: ERROR, not: { has: { stopBy: end, kind: 'function_definition, class_definition, assignment, import_statement, import_from_statement' } } }
-name: ERROR
-signature: ERROR
+parentRuleIds: [python-function, python-async-function, python-decorated-function]
+symbolType: function
+rule:
+    kind: identifier
+    pattern: $NAME
+    inside:
+        kind: function_definition
+        field: name
+        pattern: $DECLARATION
+        inside:
+            kind: block
+            stopBy: { kind: 'function_definition, class_definition' }
+            inside: { kind: 'function_definition, class_definition', has: { field: name, pattern: $OWNER } }
+rewriters:
+    - id: lineage
+      rule:
+          kind: identifier
+          pattern: $SELF
+          inside:
+              kind: 'function_definition, class_definition'
+              field: name
+              any:
+                  - inside: { stopBy: end, kind: 'function_definition, class_definition', has: { field: name, pattern: $UP } }
+                  - not: { any: [] }
+      transform:
+          ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } }
+      fix: $ABOVE$SELF.
+    - { id: body, rule: { kind: block, inside: { kind: function_definition, field: body } }, fix: '' }
+transform:
+    PATH: { rewrite: { source: $OWNER, rewriters: [lineage], joinBy: '' } }
+    HEADER: { rewrite: { source: $DECLARATION, rewriters: [body] } }
+    LINE: { replace: { source: $HEADER, replace: '[\t\n\v\f\r ]*\n[\t\n\v\f\r ]*', by: ' ' } }
+    SIGNATURE: { replace: { source: $LINE, replace: '([(\[]) |,? ([)\]])|[\t\r ]+$', by: '$1$2' } }
+name: $PATH$NAME
+signature: $SIGNATURE
+isPublic: false

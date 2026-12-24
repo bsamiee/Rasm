@@ -1,20 +1,3 @@
-id: cpp-error
-language: cpp
-role: item
-symbolType: 'null'
-utils:
-    row: { kind: 'linkage_specification, template_declaration, function_definition, declaration, alias_declaration, type_definition, class_specifier, struct_specifier, union_specifier, enum_specifier, concept_definition' }
-    missing: { regex: '^$', any: [{ kind: 'identifier, type_identifier, field_identifier, namespace_identifier' }, { pattern: ';' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }] }
-rule:
-    any:
-        - { kind: ERROR, not: { has: { stopBy: end, matches: row } } }
-        - { kind: 'identifier, comment', all: [{ inside: { kind: ERROR } }, { not: { follows: { kind: 'identifier, comment', stopBy: end } } }, { nthChild: { position: 1, ofRule: { kind: 'identifier, comment' } } }] }
-        - matches: missing
-name: ERROR
-signature: ''
-isImport: false
-isExported: false
----
 id: cpp-function
 language: cpp
 role: item
