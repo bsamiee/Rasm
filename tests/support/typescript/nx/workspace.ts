@@ -413,7 +413,7 @@ const strings = (value: unknown, field: string): readonly { readonly field: stri
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Record.keys(process.env)
+Object.keys(process.env)
     .filter((name) => LAUNCHER.test(name))
     .forEach((name) => {
         Reflect.deleteProperty(process.env, name);
