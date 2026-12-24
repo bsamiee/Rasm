@@ -4,16 +4,12 @@ import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Array, Config, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, String, Struct, type Tracer } from 'effect';
+import { Array, Config, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, Struct, type Tracer } from 'effect';
 import { Otlp } from 'effect/observability';
-import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
-import { TaskRecord } from '#/record';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const executed = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
-const outcomes = [...executed, 'remote_hit', 'local_hit', 'local_kept', 'skipped'] as const;
-
 const CLOCK_TICKS = 100;
 const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
 
@@ -30,14 +26,11 @@ const CompilerCache = Schema.fromJsonString(Schema.Struct({ stats: Schema.Struct
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeRecord = Schema.encodeEffect(TaskRecord);
-
 const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
 
-const classify = ({ status, code, task }: TaskResult) => ({
+const classify = ({ status, task }: TaskResult) => ({
     ...task.target,
     ...Struct.pick(task, ['id', 'hash']),
-    code,
     inputs: Record.fromIterableWith(
         Map.groupBy(status === 'success' && isCacheableTask(task) ? Record.toEntries(task.hashDetails?.nodes ?? {}) : [], ([input]) => (input.startsWith(`${task.target.project}:`) ? 'project' : (Struct.keys(inputKinds).find((kind) => inputKinds[kind].test(input)) ?? 'dependencies'))),
         ([kind, parts]) => [`nx.task.input.${kind}`, hashArray(parts.flat())],
@@ -46,15 +39,14 @@ const classify = ({ status, code, task }: TaskResult) => ({
     interval: task.continuous === true || task.startTime === undefined || task.endTime === undefined ? undefined : ([task.startTime, Math.max(task.startTime, task.endTime)] as const),
 });
 
-const severity = Order.mapInput(Order.Number, (outcome: (typeof outcomes)[number]) => outcomes.indexOf(outcome));
-const order = Order.combineAll<ReturnType<typeof classify>>([Order.mapInput(severity, ({ outcome }) => outcome), Order.mapInput(Order.flip(Order.Number), ({ interval: [start, end] = [1, 0] }) => end - start), Order.mapInput(Order.String, ({ project }) => project), Order.mapInput(Order.String, ({ target }) => target)]);
-
 const cpuTime = FileSystem.FileSystem.use((files) => files.readFileString('/proc/self/stat')).pipe(
     Effect.map((stat) => ({ 'process.cpu.time': Number.sumAll(stat.slice(stat.lastIndexOf(')')).split(' ').slice(12, 16).map(globalThis.Number)) / CLOCK_TICKS })),
     Effect.orElseSucceed(Record.empty<string, number>),
 );
 
-const compilerCache = Config.String('RUSTC_WRAPPER').pipe(
+const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+    Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
+    Effect.andThen(Config.String('RUSTC_WRAPPER')),
     Effect.filterOrFail((wrapper) => basename(wrapper) === 'sccache'),
     Effect.flatMap((sccache) =>
         Effect.flatMap(
@@ -73,10 +65,11 @@ const compilerCache = Config.String('RUSTC_WRAPPER').pipe(
     Effect.ignore,
 );
 
-const measure = Effect.fnUntraced(function* (rows: readonly ReturnType<typeof classify>[], verdict: string, { id, argv, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
+const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
     const groups = Array.groupBy(rows, Struct.get('outcome'));
+    const verdict = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
     const ran = executed.flatMap((outcome) => (groups[outcome] ?? []).flatMap(({ target, interval }) => (interval === undefined ? [] : [{ target, interval }])));
-    yield* Effect.forEach(rows, ({ target, outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.target': target, 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
+    yield* Effect.forEach(rows, ({ outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
     yield* ran.length === 0 ? Effect.void : compilerCache;
     yield* Effect.forEach(
         Record.toEntries(Array.groupBy(ran, Struct.get('target'))),
@@ -98,12 +91,12 @@ const measure = Effect.fnUntraced(function* (rows: readonly ReturnType<typeof cl
     const targets = new Set(rows.map(Struct.get('target')));
     const command = argv.slice(2);
     const asked = Array.dedupe(command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
-    const run = record(['nx', ...asked].join(' '), [startTime, endTime], verdict === 'failure' ? verdict : undefined, { ...(yield* cpuTime), 'nx.run.id': id, 'nx.run.outcome': verdict, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
+    const run = record(['nx', ...asked].join(' '), [startTime, endTime], verdict === 'failure' ? verdict : undefined, { ...(yield* cpuTime), 'nx.run.outcome': verdict, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
     yield* Effect.forEach(
         rows,
         ({ interval, ...row }) => {
             const failure = row.outcome === 'failure' ? `${row.id} failed` : undefined;
-            const attributes = Record.filter({ ...row.inputs, 'nx.run.id': id, 'nx.task.project': row.project, 'nx.task.target': row.target, 'nx.task.configuration': row.configuration, 'nx.task.outcome': row.outcome, 'nx.task.hash': row.hash, 'nx.task.code': row.code }, Predicate.isNotUndefined);
+            const attributes = Record.filter({ ...row.inputs, 'nx.task.project': row.project, 'nx.task.target': row.target, 'nx.task.configuration': row.configuration, 'nx.task.outcome': row.outcome, 'nx.task.hash': row.hash }, Predicate.isNotUndefined);
             const span = interval === undefined ? run : record(row.target, interval, failure, attributes, run);
             return failure === undefined ? Effect.void : Effect.logError(failure).pipe(Effect.annotateLogs(attributes), Effect.withParentSpan(span));
         },
@@ -116,62 +109,19 @@ const exporter = Otlp.layerFromConfig({ resource: { serviceName: 'nx', serviceVe
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta', OTEL_EXPORTER_OTLP_TIMEOUT: '500' }), { asPrimary: true })),
 );
 
-const formatInterval = (start: number, end: number) => (end - start < 1000 ? `${(end - start) / 1000}s` : Duration.format(Duration.millis(end - start)));
-const cell = (text: string) => `\`${text.replaceAll('|', globalThis.String.raw`\|`).replaceAll(/[\n\r]/gv, ' ')}\``;
-
-const recordTasks = Effect.fnUntraced(function* (context: Parameters<PostTasksExecution>[1]) {
-    const { id, taskResults, startTime, endTime } = context;
-    const [files, terminal] = yield* Effect.all([FileSystem.FileSystem, Logger.CurrentLoggers]);
-    const written = (variable: string, write: (path: string) => Effect.Effect<void, Error>) => Config.option(Config.String(variable)).pipe(Effect.map(Option.filter(String.hasNonWhitespace)), Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: write })));
-    const deliver = written('NX_TASK_RECORD', (path) =>
-        encodeRecord(context).pipe(
-            Effect.flatMap((record) => files.writeFileString(`${path}.${id}`, record)),
-            Effect.andThen(files.rename(`${path}.${id}`, path)),
-        ),
-    );
-    const report = Array.match(Record.values(taskResults).map(classify), {
-        onEmpty: Array.empty,
-        onNonEmpty: (rows) => {
-            const reached = Array.min(Array.map(rows, Struct.get('outcome')), severity);
-            const verdict = reached === 'failure' || reached === 'stopped' ? reached : 'success';
-            return [
-                measure(rows, verdict, context).pipe(
+const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
+    Array.match(Record.values(context.taskResults).map(classify), {
+        onEmpty: () => Effect.void,
+        onNonEmpty: (rows) =>
+            Effect.flatMap(Logger.CurrentLoggers, (terminal) =>
+                measure(rows, context).pipe(
                     Effect.updateService(Logger.CurrentLoggers, (all) => all.difference(terminal)),
                     Effect.provide(exporter, { local: true }),
                     Effect.provideService(Metric.MetricRegistry, new Map()),
                     Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
                 ),
-                written('GITHUB_STEP_SUMMARY', (path) => {
-                    const groups = Array.groupBy(rows, Struct.get('outcome'));
-                    const count = (...keys: readonly (typeof outcomes)[number][]) => keys.reduce((total, key) => total + (groups[key]?.length ?? 0), 0);
-                    const hits = count('remote_hit', 'local_hit', 'local_kept');
-                    const cacheable = hits + count('miss');
-                    const label = (outcome: string) => outcome.replaceAll('_', ' ');
-                    return files.writeFileString(
-                        path,
-                        [
-                            `### Nx · ${rows.length} ${rows.length === 1 ? 'task' : 'tasks'} · ${formatInterval(startTime, endTime)}${cacheable === 0 ? '' : ` · ${Math.round((100 * hits) / cacheable)}% cache hit`}`,
-                            '',
-                            `<details${rows.length <= 10 || verdict === 'failure' ? ' open' : ''}>`,
-                            `<summary><b>Tasks</b> &nbsp; ${outcomes.flatMap((outcome) => (count(outcome) === 0 ? [] : [`${count(outcome)} ${label(outcome)}`])).join(' · ')}</summary>`,
-                            '',
-                            '| Project | Target | Outcome | Duration |',
-                            '|:--|:--|:--|--:|',
-                            ...Array.sort(rows, order).map(
-                                ({ project, target, configuration, outcome, interval }) => `| ${cell(project)} | ${cell(configuration === undefined ? target : `${target}:${configuration}`)} | ${String.capitalize(label(outcome))} | ${interval === undefined ? '—' : formatInterval(...interval)} |`,
-                            ),
-                            '',
-                            '</details>',
-                            '',
-                        ].join('\n'),
-                        { flag: 'a' },
-                    );
-                }).pipe(Effect.catchCause((cause) => Effect.logWarning('Nx step summary write failed', cause))),
-            ];
-        },
+            ),
     });
-    yield* Effect.all([getInvocationAncestorPids().length > 0 ? Effect.void : deliver, ...report], { concurrency: 'unbounded', discard: true });
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

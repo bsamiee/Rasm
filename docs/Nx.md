@@ -150,12 +150,11 @@ export default {
 ## [07]-[RUN_RECORDS]
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
-- `nx.tasks` counts tasks by target and outcome, `local_kept` naming a hit with outputs already in place
+- `nx.tasks` counts tasks by outcome, `local_kept` naming a hit with outputs already in place
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks
+- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks and exports metrics
 - Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
 - Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
 - Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within 500 ms of run end. `sum_over_time` totals the metric deltas
-- `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none
