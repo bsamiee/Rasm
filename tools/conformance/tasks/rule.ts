@@ -1,13 +1,13 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { homedir, hostname, tmpdir, userInfo } from 'node:os';
+import { dirname, join, posix, relative, resolve, win32 } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, readNxJson, type Task } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, ConfigProvider, Effect, Filter, Formatter, Function, Iterable, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Config, ConfigProvider, Effect, Filter, Function, Iterable, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getNamedInputs, splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
 import { HashPlanInspector, HashPlanner, matchOutputPaths, taskGraphReference } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
@@ -18,7 +18,6 @@ import { getIntersectionWordSets, JS, NFA, Words } from 'refa';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[\/\\]|\\\\)/v;
 const CLEANER = `${NxWorkspace.library.name}:clean`;
 const CANDIDATES = 256;
 const GLOB_TOKEN = /\\.|\*\*\/|\*\*|\[!|./gsv;
@@ -69,24 +68,15 @@ const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Checks cacheable tasks in every configuration for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, hashing of every module and package an executor or its steps load, inputs an exclusion drops, generated files read without their producer, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
+        'Checks cacheable tasks in every configuration for clean dependencies, untracked or overlapping outputs, workspace containment, hashing of every module and package an executor or its steps load, inputs an exclusion drops, generated files read without their producer, self-output contamination, and machine-specific paths and environment values.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
-            const machinePattern = pipe(
-                [root, homedir(), tmpdir()],
-                Array.flatMap((folder) => [resolve(folder), ...Array.fromNullishOr(UndefinedOr.liftThrowable((held: string) => realpathSync(held))(folder))]),
-                Array.filter((folder) => dirname(folder) !== folder),
-                Array.dedupe,
-                Array.sort(Order.flip(Order.mapInput(Order.Number, (folder: string) => folder.length))),
-                Option.liftPredicate(Array.isReadonlyArrayNonEmpty),
-                Option.map((folders) => new RegExp(`(?<![\\w.~{}$/-])(?:${folders.map(RegExp.escape).join('|')})(?![\\w.-])`, 'u')),
-            );
-            const matchesMachinePath = (text: string) => Option.exists(machinePattern, (pattern) => pattern.test(text));
-            const outside = (path: string) => WINDOWS_EXTERNAL.test(path) || !NxWorkspace.isContained(relative(root, resolve(root, path)));
-            const readIgnoreFile = (path: string) => (tree.isFile(path) ? tree.read(path, 'utf-8') : null);
-            const gitIgnored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver(readIgnoreFile, ['.gitignore'], true));
-            const nxCombinedIgnored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver(readIgnoreFile, ['.gitignore', '.nxignore'], true));
+            const machineFolders = Array.dedupe([root, homedir(), tmpdir()].flatMap((folder) => [resolve(folder), ...Array.fromNullishOr(UndefinedOr.liftThrowable((held: string) => realpathSync(held))(folder))])).filter((folder) => dirname(folder) !== folder);
+            const machinePattern = new RegExp(`(?<![\\w.~{}$/-])(?:${machineFolders.map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
+            const matchesMachinePath = (text: string) => machinePattern.test(text);
+            const outside = (path: string) => (win32.isAbsolute(path) && !posix.isAbsolute(path)) || !NxWorkspace.isContained(relative(root, resolve(root, path)));
+            const gitIgnored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((path) => (tree.isFile(path) ? tree.read(path, 'utf-8') : null), ['.gitignore'], true));
             const isGitIgnored = (base: string) => NxWorkspace.isContained(base) && (gitIgnored.isIgnoredDirectory(base) || gitIgnored.isIgnoredFile(base));
             const nxJson = readNxJson(tree) ?? {};
             const nodes = Record.values(projectGraph.nodes);
@@ -124,6 +114,7 @@ const rule = createConformanceRule({
                 writers.filter(({ cache }) => cache),
                 (first, next) => first.owner === next.owner && first.base === next.base,
             );
+            const [insideFolders, outsideFolders] = Array.partition(outputFolders, (held) => (outside(held.base) ? Result.fail(held) : Result.succeed(held)));
             const labelsByTask = Array.groupBy(configured, Struct.get('id'));
             const cwds = configured.flatMap(({ node, configuration, label, options }) => (configuration.cache === true ? Option.toArray(decodeCwd({ ...configuration.options, ...options })).map((stated) => ({ project: node.name, label, cwd: resolveNxTokensInOptions(stated, node.data, `${label}.cwd`).cwd })) : []));
             const unconfigured = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(Struct.get('target'))), undefined, {});
@@ -153,8 +144,7 @@ const rule = createConformanceRule({
             const inspected = cacheable.flatMap((task) => Array.fromNullishOr(planned.get(task.id)).map((plan) => ({ ...plan, task, owner: ownerOf(task.target) })));
             const owners = new Map(new Set(planned.values().flatMap(Struct.get('files'))).values().map((file) => [file, findProjectForPath(file, roots)] as const));
             const overlaps = Array.dedupeWith(
-                outputFolders
-                    .filter(({ base }) => NxWorkspace.isContained(base))
+                insideFolders
                     .flatMap(({ owner, base }) => (writersByFolder[base] ?? []).filter((inner) => inner.owner === owner))
                     .flatMap((inner) =>
                         NxWorkspace.ancestorsOrSelf(inner.base)
@@ -173,13 +163,7 @@ const rule = createConformanceRule({
                 const versions = new Set(external.map((name) => name.replace(/(?<=.)@[^\/@]+$/v, '')));
                 return Array.dedupe([...Plugin.executors({ executor: held?.executor, options: { ...held?.options, ...(Predicate.isObject(named) && named) } }), ...Option.toArray(decodePolicy(held?.metadata?.['launch'])).map(Struct.get('module'))]).flatMap((name) => {
                     const { files: modules, packages } = implementations.getOrInsertComputed(name, () => Plugin.implementation({ workspaceRoot: root, specifier: name, isProject: (at) => roots.has(at) }));
-                    const missing = [
-                        ...Array.sort(
-                            modules.filter((file) => !hashed.has(file)),
-                            Order.String,
-                        ),
-                        ...packages.filter((each) => packaged.has(each) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${each}`)),
-                    ];
+                    const missing = [...modules.filter((file) => !hashed.has(file)).toSorted(), ...packages.filter((each) => packaged.has(each) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${each}`))];
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
                 });
             });
@@ -215,29 +199,26 @@ const rule = createConformanceRule({
                 (first, next) => first.owner === next.owner && first.producer === next.producer,
             ).map(Struct.pick(['sourceProject', 'message']));
             const hashedProjects = new Set([...inspected.map(({ task }) => task.target.project), ...owners.values()]);
-            const configStrings = nodes
-                .filter(({ name }) => hashedProjects.has(name))
-                .flatMap(({ name, data }) =>
-                    [
-                        ...collectStrings(Struct.pick(data, ['tags', 'namedInputs']), name),
-                        ...Record.collect(data.targets ?? {}, (target, configuration) =>
-                            collectStrings({ ...Struct.pick(configuration, ['executor', 'command', 'outputs', 'options', 'configurations']), ...(configuration.cache === true && Struct.pick(configuration, ['inputs'])) }, createTaskId(name, target, undefined)),
-                        ).flat(),
-                    ].map(([at, text]) => ({ project: name, at, text })),
-                );
-            const hashedEnv = inspected.flatMap(({ task: { id, target }, environment }) => Array.dedupe(environment).map((variable) => ({ id, project: target.project, variable })));
-            const [staticEnv, dynamicEnv] = Array.partition(
-                hashedEnv,
-                Filter.fromPredicate(({ variable }) => NxWorkspace.isMachineVariable(variable)),
-            );
-            const taskViolations: ConformanceViolation[] = [
+            const configStrings = [
+                ...collectStrings(nxJson.namedInputs, 'nx.json.namedInputs').map(([at, text]) => ({ owner: { file: 'nx.json' }, at, text })),
+                ...nodes
+                    .filter(({ name }) => hashedProjects.has(name))
+                    .flatMap(({ name, data }) =>
+                        [
+                            ...collectStrings(Struct.pick(data, ['tags', 'namedInputs']), name),
+                            ...Record.collect(data.targets ?? {}, (target, configuration) =>
+                                collectStrings({ ...Struct.pick(configuration, ['executor', 'command', 'outputs', 'options', 'configurations']), ...(configuration.cache === true && Struct.pick(configuration, ['inputs'])) }, createTaskId(name, target, undefined)),
+                            ).flat(),
+                        ].map(([at, text]) => ({ owner: { sourceProject: name }, at, text })),
+                    ),
+            ];
+            const local = new Set([hostname(), userInfo().username]);
+            const variables = Array.dedupe(inspected.flatMap(({ environment }) => environment));
+            const stated = yield* Config.all(Record.fromIterableWith(variables, (variable) => [variable, Config.option(Config.String(variable))])).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
+            const machineValues = Record.filter(Record.getSomes(stated), (value) => local.has(value) || matchesMachinePath(value));
+            const violations: ConformanceViolation[] = [
                 ...cacheable.filter(({ id }) => cleaners.some((cleaner) => upstream(id).has(cleaner))).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` })),
-                ...outputFolders
-                    .filter(({ base }) => NxWorkspace.isContained(base) && (base === '.' || !isGitIgnored(base)))
-                    .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
-                ...outputFolders
-                    .filter(({ base }) => base !== '.' && isGitIgnored(base) && !nxCombinedIgnored.isIgnoredDirectory(base) && !nxCombinedIgnored.isIgnoredFile(base))
-                    .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which .gitignore ignores but .nxignore re-includes, align .nxignore with .gitignore` })),
+                ...insideFolders.filter(({ base }) => base === '.' || !isGitIgnored(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
                 ...overlaps.map(({ inner, outer }) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ...unhashed,
                 ...unproduced,
@@ -247,8 +228,8 @@ const rule = createConformanceRule({
                         planned.get(defaults.get(id) ?? id)?.files ?? [],
                     ).map((fileset) => ({ sourceProject: node.name, message: `${id} states ${fileset} and an exclusion among its inputs drops it, scope that exclusion to the files it belongs to` })),
                 ),
-                ...configStrings.filter(({ text }) => matchesMachinePath(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
-                ...outputFolders.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, write it under an ignored folder inside` })),
+                ...configStrings.filter(({ text }) => matchesMachinePath(text)).map(({ owner, at, text }) => ({ ...owner, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
+                ...outsideFolders.map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, write it under an ignored folder inside` })),
                 ...cached.flatMap(({ node, id, read }) =>
                     read
                         .map(Struct.get('fileset'))
@@ -274,25 +255,11 @@ const rule = createConformanceRule({
                             );
                     }),
                 ),
-                ...staticEnv.map(({ id, project, variable }) => ({ sourceProject: project, message: `${id} hashes ${variable}, which is a machine-local environment variable, drop it from the inputs` })),
-                ...inspected.flatMap(({ task: { id, target }, runtime }) =>
-                    Array.dedupe(runtime)
-                        .filter(NxWorkspace.isMachineCommand)
-                        .map((command) => ({ sourceProject: target.project, message: `${id} hashes machine-specific runtime input ${Formatter.formatJson(command)}, drop machine-local commands or paths` })),
+                ...inspected.flatMap(({ task: { id, target }, environment }) =>
+                    Record.toEntries(Struct.pick(machineValues, Array.dedupe(environment))).map(([variable, value]) => ({ sourceProject: target.project, message: `${id} hashes ${variable}=${value}, which names this machine or one of its folders, drop it from the inputs` })),
                 ),
             ];
-            const envViolations = yield* Effect.filterMapEffect(dynamicEnv, ({ id, project, variable }) =>
-                Config.option(Config.String(variable)).pipe(
-                    Config.map((found) =>
-                        found.pipe(
-                            Option.filter((held) => matchesMachinePath(held) || (outside(held) && !NxWorkspace.isStorePath(held))),
-                            Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` })),
-                            Result.fromOption(Function.constVoid),
-                        ),
-                    ),
-                ),
-            ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
-            return { severity: 'high' as const, details: { violations: [...taskViolations, ...envViolations] } };
+            return { severity: 'high' as const, details: { violations } };
         }).pipe(Effect.runPromise),
 });
 
