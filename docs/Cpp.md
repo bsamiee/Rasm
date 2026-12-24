@@ -49,7 +49,7 @@ Generated paths, which Git ignores:
 |  [08]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
 |  [09]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
 |  [10]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
-|  [11]   | `$XDG_CACHE_HOME/ctcache/<environment>/`                 | Results of clang-tidy per source file            |
+|  [11]   | `$XDG_CACHE_HOME/ctcache/`                               | Results of clang-tidy per source file            |
 |  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
 |  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
 |  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
@@ -216,7 +216,6 @@ Presets:
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
 - `tidy` runs clang-tidy through ctcache, which skips a unit it passed with the same preprocessed source, configuration and arguments, in any checkout
-- `CTCACHE_DIR` names `CMAKE_SYSTEM_ENVIRONMENT_ID`, as the key of ctcache leaves out the clang-tidy version
 - `tidy-fix` disables ctcache so every unit exports fixes and treats findings as warnings
 - CMake resolves `fixes` relative to each target’s binary directory
 

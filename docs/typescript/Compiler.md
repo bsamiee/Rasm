@@ -19,7 +19,8 @@ Coupling and configuration constraints:
 - Every pnpm workspace member declaring `@typescript/native` also declares `typescript`, so the optional `nx` peer binds 6.0 there and not the alias
 - `@effect/tsgo`, `@typescript/native`, `oxlint`, and `tsrs` move together to releases `@effect/tsgo` supports
 - `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
-- Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`
+- Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs` on the packages every checkout shares
+- `.config/patches/pnpm/@effect__tsgo@*.patch` puts each replacement in place by one rename, as checkouts patch and read one file at once
 - `npm:@effect/tsgo/replacements` holds a digest of the installed files that patch replaces, and tasks naming a patched tool hash it
 - `.config/typescript/base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`

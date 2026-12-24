@@ -33,12 +33,6 @@
                 "CLANG_TIDY": "$env{CLANG_TIDY_LAUNCHER}clang-tidy;-p;.;--experimental-custom-checks;--allow-enabling-analyzer-alpha-checkers;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}",
                 "CLANG_TIDY_LAUNCHER": "clang-tidy-cache;",
                 "CLANG_TIDY_MODE": "",
-                "CTCACHE_HASH_INCLUDED_FILES": "1",
-                "CTCACHE_LOCAL": "1",
-                "CTCACHE_NO_LOCAL_STATS": "1",
-                "CTCACHE_SAVE_OUTPUT": "1",
-                "CTCACHE_STRIP": "${sourceDir}",
-                "CTCACHE_STRIP_SRC": "1",
                 "PRESET_DIRECTORY": "lint"
             },
             "cacheVariables": {

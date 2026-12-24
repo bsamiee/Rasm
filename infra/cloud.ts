@@ -39,18 +39,11 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [BUCKETS]
 
-    const { nixCache, nxCache, updates } = Record.map(
-        {
-            nixCache: { key: buckets.nixCache, title: buckets.nixCache, rules: { abortMultipartUpload: Duration.days(2) } },
-            nxCache: { key: buckets.nxCache, title: buckets.nxCache, rules: { abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } } },
-            updates: { key: `${name}-updates`, title: `${name} updates`, rules: { abortMultipartUpload: Duration.days(2) } },
-        },
-        ({ key, title, rules }) => {
-            const bucket = new R2Bucket(key, { accountId, name: key.toLowerCase() }, { protect: true });
-            createR2BucketRules(`${key}-lifecycle`, bucket, rules);
-            return { bucket, ...createR2Credentials(`${key}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${title} R2` }) };
-        },
-    );
+    const { nixCache, updates } = Record.map({ nixCache: { key: buckets.nixCache, title: buckets.nixCache, rules: { abortMultipartUpload: Duration.days(2) } }, updates: { key: `${name}-updates`, title: `${name} updates`, rules: { abortMultipartUpload: Duration.days(2) } } }, ({ key, title, rules }) => {
+        const bucket = new R2Bucket(key, { accountId, name: key.toLowerCase() }, { protect: true });
+        createR2BucketRules(`${key}-lifecycle`, bucket, rules);
+        return { bucket, ...createR2Credentials(`${key}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${title} R2` }) };
+    });
     const nixCacheRules = new Ruleset('nix-cache-rules', {
         zoneId,
         name: 'Nix cache edge rules',
@@ -107,7 +100,6 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     const items = {
         PREVIEW_CA: { category: 'secure_note', noteValue: root.certPem },
         NIX_CACHE_R2_ACCESS_KEY: createLoginItem(nixCache),
-        NX_CACHE_S3_ACCESS_KEY: createLoginItem(nxCache),
         CLOUDFLARE_DNS_TOKEN: { category: 'password', password: dnsToken.value },
         NIKS3_TOKEN: { category: 'password', passwordRecipes: [{ length: 64, digits: true, symbols: false }] },
     } satisfies Partial<Record<keyof Inventory['secretReferences'], Omit<ItemArgs, 'vault' | 'title'>>>;

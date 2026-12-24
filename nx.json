@@ -79,7 +79,7 @@
     "release": {
         "projects": ["tag:release"],
         "projectsRelationship": "independent",
-        "releaseTag": { "pattern": "{projectName}@{version}", "strictPreid": false },
+        "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
         "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true },
         "changelog": { "automaticFromRef": true, "projectChangelogs": { "createRelease": "github", "file": false, "renderOptions": { "authors": false } } },
