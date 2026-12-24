@@ -1,0 +1,13 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": { "type": "string", "minLength": 1, "description": "Cargo workspace root relative to the Nx workspace root" },
+        "programs": { "type": "array", "description": "Names of the binary targets of the crate", "items": { "type": "string", "minLength": 1 } },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
+    "required": ["cwd", "programs"],
+    "additionalProperties": true,
+    "description": "Copies the programs the build of a crate wrote into bin of the Cargo install root, replacing each whole"
+}

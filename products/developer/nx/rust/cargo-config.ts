@@ -26,6 +26,7 @@ const Merged = Schema.Struct({
     unstable: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ value: Schema.String, force: Flag, relative: Flag })]))),
     registries: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ index: Text }))),
+    install: Schema.optionalKey(Schema.Struct({ root: Text })),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,23 +34,24 @@ const Merged = Schema.Struct({
 const isTransparentLauncher = (value: string) => value === '' || parse(value).name.toLowerCase() === 'sccache';
 
 const CargoConfig = {
-    load: Effect.fnUntraced(function* (workspaceRoot: string, cwd: string, startDir: string = cwd) {
+    load: Effect.fnUntraced(function* (workspaceRoot: string, cwd: string) {
         const readEnv = (name: string) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty);
         const directory = resolve(workspaceRoot, cwd);
         const relativize = (at: string) => NxWorkspace.relativize(workspaceRoot, at);
         const fromDirectory = (at: string) => resolve(directory, at);
         const cargoHome = Option.match(readEnv('CARGO_HOME'), { onNone: () => join(homedir(), '.cargo'), onSome: fromDirectory });
-        const searched = Array.dedupe([...NxWorkspace.ancestorsOrSelf(resolve(workspaceRoot, startDir)).map((at) => join(at, '.cargo')), cargoHome]).flatMap((folder) => ['config', 'config.toml'].map((name) => join(folder, name)));
-        const { stdout, subject } = yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--show-origin'], { cwd: resolve(workspaceRoot, startDir), env: { RUSTC_BOOTSTRAP: '1' }, extendEnv: true });
-        const { build, resolver, unstable, env = {}, registries } = yield* NxWorkspace.decode(Merged, subject, { parse: Toml.parse })(stdout);
+        const searched = Array.dedupe([...NxWorkspace.ancestorsOrSelf(directory).map((at) => join(at, '.cargo')), cargoHome]).flatMap((folder) => ['config', 'config.toml'].map((name) => join(folder, name)));
+        const { stdout, subject } = yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' }, extendEnv: true });
+        const { build, resolver, unstable, env = {}, registries, install } = yield* NxWorkspace.decode(Merged, subject, { parse: Toml.parse })(stdout);
         const lines = stdout.split('\n');
         const defining = Array.dedupe(lines.flatMap((line) => Array.fromNullishOr(ORIGIN.exec(line)?.groups?.['file'])));
         const placed = (key: string, value: string) => resolve(Array.findFirst(lines, (line) => Option.fromNullishOr(line.startsWith(`${key} = `) ? ORIGIN.exec(line)?.groups?.['file'] : undefined)).pipe(Option.match({ onNone: () => directory, onSome: (file) => dirname(dirname(file)) })), value);
         const stated = <A>(variable: string, value: A | undefined) => Option.orElse(readEnv(variable), () => Option.fromUndefinedOr(value));
-        const lockfile = readEnv('CARGO_RESOLVER_LOCKFILE_PATH').pipe(
-            Option.map(fromDirectory),
-            Option.orElse(() => Option.map(Option.fromUndefinedOr(resolver?.['lockfile-path']), (at) => placed('resolver.lockfile-path', at.replaceAll('{workspace-root}', directory)))),
-        );
+        const located = (variable: string, key: string, value: string | undefined) =>
+            readEnv(variable).pipe(
+                Option.map(fromDirectory),
+                Option.orElse(() => Option.map(Option.fromUndefinedOr(value), (at) => placed(key, at))),
+            );
         const variables = Record.map(env, (entry) => ({ force: false, relative: false, ...(Predicate.isString(entry) ? { value: entry } : entry) }));
         const clippy = Record.get(variables, 'CLIPPY_CONF_DIR');
         const configured = Option.map(clippy, ({ value, relative }) => (relative ? placed('env.CLIPPY_CONF_DIR.value', value) : fromDirectory(value)));
@@ -81,10 +83,11 @@ const CargoConfig = {
             triples: ({ 'default-target': preferred, 'forced-target': forced }: { readonly 'default-target'?: string; readonly 'forced-target'?: string } = {}) =>
                 Array.dedupe((forced === undefined ? Option.getOrElse(targets, () => [preferred ?? '']) : [forced]).map((name) => (name === 'host-tuple' ? host : basename(name, '.json')))),
             overrides: (reader: keyof typeof READERS | 'compile') => (overrides[reader] ?? []).map((name) => ({ env: name })),
-            lockfile: lockfile.pipe(
+            lockfile: located('CARGO_RESOLVER_LOCKFILE_PATH', 'resolver.lockfile-path', resolver?.['lockfile-path']?.replaceAll('{workspace-root}', directory)).pipe(
                 Option.getOrElse(() => join(directory, 'Cargo.lock')),
                 relativize,
             ),
+            installRoot: Option.getOrElse(located('CARGO_INSTALL_ROOT', 'install.root', install?.root), () => cargoHome),
             clippyDir: Option.map(Option.exists(clippy, Struct.get('force')) ? configured : Option.orElse(exported, () => configured), relativize),
             warningsDenied: Option.contains(stated('CARGO_BUILD_WARNINGS', build?.warnings), 'deny'),
             unified: Option.exists(gate, (value) => value === true || value === 'true') && Option.contains(stated('CARGO_RESOLVER_FEATURE_UNIFICATION', resolver?.['feature-unification']), 'workspace'),

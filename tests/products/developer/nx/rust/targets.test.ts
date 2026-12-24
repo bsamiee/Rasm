@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
+import { installPrograms } from '@rasm/nx-rust/executors/install/executor';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -187,13 +188,13 @@ describe('install', () => {
     });
 
     test('installs every binary of a crate into bin of the Cargo install root, built in the release profile', async ({ workspace, crates, cargo }) => {
-        workspace.commands({}, { folder: '.install/bin' });
         const graph = await crates({ cli: { files: { 'src/main.rs': 'fn main() {\n    println!("{}", cfg!(debug_assertions));\n}\n', 'src/bin/second.rs': 'fn main() {\n    println!("second");\n}\n' } } })
             .write({ 'Cargo.toml': `${WORKSPACE}\n[profile.dev]\ndebug-assertions = false\n\n[profile.release]\ndebug-assertions = true\n` })
             .graph(rust);
         cargo('generate-lockfile');
+        await workspace.execute(runCargo, { graph, project: 'cli', target: 'build', configuration: 'release' });
 
-        const { success } = await workspace.execute(runCargo, { graph, project: 'cli', target: 'install' });
+        const { success } = await workspace.execute(installPrograms, { graph, project: 'cli', target: 'install' });
 
         expect(success).toBe(true);
         expect(['cli', 'second'].map((binary) => execFileSync(join(workspace.root, '.install/bin', binary), { encoding: 'utf-8' }))).toStrictEqual(['true\n', 'second\n']);
@@ -202,8 +203,10 @@ describe('install', () => {
     test('fails where a file stands in place of the bin folder, after the build succeeds', async ({ workspace, crates, cargo }) => {
         const graph = await crates(PACKAGES).write({ '.install/bin': '' }).graph(rust);
         cargo('generate-lockfile');
+        const built = await workspace.execute(runCargo, { graph, project: 'app', target: 'build', configuration: 'release' });
 
-        await expect(workspace.execute(runCargo, { graph, project: 'app', target: 'install' })).resolves.toMatchObject({ success: false });
+        await expect(workspace.execute(installPrograms, { graph, project: 'app', target: 'install' })).rejects.toThrow(/^AlreadyExists: FileSystem\.makeDirectory \(.*\.install\/bin\)/v);
+        expect(built).toMatchObject({ success: true });
     });
 });
 
