@@ -86,7 +86,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
             .filter(({ file }) => file !== BUNDLED)
             .map(({ sha256 }) => `${sha256}.whl`)
             .toSorted(),
-        run: (overrides?: object) => workspace.execute(pack, task, { hostDistributions: ['numpy-core'], ...overrides }),
+        run: (overrides?: object) => workspace.execute(pack, { ...task, configuration: 'release' }, { hostDistributions: ['numpy-core'], ...overrides }),
     };
 });
 
