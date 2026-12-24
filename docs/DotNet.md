@@ -311,12 +311,13 @@ Inference rules:
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Suites and benchmarks on macOS output their app bundle alone, with its signing stamps, as a build signs no file whose stamp stands
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
-- `build` runs one project directly, and the projects of one command in one MSBuild run, each after the projects it depends on
+- `build` runs one project directly, and the projects of one command as one generated solution in one MSBuild run, each after its dependencies
+- That solution states the configuration and platform of each project a run reaches, with `Build` off for projects outside it
+- A lone project reaching another configuration builds through such a solution too
 - Batches spanning commands take one run per command, more where commands depend on each other. Dependents of a failed project are skipped
 - Logger `Outcomes` in the assembly of `MsbuildAnalyzer` reports each project of a shared run as it ends, with its own diagnostics
 - Each project is locked while it builds, so another run in the same checkout waits in place of writing the same `obj` folder
 - `nx build <project> -- -bl:<path>` keeps a log to read with `dotnet msbuild <path>`
-- Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment
 - `check` and `fix` pass batched projects to `dotnet format` as one solution, covering every target framework and loading shared references once
 - `--include` limits that run to the files its projects compile, as a solution load holds every referenced project too
 - Each finding on standard error ends with its project, which fails that project alone. A run with any other line fails every project of its batch

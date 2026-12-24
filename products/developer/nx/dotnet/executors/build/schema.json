@@ -7,10 +7,14 @@
         "command": { "type": "array", "minItems": 1, "description": "Arguments of dotnet, its verb first", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "buildProjectReferences": { "type": "boolean", "description": "Whether MSBuild builds referenced projects within each batch" },
-        "solution": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents" },
+        "solution": {
+            "type": "object",
+            "additionalProperties": { "type": "object", "properties": { "configuration": { "type": "string" }, "platform": { "type": "string" } }, "required": ["configuration", "platform"], "additionalProperties": true },
+            "description": "Configuration and platform of each project file the build reaches, its own included, which the solution of a shared run states"
+        },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["project", "command"],
     "additionalProperties": true,
-    "description": "Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command in one MSBuild run, each after the projects it depends on, reporting each as it ends"
+    "description": "Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command as one solution in one MSBuild run, each after the projects it depends on, reporting each as it ends"
 }

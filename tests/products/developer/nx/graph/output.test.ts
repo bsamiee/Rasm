@@ -102,8 +102,8 @@ code=0
 for path in $(printf '%s\\n' "$2" "$(cat "$2")" | grep -o '[^"]*\\.csproj' | sort -u); do name=\${path##*/}; name=\${name%.csproj}; case "$name" in
 style-fails) echo "said:$name:finding: [$path]" >&2; code=2 ;;
 style-breaks) echo "said:$name:reason:" >&2; code=1 ;;
-dotnet-refused) echo "said:$name:reason:"; code=1; case "$2" in *batch.proj) echo "said:$name:reason:" >&2 ;; esac ;;
-dotnet-*) echo "said:$name:diagnostic:"; success=true; [ $name = dotnet-passes ] || { success=false; code=1; }; case "$2" in *batch.proj) printf '{"project":"%s","success":%s,"terminalOutput":"said:%s:diagnostic:"}\\n' "$path" $success $name >&2 ;; esac ;;
+dotnet-refused) echo "said:$name:reason:"; code=1; case "$2" in *batch.slnx) echo "said:$name:reason:" >&2 ;; esac ;;
+dotnet-*) echo "said:$name:diagnostic:"; success=true; [ $name = dotnet-passes ] || { success=false; code=1; }; case "$2" in *batch.slnx) printf '{"project":"%s","success":%s,"terminalOutput":"said:%s:diagnostic:"}\\n' "$path" $success $name >&2 ;; esac ;;
 esac; done
 exit $code`,
         })

@@ -5,7 +5,7 @@
             "batchImplementation": "./dist/executors/build/executor#build",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
-            "description": "Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command in one MSBuild run, each after the projects it depends on, reporting each as it ends"
+            "description": "Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command as one solution in one MSBuild run, each after the projects it depends on, reporting each as it ends"
         },
         "format": {
             "implementation": "./dist/executors/format/executor#format",
