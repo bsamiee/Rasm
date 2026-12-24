@@ -69,7 +69,7 @@ public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Fu
 
         IO<StagedShot> Recorded(Seq<(OutputName Name, FilePath Path)> planned, TimeProvider clock, Func<StagedShot, Option<OutputVersion>, IO<Unit>> save) {
             Option<OutputVersion> version = planned.Map(static row => row.Name.Version).Distinct() is [OutputVersioning.Pinned pinned] ? Some(pinned.Version) : None;
-            return new FolderAddress(place.Folder).Use(IO.lift(clock.GetCurrentInstant), store =>
+            return new FolderAddress(place.Folder, Owner: FolderOwner.Caller).Use(IO.lift(clock.GetCurrentInstant), store =>
                 StagedSet.PublishFiles(store, place.Folder, Guid.CreateVersion7(), Publication.To(),
                     planned.Zip(files).Map(static pair => (pair.First.Path, pair.Second.Write)),
                     manifest => save(new StagedShot(number, output.Mode, manifest), version), Condition(output.Mode)))
@@ -106,8 +106,9 @@ public sealed record RenderTake(Guid Id, RenderJob Job, Option<FileOutput> Outpu
 public sealed record FrameTiming(NodaTime.Duration Setup, NodaTime.Duration Render, NodaTime.Duration Save);
 
 public sealed record StagedShot(Option<SequenceNumber> Number, FileWriteMode Mode, StageManifest Manifest) {
-    public IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock)
-        => FilePublication.Serialized(folder, StagedFile.Publication, new FolderAddress(folder).Use(IO.lift(clock.GetCurrentInstant), store =>
+    public IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock) {
+        FolderAddress address = new(folder, Owner: FolderOwner.Caller);
+        return FilePublication.Serialized(address, StagedFile.Publication, address.Use(IO.lift(clock.GetCurrentInstant), store =>
             store.Run(Manifest.Recover(StagedFile.Condition(Mode))).Bind(recovered =>
                 recovered.Filter(static row => row.State is StageState.Published).Match(
                     Some: static row => IO.pure(Some(row.Receipts)),
@@ -116,6 +117,7 @@ public sealed record StagedShot(Option<SequenceNumber> Number, FileWriteMode Mod
                         return files.MapM(receipt => store.Run(receipt.Confirm())).Map(rows =>
                             Conversions.Present(!rows.IsEmpty && rows.ForAll(identity), files));
                     }))));
+    }
 }
 
 public sealed record ShotReceipt(Option<SequenceNumber> Number, Option<FrameTiming> Timing, Seq<FileReceipt> Files = default);

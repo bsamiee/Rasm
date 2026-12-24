@@ -33,7 +33,7 @@ internal closed record OutputProof(FilePath Path) {
             ? plan.Files.Find(file => file.Identity == File && file.Destination == path && file.Receipt == Some(Receipt))
             : None;
 
-        internal IO<Unit> Confirm(FilePath path) => new FolderAddress(Folder).Use(IO.lift(static () => DarkroomPlugIn.Now),
+        internal IO<Unit> Confirm(FilePath path) => new FolderAddress(Folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now),
             store => store.Run(Receipt.Confirm()).Bind(found => IO.lift(Fault.Unless(found, StorageReason.Contended, path))));
     }
 
