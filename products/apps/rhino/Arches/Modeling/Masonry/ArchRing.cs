@@ -357,7 +357,7 @@ internal sealed class RingSection {
     }
 
     private static Seq<(double First, double Second)> Panels(double first, double last, Seq<double> breaks) {
-        Seq<double> stations = first.Cons(breaks.Filter(at => first < at && at < last)).Add(last).Strict();
+        Seq<double> stations = first.Cons(breaks.Filter(at => at - first > ArchProfile.Tolerance && last - at > ArchProfile.Tolerance)).Add(last).Strict();
         return stations.Zip(stations.Tail);
     }
 
