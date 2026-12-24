@@ -106,10 +106,8 @@ pub(crate) struct Proxy {
 }
 
 impl Proxy {
-    pub(crate) async fn new(command: Arc<Command>, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
-        let hub = Hub::new(async |notifier| Ok::<_, !>(Relay { command, timeouts, stopping, tasks: TaskTracker::new(), state: watch::Sender::new(State { launch: Launch::default(), .. }), notifier }))
-            .await
-            .into_ok();
+    pub(crate) fn new(command: Arc<Command>, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
+        let hub = Hub::from_fn(|notifier| Relay { command, timeouts, stopping, tasks: TaskTracker::new(), state: watch::Sender::new(State { launch: Launch::default(), .. }), notifier });
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
         Arc::new(Self { hub, http })
     }
