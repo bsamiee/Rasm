@@ -136,11 +136,38 @@ public static unsafe class ObjectEdits {
             from editable in IO.lift(() => Fault.Unless(!found.IsReference && modes.Admits(doc, found), RhinoReason.Declined, id))
             from written in geometry switch {
                 Light light => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, light), RhinoReason.Declined, id)).Map(_ => id),
-                _ when preserveGrips && Native.Available => IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace_keep_grips(
-                    doc.RuntimeSerialNumber, id, (void*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(_ => id),
-                _ => Calls.Accepted(() => doc.Objects.Replace(id, geometry, modes.Ignores)).Map(_ => id),
+                _ => (preserveGrips && Native.Available
+                        ? IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace_keep_grips(
+                            doc.RuntimeSerialNumber, id, (void*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
+                        : Calls.Accepted(() => doc.Objects.Replace(id, geometry, modes.Ignores)))
+                    .Map(_ => id)
+                    | @catch(static error => error.Only(RhinoReason.Declined), _ => Calls.Accepted(() => geometry switch {
+                        Brep brep => doc.Objects.Replace(id, brep),
+                        Extrusion extrusion => doc.Objects.Replace(id, extrusion),
+                        Surface surface => doc.Objects.Replace(id, surface),
+                        SubD subd => doc.Objects.Replace(id, subd),
+                        Mesh mesh => doc.Objects.Replace(id, mesh),
+                        Curve curve => doc.Objects.Replace(id, curve),
+                        TextEntity text => doc.Objects.Replace(id, text),
+                        Leader leader => doc.Objects.Replace(id, leader),
+                        TextDot dot => doc.Objects.Replace(id, dot),
+                        Hatch hatch => doc.Objects.Replace(id, hatch),
+                        Point point => doc.Objects.Replace(id, point),
+                        PointCloud cloud => doc.Objects.Replace(id, cloud),
+                        _ => false,
+                    }).Map(_ => id))
+                    | @catch(static error => error.Only(RhinoReason.Declined), _ => Readded(doc, found, geometry, modes)),
             }
             select written).OnMainThread;
+
+    private static IO<Guid> Readded(RhinoDoc doc, RhinoObject found, GeometryBase geometry, ObjectModes modes)
+        => Commits.Commit(doc, nameof(Replace), EditTransaction.Run(transaction =>
+                from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: found.Id)))
+                from deleted in transaction.Apply(
+                    Calls.Accepted(() => doc.Objects.Delete(found, modes.Quiet, modes.Ignores)), _ => Calls.Accepted(() => doc.Objects.Undelete(found)))
+                from added in IO.lift(() => Conversions.Present(doc.Objects.Add(geometry, attributes)).ToFin(Fault.Of(RhinoReason.Declined, found.Id)))
+                select added), new Redraw.Silent())
+            .Map(static committed => committed.Value);
 
     private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
         EditStage<T> stage = EditStage.Geometry<T>();
