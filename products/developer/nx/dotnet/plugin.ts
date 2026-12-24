@@ -180,7 +180,7 @@ const plugin = Plugin({
                     const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                     const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                     const known = new Set([...ownImports, ...node.locks]);
-                    const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap((notes) => Record.values(notes))].map(escapeGlob));
+                    const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap((notes) => Record.values(notes))].map((at) => posix.join(escapeGlob(posix.dirname(at)), `*${escapeGlob(posix.extname(at) || posix.basename(at))}`)));
                     const releaseNotes = Array.fromNullishOr(node.releases).flatMap((notes) => Record.values(notes));
                     const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                     const hostIndependent = node.portable && node.implicit.length === 0 && node.nativeRuntimes.length === 0 && node.externalPaths.length === 0 && runtimeHost === null && !node.publishable && !node.test && node.checks.length === 0;
