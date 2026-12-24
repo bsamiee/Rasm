@@ -83,6 +83,7 @@ Workspace configuration and operations for Nx plugins.
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
+- `dependsOn` entries naming a `configuration` run their dependency under it, whatever the command names
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
