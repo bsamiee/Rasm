@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import process from 'node:process';
 import plugin from '@rasm/nx-rhino';
 import { installYak } from '@rasm/nx-rhino/executors/install/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -22,6 +23,7 @@ const MANIFEST = 'name: Arch-Tools\nversion: 0.1.0\nauthors:\n- Suite\ndescripti
 const PACKAGES = 'Library/Application Support/McNeel/Rhinoceros/packages/9.0';
 
 const it = Workspace.it.extend('installing', async ({ workspace }) => {
+    host.platform = 'darwin';
     vi.stubEnv('HOME', workspace.root);
     vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
     const unpacked = `mkdir -p "$package/0.1.0"\nprintf '0.1.0\n' > "$package/manifest.txt"\nprintf '%s' '${MANIFEST}' > "$package/0.1.0/manifest.yml"`;
@@ -29,10 +31,12 @@ const it = Workspace.it.extend('installing', async ({ workspace }) => {
         yak: `printf '%s\n' "$PWD" "$*" "$HOME" > '${workspace.root}/yak.log'\npackage="$HOME/${PACKAGES}/Arch-Tools"\n${unpacked}`,
         pwsh: `printf '%s\n' "$NX_YAK_ARCHIVE" "$NX_YAK_STAGE" > '${workspace.root}/yak.log'\npackage="$NX_YAK_STAGE/Arch-Tools"\n${unpacked}\nprintf '%s\n' '${join(workspace.root, PACKAGES)}'`,
     });
+    const hostPlatform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     const graph = await workspace
         .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
         .write({ 'apps/Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0' }), [`${PACKAGES}/arch-tools/0.1.0/old.rhp`]: 'obsolete', 'out/package/.partial.yak': 'hidden' })
-        .graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
+        .graph(plugin, { outputPath: 'out/package', source: 'out/publish' })
+        .finally(() => hostPlatform.mockRestore());
     await workspace.zip('out/package/arch-tools-0.1.0-rh9_0-mac.yak', { 'manifest.yml': MANIFEST });
     await workspace.zip('out/package/arch-tools-0.1.0-rh9_0-win.yak', { 'manifest.yml': MANIFEST });
     return () => workspace.execute(installYak, { graph, project: 'Arches', target: 'install' });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Schema } from 'effect';
+import { Formatter, Predicate, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -88,6 +88,32 @@ describe('task hashes', () => {
         const current = await hashes(await workspace.write({ [edited]: 'class Rewritten;\n' }).graph(plugin));
 
         expect(current.map((hash, index) => hash !== prior[index])).toStrictEqual([changes, changes]);
+    });
+
+    test('filters machine dotnet variables, omits platform only on host-independent libraries, and propagates upstream runtime tools to assembling builds', async ({ workspace, report }) => {
+        const graph = await workspace
+            .write(
+                report({
+                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
+                    'libs/NativeLib/NativeLib.csproj': { portable: true, platforms: ['macOS'], nativeRuntimes: ['osx-arm64'] },
+                    'libs/CompiledConsumer/CompiledConsumer.csproj': { portable: true, references: [{ root: 'libs/SdkLib', declared: 'libs/CompiledConsumer/CompiledConsumer.csproj', linked: true, copied: false, namedOutput: false }] },
+                    'apps/App/App.csproj': { portable: true, publishable: true, references: [{ root: 'libs/SdkLib', declared: 'apps/App/App.csproj', linked: true, copied: true, namedOutput: false }] },
+                }),
+            )
+            .graph(plugin);
+        const inputsOf = (name: string, target: string) => graph.nodes[name]?.data.targets?.[target]?.inputs ?? [];
+        const hasPlatform = (inputs: readonly unknown[]) => inputs.some((input) => input === 'platform' || (Predicate.hasProperty(input, 'runtime') && input.runtime === 'node -p process.platform+process.arch'));
+        const toolRuntimes = (inputs: readonly unknown[]) => inputs.filter(Predicate.hasProperty('runtime')).filter(({ runtime }) => runtime !== 'node -p process.platform+process.arch');
+
+        expect({
+            sdkEnv: inputsOf('SdkLib', 'build').filter(Predicate.hasProperty('env')),
+            sdkPlatform: hasPlatform(inputsOf('SdkLib', 'build')),
+            sdkCheckPlatform: hasPlatform(inputsOf('SdkLib', 'check--dotnet')),
+            nativePlatform: hasPlatform(inputsOf('NativeLib', 'build')),
+            appPlatform: hasPlatform(inputsOf('App', 'check--dotnet')),
+            compiledRuntime: toolRuntimes(inputsOf('CompiledConsumer', 'build')),
+            appRuntime: toolRuntimes(inputsOf('App', 'build')),
+        }).toStrictEqual({ sdkEnv: [{ env: 'CUSTOM_FLAG' }], sdkPlatform: false, sdkCheckPlatform: false, nativePlatform: true, appPlatform: true, compiledRuntime: [{ runtime: 'dotnet --version' }], appRuntime: [{ runtime: 'usvg --version' }, { runtime: 'dotnet --version' }] });
     });
 });
 

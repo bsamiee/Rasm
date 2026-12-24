@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
+import { TaskRecord } from '@rasm/nx/executors/remote/record';
 import { Record } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -39,7 +40,7 @@ const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => 
 it('enforces the minimum in each MTP module when forwarding module arguments', async ({ built: { workspace, graph } }) => {
     const words = ['--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words })).rejects.toThrow(/exited 9/v);
+    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).rejects.toThrow(/exited 9/v);
 });
 
 it.for([
@@ -48,17 +49,19 @@ it.for([
 ])('runs only the selected $syntax', async ({ options }, { built: { workspace, graph } }) => {
     const words = [...options, '--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words })).resolves.toStrictEqual({ success: true });
+    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).resolves.toStrictEqual({ success: true });
 });
 
 describe('build prerequisites', () => {
-    it('runs only dotnet test after Nx has scheduled the build', async ({ workspace, report, scratch }) => {
+    it('restores once per invocation and runs dotnet test without rebuilding after Nx has scheduled the build', async ({ workspace, report, scratch }) => {
         const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], published: [], documents: [], packed: '' }] } })).graph(plugin);
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
-        workspace.commands({ dotnet: `echo "$1" >> '${log}'` }, { folder });
+        workspace.commands({ dotnet: `[ "$1" = "--version" ] && echo 10.0.100 && exit 0\necho "$1" >> '${log}'` }, { folder });
+        vi.stubEnv(TaskRecord.invocation, 'test-invocation-1');
 
-        await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST })).resolves.toStrictEqual({ success: true });
-        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test']);
+        await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1 })).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { seed: 1 })).resolves.toStrictEqual({ success: true });
+        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['restore', 'test', 'test']);
     });
 });

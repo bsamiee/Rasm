@@ -21,9 +21,10 @@ const restore = Effect.fnUntraced(function* (context: ExecutorContext, tasks: re
     yield* Effect.forEach(
         Array.dedupeWith(targets, (left, right) => left.project === right.project && left.target === right.target && left.configuration === right.configuration),
         Effect.fnUntraced(function* (target) {
-            const file = NxWorkspace.dataDirectory(context.root, 'msbuild', 'restore', hashObject(Struct.pick(target, ['project', 'target'])));
+            const lock = NxWorkspace.dataDirectory(context.root, 'msbuild', 'restore', `${hashObject(Struct.pick(target, ['project', 'target']))}.lock`);
+            const file = NxWorkspace.dataDirectory(context.root, 'msbuild', 'restore', hashObject(target));
             const key = Option.map(request, (invocation) => hashObject({ invocation, target, options: readTargetOptions<unknown>(target, context) }));
-            yield* Runtime.hold(`${file}.lock`);
+            yield* Runtime.hold(lock);
             const previous = yield* fs.readFileString(file).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
             const failed = (cause: unknown) => new Cause.UnknownError(cause, `Restoring ${target.project}`);
             yield* Option.exists(key, (identity) => identity === previous)

@@ -1,13 +1,15 @@
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
-import { Array, Effect, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const YAK_EXTENSIONS: ReadonlySet<string> = new Set(['.rhp', '.gha']);
-const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
+const YAK_PLATFORMS = { darwin: 'mac', win32: 'win' } as const;
+const YAK_HOSTS = Struct.keys(YAK_PLATFORMS);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,87 +26,105 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
-        return Result.match(yield* MSBuild.evaluate(context, missed), {
-            onFailure:
-                ({ stamp }) =>
-                (file: string) =>
-                    stamp(posix.dirname(file), { files: [file] }),
-            onSuccess: ({ report, stamp }) => {
-                const buildName = context.targetName('build');
-                const packName = context.targetName('pack');
-                const nodes = Record.fromIterableWith(report.nodes, (node) => [node.file, node] as const);
-                const failed = new Set(report.failures.map(Struct.get('file')));
-                return (file: string) =>
-                    failed.has(file)
-                        ? undefined
-                        : UndefinedOr.match(nodes[file], {
-                              onUndefined: () => stamp(posix.dirname(file), { files: [file] }),
-                              onDefined: ({ name, targetExt, publishable, version, platforms, imports }) => {
-                                  const root = posix.dirname(file);
-                                  const stamps = stamp(root, { files: [file, ...imports] });
-                                  const released = version !== null;
-                                  const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
-                                  const yakPlatforms = Array.flatMapNullishOr(platforms, (os) => YAK_PLATFORMS[os]);
-                                  return publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase())
-                                      ? {
-                                            projects: {
-                                                [root]: {
-                                                    name,
-                                                    metadata: { technologies: ['rhino', 'yak'] },
-                                                    ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
-                                                    targets: [
-                                                        {
-                                                            verb: 'pack',
-                                                            technology: 'yak',
-                                                            release: released,
-                                                            platforms: platforms.length === 1 ? platforms : [],
-                                                            target: {
-                                                                executor: context.executor('pack'),
-                                                                cache: false,
-                                                                dependsOn: [buildName],
-                                                                inputs: ['default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }],
-                                                                options: { ...(options.source !== undefined && { source: context.resolveOutput(options.source, root, name) }), outputPath, platform: Predicate.isTupleOf(yakPlatforms, 1) ? yakPlatforms[0] : 'any', outputs: [posix.join(escapeGlob(outputPath), '*.yak')] },
-                                                                metadata: { description: `Packs ${name} into a Rhino Yak archive` },
+        const { report, stamp } = yield* MSBuild.evaluate(context, missed).pipe(Effect.flatMap((analysis) => Effect.fromResult(analysis).pipe(Effect.mapError(Struct.get('error')))));
+        const buildName = context.targetName('build');
+        const packName = context.targetName('pack');
+        const nodes = Record.fromIterableWith(report.nodes, (node) => [node.file, node] as const);
+        const failures = Record.fromIterableWith(report.failures, ({ file, message }) => [file, message] as const);
+        return (file: string) =>
+            UndefinedOr.match(failures[file], {
+                onDefined: (message) => new Cause.UnknownError(file, message),
+                onUndefined: () =>
+                    UndefinedOr.match(nodes[file], {
+                        onUndefined: () => NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild'),
+                        onDefined: ({ name, targetExt, publishable, version, platforms, imports, declared }) => {
+                            const root = posix.dirname(file);
+                            const stamps = stamp(root, { files: [file, ...imports] });
+                            const released = version !== null;
+                            const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
+                            const source = UndefinedOr.map(options.source, (tpl) => context.resolveOutput(tpl, root, name));
+                            const configurations = Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const);
+                            const installPlatforms = Array.match(platforms, { onEmpty: () => YAK_HOSTS, onNonEmpty: (supported) => YAK_HOSTS.filter((host) => supported.includes(host)) });
+                            const yakPlatforms = installPlatforms.map((host) => YAK_PLATFORMS[host]);
+                            return publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase())
+                                ? {
+                                      projects: {
+                                          [root]: {
+                                              name,
+                                              metadata: { technologies: ['rhino', 'yak'] },
+                                              ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
+                                              targets: [
+                                                  {
+                                                      verb: 'pack',
+                                                      technology: 'yak',
+                                                      release: released,
+                                                      platforms,
+                                                      target: {
+                                                          executor: context.executor('pack'),
+                                                          cache: false,
+                                                          dependsOn: [buildName],
+                                                          inputs: [{ dependentTasksOutputFiles: '**/manifest.yml' }],
+                                                          options: { ...(source !== undefined && { source }), outputPath, platform: Predicate.isTupleOf(yakPlatforms, 1) ? yakPlatforms[0] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] },
+                                                          configurations,
+                                                          metadata: { description: `Packs ${name} into a Rhino Yak archive` },
+                                                      },
+                                                  },
+                                                  ...Array.match(installPlatforms, {
+                                                      onEmpty: Array.empty,
+                                                      onNonEmpty: (hosts) => [
+                                                          {
+                                                              verb: 'install',
+                                                              technology: 'yak',
+                                                              platforms: hosts,
+                                                              target: {
+                                                                  executor: context.executor('install'),
+                                                                  options: { name },
+                                                                  configurations,
+                                                                  dependsOn: [packName],
+                                                                  inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
+                                                                  parallelism: false,
+                                                                  metadata: { description: `Installs ${name} into Rhino through yak install` },
+                                                              },
+                                                          },
+                                                          {
+                                                              verb: 'dev',
+                                                              technology: 'rhino',
+                                                              platforms: hosts,
+                                                              target: {
+                                                                  executor: context.executor('dev'),
+                                                                  dependsOn: [buildName],
+                                                                  inputs: [{ dependentTasksOutputFiles: '**/manifest.yml' }],
+                                                                  ...(source !== undefined && { options: { source } }),
+                                                                  configurations,
+                                                                  parallelism: false,
+                                                                  metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` },
+                                                              },
+                                                          },
+                                                      ],
+                                                  }),
+                                                  ...(released
+                                                      ? [
+                                                            {
+                                                                ...context.publish({
+                                                                    technology: 'yak',
+                                                                    dependsOn: [packName],
+                                                                    files: ['**/[!.]*.yak'],
+                                                                    options: { commands: [`YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`], credentials: [options.yakCredential] },
+                                                                    description: `Publishes ${name} .yak archives to the Rhino Yak server`,
+                                                                }),
+                                                                platforms,
                                                             },
-                                                        },
-                                                        {
-                                                            verb: 'install',
-                                                            technology: 'yak',
-                                                            target: { executor: context.executor('install'), options: { name }, dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
-                                                        },
-                                                        {
-                                                            verb: 'dev',
-                                                            technology: 'rhino',
-                                                            target: {
-                                                                executor: context.executor('dev'),
-                                                                dependsOn: [buildName],
-                                                                inputs: [{ dependentTasksOutputFiles: '**/*' }],
-                                                                ...(options.source !== undefined && { options: { source: context.resolveOutput(options.source, root, name) } }),
-                                                                parallelism: false,
-                                                                metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` },
-                                                            },
-                                                        },
-                                                        ...(released
-                                                            ? [
-                                                                  context.publish({
-                                                                      technology: 'yak',
-                                                                      dependsOn: [packName],
-                                                                      files: ['**/[!.]*.yak'],
-                                                                      options: { commands: [`YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`], credentials: [options.yakCredential] },
-                                                                      description: `Publishes ${name} .yak archives to the Rhino Yak server`,
-                                                                  }),
-                                                              ]
-                                                            : []),
-                                                    ],
-                                                },
-                                            },
-                                            ...stamps,
-                                        }
-                                      : stamps;
-                              },
-                          });
-            },
-        });
+                                                        ]
+                                                      : []),
+                                              ],
+                                          },
+                                      },
+                                      ...stamps,
+                                  }
+                                : stamps;
+                        },
+                    }),
+            });
     }),
 });
 

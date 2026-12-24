@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { format as formatter } from '@rasm/nx-dotnet/executors/format/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Record, Struct } from 'effect';
+import { Formatter, Option, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -121,6 +122,48 @@ describe('format project', () => {
         await expect(checked()).resolves.toStrictEqual({ success: true });
         await expect(checked('release')).rejects.toThrow(/refused in Release/v);
     });
+
+    it('groups format style runs by compilerDependencies, isolates failing siblings, and fails projects reported only in report.json', async ({ workspace, report, scratch }) => {
+        const graph = await workspace
+            .write({
+                'libs/Clean/Clean.cs': 'namespace Clean;\ninternal static class Clean;\n',
+                'libs/Dirty/Dirty.cs': 'namespace Dirty;\nstatic class Dirty;\n',
+                'libs/Reported/Reported.cs': 'namespace Reported;\nstatic class Reported;\n',
+                'libs/Extra/Extra.cs': 'namespace Extra;\ninternal static class Extra;\n',
+                ...report({
+                    'libs/Clean/Clean.csproj': { references: [{ root: 'tools/A', declared: 'libs/Clean/Clean.csproj', linked: false, copied: false, namedOutput: true }] },
+                    'libs/Dirty/Dirty.csproj': { references: [{ root: 'tools/A', declared: 'libs/Dirty/Dirty.csproj', linked: false, copied: false, namedOutput: true }] },
+                    'libs/Reported/Reported.csproj': { references: [{ root: 'tools/A', declared: 'libs/Reported/Reported.csproj', linked: false, copied: false, namedOutput: true }] },
+                    'libs/Extra/Extra.csproj': { references: [{ root: 'tools/B', declared: 'libs/Extra/Extra.csproj', linked: false, copied: false, namedOutput: true }] },
+                }),
+            })
+            .graph(plugin);
+        const log = join(scratch('dotnet-format-cohorts-'), 'runs.log');
+        const dirtyProject = join(workspace.root, 'libs/Dirty/Dirty.csproj');
+        const reportedFile = join(workspace.root, 'libs/Reported/Reported.cs');
+        const reportJson = Formatter.formatJson([{ FilePath: reportedFile, FileChanges: [{ LineNumber: 2, CharNumber: 1, FormatDescription: 'warning IDE0040: Accessibility modifiers required' }] }]);
+        workspace.commands({
+            dotnet: [
+                '[ "$1" = "--version" ] && echo 10.0.100 && exit 0',
+                '[ "$1" = "restore" ] && exit 0',
+                'report=""',
+                'prev=""',
+                'for arg in "$@"; do [ "$prev" = "--report" ] && report="$arg"; prev="$arg"; done',
+                `printf '%s\\n' "$*" >> '${log}'`,
+                `case " $* " in *" libs/Dirty/ "*) printf '%s\\n' '${dirtyProject}(2,1): warning IDE0040: Accessibility modifiers required [${dirtyProject}]' >&2; [ -n "$report" ] && printf '%s' '${reportJson}' > "$report"; exit 2 ;; esac`,
+            ].join('\n'),
+        });
+
+        const checkGraph = { ...graph, nodes: Record.map(graph.nodes, (node) => ({ ...node, data: { ...node.data, targets: Record.map(node.data.targets ?? {}, (config, name) => (name === 'check--dotnet' ? { ...config, dependsOn: [] } : config)) } })) };
+        const ran = await workspace.batch(formatter, { graph: checkGraph, projects: ['Clean', 'Dirty', 'Reported', 'Extra'], target: 'check--dotnet' });
+        const runs = readFileSync(log, 'utf-8').trim().split('\n');
+
+        expect({ runs: runs.length, outcomes: Record.map(ran, ({ success }) => success), reportedOutput: ran['Reported:check--dotnet']?.terminalOutput }).toStrictEqual({
+            runs: 2,
+            outcomes: { 'Clean:check--dotnet': true, 'Dirty:check--dotnet': false, 'Reported:check--dotnet': false, 'Extra:check--dotnet': true },
+            reportedOutput: `${reportedFile}(2,1): warning IDE0040: Accessibility modifiers required`,
+        });
+    });
 });
 
 describe('test host, benchmark, and affected discovery', () => {
@@ -174,5 +217,32 @@ describe('test host, benchmark, and affected discovery', () => {
         const edited = await workspace.write({ 'shared/fixture.txt': 'changed test input' }).graph(plugin);
 
         await expect(workspace.hashed({ graph: edited, project: 'Cases', target: 'test' })).resolves.not.toBe(hash);
+    });
+
+    it('omits pack and nx-release-publish for foreign native runtimes and preserves testResults cleanup on foreign suites', async ({ workspace, report }) => {
+        const foreign = platform === 'darwin' ? { platform: 'Windows', runtime: 'win-x64' } : { platform: 'macOS', runtime: 'osx-arm64' };
+        const graph = await workspace
+            .write(
+                report({
+                    'libs/Native/Native.csproj': { packable: true, version: '0.1.0', nativeRuntimes: [foreign.runtime] },
+                    'tests/Foreign/Foreign.csproj': { test: true, platforms: [foreign.platform], testResults: '.artifacts/dotnet/test/Foreign' },
+                    'bench/ForeignBench/ForeignBench.csproj': { benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: foreign.platform, arguments: [], suite: '' }] },
+                }),
+            )
+            .graph(plugin);
+        const nativeTargets = graph.nodes['Native']?.data.targets ?? {};
+        const foreignTargets = graph.nodes['Foreign']?.data.targets ?? {};
+        const cleanPatterns = Schema.decodeUnknownOption(Schema.Struct({ patterns: Schema.Array(Schema.String) }))(foreignTargets['clean']?.options).pipe(
+            Option.map(Struct.get('patterns')),
+            Option.getOrElse(() => []),
+        );
+
+        expect({ nativePack: 'pack' in nativeTargets, nativePublish: 'nx-release-publish' in nativeTargets, foreignTest: 'test' in foreignTargets, foreignBench: 'bench' in (graph.nodes['ForeignBench']?.data.targets ?? {}), cleanPatterns }).toStrictEqual({
+            nativePack: false,
+            nativePublish: false,
+            foreignTest: false,
+            foreignBench: false,
+            cleanPatterns: ['.artifacts/dotnet/test/Foreign'],
+        });
     });
 });

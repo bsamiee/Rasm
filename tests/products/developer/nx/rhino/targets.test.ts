@@ -4,7 +4,10 @@ import plugin from '@rasm/nx-rhino';
 import { packYak } from '@rasm/nx-rhino/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
+import { readNxJson } from 'nx/src/config/nx-json';
+import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
+import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
@@ -35,10 +38,23 @@ describe('pack', () => {
     it.for([
         { supported: 'macOS', system: 'darwin' },
         { supported: 'Windows', system: 'win32' },
-    ])('packs a plug-in supporting $supported alone on that system', async ({ supported, system }, { workspace }) => {
-        const { nodes } = await workspace.write({ 'Arches/Arches.csproj': rhinoPlugIn({}, `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${supported}" />\n  </ItemGroup>\n`) }).graph(plugin);
+    ])('registers pack, install, dev, and release publish for a plug-in supporting $supported alone on that system only', async ({ supported, system }, { workspace }) => {
+        const { nodes } = await workspace.write({ 'Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0', Configurations: 'Debug;Release' }, `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${supported}" />\n  </ItemGroup>\n`) }).graph(plugin);
+        const targets = nodes['Arches']?.data.targets ?? {};
+        const expected = process.platform === system;
 
-        expect(Record.has(nodes['Arches']?.data.targets ?? {}, 'pack')).toBe(process.platform === system);
+        expect(['pack', 'install', 'dev', 'nx-release-publish'].map((name) => Record.has(targets, name))).toStrictEqual([expected, expected, expected, expected]);
+    });
+
+    it('declares MSBuild configurations on pack, omits Rhino install and dev on Linux, and selects pack when a build source changes', async ({ workspace }) => {
+        const graph = await workspace
+            .write({ 'Arches/Arches.csproj': rhinoPlugIn({ Configurations: 'Debug;Release' }), 'Arches/Command.cs': 'class Command;\n', 'Arches/project.json': Formatter.formatJson({ name: 'Arches', targets: { build: { executor: 'nx:noop', inputs: ['default'], outputs: ['{workspaceRoot}/out/publish'] } } }) })
+            .graph(plugin, { outputPath: 'out/package' });
+        const targets = graph.nodes['Arches']?.data.targets ?? {};
+        const rhinoHost = process.platform === 'darwin' || process.platform === 'win32';
+        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson: readNxJson(workspace.root), targets: ['pack'], touchedFiles: calculateFileChanges(['Arches/Command.cs']) });
+
+        expect({ configurations: Record.keys(targets['pack']?.configurations ?? {}).toSorted(), install: Record.has(targets, 'install'), dev: Record.has(targets, 'dev'), affected: affectedTaskIds.has('Arches:pack') }).toStrictEqual({ configurations: ['release'], install: rhinoHost, dev: rhinoHost, affected: true });
     });
 
     it.for([

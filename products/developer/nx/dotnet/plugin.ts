@@ -12,6 +12,7 @@ import { Array, Cause, Effect, Option, Order, Record, Schema, String, Struct, Un
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
+const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT']);
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
@@ -41,10 +42,17 @@ const plugin = Plugin({
         const { report, stamp, upgrade: upgradeSolution } = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions))).pipe(Effect.flatMap((analysis) => Effect.fromResult(analysis).pipe(Effect.mapError(Struct.get('error')))));
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
         const nodes = report.nodes.map((node) => {
-            const host = node.platforms.length === 0 || node.platforms.some((supported) => supported === platform);
-            return { ...node, root: posix.dirname(node.file), released: node.version !== null && node.packable, test: node.test && host, benchmarks: node.test || !host ? [] : node.benchmarks.filter(({ platform: target }) => target === '' || NxWorkspace.platform(target).pipe(Option.getOrUndefined) === platform) };
+            const benchmarkEntries = node.test
+                ? []
+                : node.benchmarks.flatMap((benchmark) => {
+                      const hosts = benchmark.platform === '' ? node.platforms : Option.match(NxWorkspace.platform(benchmark.platform), { onNone: () => undefined, onSome: (os) => (node.platforms.length === 0 || node.platforms.includes(os) ? [os] : []) });
+                      return hosts === undefined || (node.platforms.length > 0 && hosts.length === 0) ? [] : [{ benchmark, hosts }];
+                  });
+            const benchPlatforms = benchmarkEntries.some(({ hosts }) => hosts.length === 0) ? [] : Array.dedupe(benchmarkEntries.flatMap(Struct.get('hosts')));
+            const runnableBenchmarks = benchmarkEntries.filter(({ hosts }) => hosts.length === 0 || hosts.some((host) => host === platform)).map(Struct.get('benchmark'));
+            return { ...node, root: posix.dirname(node.file), released: node.version !== null && node.packable, benchmarkEntries, benchPlatforms, runnableBenchmarks };
         });
-        const benchProfiles: (host?: string) => readonly string[] = yield* nodes.some(({ benchmarks }) => benchmarks.length > 0)
+        const benchProfiles: (host?: string) => readonly string[] = yield* nodes.some(({ runnableBenchmarks }) => runnableBenchmarks.length > 0)
             ? Effect.promise(() => import('#/executors/bench/executor')).pipe(
                   Effect.map(
                       ({ bench }) =>
@@ -147,7 +155,7 @@ const plugin = Plugin({
                         const containers = node.packages.some(({ id }) => id === 'Testcontainers');
                         const runtimeHost = node.testHost ?? node.benchHost;
                         const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (held) => held.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
-                        const installed = Array.dedupe(closure.flatMap(Struct.get('externalPaths')));
+                        const installed = Array.dedupe(closure.flatMap(Struct.get('externalPaths'))).toSorted();
                         const external: readonly ProjectGraphExternalNode[] = Array.match(installed, {
                             onEmpty: Array.empty,
                             onNonEmpty: (paths) => {
@@ -155,6 +163,10 @@ const plugin = Plugin({
                                 return [{ name: `msbuild:${node.name}`, type: 'msbuild', data: { packageName: node.name, version: digest, hash: digest } }];
                             },
                         });
+                        const runtimeInputs = (commands: readonly string[]) =>
+                            Array.dedupe(commands)
+                                .filter((runtime) => runtime !== 'dotnet --version')
+                                .map((runtime) => ({ runtime }));
                         const baseInputs: NonNullable<TargetConfiguration['inputs']> = [
                             ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
                                 .values()
@@ -163,13 +175,10 @@ const plugin = Plugin({
                                 .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
                             { runtime: 'dotnet --version' },
                             ...Array.dedupe(closure.flatMap(Struct.get('environment')))
-                                .filter((name) => !NxWorkspace.isMachineVariable(name) && !Option.exists(context.env(name), NxWorkspace.isStorePath))
+                                .filter((name) => !NxWorkspace.isMachineVariable(name) && !MACHINE_ENVIRONMENT.has(name.toUpperCase()) && !Option.exists(context.env(name), NxWorkspace.isStorePath))
                                 .map((name) => ({ env: name })),
                             ...(external.length > 0 ? [{ externalDependencies: external.map(Struct.get('name')) }] : []),
-                            ...Array.dedupe(node.runtime)
-                                .values()
-                                .filter((runtime) => runtime !== 'dotnet --version')
-                                .map((runtime) => ({ runtime })),
+                            ...runtimeInputs(node.runtime),
                         ];
                         const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input))];
                         const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
@@ -182,27 +191,20 @@ const plugin = Plugin({
                         });
                         const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                         const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
-                        const format = (...command: readonly [string, ...string[]]) => ({
-                            executor: context.executor('format'),
-                            weight: buildWeight,
-                            ...configure(({ configuration }) => ({
-                                project: node.file,
-                                sources: [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()))],
-                                nested: closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`),
-                                command,
-                                env: { Configuration: configuration },
-                            })),
-                        });
+                        const nested = closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`);
+                        const formatSources = Array.dedupe([`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()) && (!NxWorkspace.isContained(posix.relative(node.root, at)) || nested.some((dir) => NxWorkspace.isContained(posix.relative(dir, at)))))]);
+                        const format = (...command: readonly [string, ...string[]]) => ({ executor: context.executor('format'), weight: buildWeight, ...configure(({ configuration }) => ({ project: node.file, sources: formatSources, nested, command, env: { Configuration: configuration } })) });
                         const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                         const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                         const known = new Set([...ownImports, ...node.locks]);
                         const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                         const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                         const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
-                        const portable = node.portable && node.implicit.length === 0 && NxWorkspace.Platform.literals.every((system) => node.platforms.length === 0 || node.platforms.includes(system));
-                        const hostInputs = portable ? [] : [context.platformInput];
+                        const hostIndependent = node.portable && node.implicit.length === 0 && node.nativeRuntimes.length === 0 && node.externalPaths.length === 0 && runtimeHost === null && !node.publishable && !node.test && node.checks.length === 0;
+                        const hostInputs = hostIndependent ? [] : [context.platformInput];
                         const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
-                        const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs);
+                        const closureRuntime = runtimeInputs(closure.flatMap(Struct.get('runtime'))).filter(({ runtime }) => !node.runtime.includes(runtime));
+                        const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs, ...closureRuntime);
                         return {
                             projects: {
                                 [node.root]: {
@@ -237,15 +239,11 @@ const plugin = Plugin({
                                         },
                                         ...(supportsFormatting
                                             ? [
-                                                  {
-                                                      verb: 'check',
-                                                      merge: true,
-                                                      target: { ...format('format', 'style', '--verify-no-changes'), cache: true, dependsOn: [buildName], inputs: [...formatInputs, ...hostInputs], metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` } },
-                                                  },
+                                                  { verb: 'check', merge: true, target: { ...format('format', 'style', '--verify-no-changes'), cache: true, dependsOn: [buildName], inputs: [...formatInputs, ...hostInputs], metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` } } },
                                                   { verb: 'fix', target: { ...format('format'), parallelism: false, dependsOn: prerequisites, inputs: formatInputs, metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` } } },
                                               ]
                                             : []),
-                                        ...(node.checks.length > 0 || !supportsFormatting
+                                        ...(node.checks.length > 0
                                             ? [
                                                   {
                                                       verb: 'check',
@@ -257,15 +255,19 @@ const plugin = Plugin({
                                                           dependsOn: [buildName],
                                                           inputs: [...formatInputs, '^default', context.platformInput],
                                                           ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
-                                                          metadata: { description: `Reports ${node.name} build diagnostics${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
+                                                          metadata: { description: `Reports ${node.name} build diagnostics and runs ${node.checks.join(', ')}` },
                                                       },
                                                   },
                                               ]
+                                            : []),
+                                        ...(!supportsFormatting && node.checks.length === 0
+                                            ? [{ verb: 'check', technology: 'msbuild', merge: true, target: { executor: 'nx:noop', dependsOn: [buildName], inputs: [...formatInputs, ...hostInputs], metadata: { description: `Reports ${node.name} build diagnostics` } } }]
                                             : []),
                                         ...(node.test
                                             ? [
                                                   {
                                                       verb: hosted ? 'test-host' : 'test',
+                                                      platforms: node.platforms,
                                                       sampling: { flags: ['--seed'] },
                                                       toolchain: WORKLOADS,
                                                       target: {
@@ -282,9 +284,10 @@ const plugin = Plugin({
                                                   },
                                               ]
                                             : []),
-                                        ...Array.match(node.benchmarks, {
+                                        ...Array.match(node.benchmarkEntries, {
                                             onEmpty: () => [],
-                                            onNonEmpty: (benchmarks) => {
+                                            onNonEmpty: (entries) => {
+                                                const benchmarks = Array.match(node.runnableBenchmarks, { onEmpty: () => Array.map(entries, Struct.get('benchmark')), onNonEmpty: (runnable) => runnable });
                                                 const configured = ({ configuration, arguments: words, suite }: (typeof benchmarks)[number]) => ({
                                                     configuration,
                                                     frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
@@ -311,7 +314,7 @@ const plugin = Plugin({
                                                     },
                                                     description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
                                                 });
-                                                return [{ ...row, target: { ...row.target, cache: false } }];
+                                                return [{ ...row, platforms: node.benchPlatforms, target: { ...row.target, cache: false } }];
                                             },
                                         }),
                                         ...(node.packable
@@ -331,12 +334,15 @@ const plugin = Plugin({
                                                   },
                                                   ...(node.released
                                                       ? [
-                                                            context.publish({
-                                                                dependsOn: [packName],
-                                                                files: ['**/[!.]*.nupkg'],
-                                                                options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
-                                                                description: `Publishes ${node.name} NuGet packages`,
-                                                            }),
+                                                            {
+                                                                ...context.publish({
+                                                                    dependsOn: [packName],
+                                                                    files: ['**/[!.]*.nupkg'],
+                                                                    options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
+                                                                    description: `Publishes ${node.name} NuGet packages`,
+                                                                }),
+                                                                platforms: node.nativeRuntimes,
+                                                            },
                                                         ]
                                                       : []),
                                               ]

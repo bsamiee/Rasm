@@ -277,13 +277,12 @@ describe('analysis cache', () => {
 });
 
 describe('analyzer process', () => {
-    it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, projectFile, scratch }) => {
+    it('refuses MSBuild projects where no folder of PATH holds dotnet instead of dropping them', async ({ workspace, projectFile, scratch }) => {
         workspace.commands({}, { folder: scratch('dotnet-absent-'), path: '' });
-        const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
-        const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Formatter.formatJson({ name: '@fixture/web' }), 'apps/App/App.csproj': projectFile(), 'libs/Core/Core.csproj': projectFile() }).graph(plugin);
-
-        expect([Record.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('MSBuild: missing (dotnet)')).length]).toStrictEqual([['@fixture/web'], 1]);
+        await expect(workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Formatter.formatJson({ name: '@fixture/web' }), 'apps/App/App.csproj': projectFile(), 'libs/Core/Core.csproj': projectFile() }).graph(plugin)).rejects.toSatisfy(
+            matchError(/MSBuild: missing \(dotnet\)/v),
+        );
     });
 
     it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, projectFile, analyzer }) => {
@@ -302,7 +301,7 @@ describe('analyzer process', () => {
         await expect(workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll: undecodable/v));
     });
 
-    it('infers no MSBuild project where the package ships no analyzer, launching nothing and warning once', async ({ workspace, analyzer, report, onTestFinished }) => {
+    it('refuses MSBuild projects where the package ships no analyzer, launching nothing', async ({ workspace, analyzer, report, onTestFinished }) => {
         vi.resetModules();
         vi.doMock(import('node:url'), async (actual) => {
             const url = await actual();
@@ -310,12 +309,10 @@ describe('analyzer process', () => {
         });
         onTestFinished(() => vi.doUnmock('node:url'));
         const { default: unpackaged } = await import('@rasm/nx-dotnet');
-        const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         const launches = join(analyzer.folder, 'launches.log');
         workspace.commands({ dotnet: `echo launched >> ${launches}` }, { folder: analyzer.folder, path: '' });
 
-        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(unpackaged);
-
-        expect([graph.nodes, existsSync(launches), logged.mock.calls.filter((call) => call.join(' ').endsWith('MsbuildAnalyzer.dll)')).length]).toStrictEqual([{}, false, 1]);
+        await expect(workspace.write({ 'Workspace.slnx': '<Solution />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(unpackaged)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll\)/v));
+        expect(existsSync(launches)).toBe(false);
     });
 });

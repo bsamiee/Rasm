@@ -76,6 +76,7 @@ const bench = Object.assign(
                                               report,
                                           ),
                                           (file) => Effect.map(fs.readFileString(file), (text) => ({ file, text })),
+                                          { concurrency: 'unbounded' },
                                       )
                                     : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [report] }, node.name);
                                 return { ...doc, companions, ...(frameworks.length > 1 && { framework }) };
@@ -91,10 +92,10 @@ const bench = Object.assign(
                           ['nettrace', 'runtime.json'],
                           Effect.fnUntraced(function* (extension) {
                               const files = yield* fs.glob(`**/*.${extension}`, { root: directory });
-                              const populated = yield* Effect.filter(files, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
+                              const populated = yield* Effect.filter(files, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)), { concurrency: 'unbounded' });
                               yield* files.length === measured.benchmarks.length && populated.length === files.length ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty *.${extension} files, found ${populated.length} nonempty of ${files.length}` }, directory);
                           }),
-                          { discard: true },
+                          { concurrency: 'unbounded', discard: true },
                       );
                 return measured;
             });
