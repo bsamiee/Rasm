@@ -1,5 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { devNull } from 'node:os';
 import workspaceRule from '@rasm/conformance/workspace/rule';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
@@ -72,10 +70,8 @@ describe('workspace', () => {
     });
 
     it('reports files git tracks under an ignored folder and skips tracked files and submodules', async ({ workspace }) => {
-        const git = (args: readonly string[], input = '') => execFileSync(...workspace.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' }, input }));
-        git(['init', '--quiet']);
-        const blob = git(['hash-object', '-w', '--stdin'], 'cached\n').toString().trim();
-        git(['update-index', '--index-info'], [`100644 ${blob} 0\tignored/leaked.txt`, `100644 ${blob} 0\tlibs/lib/entry.ts`, `160000 ${blob} 0\tignored/sub`, ''].join('\n'));
+        const git = workspace.write({ 'ignored/leaked.txt': 'cached', 'libs/lib/entry.ts': '' }).committed();
+        git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD').toString().trim()},ignored/sub`);
 
         await expect(runRule(workspace, workspaceRule, undefined, { files: { '.gitignore': 'ignored/\n' } })).resolves.toStrictEqual([{ file: 'ignored/leaked.txt', message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' }]);
     });
