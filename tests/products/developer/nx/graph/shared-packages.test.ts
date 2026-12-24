@@ -50,3 +50,15 @@ it.for<{ readonly state: string; readonly held: string; readonly kept: Record.Re
         });
     }).pipe(Effect.provide(layer), Effect.runPromise),
 );
+
+it('runs the rules of a plugin the workspace installs, which the store holding Nx does not link to it', ({ workspace }) =>
+    Effect.gen(function* () {
+        const rule = 'module.exports = { default: { name: "named", implementation: () => ({ severity: "low", details: { type: "files-list", violations: [{ file: "package.json", message: "seen by the rule" }] } }) } };';
+        workspace
+            .write({ 'package.json': '{ "name": "repository", "private": true }', 'nx.json': '{ "analytics": false, "conformance": { "rules": [{ "rule": "./rule.js", "options": {} }] } }', 'rule.js': rule, 'schema.json': '{ "type": "object" }' })
+            .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@nx/conformance/package.json'));
+        const [file, args, { cwd, env }] = workspace.spawned('nx', ['conformance:check']);
+        const { stdout, stderr } = yield* Effect.catchTag(run([file, ...args], { cwd, env, extendEnv: false }), 'ExitError', Effect.succeed);
+
+        expect(`${stdout}${stderr}`).toContain('seen by the rule');
+    }).pipe(Effect.provide(layer), Effect.runPromise));
