@@ -25,6 +25,7 @@ const Logs = Schema.Struct({ resourceLogs: Schema.Tuple([Schema.Struct({ scopeLo
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const read = (attributes: typeof Attributes.Type) => Record.fromEntries(attributes.map(({ key, value }) => [key, Object.values(value)[0]] as const));
+const label = Schema.decodeUnknownSync(Schema.String);
 
 const makeTask = (target: Task['target'], status: TaskResult['status'], { terminalOutput, ...details }: Partial<Task> & Pick<TaskResult, 'terminalOutput'> = {}): TaskResult => ({
     status,
@@ -36,21 +37,23 @@ const makeTask = (target: Task['target'], status: TaskResult['status'], { termin
 const it = Workspace.it
     .extend('environment', { auto: true }, ({}) => {
         Object.keys(process.env)
-            .filter((name) => /^(?:OTEL_|NX_(?:DRY|INVOCATION|TASK)|GITHUB_STEP_SUMMARY$|RUSTC_WRAPPER$)/v.test(name))
+            .filter((name) => /^(?:GITHUB_STEP_SUMMARY$|NX_(?:DRY|INVOCATION|TASK)|OTEL_|RUSTC_WRAPPER$)/v.test(name))
             .forEach((name) => {
                 vi.stubEnv(name, undefined);
             });
     })
-    .extend('finish', ({ workspace, environment: _ }) => async (tasks: readonly TaskResult[], context: { readonly id?: string; readonly argv?: string[]; readonly startTime?: number; readonly endTime?: number } = {}, options = {}) => {
+    .extend('finish', ({ workspace }) => async (tasks: readonly TaskResult[], context: { readonly id?: string; readonly argv?: string[]; readonly startTime?: number; readonly endTime?: number } = {}, options = {}) => {
         await plugin.postTasksExecution?.(options, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]), ...context });
     })
-    .extend('collector', async ({ environment: _ }, { onCleanup }) => {
+    .extend('collector', async ({}, { onCleanup }) => {
         const requests = new Map<string | undefined, unknown>();
         const server = createServer((request, response) => {
-            void json(request).then((body) => {
-                requests.set(request.url, body);
-                response.end();
-            });
+            json(request)
+                .then((body) => {
+                    requests.set(request.url, body);
+                    return response.end();
+                })
+                .catch(() => response.destroy());
         }).listen(0, '127.0.0.1');
         await once(server, 'listening');
         onCleanup(() => {
@@ -113,15 +116,11 @@ describe('postTasksExecution', () => {
         const values = (name: string, ...keys: readonly string[]) => {
             const { unit, sum, histogram } = metrics[name] ?? {};
             const points = sum ?? histogram;
-            return { unit, temporality: points?.aggregationTemporality, points: Record.fromEntries((points?.dataPoints ?? []).map(({ attributes, asDouble, sum: total }) => [keys.map((key) => read(attributes)[key]).join(' '), asDouble ?? total] as const)) };
+            return { unit, temporality: points?.aggregationTemporality, points: Record.fromEntries((points?.dataPoints ?? []).map(({ attributes, asDouble, sum: total }) => [keys.map((key) => label(read(attributes)[key])).join(' '), asDouble ?? total] as const)) };
         };
 
-        expect(read(resource.attributes)).toMatchObject({ 'service.name': 'nx', 'service.version': nxVersion, 'deployment.environment.name': 'ci' });
-        expect(values('nx.tasks', 'nx.task.target', 'nx.task.outcome')).toStrictEqual({
-            unit: '{task}',
-            temporality: 1,
-            points: { 'build local_hit': 1, 'build local_kept': 1, 'build remote_hit': 1, 'build miss': 3, 'serve uncacheable': 1, 'test failure': 1, 'lint skipped': 1, 'watch stopped': 1, 'check miss': 1 },
-        });
+        expect(read(resource.attributes)).toMatchObject({ 'service.name': 'nx', 'service.version': label(nxVersion), 'deployment.environment.name': 'ci' });
+        expect(values('nx.tasks', 'nx.task.target', 'nx.task.outcome')).toStrictEqual({ unit: '{task}', temporality: 1, points: { 'build local_hit': 1, 'build local_kept': 1, 'build remote_hit': 1, 'build miss': 3, 'serve uncacheable': 1, 'test failure': 1, 'lint skipped': 1, 'watch stopped': 1, 'check miss': 1 } });
         expect(values('nx.task.duration', 'nx.task.target')).toStrictEqual({ unit: 's', temporality: 1, points: { build: 5, serve: 1.5, test: 2, check: 0 } });
         expect(values('nx.run.duration', 'nx.run.outcome')).toStrictEqual({ unit: 's', temporality: 1, points: { failure: 60 } });
 
@@ -132,7 +131,9 @@ describe('postTasksExecution', () => {
 
         expect(read(root?.attributes ?? [])).toMatchObject({ 'nx.run.id': 'run-7f3a', 'nx.run.outcome': 'failure', 'process.working_directory': workspace.root });
         expect(children.map(({ name, parentSpanId }) => [name, parentSpanId])).toStrictEqual(['build', 'build', 'build', 'build', 'serve', 'test', 'check', 'build', 'build'].map((name) => [name, root?.spanId]));
-        expect(records.map(({ spanId, body, attributes }) => ({ spanId, body, ...read(attributes) }))).toMatchObject([{ spanId: children.find(({ name }) => name === 'test')?.spanId, body: { stringValue: 'f:test failed' }, 'nx.task.project': 'f', 'nx.task.outcome': 'failure', 'nx.task.hash': 'h-fail', 'nx.task.code': 1 }]);
+        expect(records.map(({ spanId, body, attributes }) => ({ spanId, body, ...read(attributes) }))).toMatchObject([
+            { spanId: children.find(({ name }) => name === 'test')?.spanId, body: { stringValue: 'f:test failed' }, 'nx.task.project': 'f', 'nx.task.outcome': 'failure', 'nx.task.hash': 'h-fail', 'nx.task.code': 1 },
+        ]);
     });
 
     it('writes the record of a run by rename and none for a run inside a task', async ({ workspace, finish }) => {
