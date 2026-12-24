@@ -84,10 +84,15 @@ const plugin = Plugin({
                           .filter(({ chosen }) => chosen.length > 0)
                           .map((row) => {
                               const reachable = reach(row.chosen);
-                              return { ...row, files: new Set(reachable.flatMap(Struct.get('files'))), weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: resolved.workers }) };
+                              return {
+                                  ...row,
+                                  run: (...shown: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? row.chosen.map(({ name }) => `--project=${name}`) : []), ...row.flags, ...shown],
+                                  files: new Set(reachable.flatMap(Struct.get('files'))),
+                                  weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: resolved.workers }),
+                              };
                           })
                           .toArray();
-                      const targets = rows.map(({ verb, merge, chosen, flags, variables, outputs, description, files, weight }) => ({
+                      const targets = rows.map(({ verb, merge, run, variables, outputs, description, files, weight }) => ({
                           verb,
                           platforms,
                           channels: [],
@@ -95,7 +100,8 @@ const plugin = Plugin({
                           target: {
                               executor: nxExecutor('run'),
                               weight,
-                              options: { commands: [['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
+                              options: { commands: [run()], cwd: home, ...(variables !== undefined && { env: variables }) },
+                              configurations: { headed: { commands: [run('--headed')], channels: ['display'] } },
                               dependsOn,
                               cache: true,
                               ...(resolved.hasWebServer && tasks.length === 0 && { parallelism: false }),

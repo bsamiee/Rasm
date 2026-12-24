@@ -94,6 +94,7 @@ Workspace configuration and operations for Nx plugins.
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
+- Playwright targets take `-c headed` for browsers on the display, a channel their default run keeps closed
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
 - `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
