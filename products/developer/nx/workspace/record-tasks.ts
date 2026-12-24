@@ -1,11 +1,14 @@
 import { basename } from 'node:path';
-import { hashArray, type PostTasksExecution, type TaskResult } from '@nx/devkit';
+import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
+import { Reach } from '@rasm/nx/reach';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Array, Config, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, Struct, type Tracer } from 'effect';
+import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, Struct, type Tracer } from 'effect';
 import { Otlp } from 'effect/observability';
+import { CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -138,6 +141,25 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
     );
 });
 
+const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
+    const { nodes, dependencies } = readCachedProjectGraph();
+    const placed = Array.groupBy(
+        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, project: target.project, ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata) })),
+        Struct.get('on'),
+    );
+    yield* Effect.forEach(placed.none ?? [], ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
+    const handed = Option.all({ caller: NxWorkspace.caller(), rows: Option.liftPredicate(placed.caller ?? [], Array.isReadonlyArrayNonEmpty), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
+    yield* Option.match(handed, {
+        onNone: () => Effect.void,
+        onSome: ({ caller, rows, call: [verb, ...words] }) => {
+            const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
+            const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(rows.map(Struct.get('project')), 'incoming'));
+            const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
+            return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...words])).pipe(Effect.flatMap((rerun) => caller.handBack(`${ciInstall} && ${rerun}`)));
+        },
+    });
+});
+
 const exporter = Otlp.layerFromConfig({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined } }).pipe(
     Layer.provide(OtlpTelemetry.environment),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_TIMEOUT: '500' }))),
@@ -154,6 +176,7 @@ const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
                     Effect.provide(exporter, { local: true }),
                     Effect.provideService(Metric.MetricRegistry, new Map()),
                     Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
+                    Effect.andThen(handBack(context)),
                 ),
             ),
     });

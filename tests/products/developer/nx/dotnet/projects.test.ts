@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
-import { execPath, platform } from 'node:process';
+import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -93,7 +93,7 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
             name,
             projectType: properties.OutputType === 'Exe' || properties.OutputType === 'WinExe' ? 'application' : 'library',
             pack: properties.IsPackable === 'true',
-            test: properties.IsTestProject === 'true' && (properties.TargetPlatformIdentifier !== 'Windows' || platform === 'win32'),
+            test: properties.IsTestProject === 'true',
             verb: properties.IsPublishable === 'true' ? '-t:Publish' : '-t:Build',
             windows: properties.TargetPlatformIdentifier === 'Windows',
             tags: properties.IsPackable === 'true' ? ['release'] : [],

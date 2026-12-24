@@ -1,7 +1,7 @@
 import { createRequire, findPackageJSON } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
-import process from 'node:process';
+import process, { platform } from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
@@ -50,10 +50,15 @@ const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const dependencyFields = Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))));
+const Platform = Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]);
+const Placement = Schema.Struct({ platforms: Schema.Array(Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const UNPLACED = Schema.decodeSync(Placement)({});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
+const decodePlatform = Schema.decodeUnknownOption(Platform);
+const decodePlacement = Schema.decodeUnknownOption(Placement);
 
 const findManifest = (specifier: string, base?: string | URL) =>
     Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, base)).pipe(
@@ -110,10 +115,21 @@ const NxWorkspace = {
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
-    Platform: Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]),
+    Platform,
     platform: spelled(PLATFORMS),
     architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
+    caller: () =>
+        Option.map(Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) }), ({ system, commands }) => ({
+            platform: system,
+            handBack: (line: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(commands, `${line} || exit; `, { flag: 'a' })),
+        })),
+    runs: (metadata: unknown) => {
+        const { platforms } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
+        const systems = Array.match(platforms, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
+        const taking = Record.findFirst({ own: [platform], caller: Option.toArray(NxWorkspace.caller()).map(Struct.get('platform')) }, (held) => held.some((system) => systems.some((taken) => taken === system)));
+        return { systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
+    },
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
             Effect.asSome,

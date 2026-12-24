@@ -29,7 +29,7 @@ const checkouts = Object.assign(
                 .join(delimiter);
             return mapped === value ? Result.failVoid : Result.succeed(mapped);
         });
-        const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined } };
+        const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CALLER_PLATFORM: undefined } };
         yield* Runtime.hold(`${tree}.lock`);
         const sha = yield* Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;

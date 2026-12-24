@@ -193,7 +193,7 @@ describe('test host, benchmark, and affected discovery', () => {
         await expect(workspace.hashed({ graph: edited, project: 'Cases', target: 'test' })).resolves.not.toBe(hash);
     });
 
-    it('omits pack and nx-release-publish for foreign native runtimes and preserves testResults cleanup on foreign suites', async ({ workspace, report }) => {
+    it('keeps pack and nx-release-publish of foreign native runtimes and foreign suites uncached and without inputs, and preserves testResults cleanup on foreign suites', async ({ workspace, report }) => {
         const foreign = platform === 'darwin' ? { platform: 'Windows', runtime: 'win-x64' } : { platform: 'macOS', runtime: 'osx-arm64' };
         const graph = await workspace
             .write(
@@ -211,12 +211,8 @@ describe('test host, benchmark, and affected discovery', () => {
             Option.getOrElse(() => []),
         );
 
-        expect({ nativePack: 'pack' in nativeTargets, nativePublish: 'nx-release-publish' in nativeTargets, foreignTest: 'test' in foreignTargets, foreignBench: 'bench' in (graph.nodes['ForeignBench']?.data.targets ?? {}), cleanPatterns }).toStrictEqual({
-            nativePack: false,
-            nativePublish: false,
-            foreignTest: false,
-            foreignBench: false,
-            cleanPatterns: ['.artifacts/dotnet/test/Foreign'],
-        });
+        const kept = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test']].map((target) => target?.cache === false && target.inputs?.length === 0);
+
+        expect({ kept, foreignBench: 'bench' in (graph.nodes['ForeignBench']?.data.targets ?? {}), cleanPatterns }).toStrictEqual({ kept: [true, true, true], foreignBench: false, cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
     });
 });

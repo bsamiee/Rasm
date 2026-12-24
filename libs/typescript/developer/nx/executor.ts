@@ -1,7 +1,7 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, Pull, Record, Schema, SchemaAST, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, Pull, Record, Result, Schema, SchemaAST, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import type { Launch } from '#/launch';
 import { Runtime } from '#/runtime';
@@ -12,6 +12,7 @@ import { NxWorkspace } from '#/workspace';
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined };
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
+type Stated = { readonly id: string; readonly name: string; readonly target: string };
 
 const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
@@ -35,7 +36,7 @@ const isBooleanAst = (ast: SchemaAST.AST): boolean =>
 const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     const flags = Record.fromEntries(Record.toEntries(options.fields).flatMap(([k, s]) => [k, String.kebabCase(k)].map((name) => [name, { type: isBooleanAst(SchemaAST.toEncoded(s.ast)) ? ('boolean' as const) : ('string' as const) }] as const)));
-    return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: { readonly id: string; readonly name: string; readonly target: string }) {
+    return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: Stated) {
         const [stated, base, project, spawner] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromNullishOr(context.projectGraph.nodes[name]), ChildProcessSpawner.ChildProcessSpawner]);
         const policy = Option.filter(decodePolicy(project.data.targets?.[target]?.metadata?.['launch']), () => context.launch === undefined);
         const own: ParseArgsOptionsConfig = { ...flags, ...(Option.exists(policy, ({ sampling }) => sampling !== undefined) && { seed: { type: 'string' } }) };
@@ -47,6 +48,15 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
         });
         return { project, launch, options: { ...stated, __unparsed__: [...sampled, ...base.__unparsed__.filter((_, index) => !taken.has(index))] } };
     });
+};
+
+const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: TaskGraph | undefined, stated: Stated) => {
+    const placed = (project: string, target: string) => NxWorkspace.runs(projectGraph.nodes[project]?.data.targets?.[target]?.metadata);
+    const { on, systems } = placed(stated.name, stated.target);
+    const depended = new Set([graph?.dependencies ?? {}, graph?.continuousDependencies ?? {}].flatMap((edges) => Record.values(edges).flat().map(Struct.get('id'))));
+    const requested = Array.match(Record.values(graph?.tasks ?? {}), { onEmpty: () => [{ project: stated.name, target: stated.target }], onNonEmpty: (tasks) => tasks.filter(({ id }) => !depended.has(id)).map(Struct.get('target')) });
+    const result: BatchExecutorTaskResult['result'] = { success: !requested.every(({ project, target }) => placed(project, target).on === 'none'), terminalOutput: `row: ${stated.id}\nruns on: ${systems.join(', ')}\n` };
+    return on === 'own' ? Option.none() : Option.some(result);
 };
 
 const executor = Object.assign(
@@ -66,36 +76,42 @@ const executor = Object.assign(
     ) => {
         const decode = decodeOptions(options);
         const operate = Effect.fnUntraced(body);
+        const perform = Effect.fnUntraced(function* (raw: unknown, context: TaskContext, stated: Stated) {
+            const { configurationName, projectGraph, root } = context;
+            const { target } = stated;
+            const { project, launch, options: decoded } = yield* decode(raw, context, stated);
+            const inspector = yield* Effect.cached(
+                Effect.gen(function* () {
+                    const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
+                    const held = new HashPlanInspector(projectGraph, root, context.nxJsonConfiguration);
+                    yield* Effect.promise(() => held.init());
+                    return held;
+                }),
+            );
+            const outputs = Effect.fnUntraced(function* (of: string) {
+                const id = createTaskId(project.name, of, configurationName);
+                const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
+                const written = inspected[id]?.depOutputs ?? [];
+                const dependencies = (project.data.targets?.[of]?.inputs ?? []).some(Predicate.hasProperty('dependentTasksOutputFiles')) ? Array.difference(Record.keys(inspected), [id]) : [];
+                return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
+            });
+            const files = outputs(target);
+            const sources = Effect.filterOrElse(files, Array.isReadonlyArrayNonEmpty, () =>
+                Effect.gen(function* () {
+                    const { createProjectFileMapUsingProjectGraph } = yield* Effect.promise(() => import('@nx/devkit'));
+                    return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
+                }),
+            );
+            yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
+            return { success: true };
+        });
         return Object.assign(
             Effect.fnUntraced(
                 function* (raw: unknown, context: TaskContext) {
-                    const { configurationName, projectGraph, root, projectName = '' } = context;
+                    const { configurationName, projectName = '' } = context;
                     const target = yield* Effect.fromNullishOr(context.targetName);
-                    const { project, launch, options: decoded } = yield* decode(raw, context, { id: createTaskId(projectName, target, configurationName), name: projectName, target });
-                    const inspector = yield* Effect.cached(
-                        Effect.gen(function* () {
-                            const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
-                            const held = new HashPlanInspector(projectGraph, root, context.nxJsonConfiguration);
-                            yield* Effect.promise(() => held.init());
-                            return held;
-                        }),
-                    );
-                    const outputs = Effect.fnUntraced(function* (of: string) {
-                        const id = createTaskId(project.name, of, configurationName);
-                        const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
-                        const written = inspected[id]?.depOutputs ?? [];
-                        const dependencies = (project.data.targets?.[of]?.inputs ?? []).some(Predicate.hasProperty('dependentTasksOutputFiles')) ? Array.difference(Record.keys(inspected), [id]) : [];
-                        return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
-                    });
-                    const files = outputs(target);
-                    const sources = Effect.filterOrElse(files, Array.isReadonlyArrayNonEmpty, () =>
-                        Effect.gen(function* () {
-                            const { createProjectFileMapUsingProjectGraph } = yield* Effect.promise(() => import('@nx/devkit'));
-                            return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
-                        }),
-                    );
-                    yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
-                    return { success: true };
+                    const stated = { id: createTaskId(projectName, target, configurationName), name: projectName, target };
+                    return yield* Option.match(end(context, context.taskGraph, stated), { onNone: () => perform(raw, context, stated), onSome: ({ success, terminalOutput }) => Effect.as(Console.log(terminalOutput), { success }) });
                 },
                 (effect) => Runtime(effect),
             ),
@@ -117,13 +133,20 @@ const executor = Object.assign(
                     const context: TaskContext = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[0] };
                     const { projectName = '', targetName = '', configurationName } = context;
                     const stated = call.length === 2 ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, raw: call[0] }] : Record.values(call[0].tasks).map(({ id, target: { project, target } }) => ({ id, name: project, target, raw: call[1][id] }));
-                    return Effect.forEach(stated, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
+                    const [running, kept] = Array.partition(stated, (task) => Option.match(end(context, call.length === 2 ? context.taskGraph : call[3].taskGraph, task), { onNone: () => Result.succeed(task), onSome: (result) => Result.fail({ task: task.id, result }) }));
+                    return Effect.forEach(running, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
                         .pipe(
-                            Effect.map((tasks) => {
-                                const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() });
-                                return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
-                            }),
+                            Effect.map(
+                                Array.match({
+                                    onEmpty: () => Stream.empty,
+                                    onNonEmpty: (tasks) => {
+                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() });
+                                        return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
+                                    },
+                                }),
+                            ),
                             Stream.unwrap,
+                            Stream.merge(Stream.fromIterable(kept)),
                             Stream.tap(({ result }) => ((singleTask || result.status === 'skipped') && String.isNonEmpty(result.terminalOutput) ? Console.log(result.terminalOutput) : Effect.void)),
                             Stream.map(({ task, result }) => ({ task, result, success: result.success })),
                             Runtime.batch,

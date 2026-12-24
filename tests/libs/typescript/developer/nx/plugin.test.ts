@@ -455,7 +455,7 @@ describe('inferred projects', () => {
         expect([stopped, running]).toStrictEqual([undefined, {}]);
     });
 
-    it('leave out the rows other systems run, and release a project where its release rows run', async ({ workspace }) => {
+    it('keep the rows other systems run uncached and without inputs, and release a project where its release rows run', async ({ workspace }) => {
         const elsewhere = NxWorkspace.Platform.literals.filter((platform) => platform !== process.platform);
         const row = (verb: string, platforms: typeof elsewhere, release = false): Plugin['TargetRow'] => ({ verb, release, platforms, target: { command: 'true' } });
         const plugin = Plugin({
@@ -468,7 +468,10 @@ describe('inferred projects', () => {
 
         const { nodes } = await workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "repo", "private": true, "workspaces": ["near", "far"] }', 'near/package.json': '{ "name": "near", "private": true }', 'far/package.json': '{ "name": "far", "private": true }' }).graph(plugin);
 
-        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Object.keys(targets).toSorted()])).toStrictEqual({ near: [true, ['attach', 'pack']], far: [false, []] });
+        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Record.map(targets, ({ cache, inputs, metadata }) => [cache === false && inputs?.length === 0, NxWorkspace.runs(metadata).systems])])).toStrictEqual({
+            near: [true, { attach: [false, NxWorkspace.Platform.literals], build: [true, elsewhere], pack: [false, NxWorkspace.Platform.literals] }],
+            far: [false, { build: [true, elsewhere], pack: [true, elsewhere] }],
+        });
     });
 });
 
