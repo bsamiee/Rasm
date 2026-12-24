@@ -81,7 +81,7 @@ Inspector probe mode, source maps, and Vitest worker execution:
 |  [02]   | `--enable-source-maps` / `SourceMap`                    | Lazily decodes ECMA-426 `scopes` and `ranges` for stack-frame resolution |
 
 Diagnostics in workspace runs:
-- Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest` or `@rasm/bench/vitest`
+- Vitest runs forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest` or `@rasm/bench/vitest`
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag
 - `node inspect --probe` attaches to a launched script, `--pid <pid>`, or `--host`/`--port` inspector without pausing in a REPL
 - `module.findSourceMap` (`@rasm/telemetry/logs/record`) maps only modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
