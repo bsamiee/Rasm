@@ -75,7 +75,6 @@ const plugin = Plugin({
                 weight: context.cores,
                 options: { project },
                 configurations: Record.fromIterableWith(configurations, (configuration) => [configuration.toLowerCase(), { configuration }] as const),
-                cache: false,
                 inputs: [...Array.dedupe([project, ...files]).map((at) => NxWorkspace.fileset(at)), ...environment.map((env) => ({ env })), { runtime: 'dotnet --version' }],
                 metadata: { description: `Restores NuGet packages for ${posix.basename(project)}, writing its lock files outside CI` },
             },
