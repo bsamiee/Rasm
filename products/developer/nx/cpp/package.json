@@ -15,6 +15,7 @@
     },
     "exports": {
         ".": "./plugin.ts",
+        "./cmake-lists": "./cmake-lists.ts",
         "./cmake-tree": "./cmake-tree.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",

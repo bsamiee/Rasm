@@ -22,6 +22,7 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
+        "@rasm/nx-cpp": "workspace:*",
         "@rasm/nx-swift": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"

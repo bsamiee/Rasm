@@ -1,11 +1,13 @@
-import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, globSync, realpathSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { CMakeLists } from '@rasm/nx-cpp/cmake-lists';
 import type { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Reach } from '@rasm/nx/reach';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, Graph, Option, Predicate, Record, Struct } from 'effect';
+import { Array, Config, Effect, Function, Graph, Option, Predicate, Record, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -87,6 +89,7 @@ const Metal = {
         const targets = [...dependencies.keys()];
         const direct = (target: (typeof targets)[number]) => dependencies.get(target) ?? [];
         const isNative = ({ moduleType }: (typeof targets)[number]) => moduleType === 'ClangTarget' || moduleType === 'SystemLibraryTarget';
+        const cmake = Function.memoize(({ dir }: (typeof targets)[number]) => CMakeLists.read(workspace, NxWorkspace.relativize(workspace, absolute(join(dir, CMakeLists.filename)))));
         const libraries = targets
             .filter(({ pluginUsages }) => pluginUsages.some(({ plugin }) => plugin?.[0] === 'MetalShaderPlugin'))
             .flatMap((entry): ShaderGroup[] => {
@@ -99,16 +102,8 @@ const Metal = {
                 const units = Array.dedupe([...roots.flatMap((at) => globSync('**/*.metal', { cwd: absolute(at) }).map((s) => join(at, s))), ...declared.filter((at) => existsSync(absolute(at)))]).toSorted();
                 const headerRoots = [...declared.map(dirname), ...native.map(({ moduleType, dir, publicHeadersPath }) => (moduleType === 'ClangTarget' ? join(dir, publicHeadersPath ?? 'include') : dir)), ...imported.map(Struct.get('metal'))];
                 const clang = native.filter(({ moduleType }) => moduleType === 'ClangTarget').flatMap(({ settings, dir }) => settings.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => join(dir, value))));
-                const cmake = native.map(({ dir }) => join(dir, 'CMakeLists.txt')).filter((at) => existsSync(absolute(at)));
-                const bases = cmake.flatMap((file) =>
-                    [
-                        ...readFileSync(absolute(file), 'utf-8')
-                            .replaceAll(/#[^\n\r]*/gv, '')
-                            .matchAll(/\bBASE_DIRS\s+(?<base>"[^"]+"|[^\s\)]+)/gv),
-                    ]
-                        .map(({ groups }) => relative(workspace, resolve(absolute(dirname(file)), (groups?.['base'] ?? '').replaceAll(/^"|"$/gv, ''))))
-                        .filter(isDirectory),
-                );
+                const cmakeReads = native.map(cmake);
+                const bases = cmakeReads.flatMap(Struct.get('bases')).filter(isDirectory);
                 const search = Array.dedupe([...clang, ...bases]);
                 const owned = Array.dedupe([entry.metal, ...headerRoots]);
                 const patterns = [...owned.map((at) => join(at, '**/*')), ...search.flatMap((at) => (owned.includes(at) ? [] : [join(at, owned.some((child) => under(child, at)) ? '*' : '**/*')]))];
@@ -120,7 +115,7 @@ const Metal = {
                               units,
                               includes: Array.dedupe([...Array.filter([entry.metal], isDirectory), ...headerRoots, ...search]),
                               pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
-                              manifests: Array.dedupe([...reachable.map(Struct.get('file')), ...cmake]),
+                              manifests: Array.dedupe([...reachable.map(Struct.get('file')), ...cmakeReads.flatMap(Struct.get('files'))]),
                               headers: Array.dedupe(patterns),
                           },
                       ]
