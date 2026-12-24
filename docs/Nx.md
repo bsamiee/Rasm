@@ -16,7 +16,7 @@ Workspace configuration and operations for Nx plugins.
 - Suites, benchmarks and rows with `channels` use `@rasm/nx/launch` for a private home, channels and seed. The host's `OTEL_*` stays outside
 - Run `hk check` once to repair and format edited files. Nx runs compilers and project checkers
 - TypeScript batches compile projects in dependency order. A consumer reads the declarations its dependencies emit
-- Where a consumer looks cached before a dependency runs, Nx waits for the new outputs and hashes the consumer again before restoring it
+- Consumers reading a dependency's outputs wait for its run, then take their hash and their cached result
 - Tests take their seed from the task hash or an explicit `--seed`. The `explore` target draws and prints a fresh seed
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
@@ -36,7 +36,7 @@ Workspace configuration and operations for Nx plugins.
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
-- Nx skips implicit dependencies when their targets are absent. Conformance reports an explicit project dependency that resolves to no task
+- Nx skips dependencies whose targets are absent
 - Run `nx conformance:check` for graph rules and `ast-grep test` for rule fixtures
 - TypeScript conformance reports missing package export files. TypeScript reports compiler configuration and program errors
 
@@ -81,11 +81,10 @@ Workspace configuration and operations for Nx plugins.
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
-- Tasks of `weight` w hold `min(p, max(1, ceil(w × p / threads)))` of p slots, 1 without a weight
-- Workers start when their work fits. Independent tasks can use the free slots
+- Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
 - `weight` estimates busy threads from CPU time divided by elapsed time. Single-threaded tools use the default
-- Each batch holds slots for the tasks it runs together. Each contributes its weight in threads, one by default. Continuous tasks hold none
-- Batches cache completed tasks on arrival when their hashes are final. Nx hashes dependent outputs after the producer runs
+- Batches hold the slots of the tasks they run together. Continuous tasks hold none
+- Batches cache their tasks when they end, also those finished before a crash or an interrupt
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight

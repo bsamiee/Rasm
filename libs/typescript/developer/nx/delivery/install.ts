@@ -54,7 +54,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* io<unknown>('cp', origin, async () => (platform === 'darwin' ? execFileSync('/bin/cp', ['-cpR', origin, artifact], { stdio: 'pipe' }) : await cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
+                    yield* io<unknown>('cp', origin, () => (platform === 'darwin' ? Promise.try(() => execFileSync('/bin/cp', ['-cpR', origin, artifact], { stdio: 'pipe' })) : cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
                     yield* own(folder);
                     yield* prepare(artifact, destination);
                     return yield* io('lstat', artifact, () => lstat(artifact));

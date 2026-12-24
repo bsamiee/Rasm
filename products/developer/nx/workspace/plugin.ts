@@ -40,7 +40,7 @@ const plugin = Plugin({
                           listings: UPGRADE_INPUTS,
                           projects: {
                               '.': {
-                                  clean: { configurations: { cache: { cache: true } }, parallelism: false, metadata: { description: "Under configuration cache, resets this checkout's Nx graph data and daemon", help: { command: 'nx reset --help', example: { options: { dryRun: true } } } } },
+                                  clean: { parallelism: false, metadata: { description: "Under configuration cache, resets this checkout's Nx graph data and daemon", help: { command: 'nx reset --help', example: { options: { dryRun: true } } } } },
                                   targets: Array.match(moves, {
                                       onEmpty: Array.empty,
                                       onNonEmpty: (commands) => [
