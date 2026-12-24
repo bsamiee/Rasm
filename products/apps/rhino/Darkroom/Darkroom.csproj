@@ -14,7 +14,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="Humanizer.Core" />
+        <PackageReference Include="Humanizer.Core" ExcludeAssets="runtime" /> <!-- Rhino loads its own Humanizer for every plug-in -->
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="MathNet.Numerics" />
