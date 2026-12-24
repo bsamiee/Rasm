@@ -31,7 +31,15 @@ local configured: Mapping<String, Step> = new {
   // --- [FILES]
 
   ["ast-grep"] = new Step {
-    local scan = List("ast-grep", "scan", "--error=no-suppress-all", "--error=unused-suppression", "--format", "sarif")
+    local scan =
+      List(
+        "ast-grep",
+        "scan",
+        "--error=no-suppress-all",
+        "--error=unused-suppression",
+        "--format",
+        "sarif",
+      )
     glob =
       List(
         "**/*.{bash,sh,bats,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp,swift,swiftinterface,json,jsonc}",
@@ -42,6 +50,21 @@ local configured: Mapping<String, Step> = new {
     check = command(scan + List("{{files}}"), "read")
     fix = command(scan + List("--update-all", "{{files}}"), "write")
     diagnostic_format = "sarif"
+  }
+
+  ["check-case-conflict"] = Builtins.check_case_conflict
+  ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
+    types = List("executable")
+  }
+
+  ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
+  ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
+  ["check-symlinks"] = (Builtins.check_symlinks) {
+    types = List("symlink")
+  }
+
+  ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
+    check = command(List("hk", "util", "destroyed-symlinks", "{{files}}"), "read")
   }
 
   // --- [WORKFLOWS]
@@ -72,7 +95,7 @@ local configured: Mapping<String, Step> = new {
   ["oxfmt"] = (Builtins.oxfmt) {
     exclude =
       (super.exclude as List<String>)
-        + List("**/*.{yaml,yml}", Builtins.tombi_format.glob as String)
+        + List("**/*.{css,html,md,yaml,yml}", "**/vcpkg.json", Builtins.tombi_format.glob as String)
     depends = List("ast-grep", "oxlint")
     check_diff = null
   }
@@ -180,10 +203,9 @@ local configured: Mapping<String, Step> = new {
       \#(selectScripts)
       status=0
       for script in "${scripts[@]}"; do
-        uv sync --frozen --quiet --script "$script" &&
-          \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
+        \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
       done
-      [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - <(printf '%s\0' "${scripts[@]}") | mapfile -t -d '' modules
+      [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - <([[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}") | mapfile -t -d '' modules
       [[ -z ${modules[*]} ]] || \#(checker) "${modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
       exit "$status"
       """#,
@@ -203,7 +225,7 @@ local configured: Mapping<String, Step> = new {
       command(
         #"""
         \#(selectScripts)
-        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv lock --check --quiet --no-config --script
+        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv sync --locked --quiet --no-config --script
         """#,
         "write",
       )
@@ -211,12 +233,14 @@ local configured: Mapping<String, Step> = new {
 
   ["mypy"] = (scripts) {
     workspace_indicator = "pyproject.toml"
+    depends = "uv-lock-scripts"
     check = perEnvironment("mypy", #"--cache-dir "${CACHE_DIR:?}/mypy/scripts""#)
     diagnostic_format = Builtins.mypy.diagnostic_format
   }
 
   ["refurb"] = (scripts) {
     workspace_indicator = "pyproject.toml"
+    depends = "uv-lock-scripts"
     check = perEnvironment("refurb", "-- -n0 --cache-dir /dev/null")
   }
 
@@ -324,6 +348,18 @@ local configured: Mapping<String, Step> = new {
 
   // --- [APPLE]
 
+  local swiftlint =
+    List(
+      "swiftlint",
+      "lint",
+      "--quiet",
+      "--force-exclude",
+      "--config",
+      ".config/swiftlint.yml",
+      "--cache-path",
+      ".cache/.build/swiftlint",
+    )
+
   when (platform.current.operatingSystem.name == "macOS") {
     ["clang-tidy-sdk"] = standaloneClang("libs/typescript/macos/darwin/sdk.cpp", List())
 
@@ -338,25 +374,21 @@ local configured: Mapping<String, Step> = new {
       check = command(List("plutil", "-lint", "-s", "{{files}}"), "read")
     }
 
+    ["swiftlint-fix"] = (Builtins.swiftlint) {
+      check = null
+      fix = command(swiftlint + List("--fix", "{{files}}"), "write")
+    }
+
     ["swiftlint"] = (Builtins.swiftlint) {
-      local swiftlint =
-        List(
-          "swiftlint",
-          "lint",
-          "--quiet",
-          "--force-exclude",
-          "--config",
-          ".config/swiftlint.yml",
-        )
+      fix = null
       check { command { argv = swiftlint + List("{{files}}") } }
-      fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"
     }
 
     ["swift-format"] = new Step {
       local options = List("--parallel", "{{files}}")
       glob = "**/*.swift"
-      depends = List("swiftlint", "ast-grep")
+      depends = List("swiftlint-fix", "ast-grep")
       check = command(List("swift", "format", "lint", "--strict") + options, "read")
       fix = command(List("swift", "format", "format", "--in-place") + options, "write")
       diagnostic_format = "gcc"

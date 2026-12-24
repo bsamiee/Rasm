@@ -146,14 +146,16 @@ Ecosystem details where a host or tool decides:
 
 ## [05]-[COMMANDS]
 
-hk checks changed files and Nx runs project targets:
-- `hk check` / `hk fix` -> checks or fixes uncommitted files, named paths when supplied, or all eligible files with `--all`
+Use hk for files and Nx for projects.
+- Run `hk fix` once to apply file fixes, format the result and report remaining file issues. Use `hk check` for read-only review
+- Both select uncommitted changes by default. Name paths to narrow the work or use `--all` to include unchanged files
+- Run `nx check <project>` for project diagnostics or `nx affected -t check` when other projects read the change
 - `nx affected -t <target>` -> runs targets whose inputs changed since `origin/main`, uncommitted edits included
 - `nx <target> <project>` / `nx run-many -t <target>` -> runs a target, `-c` selecting a configuration the target declares
 - `nx show project <project>` -> lists targets and configurations, and `nx show projects --withTarget=<target>` lists projects with a target
 
 Nx plugins infer every target from project manifests, projects hold no `project.json` or package `scripts`, and each operation has one name:
-- `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
+- `check` reports compiler, analyzer, style and lint findings. `fix` applies available project repairs. Project `rasm` owns workspace rules
 - `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
 - `explore` runs generated tests uncached and prints a fresh seed. `--seed=<number>` on `test` or `test-host` replays it on runners taking seeds

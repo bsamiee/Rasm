@@ -1,6 +1,5 @@
 # --- [LINT_OPTIONS] ---------------------------------------------------------------------
 
-cache_path: .cache/.build/swiftlint
 excluded: [../.artifacts, ../.cache, ../assets, ../**/.archive, ../**/.build, ../**/dist, ../**/node_modules]
 strict: true
 

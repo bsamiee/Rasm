@@ -11,7 +11,10 @@
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
 - Tests are written only at user request
-- Run one operation per scope: `hk check` for formatting and file rules of changed files, `nx check <project>` for compiler, analyzer, style and lint results of one project, and `nx affected -t check` in its place when other projects read the change. C# name simplification runs in `check` only. Use `nx test <project>` for tests. Never call `dotnet`, `cmake`, `cargo`, `swift`, `xcodebuild`, or `clang-tidy` directly on project code
+- Run `hk fix` once on edits for file rules and formatting. Use `hk check` for read-only review
+- Run `nx check <project>` for project diagnostics or `nx affected -t check` when other projects read the change
+- Use `nx fix <project>` for project repairs. Only `check` reports the full set of C# diagnostics, including name simplification
+- Use `nx test <project>` for tests. Never call `dotnet`, `cmake`, `cargo`, `swift`, `xcodebuild` or `clang-tidy` directly on project code
 - Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for remote hosts, deploys, and releases
 - Tests, benchmarks, and automation suites own their environment: pure decisions take supplied records, time, input, and preferences, and native behavior runs in a fixture owning its app, profile, HOME, document, or container, never the owner's desktop, input, accounts, or running apps
 

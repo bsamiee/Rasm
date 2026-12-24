@@ -217,7 +217,9 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 `hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
 - Standalone scripts use their own language tools. Build a C# file-based app with `dotnet build <file.cs>`
-- `hk fix` runs the linter for each format before its formatter
+- Use `hk fix` once after edits. It applies file fixes before formatting and runs read-only steps on the resulting files
+- Use `hk check` for read-only review. Nx owns project linting. `hk fix` applies Oxlint and Stylelint repairs to edited files
+- SwiftLint disables linting while correcting. Its read-only step runs after SwiftLint corrections and Swift formatting
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
@@ -228,9 +230,9 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check
 - `java` compiles into a temporary folder it removes, and `pmd` reads types from those classes once the sources compile
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
-- `uv-lock-scripts` checks script locks, and `mypy`, `refurb`, and `ty` read each environment frozen, as `ty` otherwise rewrites a stale lock
+- `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
-- Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
+- Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk fix` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
