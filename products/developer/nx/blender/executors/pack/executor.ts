@@ -2,6 +2,7 @@ import { hash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
+import { UvWorkspace } from '@rasm/nx-python/workspace';
 import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
@@ -29,7 +30,7 @@ const pack = executor(
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
         hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock' })),
-        wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory of this extension holding downloaded third-party wheels by SHA-256' }),
+        wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory holding downloaded third-party wheels by SHA-256' }),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
     }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per platform its uv.lock requires, bundling the wheels local packages built and the locked registry wheels' }),
     function* ({ outputPath, workspace, hostDistributions = [], wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
@@ -55,15 +56,12 @@ const pack = executor(
         const bundled = yield* Option.match(python, {
             onNone: () => Effect.succeed([]),
             onSome: Effect.fnUntraced(function* (table) {
-                const supplied =
-                    hostDistributions === 'constraints' ? (lock?.manifest?.constraints ?? []).filter(({ specifier, marker }) => marker === undefined && specifier !== undefined && /^==[^*,=]+$/v.test(specifier)).map(Struct.get('name')) : hostDistributions.map((name) => name.toLowerCase().replaceAll(/[\-._]+/gv, '-'));
+                const supplied = hostDistributions === 'constraints' ? (lock?.manifest?.constraints ?? []).filter(({ specifier, marker }) => marker === undefined && specifier !== undefined && UvWorkspace.isExactPin(specifier)).map(Struct.get('name')) : hostDistributions.map(UvWorkspace.normalize);
                 const { stdout: pylock } = yield* run(
                     ['uv', '--color', 'never', 'export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project', '--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name]), ...supplied.flatMap((name) => ['--no-emit-package', name])],
                     { cwd: owner },
                 );
-                const upstream = Option.getOrElse(yield* Effect.catchNoSuchElement(files), Array.empty<string>)
-                    .filter((file) => file.endsWith('.whl'))
-                    .map((file) => path.resolve(root, file));
+                const upstream = (yield* Effect.catchNoSuchElement(files).pipe(Effect.map(Option.getOrElse(Array.empty<string>)), Effect.map(Array.dedupe))).filter((file) => file.endsWith('.whl')).map((file) => path.resolve(root, file));
                 const repositoryLicense = path.join(root, 'LICENSE');
                 yield* upstream.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
                 const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, environments, ...lock?.options?.['minimum-libc-version'] });

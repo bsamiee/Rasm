@@ -91,7 +91,7 @@ const plugin = Plugin({
             const platforms = Array.dedupe(Array.getSomes(supported.map(NxWorkspace.platform)));
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
-            const wheelStore = resolveOutput(options.wheelStore ?? posix.join(context.cacheRoot, 'blender', 'wheels', '{projectName}'), root, projectName);
+            const wheelStore = resolveOutput(options.wheelStore ?? posix.join(context.cacheRoot, 'blender', 'wheels'), root, projectName);
             const environments = (dir: string, name: string) => resolveOutput(posix.join(context.cacheRoot, 'blender', 'environments', '{projectName}'), dir, name);
             const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) =>
@@ -116,7 +116,7 @@ const plugin = Plugin({
                     [root]: {
                         name: projectName,
                         ...hosted(ownSuites),
-                        clean: { cachePatterns: [wheelStore, ...(Array.isReadonlyArrayNonEmpty(ownSuites) ? [environments(root, projectName)] : [])].map(escapeGlob) },
+                        clean: { cachePatterns: Array.isReadonlyArrayNonEmpty(ownSuites) ? [escapeGlob(environments(root, projectName))] : [] },
                         ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supported) && { platforms: supported }) } } } }),
                         targets: [
                             {

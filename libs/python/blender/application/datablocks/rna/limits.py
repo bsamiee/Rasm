@@ -1,16 +1,14 @@
 """RNA float bounds, storage precision and text length limits."""
 
 import os
-from typing import Annotated, Final
+from typing import Final
 
 import bpy
 from expression import Ok
-import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.rna.paths import Native
-from rasm.datablocks.rna.values import converted_value
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -45,8 +43,12 @@ def storable_text[T: str | bytes](prop: bpy.types.StringProperty, value: T) -> O
     """Returns storable value, outside fault for NUL or text past the host's length."""
     path = prop.subtype in PATH_SUBTYPES
     encoded = (os.fsencode(value) if path else value.encode()) if isinstance(value, str) else value
-    text = Ok(value) if prop.subtype == "BYTE_STRING" else converted_value(os.fsdecode(value) if path else value, Annotated[str, msgspec.Meta(pattern=r"^[^\x00]*$")], prop)
-    return text.bind(lambda _: converted_value(encoded, Annotated[bytes, msgspec.Meta(max_length=prop.length_max - 1)], prop) if prop.length_max else Ok(encoded)).map(lambda _: value)
+    return (
+        Ok(value)
+        .filter_with(lambda _: prop.subtype == "BYTE_STRING" or path or isinstance(value, str), lambda _: Fault.of(Reason.OUTSIDE, prop, type(value), member=str))
+        .filter_with(lambda _: prop.subtype == "BYTE_STRING" or b"\x00" not in encoded, lambda _: Fault.of(Reason.OUTSIDE, prop, value, member="text without NUL"))
+        .filter_with(lambda _: not prop.length_max or len(encoded) < prop.length_max, lambda _: Fault.of(Reason.OUTSIDE, prop, f"{len(encoded)} bytes", member=f"at most {prop.length_max - 1} bytes"))
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

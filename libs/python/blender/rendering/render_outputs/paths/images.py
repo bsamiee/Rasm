@@ -218,7 +218,7 @@ def _path_bytes(text: str, reserve: int = 0) -> str:
 
 
 def _path_frame(text: str, frame: int, digits: int) -> str:
-    match re.search(r"#+(?=[^#/\\]*$)", text):
+    match re.search(r"#+(?=[^#/\\]*\Z)", text):
         case re.Match() as hashes:
             start, end = hashes.span()
             width = len(hashes[0])
@@ -231,14 +231,11 @@ def _path_frame(text: str, frame: int, digits: int) -> str:
 
 def _sanitize_filename(value: str) -> str:
     safe = re.sub(r'[\x01-\x1f/\\?*:|"<>]', "_", _path_bytes(value))
-    match safe, os.name:
-        case text, _ if text and not text.strip("."):
-            return f"_{text[1:]}"
-        case text, "nt":
-            replaced = f"_{text[1:]}" if re.match(r"(?:con|prn|aux|null|com[1-9]|lpt[1-9])(?:\.|$)", text, re.IGNORECASE | re.ASCII) else text
-            return f"{replaced[:-1]}_" if replaced.endswith(".") else replaced
-        case _:
-            return safe
+    dotted = f"_{safe[1:]}" if safe and not safe.strip(".") else safe
+    if os.name != "nt" or not dotted:
+        return dotted
+    trimmed = f"{dotted[:-1]}_" if dotted.endswith(".") else dotted
+    return f"_{trimmed[1:]}" if re.match(r"(?:con|prn|aux|null|com[1-9]|lpt[1-9])(?:\.|\Z)", dotted, re.IGNORECASE | re.ASCII) else trimmed
 
 
 def _absolute_path(text: str) -> str:

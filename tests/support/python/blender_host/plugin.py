@@ -9,7 +9,6 @@ from importlib import import_module
 import inspect
 import os
 from pathlib import Path
-import re
 from tempfile import mkdtemp
 from types import MappingProxyType, ModuleType
 from typing import Protocol, TYPE_CHECKING
@@ -25,6 +24,7 @@ from rasm.blender_host.archive import enabled_module, read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.bootstrap import collect_ui_cases
 from rasm.blender_host.events import UiPump
+from rasm.blender_host.pixels import safe_label
 from rasm.blender_host.runner import extension_environment, GpuBackend, RunMode
 from rasm.blender_host.sampling import effect_evaluator, preview_sampler, PreviewSampler
 from rasm.blender_host.telemetry import datablock_counts, datablock_leaks, record_pre_teardown_peak, reset_peak
@@ -40,7 +40,6 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
 _CONSOLE = pytest.StashKey[int]()
 _RENDERS = pytest.StashKey[dict[str, tuple[CyclesMetrics, ...]]]()
 
@@ -302,7 +301,7 @@ def blender_artifacts(request: pytest.FixtureRequest) -> Path:
     """Returns a per-test artifact directory under `--blender-artifacts` or `tmp_path`."""
     match request.config.getoption("--blender-artifacts", default=None):
         case Path() as folder:
-            label = _SAFE_NODE.sub("_", request.node.name).strip("_")[:64] or "test"
+            label = safe_label(request.node.name, separator="_", fallback="test", limit=64)
             return Path(mkdtemp(prefix=f"{label}-", dir=folder.resolve()))
         case _:
             temporary = request.getfixturevalue("tmp_path")

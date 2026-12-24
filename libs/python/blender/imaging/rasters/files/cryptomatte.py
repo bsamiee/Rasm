@@ -72,7 +72,7 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
                         folded = {channel.casefold(): channel for channel in layer.channels}
                         if all(key in folded for key in components):
                             families[prefix][views[layer.part]].append(replace(layer, channels=tuple(folded[key] for key in components)))
-                entries = catch(msgspec.json.Decoder(dict[str, Annotated[str, msgspec.Meta(pattern="^[0-9a-fA-F]{8}$")]]).decode, exception=msgspec.DecodeError)
+                entries = catch(msgspec.json.Decoder(dict[str, Annotated[str, msgspec.Meta(pattern=r"\A[0-9a-fA-F]{8}\Z")]]).decode, exception=msgspec.DecodeError)
 
                 def decoded(name: str, manifest: str) -> Outcome[tuple[Self, ...]]:
                     return (

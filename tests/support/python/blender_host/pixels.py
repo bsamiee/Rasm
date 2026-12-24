@@ -19,6 +19,12 @@ _EXR_FORMAT = "openexr"
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def safe_label(text: str, /, *, separator: str, fallback: str, limit: int | None = None) -> str:
+    """Replaces characters outside `[A-Za-z0-9_.-]` with `separator`, strips edges, applies an optional length limit, and falls back to `fallback`."""
+    cleaned = _SAFE_LABEL.sub(separator, text).strip(separator)
+    return (cleaned[:limit] if limit is not None else cleaned) or fallback
+
+
 def image_handle[T](open_image: Callable[[str], T | None], filename: str, location: str, /) -> T:
     """Opens an OpenImageIO reader or writer for `filename`.
 
@@ -137,7 +143,7 @@ def assert_pixels_close(
         f"  max_abs={max_abs:.6g}, mean_abs={mean_abs:.6g}",
     ]
     if artifacts is not None:
-        slug = _SAFE_LABEL.sub("-", label).strip("-") or "pixels"
+        slug = safe_label(label, separator="-", fallback="pixels")
         dump = artifacts / f"{slug}-failure.npz"
         try:
             artifacts.mkdir(parents=True, exist_ok=True)
