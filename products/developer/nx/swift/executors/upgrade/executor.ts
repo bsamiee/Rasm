@@ -12,22 +12,10 @@ import { SwiftPackage } from '#/swift-package';
 const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
 
 const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
-
 const Bound = Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString });
-
-const decodeManifest = Schema.decodeEffect(
-    Schema.Struct({
-        dependencies: Schema.Array(
-            Schema.Struct({
-                sourceControl: Schema.Struct({
-                    identity: Schema.String,
-                    location: Schema.Struct({ remote: Schema.Struct({ urlString: Schema.String }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
-                    requirement: Schema.Struct({ range: Bound.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), exact: Schema.SemVerFromString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
-                }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            }),
-        ),
-    }).pipe(Schema.fromJsonString),
-);
+const listOf = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const SourceControl = Schema.Struct({ identity: Schema.String, location: Schema.Struct({ remote: listOf(Schema.Struct({ urlString: Schema.String })) }), requirement: Schema.Struct({ range: listOf(Bound), exact: listOf(Schema.SemVerFromString) }) });
+const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: listOf(SourceControl) })) })));
 
 interface Node {
     readonly identity: string;

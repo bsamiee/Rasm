@@ -44,7 +44,7 @@ const SwiftVersionActions = versionActions({
     },
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest),
-    writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version).pipe(Effect.mapError((cause: unknown) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`))) : Effect.succeed(XcodeProject.writeVersion(text, version))),
+    writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version) : Effect.succeed(XcodeProject.writeVersion(text, version))),
     readRegistry: ({ options }, metadata) =>
         Option.match(
             decodeFeedMetadata(metadata).pipe(
