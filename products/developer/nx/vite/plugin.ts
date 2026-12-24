@@ -34,11 +34,11 @@ const entriesOf = (exports: unknown): readonly string[] => (Predicate.isObjectOr
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
+    glob: Plugin.configFile('vite'),
     technology: 'vite',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, settings, relativize, resolveOutput, glob, generatorAt, codegen } = context;
+        const { options, workspaceRoot, commands, targetName, isProject, input, readJson, settings, relativize, resolveOutput, glob, generatorAt, codegen } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         const packages = yield* Cache.make({
             capacity: Infinity,
@@ -96,7 +96,7 @@ const plugin = Plugin({
                                             ...evaluated.inputs,
                                         ],
                                         outputs: folders.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(folders, NxWorkspace.ancestors(at)))).map((at) => NxWorkspace.fileset(at)),
-                                        metadata: { description: 'Bundles every environment of the project with Vite', help: Plugin.help(`${exec()} vite build --help`, '--mode', 'production') },
+                                        metadata: { description: 'Bundles every environment of the project with Vite', help: Plugin.help(`${commands().exec} vite build --help`, '--mode', 'production') },
                                     } satisfies TargetConfiguration,
                                 },
                                 ...(evaluated.served
@@ -111,7 +111,7 @@ const plugin = Plugin({
                                                   dependsOn: [...loaded.dependsOn, ...after],
                                                   continuous: true,
                                                   readyWhen: evaluated.signals ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
-                                                  metadata: { help: Plugin.help(`${exec()} ${words.join(' ')} --help`, '--port', '<port>') },
+                                                  metadata: { help: Plugin.help(`${commands().exec} ${words.join(' ')} --help`, '--port', '<port>') },
                                               } satisfies TargetConfiguration,
                                           };
                                       })
@@ -127,7 +127,8 @@ const plugin = Plugin({
                                   ...Option.match(contained(evaluated.cache), { onNone: () => ({}), onSome: (cache) => ({ clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }) }),
                               },
                           },
-                          sources: [...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...workspace.map((held) => escapeGlob(posix.join(held.root, 'package.json'))), ...linked.flatMap(Struct.get('sources'))],
+                          folders: workspace.map(Struct.get('root')),
+                          sources: [...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...linked.flatMap(Struct.get('sources'))],
                           listings: linked.flatMap(Struct.get('listings')),
                           installed: [...loaded.installed, ...environments.flatMap(Struct.get('files')), ...getEnvPathsForTask(root, build).map((at) => join(workspaceRoot, at)), ...Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))],
                           environment: ['NODE_ENV', ...environments.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],

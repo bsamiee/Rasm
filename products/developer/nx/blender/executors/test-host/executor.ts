@@ -102,7 +102,7 @@ const testHost = executor(
                     { cwd: tree, env, stdout: 'inherit' },
                 );
                 yield* read(verdict);
-                const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
+                const undecodable = NxError.undecodable(report);
                 const [suite] = yield* read(report).pipe(
                     Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),
                     Effect.map(Array.flatMap((top) => (top.name === 'testsuites' ? top.children : [top]).filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === 'testsuite'))),

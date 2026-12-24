@@ -79,7 +79,7 @@ const crate = Effect.fnUntraced(function* <E, R>(
 const RustVersionActions: versionActions['Class'] = versionActions({
     manifests: ['Cargo.toml'],
     options: Schema.Struct(Struct.Record(['workspace', 'registry'], Schema.optionalKey(Schema.NonEmptyString))),
-    decode: ({ text, file }) => Effect.try({ try: (): unknown => parse(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) }).pipe(Effect.flatMap((document) => Effect.map(NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(document), (stated) => ({ document, stated })))),
+    decode: ({ text, file }) =>  Effect.try({ try: (): unknown => parse(text), catch: NxError.undecodable(file) }).pipe(Effect.flatMap((document) => Effect.map(NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(document), (stated) => ({ document, stated })))),
 })({
     validate: (context) =>
         crate(context).pipe(

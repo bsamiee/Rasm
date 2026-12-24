@@ -1,10 +1,8 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Schema } from 'effect';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,18 +52,6 @@ describe('NxWorkspace.normalizeRoot', () => {
     });
 });
 
-describe('NxWorkspace.userCache', () => {
-    it.for([
-        { stated: '/caches', cache: '/caches' },
-        { stated: '', cache: join(homedir(), '.cache') },
-        { stated: undefined, cache: join(homedir(), '.cache') },
-    ])('reads $cache where XDG_CACHE_HOME is $stated', async ({ stated, cache }) => {
-        vi.stubEnv('XDG_CACHE_HOME', stated);
-
-        await expect(Runtime(NxWorkspace.userCache)).resolves.toBe(cache);
-    });
-});
-
 describe('NxWorkspace.platform', () => {
     it.for([
         { system: 'macOS', platform: 'darwin' },
@@ -110,12 +96,13 @@ describe('NxWorkspace.decodeFile', () => {
     const { it: test } = Workspace;
 
     test.for([
-        { case: 'unparsable text', text: '{ "name": ' },
-        { case: 'a value its schema refuses', text: '{ "name": "" }' },
-    ])('refuses $case, naming the file', async ({ text }, { workspace }) => {
+        { case: 'unparsable text', text: '{ "name": ', reason: /JSON/v },
+        { case: 'a value its schema refuses', text: '{ "name": "" }', reason: /length of at least 1.*at \["name"\]/sv },
+    ])('refuses $case, naming the file once and the reason', async ({ text, reason }, { workspace }) => {
+        const detail: unknown = expect.stringMatching(reason);
         workspace.write({ 'pkg/manifest.json': text });
 
-        await expect(Runtime(NxWorkspace.decodeFile(Manifest, 'pkg/manifest.json', { root: workspace.root }))).rejects.toMatchObject({ reason: { _tag: 'Undecodable', files: ['pkg/manifest.json'] } });
+        await expect(Runtime(NxWorkspace.decodeFile(Manifest, 'pkg/manifest.json', { root: workspace.root }))).rejects.toMatchObject({ subject: 'pkg/manifest.json', reason: { _tag: 'Undecodable', detail } });
     });
 
     test('distinguishes a missing optional file, a valid one, and an invalid one', async ({ workspace }) => {
@@ -123,6 +110,6 @@ describe('NxWorkspace.decodeFile', () => {
         const read = (file: string) => Runtime(NxWorkspace.decodeOptionalFile(Manifest, file, { root: workspace.root }));
 
         await expect(Promise.all([read('pkg/manifest.json'), read('pkg/absent.json')])).resolves.toStrictEqual([Option.some({ name: 'pkg' }), Option.none()]);
-        await expect(read('pkg/malformed.json')).rejects.toMatchObject({ reason: { _tag: 'Undecodable', files: ['pkg/malformed.json'] } });
+        await expect(read('pkg/malformed.json')).rejects.toMatchObject({ subject: 'pkg/malformed.json', reason: { _tag: 'Undecodable' } });
     });
 });

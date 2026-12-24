@@ -27,11 +27,11 @@ const isUnder = (at: string, folder: string): boolean => NxWorkspace.isContained
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/playwright.config.{js,mjs,ts,cjs,mts,cts}',
+    glob: Plugin.configFile('playwright'),
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, settings, resolveOutput, platformInput } = context;
+        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, settings, resolveOutput, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -108,7 +108,7 @@ const plugin = Plugin({
                                   ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => NxWorkspace.excluded(home, escapeGlob(at))),
                               ],
                               outputs: Array.dedupe(outputs.flatMap((at) => (NxWorkspace.isContained(at) ? [NxWorkspace.fileset(at)] : []))),
-                              metadata: { description, help: Plugin.help(`${exec()} playwright test --help`, '--project', '<name>') },
+                              metadata: { description, help: Plugin.help(`${commands().exec} playwright test --help`, '--project', '<name>') },
                           },
                       }));
                       const scanned = suites.flatMap(({ testDir, patterns }) => (NxWorkspace.isContained(testDir) ? patterns.map((pattern) => posix.join(escapeGlob(testDir), pattern)) : []));
@@ -118,12 +118,12 @@ const plugin = Plugin({
                                   targets,
                                   clean: {
                                       cacheCommands: [{ command: Array.make('playwright', 'clear-cache'), cwd: home }],
-                                      metadata: { description: 'Under configuration cache, empties the Playwright transform cache every config shares', help: Plugin.help(`${exec()} playwright clear-cache --help`, '--config', '<file>') },
+                                      metadata: { description: 'Under configuration cache, empties the Playwright transform cache every config shares', help: Plugin.help(`${commands().exec} playwright clear-cache --help`, '--config', '<file>') },
                                   },
                               },
                           },
                           sources: config.sources,
-                          listings: [...scanned, '**/vitest.config.*'],
+                          listings: [...scanned, Plugin.configFile('vitest')],
                           installed: config.installed,
                           environment: resolved.environment,
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),

@@ -13,6 +13,7 @@ import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, FileSystem, Glob, Option, Path, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { UserDirectories } from 'effect/persistence';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
@@ -34,15 +35,14 @@ const pack = executor(
         platforms: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Blender platforms to package, defaulting to every platform the lock or manifest requires' })),
         outputs: executor.outputs,
         hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock' })),
-        wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory holding downloaded third-party wheels by SHA-256, defaulting to XDG_CACHE_HOME/blender/wheels' })),
+        wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory holding downloaded third-party wheels by SHA-256, defaulting to blender/wheels in the cache folder of the user' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
     }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per selected platform, bundling the wheels local packages built and the locked registry wheels' }),
     function* ({ outputPath, workspace, platforms: requested, hostDistributions = [], wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const owner = path.join(root, workspace ?? project.data.root);
         const output = path.resolve(root, outputPath);
-        const cacheRoot = yield* NxWorkspace.userCache;
-        const store = UndefinedOr.match(wheelStore, { onUndefined: () => path.join(cacheRoot, 'blender', 'wheels'), onDefined: (at) => path.resolve(root, at) });
+        const store = yield* UndefinedOr.match(wheelStore, { onUndefined: () => Effect.map(UserDirectories.make().cache('blender'), (cache) => path.join(cache, 'wheels')), onDefined: (at) => Effect.succeed(path.resolve(root, at)) });
         const manifest = path.join(project.data.root, Manifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
         const [text, lock, python, owned] = yield* Effect.all(
