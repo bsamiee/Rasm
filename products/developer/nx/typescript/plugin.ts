@@ -278,7 +278,7 @@ const plugin = Plugin({
                         const workspace = Array.dedupe([...held.flatMap(Struct.get('workspace')), ...activeOverrides.flatMap(Struct.get('workspace'))]);
                         return {
                             options: {
-                                args: '--threads=4',
+                                threads: 4,
                                 ...(context.options.oxlintConfig !== undefined && { config: context.options.oxlintConfig }),
                                 ...(closest?.denyWarnings === true && { denyWarnings: true }),
                                 ...(closest?.maxWarnings !== undefined && { maxWarnings: closest.maxWarnings }),
@@ -355,7 +355,7 @@ const plugin = Plugin({
                 ...Option.toArray(lint).flatMap((data): readonly Plugin['TargetRow'][] => {
                     const linting = { executor: '@nx/oxlint:lint', dependsOn: target.dependsOn, inputs: Plugin.joinInputs([...target.inputs, ...data.inputs]) };
                     return [
-                        { verb: 'check', merge: true, technology: 'oxlint', target: { ...linting, options: data.options, cache: true, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
+                        { verb: 'check', merge: true, technology: 'oxlint', target: { ...linting, options: { ...data.options, typeCheck: true }, cache: true, metadata: { description: 'Checks Oxlint rules and TypeScript diagnostics in the editor program', help: data.help } } },
                         {
                             verb: 'fix',
                             merge: root === '.' || Option.isSome(stylelintTargets(root).fix),

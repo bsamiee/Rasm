@@ -1,6 +1,8 @@
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String, Struct } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { HttpClient, HttpClientResponse } from 'effect/http';
+import { type DevToolsWant, observeDevTools, readDevTools } from '#/devtools';
 import { ExtensionError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -8,8 +10,6 @@ import { ExtensionError } from '#/errors';
 const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Want = Data.TaggedEnum<{ Said: { readonly value: string }; Present: { readonly value: string }; Absent: { readonly value: string }; Item: { readonly value: string } }>;
 
 class DevToolsControl extends Schema.Opaque<DevToolsControl>()(
     Schema.Struct({
@@ -48,45 +48,6 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
             ),
             ({ id }) => Effect.ignore(DevTools.invoke('close_page', `${id}`)),
         );
-    static readonly #observe = (want: Want, key: string, alarm: string) => {
-        const { promise, resolve, reject } = Promise.withResolvers<void>();
-        const raised = () =>
-            document
-                .querySelectorAll(alarm)
-                .values()
-                .filter((node) => node.checkVisibility())
-                .map((node) => node.textContent.trim())
-                .filter((text) => text.length > 0);
-        const before = new Set(raised());
-        const showing = () =>
-            new Set(
-                document
-                    .querySelectorAll('[role=status], [aria-live]')
-                    .values()
-                    .filter((node) => node.textContent.trim() === want.value),
-            );
-        const held = { stale: showing() };
-        const shows = {
-            Said: () => {
-                const shown = showing();
-                held.stale = held.stale.intersection(shown);
-                return shown.size > held.stale.size;
-            },
-            Present: () => document.querySelector(want.value) !== null,
-            Absent: () => document.querySelector(want.value) === null,
-            Item: () => new URLPattern({ pathname: want.value }).exec(location.href)?.pathname.groups['item'] !== undefined,
-        };
-        const check = () =>
-            shows[want._tag]()
-                ? resolve()
-                : raised()
-                      .filter((text) => !before.has(text))
-                      .forEach((text) => reject(new Error(text)));
-        const observer = new MutationObserver(check);
-        observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
-        check();
-        Object.assign(globalThis, { [key]: promise.finally(() => observer.disconnect()) });
-    };
 
     get read() {
         return Effect.flatMap(DevTools.invoke('take_snapshot', `${this.id}`), ({ snapshot }) => Effect.fromOption(Option.map(Option.fromNullishOr(snapshot), DevTools.flatten), () => new Cause.NoSuchElementError(`chrome-devtools take_snapshot ${this.id} prints no snapshot`)));
@@ -107,13 +68,17 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         );
     }
 
-    act<A, E, R>(want: Want, trigger: Effect.Effect<A, E, R>) {
-        const observed = Formatter.formatJson([want, 'web-extension:devtools:observed', '[role=alert], [aria-live=assertive], [role=dialog] h4']);
-        const evaluate = (body: string) => DevTools.invoke('evaluate_script', `() => (${body})(...${observed})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false');
-        return evaluate(DevTools.#observe.toString()).pipe(Effect.andThen(trigger), Effect.andThen(evaluate('(_, key) => Reflect.get(globalThis, key)')));
+    act<A, E, R>(want: DevToolsWant, trigger: Effect.Effect<A, E, R>) {
+        return Effect.flatMap(
+            SecureRandom.SecureRandom.use((random) => random.uuidV4()),
+            (key) => {
+                const evaluate = <Args extends readonly unknown[]>(body: (...args: Args) => unknown, ...args: Args) => DevTools.invoke('evaluate_script', `() => (${body.toString()})(...${Formatter.formatJson(args)})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false');
+                return evaluate(observeDevTools, key, want).pipe(Effect.andThen(trigger), Effect.andThen(evaluate(readDevTools, key)));
+            },
+        );
     }
 
-    press(role: string, name: string, want?: Want) {
+    press(role: string, name: string, want?: DevToolsWant) {
         return Effect.flatMap(this.named(role, name), ({ id }) => {
             const click = DevTools.invoke('click', `${this.id}`, id);
             return want === undefined ? click : this.act(want, click);

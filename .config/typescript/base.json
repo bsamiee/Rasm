@@ -2,7 +2,7 @@
     "$schema": "../../node_modules/@effect/tsgo/schema.json",
     "compilerOptions": {
         "composite": true,
-        "outDir": "../../.cache/.build/tsc",
+        "declarationDir": "../../.cache/.build/tsc",
         "emitDeclarationOnly": true,
         "noErrorTruncation": true,
         "lib": ["esnext"],

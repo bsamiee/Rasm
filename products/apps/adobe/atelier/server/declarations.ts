@@ -14,7 +14,7 @@ import { MediaEncoderDeclarations } from '@rasm/mediaencoder/scripting/declarati
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
-import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations';
+import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Function, Match, Option, Path, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';

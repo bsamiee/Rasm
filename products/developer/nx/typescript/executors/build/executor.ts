@@ -43,7 +43,7 @@ const build = executor.batch(
             const runtimes = programs.map(({ path, files, options, references }) => ({
                 path,
                 depth: reached[path]?.length ?? 0,
-                references: references.map((at) => ({ path: at, reached: reached[at] ?? [] })),
+                references,
                 byOwner: Map.groupBy(
                     files.values().filter((file) => SCRIPT.test(file)),
                     (file) => findProjectForPath(normalizePath(relative(root, file)), roots) ?? '',
@@ -77,7 +77,7 @@ const build = executor.batch(
                     );
                     const dependencies = Reach.from([project.name], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target'))).flatMap((name) => (name === project.name ? [] : (packages[name] ?? [])));
                     const compiled = own.map(({ path, sources, ambient, references, compilerOptions }) => {
-                        const referenced = new Set<string>(references.flatMap((reference) => (own.some((other) => reference.reached.includes(other.path) && other.sources.some((file) => sources.includes(file))) ? [] : [reference.path])));
+                        const referenced = own.filter((other) => references.includes(other.path) && !other.sources.some((file) => sources.includes(file)));
                         return {
                             path,
                             sources,
@@ -85,7 +85,7 @@ const build = executor.batch(
                             program: {
                                 rootFiles: [...sources, ...ambient, ...dependencies.flatMap((other) => (other.path === path ? other.ambient : []))],
                                 compilerOptions,
-                                options: { projectReferences: [...own.filter((other) => referenced.has(other.path)), ...dependencies.filter((other) => other.sources.length > 0)].map(({ config }) => ({ path: config })) },
+                                options: { projectReferences: [...referenced, ...dependencies.filter((other) => other.sources.length > 0)].map(({ config }) => ({ path: config })) },
                             },
                         };
                     });

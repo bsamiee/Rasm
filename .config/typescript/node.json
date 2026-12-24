@@ -31,7 +31,6 @@
     "exclude": [
         "../../assets",
         "../../infra/sdks",
-        "../../libs/typescript/web/extension/devtools.node.ts",
         "../../tests/benchmarks/typescript/oxlint/fixtures",
         "../../tests/e2e",
         "../../tests/libs/typescript/adobe/applications/aftereffects",
@@ -45,6 +44,7 @@
         "../../tests/libs/typescript/data/database/durable-object.worker.ts",
         "../../tests/libs/typescript/observability/telemetry/sdk/browser.test.ts",
         "../../tests/libs/typescript/system/shell/module-loads.ts",
+        "../../tests/libs/typescript/typography/harfbuzz/subset.test.ts",
         "../../tests/libs/typescript/web/extension",
         "../../tests/libs/typescript/web/media/ingest/wasm-encoders.test.ts",
         "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",

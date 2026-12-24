@@ -11,7 +11,7 @@
         "./events": "./events.ts",
         "./render": "./render.ts",
         "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations": "./scripting/declarations.ts",
+        "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
