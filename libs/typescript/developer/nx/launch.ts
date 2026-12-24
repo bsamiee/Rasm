@@ -29,13 +29,12 @@ const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Channel));
 const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
 const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
 
-const freshSeed = (id: string) => SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)));
-
 const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
     const graph = yield* Effect.fromNullishOr(context.taskGraph);
     const task = yield* Effect.fromOption(Record.get(graph.tasks, id), () => new Cause.NoSuchElementError(`Missing Nx task ${id}`));
-    const hash = task.hash ?? (context.projectName === task.target.project && context.targetName === task.target.target ? process.env['NX_TASK_HASH'] : undefined);
-    return yield* UndefinedOr.match(hash, { onDefined: (digest) => Effect.map(decodeHash(hashArray([digest])), (value) => Number(BigInt.asUintN(SEED_BITS, value))), onUndefined: () => freshSeed(id) });
+    const hash = task.hash ?? (context.projectName === task.target.project && context.targetName === task.target.target && context.configurationName === task.target.configuration ? process.env['NX_TASK_HASH'] : undefined);
+    const digest = yield* Effect.fromOption(Option.fromUndefinedOr(hash), () => new Cause.NoSuchElementError(`Missing Nx hash for ${id}`));
+    return Number(BigInt.asUintN(SEED_BITS, yield* decodeHash(hashArray([digest]))));
 });
 
 const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
@@ -99,7 +98,9 @@ const Launch = {
             onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
                 const { tokens, values } = parseArgs({ args: [...words], options: { seed: { type: 'string' } }, strict: false, tokens: true });
                 const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'seed' ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
-                const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override ?? values.seed, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
+                const seed = yield* policy.fresh === true
+                    ? SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)))
+                    : UndefinedOr.match(override ?? values.seed, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                 const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
                 return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, words: [...flags.map((flag) => `${flag}=${seed}`), ...words.filter((_, index) => !stated.has(index))] };
             }),

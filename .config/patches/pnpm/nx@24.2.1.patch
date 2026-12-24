@@ -1,5 +1,5 @@
 diff --git a/dist/src/command-line/release/utils/shared.js b/dist/src/command-line/release/utils/shared.js
-index 15455ee..982c7cf 100644
+index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab331baa1e21 100644
 --- a/dist/src/command-line/release/utils/shared.js
 +++ b/dist/src/command-line/release/utils/shared.js
 @@ -340,7 +340,7 @@ releaseGroupProjects = projects) {
@@ -12,7 +12,7 @@ index 15455ee..982c7cf 100644
              // Detect ambiguity, but only within the active release group's
              // projects. A scope that resolves ambiguously against projects
 diff --git a/dist/src/config/workspace-json-project-json.d.ts b/dist/src/config/workspace-json-project-json.d.ts
-index f43bb70..fabc088 100644
+index f43bb7057bdef500ca35802c0af7f9776b42aab7..fabc088a0577acfa48829c66ac0f158bc3817e54 100644
 --- a/dist/src/config/workspace-json-project-json.d.ts
 +++ b/dist/src/config/workspace-json-project-json.d.ts
 @@ -354,6 +354,7 @@ export interface TargetConfiguration<T = any> {
@@ -24,7 +24,7 @@ index f43bb70..fabc088 100644
       * Whether this target runs continuously
       */
 diff --git a/dist/src/native/index.d.ts b/dist/src/native/index.d.ts
-index 07a2118..984f864 100644
+index 07a2118db70583bcde8a61f9d434c3ba2a4e625a..984f864aa6a6e7566937e07bf6ae8326aa486787 100644
 --- a/dist/src/native/index.d.ts
 +++ b/dist/src/native/index.d.ts
 @@ -2282,6 +2282,7 @@ export interface Task {
@@ -36,7 +36,7 @@ index 07a2118..984f864 100644
    continuous?: boolean
    /** The target's Ultracache settings, if declared */
 diff --git a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
-index 8303d87..db9fa5e 100644
+index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..520c5a6a8bc15a969d42771d00d5877286d66f76 100644
 --- a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
 +++ b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
 @@ -8,6 +8,8 @@ const find_matching_projects_1 = require("../../../../utils/find-matching-projec
@@ -64,25 +64,25 @@ index 8303d87..db9fa5e 100644
 +    if (!/^pnpm-lock\.ya?ml$/.test(file)) {
 +        return [];
 +    }
-+    const [base, head] = [baseContent, headContent].map((content) => (0, pnpm_normalizer_1.parseAndNormalizePnpmLockfile)(content));
-+    const { keyMap } = (0, pnpm_parser_1.getPnpmLockfileNodes)(headContent, (0, file_hasher_1.hashArray)([headContent]));
-+    const resolved = ({ dependencies, devDependencies, optionalDependencies }) => ({ ...dependencies, ...devDependencies, ...optionalDependencies });
-+    const moved = (section) => Object.entries(head[section] ?? {}).flatMap(([reader, entry]) => {
-+        const [from, to] = [base[section]?.[reader] ?? entry, entry].map(resolved);
-+        return Object.keys({ ...from, ...to })
-+            .filter((name) => from[name] !== to[name] && ![from[name], to[name]].some((version) => version?.startsWith('link:')))
-+            .map((name) => ({ reader, name }));
++    const [base, head] = [baseContent, headContent].map((content) => ({
++        data: (0, pnpm_normalizer_1.parseAndNormalizePnpmLockfile)(content),
++        ...((0, pnpm_parser_1.getPnpmLockfileNodes)(content, (0, file_hasher_1.hashArray)([content]))),
++    }));
++    const resolved = ({ dependencies, devDependencies, optionalDependencies } = {}) => ({ ...dependencies, ...devDependencies, ...optionalDependencies });
++    const moved = (section) => Object.keys({ ...base.data[section], ...head.data[section] }).flatMap((reader) => {
++        const [from, to] = [base, head].map(({ data }) => resolved(data[section]?.[reader]));
++        const names = Object.keys({ ...from, ...to }).filter((name) => from[name] !== to[name]);
++        return section === 'importers'
++            ? names.filter((name) => [from[name], to[name]].some((version) => version && !version.startsWith('link:')))
++            : names.length ? [base, head].flatMap(({ keyMap }) => [...(keyMap.get(reader) ?? [])].map((node) => node.data.packageName)) : [];
 +    });
-+    return [
-+        ...moved('packages').flatMap(({ reader }) => [...(keyMap.get(reader) ?? [])].map((node) => node.data.packageName)),
-+        ...moved('importers').map(({ name }) => name),
-+    ];
++    return [...moved('packages'), ...moved('importers')];
 +}
  /**
   * Build a map of packageName -> set of versions present in the
   * external-node record returned by a lock-file parser. We include both
 diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/src/plugins/js/project-graph/affected/npm-packages.js
-index 0fe78fc..ea2976f 100644
+index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..ea2976f2beb1f78a2ed85402f789b547e5ddfab5 100644
 --- a/dist/src/plugins/js/project-graph/affected/npm-packages.js
 +++ b/dist/src/plugins/js/project-graph/affected/npm-packages.js
 @@ -55,7 +55,7 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
@@ -103,11 +103,32 @@ index 0fe78fc..ea2976f 100644
      let packagesByName;
      const missingTouchedNpmPackages = [];
      for (const c of changes) {
+diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
+index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..4ef717ede96f384c28a9a477425e05868fabab97 100644
+--- a/dist/src/tasks-runner/cache.js
++++ b/dist/src/tasks-runner/cache.js
+@@ -229,7 +229,7 @@ class DbCache {
+                         ...outputsBelowALink.map((o) => `- ${o}`),
+                     ],
+                 });
+-                return files;
++                return undefined;
+             }
+             const remoteCache = this.remoteCache;
+             if (!remoteCache) {
 diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/create-task-graph.js
-index 62109a1..2b332ac 100644
+index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..9d0b49a571e7be3cfd050c79c4b82e35912b89b2 100644
 --- a/dist/src/tasks-runner/create-task-graph.js
 +++ b/dist/src/tasks-runner/create-task-graph.js
-@@ -230,6 +230,7 @@ class ProcessTasks {
+@@ -4,6 +4,7 @@ exports.ProcessTasks = void 0;
+ exports.createTaskGraph = createTaskGraph;
+ exports.createTaskGraphWithDependencyOverrides = createTaskGraphWithDependencyOverrides;
+ exports.filterTaskGraphToSelection = filterTaskGraphToSelection;
++exports.removeBatchTasks = removeBatchTasks;
+ exports.filterDummyTasks = filterDummyTasks;
+ const utils_1 = require("./utils");
+ const project_graph_utils_1 = require("../utils/project-graph-utils");
+@@ -230,6 +231,7 @@ class ProcessTasks {
              outputs: (0, utils_1.getOutputs)(this.projectGraph.nodes, qualifiedTarget, interpolatedOverrides),
              cache: targetConfiguration.cache ?? false,
              parallelism: targetConfiguration.parallelism ?? true,
@@ -115,31 +136,90 @@ index 62109a1..2b332ac 100644
              continuous: targetConfiguration.continuous ?? false,
              ultracache: targetConfiguration.ultracache,
          };
+@@ -354,19 +356,19 @@ function filterDummyTasks(...graphs) {
+ /**
+  * @returns the original dependency ids of each task that depended on a dummy task.
+  */
+-function resolveDummyTasks(dependencies) {
++function resolveDummyTasks(dependencies, remove = (id) => id.endsWith(DUMMY_TASK_TARGET)) {
+     const direct = new Map();
+     for (const [key, deps] of Object.entries(dependencies)) {
+-        if (key.endsWith(DUMMY_TASK_TARGET))
++        if (remove(key))
+             continue;
+-        if (deps.some((d) => d.id.endsWith(DUMMY_TASK_TARGET))) {
++        if (deps.some((d) => remove(d.id))) {
+             direct.set(key, new Set(deps.map((d) => d.id)));
+         }
+         const seen = new Set([key]);
+-        dependencies[key] = mergeEdges(deps.flatMap((dep) => getNonDummyDeps(dep, dependencies, seen)));
++        dependencies[key] = mergeEdges(deps.flatMap((dep) => getNonDummyDeps(dep, dependencies, seen, remove)));
+     }
+     for (const key of Object.keys(dependencies)) {
+-        if (key.endsWith(DUMMY_TASK_TARGET)) {
++        if (remove(key)) {
+             delete dependencies[key];
+         }
+     }
+@@ -426,7 +428,7 @@ function dropEdgesClosingCycles(graphs) {
+ /**
+  * @returns the edges to non dummy tasks behind `currentEdge`, following dummy tasks until it reaches them
+  */
+-function getNonDummyDeps(currentEdge, dependencies, seen = new Set()) {
++function getNonDummyDeps(currentEdge, dependencies, seen, remove) {
+     const found = [];
+     const stack = [{ edges: [currentEdge], next: 0 }];
+     while (stack.length) {
+@@ -438,7 +440,7 @@ function getNonDummyDeps(currentEdge, dependencies, seen = new Set()) {
+         const edge = frame.edges[frame.next++];
+         if (seen.has(edge.id))
+             continue;
+-        if (!edge.id.endsWith(DUMMY_TASK_TARGET)) {
++        if (!remove(edge.id)) {
+             found.push(edge);
+             continue;
+         }
+@@ -451,6 +453,14 @@ function getNonDummyDeps(currentEdge, dependencies, seen = new Set()) {
+     }
+     return found;
+ }
++function removeBatchTasks(graph, ids) {
++    if (!ids.length)
++        return graph;
++    const removed = new Set(ids);
++    const dependencies = { ...graph.dependencies };
++    resolveDummyTasks(dependencies, (id) => removed.has(id));
++    return (0, utils_1.removeTasksFromTaskGraph)({ ...graph, dependencies }, ids);
++}
+ function createTaskOverrides(dependencyConfig, cliOverrides, sourceTask, projectGraph) {
+     const optionsToForward = {};
+     if (dependencyConfig.options === 'forward') {
 diff --git a/dist/src/tasks-runner/forked-process-task-runner.js b/dist/src/tasks-runner/forked-process-task-runner.js
-index 60a18df..2dc66cc 100644
+index 60a18df141f6a173ea707674a4b16e54fc7f239c..5324503a8a56248bcb2ce2c3d21ffaf4988522fb 100644
 --- a/dist/src/tasks-runner/forked-process-task-runner.js
 +++ b/dist/src/tasks-runner/forked-process-task-runner.js
-@@ -75,13 +75,16 @@ class ForkedProcessTaskRunner {
+@@ -75,12 +75,17 @@ class ForkedProcessTaskRunner {
          cp.onExit(() => {
              this.processes.delete(cp);
          });
 -        // Start the tasks
-+        const graph = (0, prune_task_graph_1.pruneTaskGraph)(fullTaskGraph);
++        const graph = (0, prune_task_graph_1.pruneTaskGraph)(batchTaskGraph);
 +        const tasks = { ...graph.tasks };
-+        for (const id of batchTaskGraph.roots)
-+            tasks[id] = { ...tasks[id], hash: batchTaskGraph.tasks[id].hash };
++        for (const [id, { target, hash }] of Object.entries(batchTaskGraph.tasks)) {
++            if (projectGraph.nodes[target.project].data.targets?.[target.target]?.metadata?.requiresTaskHash)
++                tasks[id] = { ...tasks[id], hash };
++        }
          cp.send({
              type: batch_messages_1.BatchMessageType.RunTasks,
              executorName,
              projectGraph,
-             batchTaskGraph: (0, prune_task_graph_1.pruneTaskGraph)(batchTaskGraph),
--            fullTaskGraph: (0, prune_task_graph_1.pruneTaskGraph)(fullTaskGraph),
-+            fullTaskGraph: { ...graph, tasks },
+-            batchTaskGraph: (0, prune_task_graph_1.pruneTaskGraph)(batchTaskGraph),
++            batchTaskGraph: { ...graph, tasks },
+             fullTaskGraph: (0, prune_task_graph_1.pruneTaskGraph)(fullTaskGraph),
          });
          return cp;
-     }
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
-index d6bdc6f..ed6ff7b 100644
+index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..ed6ff7b9df08314a03dbab3732c93c1fc0dc2986 100644
 --- a/dist/src/tasks-runner/run-command.js
 +++ b/dist/src/tasks-runner/run-command.js
 @@ -542,7 +542,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
@@ -161,26 +241,27 @@ index d6bdc6f..ed6ff7b 100644
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git a/dist/src/tasks-runner/task-orchestrator.js b/dist/src/tasks-runner/task-orchestrator.js
-index a455299..e1c486a 100644
+index a45529961ec352c21ead8ec82d0442d804556f3a..5a5c6cbebc76dcc2d51c123f1a37c5b1acd83a1f 100644
 --- a/dist/src/tasks-runner/task-orchestrator.js
 +++ b/dist/src/tasks-runner/task-orchestrator.js
 @@ -5,6 +5,7 @@ exports.getThreadPoolSize = getThreadPoolSize;
  const tslib_1 = require("tslib");
  const events_1 = require("events");
  const fs_1 = require("fs");
-+const os_1 = require("os");
++const create_task_graph_1 = require("./create-task-graph");
  const path_1 = require("path");
  const perf_hooks_1 = require("perf_hooks");
  const pc = tslib_1.__importStar(require("picocolors"));
-@@ -166,6 +167,7 @@ class TaskOrchestrator {
+@@ -166,6 +167,8 @@ class TaskOrchestrator {
          this.completedTasks = new Map();
          this.waitingForTasks = [];
          this.pendingDiscreteWorkers = new Set();
 +        this.reservedSlots = 0;
++        this.admissions = new Set();
          this.groups = [];
          this.overflowGroupStart = 0;
          this.continuousTasksStarted = 0;
-@@ -331,24 +333,22 @@ class TaskOrchestrator {
+@@ -331,24 +334,25 @@ class TaskOrchestrator {
              }
              // 3. Process remaining scheduled tasks (cache misses + non-cacheable).
              this.processAllScheduledTasks();
@@ -205,8 +286,11 @@ index a455299..e1c486a 100644
 +                this.dispatchBatch(doNotSkipCache, batch);
 +            }
 +            // 5. Dispatch cache misses as individual workers
-+            while (this.reservedSlots < parallelism) {
-+                const task = this.tasksSchedule.nextTask((t) => !t.continuous && this.reservedSlots + getWorkerSlots([t], parallelism) <= parallelism);
++            while (!this.admissions.size && this.pendingDiscreteWorkers.size < parallelism && this.reservedSlots < parallelism) {
++                const head = this.tasksSchedule.getAllScheduledTasks().scheduledTasks.find((id) => !this.taskGraph.tasks[id].continuous);
++                if (!head || this.reservedSlots + getWorkerSlots([this.taskGraph.tasks[head]], parallelism) > parallelism)
++                    break;
++                const task = this.tasksSchedule.nextTask((t) => t.id === head);
                  if (!task)
                      break;
 -                const groupId = this.closeGroup();
@@ -215,22 +299,43 @@ index a455299..e1c486a 100644
              }
              // 6. Nothing left to dispatch and nothing in flight — done.
              if (!this.tasksSchedule.hasTasks() &&
-@@ -670,8 +670,6 @@ class TaskOrchestrator {
+@@ -634,12 +638,6 @@ class TaskOrchestrator {
+     async applyBatchCachedResults(batch, doNotSkipCache, groupId) {
+         const cachedResults = [];
+         const rehashAfterRun = new Set();
+-        const tasks = Object.values(batch.taskGraph.tasks);
+-        if (!doNotSkipCache) {
+-            // Cache skipped — just hash so startTasks has valid hashes
+-            await this.hashBatchTasks(tasks);
+-            return { cachedResults, tasksToRun: tasks, rehashAfterRun };
+-        }
+         const toRun = new Map();
+         // Neither restored nor run in this wave; a later wave picks them up.
+         const heldBack = new Set();
+@@ -668,21 +666,29 @@ class TaskOrchestrator {
+                 if (afterUncacheable)
+                     behindUncacheable.add(id);
                  const deferred = this.hashingDeferredTaskIds?.has(id);
-                 if (deferred && afterMiss) {
-                     runNow.push(task);
+-                if (deferred && afterMiss) {
+-                    runNow.push(task);
 -                    toRun.set(id, task);
 -                    rehashAfterRun.add(id);
-                 }
-                 else if (deferred && afterUncacheable) {
+-                }
+-                else if (deferred && afterUncacheable) {
++                if (deferred && (afterUncacheable || afterMiss && (this.projectGraph.nodes[task.target.project].data.targets?.[task.target.target]?.metadata?.requiresTaskHash || doNotSkipCache && task.cache && this.cache.remoteCache))) {
                      heldBack.add(id);
-@@ -681,6 +679,16 @@ class TaskOrchestrator {
+                 }
++                else if (deferred && afterMiss) {
++                    runNow.push(task);
++                }
+                 else {
+                     lookUp.push(task);
                  }
              }
              await this.hashBatchTasks([...runNow, ...lookUp]);
-+            const local = runNow.length && this.cache.cache.getBatch(runNow.map((task) => task.hash));
-+            for (const [index, task] of runNow.entries()) {
-+                if (task.cache && local[index]?.code === 0) {
++            const hits = new Set((await this.fetchCacheHits(runNow.filter((task) => doNotSkipCache && task.cache))).map(({ task }) => task));
++            for (const task of runNow) {
++                if (hits.has(task)) {
 +                    heldBack.add(task.id);
 +                    task.hash = task.hashDetails = undefined;
 +                } else {
@@ -239,33 +344,76 @@ index a455299..e1c486a 100644
 +                }
 +            }
              if (lookUp.length > 0) {
-                 const cacheResults = await this.applyCachedResults(lookUp);
+-                const cacheResults = await this.applyCachedResults(lookUp);
++                const cacheResults = doNotSkipCache ? await this.applyCachedResults(lookUp) : [];
                  const cachedIds = new Set(cacheResults.map((r) => r.task.id));
-@@ -758,20 +766,32 @@ class TaskOrchestrator {
+                 cachedResults.push(...cacheResults);
+                 if (cacheResults.length > 0) {
+@@ -692,10 +698,15 @@ class TaskOrchestrator {
+                     // Replayed from the cache — don't write the results back.
+                     await this.postRunSteps(cacheResults, false, groupId);
+                 }
+-                for (const task of lookUp) {
+-                    if (!cachedIds.has(task.id)) {
+-                        toRun.set(task.id, task);
+-                    }
++                const misses = lookUp.filter((task) => !cachedIds.has(task.id));
++                for (const task of misses)
++                    toRun.set(task.id, task);
++                const producers = misses.filter((task) => doNotSkipCache && task.cache && task.outputs.length && this.reverseTaskDeps[task.id]?.some((id) => batch.taskGraph.tasks[id]));
++                if (producers.length) {
++                    (0, native_1.getFilesForOutputsBatch)(workspace_root_1.workspaceRoot, producers.map((task) => task.outputs)).forEach((files, i) => {
++                        if (!files.length)
++                            behindUncacheable.add(producers[i].id);
++                    });
+                 }
+             }
+         });
+@@ -731,7 +742,7 @@ class TaskOrchestrator {
+             !this.stopRequested) {
+             results.push(...(await this.runBatchWave(doNotSkipCache, { ...batch, taskGraph }, groupId)));
+             this.forkedProcessTaskRunner.cleanUpBatchProcesses();
+-            taskGraph = (0, utils_1.removeTasksFromTaskGraph)(taskGraph, Object.keys(taskGraph.tasks).filter((id) => this.completedTasks.has(id)));
++            taskGraph = (0, create_task_graph_1.removeBatchTasks)(taskGraph, Object.keys(taskGraph.tasks).filter((id) => this.completedTasks.has(id)));
+         }
+         // A member skipped outside a wave's run (a dependency failed) gets no result
+         // from it; agents expect one per task, as runTaskDirectly returns.
+@@ -758,21 +769,41 @@ class TaskOrchestrator {
          return results;
      }
      async runBatchWave(doNotSkipCache, batch, groupId) {
 -        const tasks = Object.values(batch.taskGraph.tasks);
-         const { cachedResults, tasksToRun: wave, rehashAfterRun, } = await this.applyBatchCachedResults(batch, doNotSkipCache, groupId);
-         // Cached tasks were started and completed inside applyBatchCachedResults;
-         // a member skipped meanwhile (a dependency failed) must not run either
-         const tasksToRun = wave.filter((t) => !this.completedTasks.has(t.id));
+-        const { cachedResults, tasksToRun: wave, rehashAfterRun, } = await this.applyBatchCachedResults(batch, doNotSkipCache, groupId);
+-        // Cached tasks were started and completed inside applyBatchCachedResults;
+-        // a member skipped meanwhile (a dependency failed) must not run either
+-        const tasksToRun = wave.filter((t) => !this.completedTasks.has(t.id));
 -        if (tasksToRun.length > 0) {
 -            await Promise.all(tasksToRun.map((task) => this.options.lifeCycle.scheduleTask?.(task)));
 -            await this.preRunSteps(tasksToRun, { groupId });
--        }
-+        if (!tasksToRun.length)
-+            return cachedResults;
-+        const slots = getWorkerSlots(tasksToRun, this.options.parallel);
-+        while (this.reservedSlots + slots > this.options.parallel && !this.bailed && !this.stopRequested)
-+            await new Promise((res) => this.waitingForTasks.push(res));
-+        if (this.bailed || this.stopRequested)
-+            return cachedResults;
-+        this.reservedSlots += slots;
-+        return this.executeBatchWave(batch, doNotSkipCache, groupId, { tasksToRun, rehashAfterRun, cachedResults }).finally(() => {
++        const parallelism = Number(this.options.parallel);
++        let slots = 0;
++        this.admissions.add(batch);
++        try {
++            const { cachedResults, tasksToRun, rehashAfterRun } = await this.applyBatchCachedResults(batch, doNotSkipCache, groupId);
++            const ready = tasksToRun.filter((task) => !this.completedTasks.has(task.id));
++            if (!ready.length)
++                return cachedResults;
++            const demand = getWorkerSlots(ready, parallelism);
++            while (!this.stopRequested && !this.bailed && (this.admissions.values().next().value !== batch || this.reservedSlots + demand > parallelism))
++                await new Promise((resolve) => this.waitingForTasks.push(resolve));
++            if (this.stopRequested || this.bailed)
++                return cachedResults;
++            slots = demand;
++            this.reservedSlots += slots;
++            this.admissions.delete(batch);
++            this.releaseThreads();
++            return await this.executeBatchWave(batch, doNotSkipCache, groupId, { tasksToRun: ready.filter((task) => !this.completedTasks.has(task.id)), rehashAfterRun, cachedResults });
+         }
++        finally {
++            this.admissions.delete(batch);
 +            this.reservedSlots -= slots;
 +            this.releaseThreads();
-+        });
++        }
 +    }
 +    async executeBatchWave(batch, doNotSkipCache, groupId, { tasksToRun, rehashAfterRun, cachedResults }) {
 +        const tasks = Object.values(batch.taskGraph.tasks);
@@ -276,11 +424,13 @@ index a455299..e1c486a 100644
          // Read again: a member can be skipped while the hooks above ran
          const runIds = new Set(tasksToRun.filter((t) => !this.completedTasks.has(t.id)).map((t) => t.id));
 -        if (runIds.size > 0) {
+-            const runGraph = (0, utils_1.removeTasksFromTaskGraph)(batch.taskGraph, tasks.filter((t) => !runIds.has(t.id)).map((t) => t.id));
 +        if (runIds.size > 0 && !this.stopRequested && !this.bailed) {
-             const runGraph = (0, utils_1.removeTasksFromTaskGraph)(batch.taskGraph, tasks.filter((t) => !runIds.has(t.id)).map((t) => t.id));
++            const runGraph = (0, create_task_graph_1.removeBatchTasks)(batch.taskGraph, tasks.filter((t) => !runIds.has(t.id)).map((t) => t.id));
              for (const task of Object.values(runGraph.tasks)) {
                  this.detectTaskInvocationLoop(task);
-@@ -780,28 +800,28 @@ class TaskOrchestrator {
+             }
+@@ -780,28 +811,31 @@ class TaskOrchestrator {
                  id: batch.id,
                  executorName: batch.executorName,
                  taskGraph: runGraph,
@@ -299,6 +449,10 @@ index a455299..e1c486a 100644
 -                    task.hashDetails = undefined;
 -                }
 -                await this.hashBatchTasks(tasksToRehash);
++            for (const { task, status } of batchResults) {
++                if (status === 'skipped' || status === 'stopped')
++                    rehashAfterRun.delete(task.id);
++            }
 +            for (const id of rehashAfterRun) {
 +                const task = batch.taskGraph.tasks[id];
 +                task.hash = task.hashDetails = undefined;
@@ -315,11 +469,10 @@ index a455299..e1c486a 100644
 +    async runBatch(batch, env, groupId, cachesOnArrival) {
 +        const arrived = new Map();
 +        const writes = [];
-+        let writeError;
          const runBatchStart = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:start');
          let batchProcess;
          let workerLogAnnounced = false;
-@@ -833,18 +853,25 @@ class TaskOrchestrator {
+@@ -833,18 +867,26 @@ class TaskOrchestrator {
                  if (status !== 'skipped' && !(0, output_1.shouldGroupBatchOutput)()) {
                      this.options.lifeCycle.printTaskTerminalOutput?.(task, status, result.terminalOutput ?? '');
                  }
@@ -331,10 +484,11 @@ index a455299..e1c486a 100644
                  }
                  this.options.lifeCycle.setTaskStatus?.(taskId, (0, native_1.parseTaskStatus)(status));
 +                arrived.set(taskId, { task, code: status === 'success' ? 0 : 1, status, terminalOutput: result.terminalOutput });
-+                if (status === 'success' && cachesOnArrival(task)) {
++                if (!this.stopRequested && status === 'success' && cachesOnArrival(task) && !this.copiedOutputFiles.has(taskId)) {
++                    this.copiedOutputFiles.set(taskId, undefined);
 +                    writes.push(this.cache.put(task, result.terminalOutput ?? '', task.outputs, 0).then(
 +                        (files) => this.copiedOutputFiles.set(taskId, files),
-+                        (error) => { writeError ??= error; }
++                        (error) => output_1.output.warn({ title: `Unable to cache ${taskId}`, bodyLines: [String(error)] })
 +                    ));
 +                }
              });
@@ -347,7 +501,7 @@ index a455299..e1c486a 100644
                  task.endTime = result.endTime;
                  const status = resolveBatchTaskStatus(result);
                  return {
-@@ -867,6 +894,8 @@ class TaskOrchestrator {
+@@ -867,6 +909,8 @@ class TaskOrchestrator {
          catch (e) {
              const isBatchStopping = this.stopRequested;
              const taskResults = Object.keys(batch.taskGraph.tasks).map((taskId) => {
@@ -356,17 +510,26 @@ index a455299..e1c486a 100644
                  const task = this.taskGraph.tasks[taskId];
                  if (isBatchStopping) {
                      task.endTime = Date.now();
-@@ -909,6 +938,9 @@ class TaskOrchestrator {
+@@ -891,6 +935,10 @@ class TaskOrchestrator {
+             // since it restates the cancellation.
+             if ((0, output_1.shouldGroupBatchOutput)() &&
+                 (0, output_1.printsTaskOutput)(this.resolvedOutputStyle)) {
++                for (const { task, status, terminalOutput } of arrived.values()) {
++                    if (status !== 'skipped')
++                        this.options.lifeCycle.printTaskTerminalOutput?.(task, status, terminalOutput ?? '');
++                }
+                 const capturedOutputPath = batchProcess?.getCapturedOutputPath();
+                 const trailer = isBatchStopping || !(0, is_error_like_1.isErrorLike)(e) ? undefined : e.message;
+                 if (capturedOutputPath || trailer) {
+@@ -909,6 +957,7 @@ class TaskOrchestrator {
              if (!workerLogAnnounced) {
                  batchProcess?.discardCapturedOutput();
              }
 +            await Promise.all(writes);
-+            if (writeError)
-+                throw writeError;
              const runBatchEnd = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:end');
              perf_hooks_1.performance.measure('TaskOrchestrator-run-batch', runBatchStart.name, runBatchEnd.name);
          }
-@@ -1115,11 +1147,27 @@ class TaskOrchestrator {
+@@ -1115,11 +1164,27 @@ class TaskOrchestrator {
       * another lookup would re-query the DB and (for Nx Cloud users) repeat
       * the remote HTTP retrieval.
       */
@@ -398,7 +561,7 @@ index a455299..e1c486a 100644
              this.pendingDiscreteWorkers.delete(worker);
              // Wake coordinator — the delete above may satisfy the exit condition
              // (pendingDiscreteWorkers.size === 0) that was missed when
-@@ -1127,6 +1175,7 @@ class TaskOrchestrator {
+@@ -1127,6 +1192,7 @@ class TaskOrchestrator {
              this.releaseThreads();
          });
          this.pendingDiscreteWorkers.add(worker);
@@ -406,7 +569,13 @@ index a455299..e1c486a 100644
      }
      /**
       * Route a worker rejection (e.g. remote cache errors) through the normal
-@@ -1887,6 +1936,8 @@ class TaskOrchestrator {
+@@ -1882,11 +1948,13 @@ class TaskOrchestrator {
+         // it counts as a failed run) isn't re-written to the cache on every replay.
+         const resultsToCache = shouldCache && !this.stopRequested ? this.resultsToCache(results) : [];
+         // Resolved before the cache writes so the two never write the same file.
+-        this.persistTerminalOutputs(results, resultsToCache);
++        this.persistTerminalOutputs(results, resultsToCache.filter(({ task }) => !this.copiedOutputFiles.has(task.id)));
+         if (resultsToCache.length > 0) {
              // cache the results
              perf_hooks_1.performance.mark('cache-results-start');
              await Promise.all(resultsToCache.map(async ({ task, code, terminalOutput, outputs }) => {
@@ -415,28 +584,54 @@ index a455299..e1c486a 100644
                  if (terminalOutput === undefined) {
                      throw new Error(`Task ${task.id} has no terminal output to cache.`);
                  }
-@@ -1983,7 +2034,7 @@ class TaskOrchestrator {
+@@ -1904,7 +1972,7 @@ class TaskOrchestrator {
+             // Skip recording for tasks whose outputs already match the cache —
+             // the daemon already has the correct hash recorded.
+             if (!this.stopRequested &&
+-                task.outputs.length > 0 &&
++                task.outputs.length > 0 && status !== 'skipped' && status !== 'stopped' &&
+                 status !== 'local-cache-kept-existing') {
+                 tasksToRecord.push({
+                     outputs: task.outputs,
+@@ -1983,7 +2051,7 @@ class TaskOrchestrator {
                  status === 'local-cache-kept-existing' ||
                  status === 'remote-cache' ||
                  // `cache.put` writes the file and records the hash itself.
 -                writtenByCache.has(task.id)) {
-+                writtenByCache.has(task.id) || this.copiedOutputFiles.has(task.id)) {
++                writtenByCache.has(task.id) || this.copiedOutputFiles.get(task.id)) {
                  continue;
              }
              if (!this.tasksWithPersistedOutput.has(task.id)) {
-@@ -2432,6 +2483,10 @@ class TaskOrchestrator {
+@@ -2269,6 +2337,7 @@ class TaskOrchestrator {
+         return this.cleanupPromise;
+     }
+     async performCleanup() {
++        this.releaseThreads();
+         // Waiters must not sit out a probe once the run is stopping
+         this.abortAllReadiness();
+         const probesStopped = Promise.allSettled(this.readinessProbes);
+@@ -2432,6 +2501,10 @@ class TaskOrchestrator {
      }
  }
  exports.TaskOrchestrator = TaskOrchestrator;
 +function getWorkerSlots(tasks, parallelism) {
 +    const width = tasks.reduce((total, { weight = 1 }) => total + weight, 0);
-+    return Math.min(parallelism, Math.max(1, Math.ceil((width * parallelism) / (0, os_1.availableParallelism)())));
++    return Math.min(parallelism, Math.max(1, width));
 +}
  function getThreadPoolSize(options, taskGraph) {
      if (options['parallel'] === 'false' ||
          options['parallel'] === false) {
+@@ -2444,7 +2517,7 @@ function getThreadPoolSize(options, taskGraph) {
+         options['parallel'] = Number(options['maxParallel'] || 3);
+     }
+     const continuousCount = Object.values(taskGraph.tasks).filter((t) => t.continuous).length;
+-    const discrete = options['parallel'];
++    const discrete = Number(options['parallel']);
+     if (discrete === undefined) {
+         throw new Error('Expected the parallel option to be normalized to a number');
+     }
 diff --git a/dist/src/tasks-runner/tasks-schedule.js b/dist/src/tasks-runner/tasks-schedule.js
-index b468bfe..307a9d6 100644
+index b468bfec385d354f0069794a80d7cacbc5510cf6..775ba1043331265345f7e5a0d7765c30cdb21493 100644
 --- a/dist/src/tasks-runner/tasks-schedule.js
 +++ b/dist/src/tasks-runner/tasks-schedule.js
 @@ -125,7 +125,8 @@ class TasksSchedule {
@@ -449,7 +644,7 @@ index b468bfe..307a9d6 100644
              await this.scheduleBatches();
          }
          const toSchedule = [];
-@@ -210,13 +211,15 @@ class TasksSchedule {
+@@ -210,6 +211,7 @@ class TasksSchedule {
          // Create a new task graph without the tasks that are being scheduled as part of this batch
          this.notScheduledTaskGraph = (0, utils_1.removeTasksFromTaskGraph)(this.notScheduledTaskGraph, Object.keys(taskGraph.tasks));
          this.scheduledBatches.push({ id: batchId, executorName, taskGraph });
@@ -457,17 +652,8 @@ index b468bfe..307a9d6 100644
      }
      async processTaskForBatches(batches, task, rootExecutorName, isRoot, visitedInBatch) {
          // Skip if already processed in this batch - prevents redundant traversals
-         if (visitedInBatch.has(task.id)) {
-             return;
-         }
--        if (!this.canBatchTaskBeScheduled(task, batches[rootExecutorName])) {
-+        if ((!isRoot && this.projectGraph.nodes[task.target.project].data.targets[task.target.target].metadata?.requiresTaskHash) ||
-+            !this.canBatchTaskBeScheduled(task, batches[rootExecutorName])) {
-             return;
-         }
-         // A batch never waits, so a task joins one once its probed producers are
 diff --git a/dist/src/utils/db-connection.js b/dist/src/utils/db-connection.js
-index d38a357..e4051e6 100644
+index d38a35703a42e99bc99465a63d26e97599aec7b4..e4051e6a03513aee718ddf775b699440da22c95b 100644
 --- a/dist/src/utils/db-connection.js
 +++ b/dist/src/utils/db-connection.js
 @@ -4,6 +4,7 @@ exports.sharedWorkspaceDataDirectory = sharedWorkspaceDataDirectory;
@@ -486,3 +672,6 @@ index d38a357..e4051e6 100644
 +if (worker_threads_1.isMainThread) {
 +    process.on('exit', removeDbConnections);
 +}
+diff --git a/readme-template.md b/readme-template.md
+deleted file mode 100644
+index 8ecc43fa4f383931d0e995d9c16998906aaa5da1..0000000000000000000000000000000000000000
