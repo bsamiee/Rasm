@@ -127,7 +127,7 @@ public closed record Morph {
 
     public bool PreserveStructure { get; init; }
 
-    private Seq<GeometryBase> Guides
+    internal Seq<GeometryBase> Guides
         => this switch {
             Flow flow => [flow.Base, flow.Target, .. flow.Onto.ToSeq()],
             Splop splop => [splop.Surface],
@@ -401,7 +401,7 @@ public sealed class PreparedMorph {
     public Step<T> Stepped<T>() where T : GeometryBase => Step.Then<T>(Edited);
 
     public IO<Shapes<T>> Copies<T>(params Seq<T> subjects) where T : GeometryBase
-        => Calls.OnGeometry([.. subjects], unitIO.Bind(_ =>
+        => Calls.OnGeometry([.. _source.Guides, .. subjects], unitIO.Bind(_ =>
             _built is Morph.NativeMorph native && subjects.ForAll(piece => piece.IsDeformable
                 && (_source.PreserveStructure || piece is not ((Surface and not Extrusion) or (Curve and not NurbsCurve))))
                 ? Using(() => native.Copies(_settings, subjects))
@@ -444,7 +444,7 @@ public sealed class PreparedMorph {
         => Mapped(planes, static first => new() { kind = rhino_morph_subject_kind.planes, data = new() { planes = (Plane*)first } }, MorphPlane);
 
     public unsafe IO<Unit> ApplyInPlace(params Seq<GeometryBase> staged) {
-        return Calls.OnGeometry(staged, Using(() => {
+        return Calls.OnGeometry(_source.Guides + staged, Using(() => {
             Fin<Unit> applied = _built switch {
                 Morph.NativeMorph native => native.Apply(_settings, staged.Map(static geometry => Interop.NativeGeometryNonConstPointer(geometry)),
                     static first => new() { kind = rhino_morph_subject_kind.geometries, data = new() { geometries = (void**)first } },
@@ -465,10 +465,10 @@ public sealed class PreparedMorph {
     }
 
     private IO<Seq<T>> Mapped<T>(Seq<T> items, Func<nint, rhino_morph_subjects> subjects, Func<Func<Point3d, Fin<Point3d>>, T, Fin<T>> move) where T : unmanaged
-        => Using(() => _built is Morph.NativeMorph native
+        => Calls.OnGeometry(_source.Guides, Using(() => _built is Morph.NativeMorph native
             ? native.Apply(_settings, items, subjects, index => items[index])
             : _built.Mapping(_settings, _source).Bind(map => Calls.Each(items, (item, index) =>
-                move(map, item).MapFail(error => error.Indexed(index)))));
+                move(map, item).MapFail(error => error.Indexed(index))))));
 
     private Fin<Plane> MorphPlane(Func<Point3d, Fin<Point3d>> map, Plane source)
         => from valid in Fault.Unless(source.IsValid, RhinoReason.Invalid, source)
