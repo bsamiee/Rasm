@@ -82,9 +82,10 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [SANDBOXES]
 
-    const environment = new local.Command(`boat-${project}`, { create: `boat env list --json | jq -e --arg name ${project} 'any(.environments[]; .name == $name)' >/dev/null || boat env new ${project} --safe-for-third-parties false` });
-    const settings = new local.Command(`boat-${project}-settings`, { create: `boat env set ${project} --secrets true --github false --boat-credentials false --agents-credentials false` }, { dependsOn: environment });
-    const versions = Array.scan(Record.toEntries(sandbox), settings, (previous, [variable, stdin]) => new local.Command(`boat-${project}-${variable}`, { create: `boat env set-var ${project} ${variable}`, stdin }, { dependsOn: previous, ignoreChanges: runtime.isDryRun() ? ['stdin'] : [] }));
+    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'stdin'>, after: readonly local.Command[] = []) => new local.Command(resource, { ...args, environment: sandbox.credentials }, { dependsOn: [...after], ignoreChanges: runtime.isDryRun() ? ['environment', 'stdin'] : [] });
+    const environment = createCommand(`boat-${project}`, { create: `boat env list --json | jq -e --arg name ${project} 'any(.environments[]; .name == $name)' >/dev/null || boat env new ${project} --safe-for-third-parties false` });
+    const settings = createCommand(`boat-${project}-settings`, { create: `boat env set ${project} --secrets true --github false --boat-credentials false --agents-credentials false` }, [environment]);
+    const versions = Array.scan(Record.toEntries(sandbox.variables), settings, (previous, [variable, stdin]) => createCommand(`boat-${project}-${variable}`, { create: `boat env set-var ${project} ${variable}`, stdin }, [previous]));
 
     // --- [CERTIFICATES]
 
@@ -119,7 +120,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         accessTeamDomain: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true }).authDomain,
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
-        sandboxes: { environment: Array.lastNonEmpty(versions).stdout, telemetry: new local.Command('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}` }).stdout, runners: new local.Command(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}` }).stdout },
+        sandboxes: { environment: Array.lastNonEmpty(versions).stdout, telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}` }).stdout, runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}` }).stdout },
         release: {
             secrets: Record.collect(
                 { RCLONE_S3_ACCESS_KEY_ID: updates.accessKeyId, RCLONE_S3_ENDPOINT: updates.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updates.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updates.bucket.name}` },
