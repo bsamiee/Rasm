@@ -105,8 +105,11 @@ internal static class ViewRows {
                                        ("view", held.Label), ("look", look.DisplayName(LocalText.Culture))))
                                    .IfNone(DarkroomWords.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label))),
                                current => current with { Look = id }))),
-                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"),
-                    held => Edited(room.Document, DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"), held =>
+                    from added in Edited(room.Document, DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))
+                    from queue in RenderQueue.Read(room.Document)
+                    from selected in queue.Entries.At(queue.Entries.TakeWhile(entry => entry.Id != held.Id).Count + 1).Map(copy => Select(room, copy)).IfNone(unitIO)
+                    select unit),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Remove"),
                     held => Edited(room.Document, DarkroomWords.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(room.Document, new RunAct.Now(held))),
