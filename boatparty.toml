@@ -29,6 +29,7 @@ SCCACHE_MULTILEVEL_CHAIN           = "disk,webdav"
 SCCACHE_WEBDAV_DISABLE_CREATE_DIR  = "1"
 SCCACHE_WEBDAV_ENDPOINT            = "https://compiler-cache.parametric-arsenal.cloud/sccache"
 SCCACHE_WEBDAV_USERNAME            = "compiler-cache"
+VCPKG_BINARY_SOURCES               = "http,https://compiler-cache.parametric-arsenal.cloud/vcpkg/{sha}.zip,read${SCCACHE_WEBDAV_PASSWORD:+write,Authorization: Basic $(printf %s compiler-cache:$SCCACHE_WEBDAV_PASSWORD | base64 -w0)}"
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
@@ -59,6 +60,7 @@ run             = '''
 forge="github:bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
 nix profile remove flakenv sccache
 nix profile add "$forge#flakenv" "$forge#sccache"
+sccache --stop-server || :
 '''
 
 [[ensure]]
