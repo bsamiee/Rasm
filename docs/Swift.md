@@ -240,7 +240,7 @@ Inference rules:
 - `Rasm-Package:check` joins that analysis and the SwiftLint row of each Swift module, app library modules included, so an edit lints the modules reaching it
 - Apps get an analysis of their own only for source files their target compiles (`RelayMain.swift`), as Xcode copies and signs all an app embeds to analyze it
 - Module checks take one slot each, as SwiftLint analyzes a module in one thread that caches gigabytes of syntax trees
-- Checks repeat the analysis, then clean it, while the log lacks an invocation newer than each source they read
+- SwiftLint merges the compiler records from each successful run. Missing sources trigger an incremental analysis and, if still absent, a full analysis in private DerivedData. An incomplete log fails the check.
 - `test` builds and runs its test products in one cached task, and `build-for-testing` builds them once for the suites with a host
 - Build tool plugins count as dependencies of the targets using them, with each file their sources name by a path in the package
 - Targets holding `.metal` sources hash the version of `metal`
@@ -306,7 +306,7 @@ Apps are release projects:
 - `sign-server.sh` writes the server's LaunchAgent plist from its URL in the `.mcp.json` its script phase lists, constrained to the team
 - `pack` zips the archived app, and `-c release` exports Developer ID, builds a `.dmg`, notarizes, staples, and runs `syspolicy_check`
 - `pack` writes Developer ID export options itself, so option `exportOptions` stays unset and no `ExportOptions.plist` exists
-- Notarization reads `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`
+- Release packaging requires `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`
 - `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` in `app.xcconfig` fill `SUFeedURL` and `SUPublicEDKey`, and `infra` reads the feed URL there
 - `nx-release-publish` syncs the rclone remote `SPARKLE_REMOTE` and writes the appcast with `generate_appcast` and `SPARKLE_ED_PRIVATE_KEY`
 - `infra` writes `SPARKLE_REMOTE` and the `RCLONE_S3_*` values of the feed bucket to Doppler config `release`

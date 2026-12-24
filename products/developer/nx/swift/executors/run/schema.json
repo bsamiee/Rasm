@@ -11,10 +11,10 @@
         "log": { "type": "string", "minLength": 1, "description": "Workspace-relative file holding the newest Swift compiler invocation of each source the runs of every task naming it compiled" },
         "record": {
             "type": "object",
-            "properties": { "folders": { "type": "array", "items": { "type": "string" } }, "rounds": { "type": "array", "items": { "type": "array", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } } } },
-            "required": ["folders", "rounds"],
+            "properties": { "folders": { "type": "array", "items": { "type": "string" } }, "runs": { "type": "array", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } } },
+            "required": ["folders"],
             "additionalProperties": true,
-            "description": "Folders of the modules the Swift sources of the checks read, and rounds of invocations run in turn while log lacks the invocation of a checked source or a source it lists below folders changed after it"
+            "description": "Folders of the modules the Swift sources of the checks read, and invocations run to refresh log when it lacks a checked source or a source it lists below folders changed after it"
         },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }

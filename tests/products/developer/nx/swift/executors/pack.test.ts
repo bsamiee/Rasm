@@ -32,9 +32,14 @@ it('zips the application an archive states with the bundle at the root of the zi
     expect({ success, files: readdirSync(join(archived.root, 'unpacked'), { recursive: true, encoding: 'utf-8' }).toSorted() }).toStrictEqual({ success: true, files: ['Viewer.app', 'Viewer.app/Contents', 'Viewer.app/Contents/Info.plist', 'Viewer.app/Contents/MacOS', 'Viewer.app/Contents/MacOS/Viewer'] });
 });
 
-it('exports a release through the ExportOptions plist it names into a disk image, skipping notarization where ASC_API credentials are absent', async ({ archived, plist }) => {
-    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+it('exports a release through the ExportOptions plist it names into a disk image, and notarizes it before delivery', async ({ archived, plist }) => {
+    ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'].forEach((key) => {
+        vi.stubEnv(key, 'fixture');
+    });
     archived.write({ '.config/xcode/ExportOptions.plist': plist({ method: 'developer-id' }) }).commands({
+        codesign: 'exit 0',
+        syspolicy_check: 'exit 0',
+        xcrun: `echo "$1" >> "${archived.root}/notary.txt"`,
         xcodebuild: String.raw`
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -54,10 +59,10 @@ printf 'dmg\n' > "$last"
 
     const { success } = await pack({ release: true, exportOptions: '.config/xcode/ExportOptions.plist', exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack', configuration: 'release' }));
 
-    expect({ success, image: existsSync(join(archived.root, 'out', 'Viewer.dmg')), exportOptions: readFileSync(join(archived.root, 'export-options.txt'), 'utf-8').trim(), logged: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({
+    expect({ success, image: existsSync(join(archived.root, 'out', 'Viewer.dmg')), exportOptions: readFileSync(join(archived.root, 'export-options.txt'), 'utf-8').trim(), logged: readFileSync(join(archived.root, 'notary.txt'), 'utf-8').trim().split('\n') }).toStrictEqual({
         success: true,
         image: true,
         exportOptions: join(archived.root, '.config/xcode/ExportOptions.plist'),
-        logged: [expect.stringMatching(/^skipped notarization of .*Viewer\.dmg: ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID not set$/v)],
+        logged: ['notarytool', 'stapler'],
     });
 });

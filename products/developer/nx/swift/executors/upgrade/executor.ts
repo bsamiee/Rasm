@@ -2,10 +2,16 @@ import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { Release } from '@rasm/nx/release';
 import { run } from '@rasm/process/child/run';
-import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Iterable, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PACKAGE_CALL = /\.package\s*\(/gv;
+const SWIFT_TOKEN = /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[\(\)]/gv;
+const PAREN_DELTA: Record.ReadonlyRecord<string, number> = { '(': 1, ')': -1 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,6 +49,26 @@ const ContainerUpgrade = Schema.Struct({ lock: Schema.String, seed: Schema.optio
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descendants = (node: Node): readonly Node[] => [node, ...node.dependencies.flatMap(descendants)];
+
+const findBound = (text: string, url: string, stated: string): Option.Option<{ readonly start: number; readonly end: number }> => {
+    const urlToken = Formatter.formatJson(url);
+    const boundToken = Formatter.formatJson(stated);
+    return Option.fromUndefinedOr(
+        Iterator.from(text.matchAll(PACKAGE_CALL))
+            .map((call) => {
+                const bodyStart = call.index + call[0].length;
+                const body = text.slice(bodyStart);
+                return Iterator.from(
+                    Iterable.scan(body.matchAll(SWIFT_TOKEN), { depth: 1, seenUrl: false, found: Option.none<{ readonly start: number; readonly end: number }>() }, ({ depth, seenUrl, found }, { 0: token, index }) => ({
+                        depth: depth + (PAREN_DELTA[token] ?? 0),
+                        seenUrl: seenUrl || token === urlToken,
+                        found: Option.orElse(found, () => (seenUrl && token === boundToken ? Option.some({ start: bodyStart + index, end: bodyStart + index + token.length }) : Option.none())),
+                    })),
+                ).find(({ depth, found }) => depth === 0 || Option.isSome(found))?.found;
+            })
+            .find((candidate): candidate is Option.Some<{ readonly start: number; readonly end: number }> => candidate !== undefined && Option.isSome(candidate))?.value,
+    );
+};
 
 const admits =
     (version: SemVer.SemVer) =>
@@ -119,7 +145,7 @@ const upgrade = executor(
                     ),
                 );
                 return {
-                    move: Option.map(fitting, (head) => ({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') })),
+                    move: Option.map(fitting, (head) => ({ ...head, file, url, from: stated, to: SemVer.format(head.version) })),
                     report: Option.match(fitting, {
                         onNone: () => Option.map(capped, (why) => `${url} ${stated} held in ${file}: ${why}`),
                         onSome: ({ tag, version, published }) => Option.some([`${url} ${stated} -> ${SemVer.format(version)} (tag ${tag}, published ${DateTime.formatIso(published)}) in ${file}`, ...Option.toArray(capped)].join('; ')),
@@ -131,7 +157,7 @@ const upgrade = executor(
         const moves = Array.getSomes(plans.map(Struct.get('move')));
         const sources = yield* Effect.forEach(Record.toEntries(Array.groupBy(moves, Struct.get('file'))), ([file, moved]) => Effect.map(fs.readFileString(file), (text) => ({ file, text, moved })));
         yield* Effect.validate(
-            sources.flatMap(({ text, moved }) => moved.filter(({ bound }) => !bound.test(text))),
+            sources.flatMap(({ text, moved }) => moved.filter(({ url, from }) => Option.isNone(findBound(text, url, from)))),
             ({ file, url, from }) => new Cause.UnknownError(url, `${file} states no "${from}" lower bound inside the .package call naming "${url}"`),
             { discard: true },
         );
@@ -141,7 +167,7 @@ const upgrade = executor(
             ({ file, text, moved }) =>
                 fs.writeFileString(
                     file,
-                    moved.reduce((held, { bound, to }) => held.replace(bound, to), text),
+                    moved.reduce((held, { url, from, to }) => Option.match(findBound(held, url, from), { onNone: () => held, onSome: ({ start, end }) => `${held.slice(0, start)}${Formatter.formatJson(to)}${held.slice(end)}` }), text),
                 ),
             { discard: true },
         );

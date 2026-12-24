@@ -1,14 +1,13 @@
 import { basename, extname, isAbsolute, posix, resolve } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Xcconfig } from '@rasm/nx/xcconfig';
-import { Array, Cause, Effect, FileSystem, Formatter, Function, Glob, Iterable, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Glob, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VERSION_PATH = ['build-settings', 'MARKETING_VERSION'] as const;
-const VERSION_SETTINGS = new RegExp(`"${RegExp.escape(VERSION_PATH[0])}"\\s*:\\s*\\{`, 'gv');
-const BRACE_DELTA: Record.ReadonlyRecord<string, number> = { '{': 1, '}': -1 };
+const SCRIPT_PATH = /\$(?:\((?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\)|\{(?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\}|PROJECT_DIR|SOURCE_ROOT|SRCROOT)\/(?<path>[^\s"$&';<>\\`\|]+)/gv;
 const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES = new Set(['application', 'com.apple.product-type.application']);
 const VIRTUAL_PREFIXES = ['<PRODUCTS>/', '<DEVELOPER>/', '<SDK>/', '<SOURCE_ROOT>/'] as const;
@@ -41,8 +40,8 @@ interface BuiltProject {
 }
 
 const Paths = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const PhaseInputs = Schema.Struct({ files: Paths, lists: Paths }).pipe(Schema.encodeKeys({ files: 'input-paths', lists: 'input-file-list-paths' }));
-const RuleInputs = Schema.Struct({ files: Paths, lists: Paths }).pipe(Schema.encodeKeys({ files: 'input-files', lists: 'input-file-lists' }));
+const PhaseInputs = Schema.Struct({ files: Paths, lists: Paths, script: Schema.optionalKey(Schema.String) }).pipe(Schema.encodeKeys({ files: 'input-paths', lists: 'input-file-list-paths' }));
+const RuleInputs = Schema.Struct({ files: Paths, lists: Paths, script: Schema.optionalKey(Schema.String) }).pipe(Schema.encodeKeys({ files: 'input-files', lists: 'input-file-lists' }));
 const BuildSettingsMap = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 const GroupTreeRef = Schema.Union([Schema.String, Schema.Struct({ anchor: Schema.String, 'relative-path': Schema.optionalKey(Schema.String) })]);
 const ConfigurationEntry = Schema.Union([Schema.String, Schema.Struct({ name: Schema.NonEmptyString, file: Schema.optionalKey(GroupTreeRef) })]);
@@ -73,7 +72,14 @@ const ProjectFile = Schema.Struct({
     'build-settings': BuildSettingsMap.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 const decodeProjectFile = Schema.decodeUnknownEffect(ProjectFile);
-const decodeTestPlan = Schema.decodeUnknownEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const PlanOptions = Schema.Struct({ codeCoverage: Schema.optionalKey(Schema.Boolean) });
+const decodeTestPlan = Schema.decodeUnknownEffect(
+    Schema.Struct({
+        defaultOptions: PlanOptions.pipe(Schema.optionalKey),
+        configurations: Schema.Array(Schema.Struct({ options: PlanOptions.pipe(Schema.optionalKey) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        testTargets: Schema.Array(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -136,9 +142,12 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
                         ? fs.readFileString(resolve(workspaceRoot, path)).pipe(
                               Effect.mapError(failWith(path, 'unreadable')),
                               Effect.flatMap((raw) => decodeJson5(path, raw, decodeTestPlan)),
-                              Effect.map(({ testTargets }) => testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier }))),
+                              Effect.map(({ defaultOptions, configurations, testTargets }) => ({
+                                  codeCoverage: defaultOptions?.codeCoverage === true || configurations.some(({ options }) => options?.codeCoverage === true),
+                                  entries: testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier })),
+                              })),
                           )
-                        : Effect.succeed([]),
+                        : Effect.succeed({ codeCoverage: false, entries: Array.empty<{ readonly container: string; readonly target: string }>() }),
                 ),
             );
             const launch = launchActions[0]?.attributes['buildConfiguration'];
@@ -157,8 +166,10 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
                     name,
                     file,
                     containers: buildables.map(Struct.get('container')),
-                    actions: { build: selected('buildForRunning'), analyze: selected('buildForAnalyzing'), test: [...selected('buildForTesting'), ...testables, ...plannedTests.flat()], archive: archiving },
-                    plans: Array.zipWith(plans, plannedTests, ({ path, default: isDefault }, planned) => ({ name: stemOf(path), default: isDefault, entries: planned })),
+                    actions: { build: selected('buildForRunning'), analyze: selected('buildForAnalyzing'), test: [...selected('buildForTesting'), ...testables, ...plannedTests.flatMap(Struct.get('entries'))], archive: archiving },
+                    testBuilds: selected('buildForTesting'),
+                    planFiles: Record.fromEntries(plans.map(({ path }) => [stemOf(path), path] as const)),
+                    plans: Array.zipWith(plans, plannedTests, ({ path, default: isDefault }, { codeCoverage, entries: planEntries }) => ({ name: stemOf(path), default: isDefault, entries: planEntries, ...(codeCoverage && { codeCoverage }) })),
                     testables,
                     tests: plans.length > 0 || testables.length > 0,
                     configurations: Record.map({ build: launchActions, test: testActions, analyze: analyzeActions }, ([action]) => action?.attributes['buildConfiguration'] ?? 'Debug'),
@@ -220,7 +231,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
     const lookup = (ref: string) => (byId.has(ref) ? byId.get(ref) : byName.get(ref));
     const builtFiles = Array.dedupe(flat.filter(Struct.get('built')).flatMap(({ path }) => Array.fromNullishOr(path))).toSorted();
     const pathOf = (ref: typeof GroupTreeRef.Type) => (Predicate.isString(ref) ? lookup(ref) : UndefinedOr.map(lookup(ref.anchor), (base) => (ref['relative-path'] === undefined ? base : Xcconfig.locate(base, ref['relative-path']))));
-    const locals = decoded.packages.flatMap((pkg) => (pkg.kind === 'local' && pkg.path !== undefined ? [{ identity: posix.basename(pkg.path).toLowerCase(), path: Xcconfig.locate(root, pkg.path) }] : []));
+    const locals = decoded.packages.flatMap((pkg) => (pkg.kind === 'local' && pkg.path !== undefined ? [{ rawIdentity: posix.basename(pkg.path).toLowerCase(), resolvedIdentity: basename(resolve(workspaceRoot, Xcconfig.locate(root, pkg.path))).toLowerCase(), path: Xcconfig.locate(root, pkg.path) }] : []));
     const linkedByPackage = Array.groupBy(
         decoded.targets.flatMap((t) => [...t['package-product-members'], ...t.dependencies.flatMap((dep) => (!Predicate.isString(dep) && dep['product-name'] !== undefined ? [{ package: dep.package, 'product-name': dep['product-name'] }] : []))]),
         ({ package: pkg }) => (pkg ?? '').toLowerCase(),
@@ -291,6 +302,22 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                             }),
                         ),
                     );
+                    const inlineScripts = yield* Effect.filter(
+                        Array.dedupe(
+                            scripted
+                                .flatMap(({ script }) => Array.fromNullishOr(script))
+                                .flatMap((text) => text.matchAll(SCRIPT_PATH).toArray())
+                                .flatMap(({ groups }) => Array.fromNullishOr(groups?.['path']))
+                                .flatMap((raw) => Array.fromNullishOr(UndefinedOr.map(expand(raw), (at) => Xcconfig.locate(root, at))))
+                                .filter(NxWorkspace.isWorkspacePath),
+                        ),
+                        (at) =>
+                            fs.stat(resolve(workspaceRoot, at)).pipe(
+                                Effect.map(({ type }) => type === 'File'),
+                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                            ),
+                        { concurrency: 'unbounded' },
+                    );
                     const plistPath = resolvedEntries.find(({ setting }) => setting === 'INFOPLIST_FILE')?.ref.path;
                     const installable = target['product-type'] !== undefined && APPLICATION_TYPES.has(target['product-type']) && Option.getOrUndefined(resolved('SKIP_INSTALL')) !== 'YES';
                     const installed: readonly [string, string | undefined] | undefined = yield* installable
@@ -315,7 +342,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                               });
                           })
                         : Effect.undefined;
-                    return { installed, refs: resolvedEntries.map(Struct.get('ref')), fileLists, scriptFiles: [...located(scripted.flatMap(Struct.get('files'))), ...listed.flat()] };
+                    return { installed, refs: resolvedEntries.map(Struct.get('ref')), fileLists, scriptFiles: [...located(scripted.flatMap(Struct.get('files'))), ...listed.flat(), ...inlineScripts] };
                 }),
             );
             return {
@@ -332,7 +359,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
         container,
         configurations,
         projects: Array.dedupe([...remoteProjects, ...locals.map(Struct.get('path'))]).toSorted(),
-        products: Record.fromEntries(locals.map(({ identity, path }) => [path, Array.dedupe((linkedByPackage[identity] ?? []).map((member) => member['product-name'])).toSorted()] as const)),
+        products: Record.fromEntries(locals.map(({ resolvedIdentity, rawIdentity, path }) => [path, Array.dedupe((linkedByPackage[resolvedIdentity] ?? linkedByPackage[rawIdentity] ?? []).map((member) => member['product-name'])).toSorted()] as const)),
         buildFiles: builtFiles,
         fileLists: evaluatedTargets.flatMap(Struct.get('fileLists')),
         scriptFiles: Array.dedupe(evaluatedTargets.flatMap(Struct.get('scriptFiles'))).toSorted(),
@@ -430,16 +457,10 @@ const XcodeProject = {
     }),
     writeVersion: Effect.fnUntraced(function* (text: string, version: string) {
         yield* decodeJson5('project.xcproj', text, decodeProjectFile);
-        const keyToken = Formatter.formatJson(VERSION_PATH[1]);
-        const hasDuplicate = Iterator.from(text.matchAll(VERSION_SETTINGS)).some((start) => {
-            const body = text.slice(start.index + start[0].length);
-            return (
-                Iterator.from(
-                    Iterable.scan(body.matchAll(/"(?:\\.|[^"\\])*"|[\{\}]/gv), { depth: 1, matches: 0 }, ({ depth, matches }, { 0: token, index }) => ({ depth: depth + (BRACE_DELTA[token] ?? 0), matches: matches + Number(depth === 1 && token === keyToken && /^\s*:/v.test(body.slice(index + token.length))) })),
-                ).find(({ depth, matches }) => depth === 0 || matches > 1)?.matches === 2
-            );
-        });
-        return hasDuplicate ? yield* new Cause.UnknownError(VERSION_PATH[1], 'standard input rewritten') : NxWorkspace.editJson(text, [[VERSION_PATH, version]]);
+        const edited = NxWorkspace.editJson(text, [[VERSION_PATH, version]]);
+        const [removed, written] = yield* Effect.all([decodeJson5('project.xcproj', NxWorkspace.editJson(text, [[VERSION_PATH, undefined]]), decodeProjectFile), decodeJson5('project.xcproj', edited, decodeProjectFile)]);
+        const [settings, key] = VERSION_PATH;
+        return removed[settings][key] !== undefined || written[settings][key] !== version ? yield* new Cause.UnknownError(key, 'standard input rewritten') : edited;
     }),
 } as const;
 

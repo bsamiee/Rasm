@@ -30,11 +30,11 @@
                 "additionalProperties": true
             }
         },
-        "release": { "type": "boolean", "description": "Exports Xcode apps with Developer ID ExportOptions into a .dmg and notarizes when ASC_API_* credentials are set", "default": false },
+        "release": { "type": "boolean", "description": "Exports Developer ID apps into disk images and requires notarization for each release archive", "default": false },
         "exportOptions": { "type": "string", "description": "Path to ExportOptions.plist relative to the workspace root, Developer ID export options written when absent" },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,
-    "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set"
+    "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and notarizes release archives with ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID"
 }

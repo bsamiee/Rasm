@@ -1,13 +1,16 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import process from 'node:process';
 import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CALLER_SETTINGS = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
+const LOCKED_FLAGS = ['-derivedDataPath', '-clonedSourcePackagesDirPath', '-testProductsPath'] as const;
+const XCODE_BUILD_ACTIONS = new Set(['build', 'analyze', 'archive', 'install', 'build-for-testing']);
+const WHITESPACE = /\s/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,11 +25,20 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 
 const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
+        const fs = yield* FileSystem.FileSystem;
         const named = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
         const products = named('-testProductsPath');
-        yield* Effect.forEach([...named('-derivedDataPath'), ...products], (at) => Runtime.hold(`${at}.lock`), { discard: true });
-        yield* argv.includes('build-for-testing') ? Effect.forEach(products, (at) => FileSystem.FileSystem.use((fs) => fs.remove(at, { recursive: true, force: true })), { discard: true }) : Effect.void;
-        return yield* run(argv, { ...options, env: yield* sanitizedEnv(options?.env) });
+        const locks = Array.dedupe(LOCKED_FLAGS.flatMap(named)).toSorted();
+        yield* Effect.forEach(locks, (at) => Runtime.hold(`${at}.lock`), { discard: true });
+        yield* argv.includes('build-for-testing') ? Effect.forEach(products, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true }) : Effect.void;
+        const prefixMapping =
+            options?.cwd !== undefined && basename(argv[0]) === 'xcodebuild' && argv.some((word) => Predicate.isString(word) && XCODE_BUILD_ACTIONS.has(word)) && !argv.some((word) => Predicate.isString(word) && word.startsWith('SWIFT_OTHER_PREFIX_MAPPINGS='))
+                ? yield* fs.realPath(options.cwd).pipe(
+                      Effect.orElseSucceed(() => resolve(options.cwd ?? '.')),
+                      Effect.map((realRoot) => (WHITESPACE.test(realRoot) ? Array.empty<string>() : [`SWIFT_OTHER_PREFIX_MAPPINGS=${realRoot}=/^checkout`])),
+                  )
+                : Array.empty<string>();
+        return yield* run([...argv, ...prefixMapping], { ...options, env: yield* sanitizedEnv(options?.env) });
     }, Effect.scoped),
     { env: sanitizedEnv },
 );
