@@ -1,12 +1,13 @@
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, Function, Result, Schema, SemVer, String, Struct } from 'effect';
 import { MSBuild } from '#/msbuild';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ManifestOptions = Schema.Struct({ manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), releases: Schema.Array(Schema.Struct({ shipped: Schema.NonEmptyString, unshipped: Schema.NonEmptyString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const ManifestOptions = Schema.Struct({ manifests: NxWorkspace.listOf(Schema.NonEmptyString), releases: NxWorkspace.listOf(Schema.Struct({ shipped: Schema.NonEmptyString, unshipped: Schema.NonEmptyString })) });
 const decodeSearch = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -17,7 +17,7 @@ const Manifest = Schema.fromJsonString(PulumiProject.Package);
 const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
-const ReleaseEntry = Schema.Struct({ version: Schema.String, discovered: Schema.optionalKey(Schema.DateTimeUtcFromString), assets: Schema.Array(Asset).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const ReleaseEntry = Schema.Struct({ version: Schema.String, discovered: Schema.optionalKey(Schema.DateTimeUtcFromString), assets: NxWorkspace.listOf(Asset) });
 const Listing = Schema.Struct({ versions: Schema.Array(ReleaseEntry) });
 const decodeReleases = Schema.decodeEffect(
     Schema.Struct({ ...ReleaseEntry.fields, discovered: Schema.DateTimeUtcFromString, assets: Schema.Array(Asset.pipe(Schema.encodeKeys({ url: 'browser_download_url' }))) }).pipe(Schema.encodeKeys({ version: 'tag_name', discovered: 'published_at' }), Schema.fromJsonString, Schema.Array),

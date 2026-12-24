@@ -27,12 +27,12 @@ const NAMED_KINDS: ReadonlySet<string> = new Set(['bin', 'example', 'test', 'ben
 
 type Inference = { readonly manifest: string; readonly manifests: readonly string[]; readonly result: Plugin['NodeResult'] };
 
-const Strings = Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Strings = NxWorkspace.listOf(Schema.String);
 const Shear = { 'cargo-shear': Schema.optionalKey(Schema.Unknown) };
 const NxTable = Schema.Struct({
     implicitDependencies: Strings,
     tags: Strings,
-    platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    platforms: NxWorkspace.listOf(NxWorkspace.Platform),
     host: Schema.optionalKey(Schema.NonEmptyString),
     targets: Schema.Record(
         Schema.String,
@@ -66,8 +66,7 @@ const Mutants = Schema.Struct({ output: Schema.optionalKey(Schema.String) });
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isForeignProject = (entry: string) => !/^[\p{XID_Start}_][\p{XID_Continue}\-]*$/v.test(entry) && !/^!|[\(\)*:\[\{\|\}]/v.test(entry);
-const filesIn = (folder: string) => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`];
-const sourcesOf = ({ root, manifestPath, folders }: { readonly root: string; readonly manifestPath: string; readonly folders: readonly string[] }) => (folders.includes(root) ? filesIn(root) : [NxWorkspace.fileset(manifestPath), ...folders.flatMap(filesIn)]);
+const sourcesOf = ({ root, manifestPath, folders }: { readonly root: string; readonly manifestPath: string; readonly folders: readonly string[] }) => (folders.includes(root) ? NxWorkspace.filesIn(root) : [NxWorkspace.fileset(manifestPath), ...folders.flatMap(NxWorkspace.filesIn)]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -147,7 +146,7 @@ const plugin = Plugin({
                         Effect.map((held) => {
                             const name = held.package?.name ?? posix.basename(folder);
                             const projects = [context.readProjectName(folder, String.kebabToSnake(name))];
-                            const inputs: NonNullable<TargetConfiguration['inputs']> = roots.includes(folder) ? [{ input: 'default', projects }, { input: 'default', projects, dependencies: true }, ...identity(folder, 'product')] : filesIn(folder);
+                            const inputs: NonNullable<TargetConfiguration['inputs']> = roots.includes(folder) ? [{ input: 'default', projects }, { input: 'default', projects, dependencies: true }, ...identity(folder, 'product')] : [...NxWorkspace.filesIn(folder)];
                             return { name, inputs };
                         }),
                     ),

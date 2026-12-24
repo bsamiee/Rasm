@@ -60,7 +60,7 @@ const plugin = Plugin({
                       const hasWebServer = resolved.webServerCount > 0;
                       const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(decodeTarget(NX_RUN.exec(command)?.groups), () => command));
                       const suites = resolved.suites.map((suite) => ({ ...suite, testDir: relativize(suite.testDir), outputDir: relativize(suite.outputDir), files: suite.files.flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained))) }));
-                      const outsideTestDirs = Array.dedupe(suites.flatMap(({ testDir }) => (NxWorkspace.isContained(testDir) && !isUnder(testDir, home) ? [testDir] : []))).flatMap((dir) => [NxWorkspace.fileset(dir, '**/*'), `!${NxWorkspace.fileset(dir, '**/*.md')}`]);
+                      const outsideTestDirs = Array.dedupe(suites.flatMap(({ testDir }) => (NxWorkspace.isContained(testDir) && !isUnder(testDir, home) ? [testDir] : []))).flatMap(NxWorkspace.filesIn);
                       const reported = Array.dedupe(resolved.reported.flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained))));
                       const to = posix.relative(home, resolvedOutput ?? home);
                       const located = resolvedOutput === undefined ? undefined : { PLAYWRIGHT_OUTPUT_DIR: to };

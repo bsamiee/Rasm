@@ -13,7 +13,7 @@ import { CargoConfig } from '#/cargo-config';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Package = Schema.Struct({ ...Struct.Record(['name', 'version'], Schema.String), source: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))) });
-const Lock = Schema.Struct({ package: Schema.Array(Schema.Struct({ ...Package.fields, checksum: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const Lock = Schema.Struct({ package: NxWorkspace.listOf(Schema.Struct({ ...Package.fields, checksum: Schema.optionalKey(Schema.String) })) });
 const Metadata = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ ...Package.fields, ...Struct.Record(['id', 'manifest_path'], Schema.String) })) }));
 const Manifest = Schema.Struct({ profile: Schema.optionalKey(Schema.Unknown), workspace: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 const Unit = Schema.Struct({

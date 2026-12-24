@@ -23,7 +23,7 @@ const ARCHITECTURES = { arm64: 'aarch64', x64: 'x86_64' };
 type Target = { readonly platform: typeof NxWorkspace.Platform.Type; readonly arch?: keyof typeof ARCHITECTURES | undefined };
 const Edge = Schema.Struct({ id: Schema.String });
 const Tree = Schema.fromJsonString(Schema.Struct({ resolution: Schema.Record(Schema.String, Schema.Struct({ dependencies: Schema.Array(Edge) })) }));
-const Variants = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Variants = NxWorkspace.listOf(Schema.Struct({ name: Schema.String, id: Schema.String }));
 const Metadata = Schema.Struct({
     members: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, id: Schema.String })),
     workspace: Schema.Struct({ path: Schema.String, id: Schema.String }),
@@ -38,7 +38,7 @@ const Metadata = Schema.Struct({
             optional_dependencies: Variants,
             dependency_groups: Variants,
             sdist: Schema.optionalKey(Schema.Unknown),
-            wheels: Schema.Struct({ filename: Schema.String }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+            wheels: NxWorkspace.listOf(Schema.Struct({ filename: Schema.String })),
         }),
     ),
 }).pipe(Schema.fromJsonString);

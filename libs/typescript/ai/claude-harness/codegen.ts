@@ -53,7 +53,7 @@ const declarations = Effect.fnUntraced(function* ({ program }: { readonly progra
     yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watcher)));
     const argv = yield* Effect.fromResult(terminal([join(program, 'bin', 'claude'), '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
     const session = yield* Effect.acquireRelease(
-        spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }),
+        spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder, SHELL: '/bin/sh' }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }),
         Effect.fnUntraced(function* (started: ChildProcessSpawner.ChildProcessHandle) {
             const { processes } = yield* ProcessTree.read;
             yield* Effect.forEach(

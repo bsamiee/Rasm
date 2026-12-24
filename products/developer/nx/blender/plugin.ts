@@ -107,14 +107,7 @@ const plugin = Plugin({
                         .map((group) => {
                             const { mode, runs, configurations, ui } = SUITES[group];
                             const suitePackage = ownerOf(dir) === workspace ? nameOf(dir) : undefined;
-                            const sharedInputs = [
-                                'default',
-                                { dependentTasksOutputFiles: ARCHIVE_OUTPUTS },
-                                NxWorkspace.fileset(support, '**/*'),
-                                `!${NxWorkspace.fileset(support, '**', '*.md')}`,
-                                ...suiteDeps.flatMap((at) => [NxWorkspace.fileset(at, '**', '*'), `!${NxWorkspace.fileset(at, '**', '*.md')}`]),
-                                ...locked(workspace),
-                            ];
+                            const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, NxWorkspace.fileset(support, '**/*'), `!${NxWorkspace.fileset(support, '**', '*.md')}`, ...suiteDeps.flatMap(NxWorkspace.filesIn), ...locked(workspace)];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;

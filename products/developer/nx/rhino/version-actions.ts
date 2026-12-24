@@ -2,14 +2,15 @@ import { posix } from 'node:path';
 import { MSBuild } from '@rasm/nx-dotnet/msbuild';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, flow, Option, Predicate, Schema, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ManifestOptions = Schema.Struct({ manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) });
+const ManifestOptions = Schema.Struct({ manifests: NxWorkspace.listOf(Schema.NonEmptyString), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) });
 
-const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distributions: Schema.Array(Schema.Struct({ filename: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distributions: NxWorkspace.listOf(Schema.Struct({ filename: Schema.String })) }));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

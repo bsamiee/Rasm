@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
 import { constants, copyFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
@@ -12,7 +10,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Effect, FileSystem, Glob, Option, Path, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Glob, Option, Path, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
@@ -44,7 +42,7 @@ const pack = executor(
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const owner = path.join(root, workspace ?? project.data.root);
         const output = path.resolve(root, outputPath);
-        const cacheRoot = Option.getOrElse(Option.liftPredicate(process.env['XDG_CACHE_HOME'] ?? '', String.isNonEmpty), () => path.join(homedir(), '.cache'));
+        const cacheRoot = yield* NxWorkspace.userCache;
         const store = UndefinedOr.match(wheelStore, { onUndefined: () => path.join(cacheRoot, 'blender', 'wheels'), onDefined: (at) => path.resolve(root, at) });
         const manifest = path.join(project.data.root, Manifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);

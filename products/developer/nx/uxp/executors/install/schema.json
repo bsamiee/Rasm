@@ -2,10 +2,7 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "version": 2,
     "type": "object",
-    "properties": {
-        "platform": { "type": "string", "enum": ["darwin", "linux", "win32"], "description": "System whose Adobe folders receive the plugin, defaulting to the running one" },
-        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
-    },
+    "properties": { "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
     "additionalProperties": true,
     "description": "Installs the unpacked Adobe UXP plugin, reconciles its per-user PluginsInfo entries, and removes earlier copies"
 }

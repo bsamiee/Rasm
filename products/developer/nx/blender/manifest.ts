@@ -34,7 +34,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 
     static readonly platform = (target: string) => Option.map(Option.all([NxWorkspace.platform(target), NxWorkspace.architecture(target)]), ([system, architecture]) => `${{ darwin: 'macos', linux: 'linux', win32: 'windows' }[system]}-${architecture}`);
     static readonly Lock = Schema.Struct({
-        'required-markers': Schema.String.check(Schema.makeFilter((marker: string) => Option.isSome(Manifest.platform(marker)) || 'an environment naming the sys_platform and platform_machine of one Blender platform')).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        'required-markers': NxWorkspace.listOf(Schema.String.check(Schema.makeFilter((marker: string) => Option.isSome(Manifest.platform(marker)) || 'an environment naming the sys_platform and platform_machine of one Blender platform'))),
         options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
         manifest: Schema.optionalKey(Schema.Struct({ constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String), marker: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) })),
     });

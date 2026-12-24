@@ -100,7 +100,7 @@ const plugin = Plugin({
                                   const { packages, installed } = Plugin.imports({ workspaceRoot, files: [Option.isSome(manifest) ? posix.join(root, 'package.json') : file, ...loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at)))], specifiers: ['vitest', ...browserPackages] });
                                   const configInput = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen, jsonCache: sharedJsonCache });
                                   const sharedInputs = Array.dedupe([
-                                      ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap((home) => [NxWorkspace.fileset(home, '**/*'), `!${NxWorkspace.fileset(home, '**/*.md')}`]),
+                                      ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap(NxWorkspace.filesIn),
                                       ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
                                       ...configInput.inputs,
                                       { env: 'NODE_ENV' },

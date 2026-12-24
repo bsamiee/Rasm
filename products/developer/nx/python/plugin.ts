@@ -68,7 +68,7 @@ const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
 
 const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
-    hostedManifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    hostedManifests: NxWorkspace.listOf(Schema.NonEmptyString),
     typeCheckFiles: Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)).pipe(Schema.optionalKey),
 });
 
@@ -274,7 +274,7 @@ const plugin = Plugin({
                         const resolvedTargets = editables.flatMap(targetsOf);
                         const dirInputs = Array.dedupe([...editables, ...resolvedTargets.filter((t) => t.isDir).map(Struct.get('rel'))])
                             .toSorted()
-                            .flatMap((dir) => [NxWorkspace.fileset(dir, '**', '*'), `!${NxWorkspace.fileset(dir, '**', '*.md')}`]);
+                            .flatMap(NxWorkspace.filesIn);
                         const fileInputs = Array.dedupe(resolvedTargets.filter((t) => !t.isDir).map(Struct.get('rel')))
                             .toSorted()
                             .map((f) => NxWorkspace.fileset(f));
@@ -371,7 +371,7 @@ const plugin = Plugin({
                                   ),
                               )
                                   .toSorted()
-                                  .flatMap((dir) => [NxWorkspace.fileset(dir, '**', '*'), `!${NxWorkspace.fileset(dir, '**', '*.md')}`])
+                                  .flatMap(NxWorkspace.filesIn)
                             : Array.empty<string>();
                         return {
                             scoped,
