@@ -33,7 +33,7 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
     static readonly #connect = Effect.fnUntraced(function* (site: DockerHost['site'], network: (stackName: string, provider: Provider) => Input<string>) {
         const { stackName, host } = site;
         const registries = yield* registryAuth;
-        const provider = new Provider(stackName, { host, registryAuth: registries });
+        const provider = new Provider(stackName, { host, context: '', registryAuth: registries });
         return new DockerHost({ site, provider, buildProvider: new dockerBuild.Provider(stackName, { host, registries }), network: network(stackName, provider) });
     });
     static readonly fromStackReference = (site: DockerHost['site']) => DockerHost.#connect(site, (stackName) => new StackReference(site.engine === null ? stackName : `${getOrganization()}/${getProject()}/${stackName}`).requireOutput('network').apply(decodeNetwork));

@@ -33,15 +33,18 @@ class Inventory extends Schema.Opaque<Inventory>()(
     static readonly read = run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib', '--apply', 'lib: lib.infrastructure // { docker = lib.infrastructure.docker // { machines = builtins.mapAttrs (_: host: { inherit (host) dockerHost fqdn user; }) lib.inventory.hosts; }; }'], {
         cwd: workspaceRoot,
     }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Inventory))), Effect.cached, Effect.runSync);
-    static readonly docker = Effect.map(Inventory.read, ({ docker: { engines, machines, preview } }) => ({
-        engines,
-        preview,
-        endpoint: Record.get(machines, hostname()).pipe(
-            Option.flatMapNullishOr(Struct.get('dockerHost')),
-            Option.flatMap((name) => Record.get(machines, name)),
-            Option.match({ onNone: () => `unix://${preview.socket}`, onSome: ({ fqdn, user }) => `ssh://${user}@${fqdn}` }),
-        ),
-    }));
+    static readonly docker = Effect.map(Inventory.read, ({ docker: { engines, machines, preview } }) => {
+        const current = hostname().toLowerCase();
+        return {
+            engines,
+            preview,
+            endpoint: Record.findFirst(machines, ({ fqdn }, name) => [name, `${name}.local`, fqdn].some((candidate) => candidate.toLowerCase() === current)).pipe(
+                Option.flatMapNullishOr(([, { dockerHost }]) => dockerHost),
+                Option.flatMap((name) => Record.get(machines, name)),
+                Option.match({ onNone: () => `unix://${preview.socket}`, onSome: ({ fqdn, user }) => `ssh://${user}@${fqdn}` }),
+            ),
+        };
+    });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
