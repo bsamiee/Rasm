@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
@@ -53,21 +53,17 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     // --- [SESSIONS]
 
     public IO<ShownInterface<TState>> Show(RhinoDoc doc, bool expand = false)
-        => (from present in Present(doc)
-            from shown in present.Match(Some: IO.pure, None: () => ShownInterface<TState>.Opened(this, doc, State(doc), Some(Panel.Host)))
+        => (from shown in Shown.GetOrAdd(doc, ShownInterface<TState>.Opened(this, doc, State(doc), Some(Panel.Host)))
             from placed in when(expand, shown.Dock.Change(static _ => PanelState.Docked)).As()
             select shown).OnMainThread;
 
     public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? hidden : PanelState.Docked)).OnMainThread;
 
-    private (Type Session, Type Panel) Registration => (typeof(ShownInterface<TState>), Identity);
+    private DocumentSlot<ShownInterface<TState>> Shown => new(Identity.GUID);
 
-    private IO<Option<ShownInterface<TState>>> Present(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ShownInterface<TState>>(Registration))).OnMainThread;
+    private IO<Option<ShownInterface<TState>>> Present(RhinoDoc doc) => Shown.Read(doc);
 
-    internal IO<Unit> Register(RhinoDoc doc, ShownInterface<TState> shown)
-        => Scopes.Acquired(
-            IO.lift(() => Fault.Unless(doc.RuntimeData.TryAdd(Registration, shown), RhinoReason.Taken, Identity)),
-            _ => IO.lift(() => ignore(doc.RuntimeData.Remove(Registration))).OnMainThread);
+    internal IO<Unit> Register(RhinoDoc doc) => Scopes.Released(Shown.Remove(doc).Map(unit));
 
     // --- [EDITING]
 
