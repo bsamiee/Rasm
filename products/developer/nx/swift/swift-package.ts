@@ -83,7 +83,6 @@ class NewerToolsError extends Schema.TaggedError<NewerToolsError, { readonly bra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
-const listFiles = (workspaceRoot: string, globs: readonly string[]) => Effect.tryPromise({ try: () => (globs.length === 0 ? Promise.resolve([]) : multiGlobWithWorkspaceContext(workspaceRoot, [...globs])), catch: NxError.from({ _tag: 'Unavailable' }, 'Swift package sources') });
 const inspectToolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
@@ -167,7 +166,7 @@ const SwiftPackage = {
                     UNBOUNDED,
                 );
                 const listings = located.map(({ at }) => posix.join(escapeGlob(at), '**/*'));
-                const listed = yield* listFiles(workspaceRoot, listings);
+                const listed = yield* Effect.tryPromise({ try: () => (listings.length === 0 ? Promise.resolve([]) : multiGlobWithWorkspaceContext(workspaceRoot, listings)), catch: NxError.from({ _tag: 'Unavailable' }, 'Swift package sources') });
                 const explicit = new Set(dumped.products.filter(({ type }) => 'executable' in type).flatMap(Struct.get('targets')));
                 const implicit = dumped.targets.filter(({ type, name }) => type === 'executable' && !explicit.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } }));
                 const products = [...dumped.products, ...implicit].map(({ name, targets: members, type }: (typeof dumped.products)[number]) => {

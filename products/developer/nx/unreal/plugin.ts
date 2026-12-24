@@ -87,7 +87,13 @@ const plugin = Plugin({
                           const tree = NxWorkspace.ancestorsOrSelf(root).find((at) => existsSync(join(workspaceRoot, at, 'CMakePresets.json'))) ?? root;
                           const lists = yield* NxWorkspace.read(join(workspaceRoot, root, CMakeLists.filename));
                           const declared = Option.map(lists, (text) => new CMakeLists({ text, file: posix.join(root, CMakeLists.filename) }).commands.find((command) => command.name === 'project')?.words[0]?.value);
-                          const name = readProjectName(root, Option.getOrUndefined(Option.filter(declared, (word) => word?.includes('$') === false)));
+                          const name = readProjectName(
+                              root,
+                              declared.pipe(
+                                  Option.filter((word) => word?.includes('$') === false),
+                                  Option.getOrUndefined,
+                              ),
+                          );
                           const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
                           const read = Record.keys(presets.read);
                           const sources = [...presets.tracked, ...['project.json', 'package.json', CMakeLists.filename].map((file) => posix.join(root, file))];

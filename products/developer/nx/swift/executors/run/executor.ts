@@ -80,7 +80,7 @@ const run = executor(
         );
         const requested = [...sources.values()];
         const folders = (record?.folders ?? []).map((held) => resolve(root, held));
-        const modified = (at: string) => Effect.map(Effect.option(fs.stat(at)), (found) => Option.flatMap(found, Struct.get('mtime')));
+        const modified = (at: string) => fs.stat(at).pipe(Effect.option, Effect.map(Option.flatMap(Struct.get('mtime'))));
         const readCurrent = Effect.fnUntraced(function* (at: string) {
             const written = yield* modified(at);
             const compiled = Option.isNone(written) ? [] : (yield* readInvocations(at)).flatMap(Struct.get('sources'));
