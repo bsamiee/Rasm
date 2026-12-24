@@ -6,7 +6,6 @@ dotnet_analyzer_diagnostic.severity = error
 
 # --- [CSHARP_COMPILER] ------------------------------------------------------------------
 
-dotnet_diagnostic.CS1591.severity = none # Code files omit XML documentation
 dotnet_diagnostic.CS8524.severity = none # `TNET0201` removes catch-all arms for proven declared enum inputs so `CS8509` can report new members
 dotnet_diagnostic.CS9236.severity = error
 

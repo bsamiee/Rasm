@@ -223,31 +223,30 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 | [INDEX] | [SETTING]                                                     | [FILE]            | [ENABLES]                                    |
 | :-----: | :------------------------------------------------------------ | :---------------- | :------------------------------------------- |
 |  [01]   | `AnalysisLevel<Category>` `latest-all`, `WarningLevel` `9999` | Root props        | CA rules but Security, every warning wave    |
-|  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild` | Root props        | Code style analyzer rules reported by builds |
+|  [02]   | `AnalysisLevelStyle` `preview-all`                            | Root props        | Every IDE rule `dotnet format style` reports |
 |  [03]   | `Features` `strict`                                           | Root props        | Compiler strict mode                         |
 |  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`       | Root props        | Compiler and MSBuild warnings fail           |
 |  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                 | `.globalconfig`   | Every analyzer rule at error                 |
 |  [06]   | `MeziantouAnalysisMode` `all-errors`                          | Root props        | Every Meziantou rule enabled at error        |
-|  [07]   | `GenerateDocumentationFile`                                   | Root props        | Comment parsing `IDE0005` reads              |
-|  [08]   | `Nullable`, `CheckForOverflowUnderflow`                       | Root props        | Nullable analysis, checked arithmetic        |
-|  [09]   | `ImplicitUsings`                                              | Root props        | SDK global usings                            |
-|  [10]   | `Frozen` and `Immutable` usings in place of `Generic`         | Root targets      | Immutable collections by default             |
-|  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props        | Local restores write locks, CI matches them  |
-|  [12]   | `RestoreUseStaticGraphEvaluation`                             | Both props files  | Static-graph restore                         |
-|  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props        | No framework fallback, no audit fetch        |
-|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                      |
-|  [15]   | `CentralPackageTransitivePinningEnabled`                      | Catalog           | Pins in every project but Roslyn components  |
-|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props        | No commit stamp, sources inside each PDB     |
-|  [17]   | `DebugType` `embedded`                                        | Root props        | PDB inside each assembly                     |
-|  [18]   | `DeterministicTimestamp`                                      | Root props        | Identical packages from identical input      |
-|  [19]   | `SatelliteResourceLanguages` `en`                             | Root props        | English satellite assemblies alone           |
-|  [20]   | `Configuration` `Release` default                             | Root props        | Optimized builds unless `-c` names another   |
-|  [21]   | `xcode-asan` configuration                                    | Props and targets | Address Sanitizer native libraries on macOS  |
-|  [22]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets      | Publish compares file sizes and timestamps   |
-|  [23]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails |
-|  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
-|  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
-|  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
+|  [07]   | `Nullable`, `CheckForOverflowUnderflow`                       | Root props        | Nullable analysis, checked arithmetic        |
+|  [08]   | `ImplicitUsings`                                              | Root props        | SDK global usings                            |
+|  [09]   | `Frozen` and `Immutable` usings in place of `Generic`         | Root targets      | Immutable collections by default             |
+|  [10]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props        | Local restores write locks, CI matches them  |
+|  [11]   | `RestoreUseStaticGraphEvaluation`                             | Both props files  | Static-graph restore                         |
+|  [12]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props        | No framework fallback, no audit fetch        |
+|  [13]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                      |
+|  [14]   | `CentralPackageTransitivePinningEnabled`                      | Catalog           | Pins in every project but Roslyn components  |
+|  [15]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props        | No commit stamp, sources inside each PDB     |
+|  [16]   | `DebugType` `embedded`                                        | Root props        | PDB inside each assembly                     |
+|  [17]   | `DeterministicTimestamp`                                      | Root props        | Identical packages from identical input      |
+|  [18]   | `SatelliteResourceLanguages` `en`                             | Root props        | English satellite assemblies alone           |
+|  [19]   | `Configuration` `Release` default                             | Root props        | Optimized builds unless `-c` names another   |
+|  [20]   | `xcode-asan` configuration                                    | Props and targets | Address Sanitizer native libraries on macOS  |
+|  [21]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets      | Publish compares file sizes and timestamps   |
+|  [22]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails |
+|  [23]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
+|  [24]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
+|  [25]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -308,10 +307,11 @@ Inference rules:
 - Restores of projects write one solution of them in the workspace data of Nx, whose `Directory.Solution.props` selects static-graph evaluation
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
-- Build outputs hold output and publish folders, the app bundle alone of macOS suites and benchmarks, signing stamps of a bundle, as a build signs no file whose stamp stands, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
+- Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
+- Suites and benchmarks on macOS output their app bundle alone, with its signing stamps, as a build signs no file whose stamp stands
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command in one MSBuild run, each after the projects it depends on
-- Batches of several commands take one run per command, more where commands depend on each other. Dependents of a failed project are skipped
+- Batches spanning commands take one run per command, more where commands depend on each other. Dependents of a failed project are skipped
 - Logger `Outcomes` in the assembly of `MsbuildAnalyzer` reports each project of a shared run as it ends, with its own diagnostics
 - Each project is locked while it builds, so another run in the same checkout waits in place of writing the same `obj` folder
 - `nx build <project> -- -bl:<path>` keeps a log to read with `dotnet msbuild <path>`
@@ -342,7 +342,8 @@ Commands:
 - `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares references and applies repairs even when the project fails analysis. Only `check` gives full diagnostics
 - `nx bench <project>` -> compares benchmarks with the merge base
-- `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI. `nx restore <project>` restores what one project references
+- `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
+- `nx restore <project>` -> restores what one project references
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
 - `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino
 
@@ -351,7 +352,7 @@ Commands:
 Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
 - `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
-- Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host runs on the system loader, which loads a Nix runtime on NixOS alone
+- Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host's system loader loads a Nix runtime on NixOS alone
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
 - Suites fail on skips, warnings, or fewer than one test. Crashes and hangs write a dump, and the run prints its path
 - `test` and `test-host` seed xUnit from the task hash, `explore` prints a fresh seed uncached, and `--seed=<n>` on `test` replays it
@@ -391,7 +392,7 @@ Other hosts and benchmarks:
 - `MacOSHost.targets` drops the xUnit check for a .NET app host, as the Apple SDK supplies the bundle launcher
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
 - Benchmark folder props add `BenchmarkDotNet`, `BenchmarkDotNet.Annotations` and `Rasm.Benchmarking` to each suite
-- BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files and documentation
+- BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files
 - Rhino benchmarks sit under `tests/benchmarks/dotnet/rhino/`, and the folder props import the harness
 
 ## [07]-[PUBLISHING]
@@ -411,7 +412,8 @@ Release projects state `Version` in their project file and are packable or publi
 Rhino plug-ins:
 - Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
-- Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish. `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
+- Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish
+- `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` replaces the entire Yak package directory and removes case-insensitive duplicates
 
@@ -462,7 +464,7 @@ Upgrade:
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`
-2. For a Rhino-hosted suite, place it under `tests/libs/dotnet/rhino/`, whose `Directory.Build.props` imports the harness, or add that file to its folder, and set `Type="Rhino Tests"` on its solution entry
+2. For a Rhino host, use `tests/libs/dotnet/rhino/` or import the harness in folder props, and set `Type="Rhino Tests"` on the solution entry
 3. Add it to `Workspace.slnx` and write its lock as for a library
 
 Add a benchmark suite:
@@ -487,6 +489,7 @@ Cases that cost sessions time:
 - `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `dev-setup workloads`, which installs the pinned macOS workload
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row at `DotNetRuntimeLineMinimum`
 - `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level
+- `EnforceCodeStyleInBuild` set -> leave it unset, as `check` owns `IDE*` rules and a build would report them twice
 - `CA` Security rule reported -> keep `AnalysisLevelSecurity` `latest-none`, as a whole-level `all` enables the rules its `none` file omits
 - File-based C# app -> pin `#:package` versions, `TargetFramework`, and `LangVersion`, and turn off central packages and root targets in plugins
 - Rhino ScriptEditor script -> name it `.csx`, as editors build a loose `.cs` file as a file-based app and reject `#r`
