@@ -19,24 +19,22 @@ const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyStri
 
 const decodeFeedMetadata = Schema.decodeUnknownOption(Schema.Struct({ feed: Schema.NonEmptyString }));
 
-interface PlistScan {
-    readonly stack: readonly string[];
-    readonly hasDict: boolean;
-    readonly dictIndex: number;
-    readonly keyBuf: string | undefined;
-    readonly lastKey: string | undefined;
-    readonly capture: { readonly start: Xml.StartElement; readonly text: string } | undefined;
-    readonly matches: readonly { readonly start: Xml.StartElement; readonly text: string; readonly isString: boolean }[];
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describeCause = (cause: unknown): string => (Error.isError(cause) ? cause.message : Formatter.format(cause));
 
 const scanXmlPlist = Effect.fnUntraced(function* (text: string) {
     const events = yield* Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString({ positions: true })), Stream.runCollect);
-    const initial: PlistScan = { stack: [], hasDict: false, dictIndex: 0, keyBuf: undefined, lastKey: undefined, capture: undefined, matches: [] };
-    const { hasDict, matches } = Array.reduce(events, initial, (state, event): PlistScan => {
+    const initial = {
+        stack: Array.empty<string>(),
+        hasDict: false,
+        dictIndex: 0,
+        keyBuf: Option.none<string>(),
+        lastKey: Option.none<string>(),
+        capture: Option.none<{ readonly start: Xml.StartElement; readonly text: string }>(),
+        matches: Array.empty<{ readonly start: Xml.StartElement; readonly text: string; readonly isString: boolean }>(),
+    };
+    const { hasDict, matches } = Array.reduce(events, initial, (state, event) => {
         const atRootDict = state.stack.length === 2 && state.stack[0] === 'plist' && state.stack[1] === 'dict';
         const inDictChild = state.stack.length === 3 && state.stack[0] === 'plist' && state.stack[1] === 'dict';
         return Match.value(event).pipe(
@@ -45,27 +43,22 @@ const scanXmlPlist = Effect.fnUntraced(function* (text: string) {
                 stack: [...state.stack, start.name],
                 hasDict: state.hasDict || (state.stack.length === 1 && state.stack[0] === 'plist' && start.name === 'dict'),
                 dictIndex: atRootDict ? state.dictIndex + 1 : state.dictIndex,
-                keyBuf: atRootDict && state.dictIndex % 2 === 0 && start.name === 'key' ? '' : state.keyBuf,
-                capture: atRootDict && state.dictIndex % 2 === 1 && state.lastKey === VERSION_KEY ? { start, text: '' } : state.capture,
+                keyBuf: atRootDict && state.dictIndex % 2 === 0 && start.name === 'key' ? Option.some('') : state.keyBuf,
+                capture: atRootDict && state.dictIndex % 2 === 1 && Option.contains(state.lastKey, VERSION_KEY) ? Option.some({ start, text: '' }) : state.capture,
             })),
-            Match.tag('Text', ({ text: chunk }) => ({ ...state, keyBuf: inDictChild && state.keyBuf !== undefined ? `${state.keyBuf}${chunk}` : state.keyBuf, capture: inDictChild && state.capture !== undefined ? { ...state.capture, text: `${state.capture.text}${chunk}` } : state.capture })),
-            Match.tag('EndElement', () => {
-                const closedKey = inDictChild && state.keyBuf !== undefined;
-                const closedCapture = inDictChild && state.capture !== undefined;
-                const nextLastKey = Match.value([closedKey, closedCapture] as const).pipe(
-                    Match.when([true, false], () => state.keyBuf?.trim()),
-                    Match.when([false, true], Function.constUndefined),
-                    Match.orElse(() => state.lastKey),
-                );
-                return {
-                    ...state,
-                    stack: state.stack.slice(0, -1),
-                    lastKey: nextLastKey,
-                    keyBuf: closedKey ? undefined : state.keyBuf,
-                    capture: closedCapture ? undefined : state.capture,
-                    matches: inDictChild && state.capture !== undefined ? [...state.matches, { start: state.capture.start, text: state.capture.text, isString: state.capture.start.name === 'string' }] : state.matches,
-                };
-            }),
+            Match.tag('Text', ({ text: chunk }) => ({ ...state, keyBuf: inDictChild ? Option.map(state.keyBuf, (held) => `${held}${chunk}`) : state.keyBuf, capture: inDictChild ? Option.map(state.capture, (held) => ({ ...held, text: `${held.text}${chunk}` })) : state.capture })),
+            Match.tag('EndElement', () =>
+                inDictChild
+                    ? {
+                          ...state,
+                          stack: state.stack.slice(0, -1),
+                          lastKey: Option.match(state.keyBuf, { onSome: (key) => Option.some(key.trim()), onNone: () => Option.match(state.capture, { onSome: Option.none, onNone: () => state.lastKey }) }),
+                          keyBuf: Option.none(),
+                          capture: Option.none(),
+                          matches: Option.match(state.capture, { onNone: () => state.matches, onSome: ({ start, text: captured }) => [...state.matches, { start, text: captured, isString: start.name === 'string' }] }),
+                      }
+                    : { ...state, stack: state.stack.slice(0, -1) },
+            ),
             Match.orElse(() => state),
         );
     });
@@ -111,54 +104,49 @@ const SwiftVersionActions = versionActions({
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest),
     writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version) : XcodeProject.writeVersion(text, version)).pipe(Effect.mapError((cause: unknown) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`))),
-    readRegistry: Effect.fnUntraced(function* ({ options }, metadata) {
-        const feed = decodeFeedMetadata(metadata).pipe(
-            Option.map(Struct.get('feed')),
-            Option.orElse(() => Option.fromUndefinedOr(options.feed)),
-        );
-        const xml = yield* feed.pipe(
-            Option.map((url) =>
-                HttpClient.get(url).pipe(
-                    Effect.flatMap(
-                        HttpClientResponse.matchStatus({
-                            404: () => Effect.succeedNone,
-                            orElse: Function.flow(
-                                HttpClientResponse.filterStatusOk,
-                                Effect.flatMap((response) => response.text),
-                                Effect.asSome,
-                            ),
-                        }),
-                    ),
-                ),
+    readRegistry: ({ options }, metadata) =>
+        Option.match(
+            decodeFeedMetadata(metadata).pipe(
+                Option.map(Struct.get('feed')),
+                Option.orElse(() => Option.fromUndefinedOr(options.feed)),
             ),
-            Effect.transposeOption,
-        );
-        const items = yield* xml.pipe(
-            Option.flatten,
-            Option.map((body) => Stream.make(body).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])), Stream.runCollect)),
-            Effect.transposeOption,
-        );
-        const versions = Option.getOrElse(items, Array.empty).flatMap((item) => {
-            const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
-            const enclosure = children.find(({ name }) => name === 'enclosure')?.attributes;
-            return Option.toArray(
-                Array.findFirst(['shortVersionString', 'version'], (key) => {
-                    const qualified = `sparkle:${key}`;
-                    const element = children.find(({ name }) => name === key || name === qualified);
-                    return Array.findFirst([element?.children.filter(Predicate.isString).join(''), enclosure?.[qualified]], (text) => Option.fromUndefinedOr(text).pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)));
+            {
+                onNone: () => Effect.succeed(null),
+                onSome: Effect.fnUntraced(function* (url) {
+                    const body = yield* HttpClient.get(url).pipe(
+                        Effect.flatMap(
+                            HttpClientResponse.matchStatus({
+                                404: () => Effect.succeedNone,
+                                orElse: Function.flow(
+                                    HttpClientResponse.filterStatusOk,
+                                    Effect.flatMap((response) => response.text),
+                                    Effect.asSome,
+                                ),
+                            }),
+                        ),
+                    );
+                    const items = yield* Option.match(body, { onNone: () => Effect.succeed(Array.empty<Xml.Element>()), onSome: (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])), Stream.runCollect) });
+                    const versions = items.flatMap((item) => {
+                        const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
+                        const enclosure = children.find(({ name }) => name === 'enclosure')?.attributes;
+                        return Option.toArray(
+                            Array.findFirst(['shortVersionString', 'version'], (key) => {
+                                const qualified = `sparkle:${key}`;
+                                const element = children.find(({ name }) => name === key || name === qualified);
+                                return Array.findFirst([element?.children.filter(Predicate.isString).join(''), enclosure?.[qualified]], (text) => Option.fromUndefinedOr(text).pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)));
+                            }),
+                        );
+                    });
+                    return (
+                        Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
+                        Array.head(versions).pipe(
+                            Option.map((currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` })),
+                            Option.getOrNull,
+                        )
+                    );
                 }),
-            );
-        });
-        return Option.match(feed, {
-            onNone: () => null,
-            onSome: (url) =>
-                Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
-                Array.head(versions).pipe(
-                    Option.map((currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` })),
-                    Option.getOrNull,
-                ),
-        });
-    }),
+            },
+        ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -209,14 +209,20 @@ describe('targets of native and shader modules', () => {
             .graph(swiftPlugin);
         const checked = await Promise.all(['Native', 'StandardCpp', 'StandaloneABI'].map((project) => workspace.targetOptions(run.options, { graph, project, target: 'check--swift' })));
         const calls = join(workspace.root, 'clang-tidy.txt');
-        workspace.commands({ 'clang-tidy': `printf '%s\\n' "$*" >> '${calls}'` });
+        workspace.commands({ 'clang-tidy-cache': 'exec "$@"', 'clang-tidy': `printf '%s\\n' "$*" >> '${calls}'` });
         const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check--swift' });
         const located = readFileSync(calls, 'utf-8')
             .trimEnd()
             .split('\n')
             .map((call) => [/-isysroot (?<sdk>\S+)/v.exec(call)?.groups?.['sdk'], /-resource-dir (?<resources>\S+)/v.exec(call)?.groups?.['resources']]);
 
-        expect({ flags: checked.flatMap(({ checks = [] }) => checks.map((argv) => argv.slice(argv.indexOf('--') - 1))), success, located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))) }).toStrictEqual({
+        expect({
+            launchers: checked.flatMap(({ checks = [] }) => checks.map(([program]) => program)),
+            flags: checked.flatMap(({ checks = [] }) => checks.map((argv) => argv.slice(argv.indexOf('--') - 1))),
+            success,
+            located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))),
+        }).toStrictEqual({
+            launchers: ['clang-tidy-cache', 'clang-tidy', 'clang-tidy', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache'],
             flags: [
                 ['Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
                 ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],

@@ -42,18 +42,35 @@ extension Target {
 
     fileprivate func cmakeBaseDirectories() throws(ShaderPluginError) -> [URL] {
         let manifest = cmakeManifest
-        return switch manifest.exists {
-        case false: []
-        case true:
-            try { () throws(ShaderPluginError) in
-                let text = try manifest.reading { try String(contentsOf: manifest, encoding: .utf8) }
-                let base = URL(filePath: directoryURL.filePath, directoryHint: .isDirectory)
-                return text.matches(of: /\bBASE_DIRS\s+([^\s)]+)/).map { match in
-                    let token = String(match.output.1).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                    return URL(filePath: token, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL
-                }.filter(\.isDirectory)
-            }()
-        }
+        let content: String? =
+            switch Result(catching: { try String(contentsOf: manifest, encoding: .utf8) }) {
+            case .success(let text): text
+            case .failure(let error as CocoaError) where error.code == .fileReadNoSuchFile: nil
+            case .failure(let error): throw .file(manifest, error)
+            }
+        return content.map { text in
+            let base = URL(filePath: directoryURL.filePath, directoryHint: .isDirectory)
+            let keywords = Set(["BASE_DIRS", "FILE_SET", "FILES", "INTERFACE", "PRIVATE", "PUBLIC", "TYPE"])
+            let tokens = text.matches(of: /(?:#\[\[[\s\S]*?\]\]|#[^\n\r]*)|"((?:\\.|[^"\\])*)"|([()])|([^\s()#"]+)/).compactMap { match -> (word: String, quoted: Bool)? in
+                switch (match.output.1, match.output.2, match.output.3) {
+                case (let quoted?, _, _): (String(quoted).replacing(/\\(.)/) { escaped in String(escaped.output.1) }, true)
+                case (_, let paren?, _): (String(paren), false)
+                case (_, _, let bare?): (String(bare), false)
+                default: nil
+                }
+            }
+            let initial: (collecting: Bool, values: [String]) = (false, [])
+            let paths = tokens.reduce(into: initial) { state, token in
+                switch (token.quoted, token.word, state.collecting) {
+                case (false, "BASE_DIRS", _): state.collecting = true
+                case (false, ")", _): state.collecting = false
+                case (false, let word, _) where keywords.contains(word): state.collecting = false
+                case (_, let path, true) where !path.contains("$"): state.values.append(path)
+                default: ()
+                }
+            }.values
+            return paths.map { token in URL(filePath: token, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL }.filter(\.isDirectory)
+        } ?? []
     }
 }
 
@@ -125,7 +142,7 @@ extension URL {
         let generatedSources = module?.pluginGeneratedSources ?? []
         let declaredShaders = try declared.map(\.url).filter(\.isMetalSource).filter { url throws(ShaderPluginError) in try url.isRegularFile }
         let generatedShaders = generatedSources.filter(\.isMetalSource)
-        let importedMetal = target.recursiveTargetDependencies.compactMap { $0 as? SwiftSourceModuleTarget }.filter(\.metalDirectory.isDirectory)
+        let importedMetal = target.recursiveTargetDependencies.compactMap(\.sourceModule).filter { !$0.isNative && $0.metalDirectory.isDirectory }
         let inherited = importedMetal.flatMap(\.directTargets).filter(\.isNative)
         let provided = Set(inherited.map(\.id))
         let linked = target.directTargets.filter { $0.isNative && !provided.contains($0.id) }
@@ -145,11 +162,17 @@ extension URL {
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
             let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory)
             let includes = (inputDirectories + headerDirectories + search).uniqued(on: \.filePath)
-            let localRoots = Set(inputDirectories.map(\.filePath))
-            let headerRoots = Set(headerDirectories.map(\.filePath))
-            let included = try includes.filter { $0.isDirectory && !localRoots.contains($0.filePath) }.map { directory throws(ShaderPluginError) in
-                try directory.regularFiles(recursive: headerRoots.contains(directory.filePath) || !headerDirectories.contains { $0.pathComponents.starts(with: directory.pathComponents) })
-            }.flatMap(\.self)
+            let localRoots = Set(inputDirectories.map(\.standardizedFileURL.filePath))
+            let linkedRoots = linked.map(\.directoryURL.standardizedFileURL.pathComponents)
+            let headerRoots = Set(headerDirectories.map(\.standardizedFileURL.filePath))
+            let included = try includes.filter { directory in
+                let standardized = directory.standardizedFileURL
+                return directory.isDirectory && !localRoots.contains(standardized.filePath) && !linkedRoots.contains { standardized.pathComponents.starts(with: $0) }
+            }.map { directory throws(ShaderPluginError) in
+                let standardized = directory.standardizedFileURL
+                let recurse = headerRoots.contains(standardized.filePath) || !headerDirectories.contains { $0.standardizedFileURL.pathComponents.starts(with: standardized.pathComponents) }
+                return try directory.regularFiles(recursive: recurse)
+            }.flatMap(\.self).filter(\.isHeaderSource)
 
             let directory = context.package.directoryURL
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
@@ -160,7 +183,8 @@ extension URL {
             let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions)
             let options = metalConfiguration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
             let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
-            let headers = Set((local + included + declaredHeaders + generatedHeaders).map(\.standardizedFileURL)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in
+            let nativeHeaders = nativeFiles.filter(\.isHeaderSource)
+            let headers = Set((local + nativeHeaders + included + declaredHeaders + generatedHeaders).map(\.standardizedFileURL)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in
                 lhs.filePath < rhs.filePath
             }
             let partitions = [configuration, sources, headers].flatMap { ["--"] + $0.map(\.filePath) }

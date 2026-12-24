@@ -9,8 +9,8 @@ import { SwiftPackage } from '#/swift-package';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BUILD_FOR_ATTRIBUTES = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
-const TEST_ONLY_FLAGS = { buildForTesting: 'YES', buildForRunning: 'NO', buildForProfiling: 'NO', buildForArchiving: 'NO', buildForAnalyzing: 'NO' } as const;
-const ALL_YES_FLAGS = { buildForTesting: 'YES', buildForRunning: 'YES', buildForProfiling: 'YES', buildForArchiving: 'YES', buildForAnalyzing: 'YES' } as const;
+const TEST_ONLY_FLAGS = { ...Struct.Record(BUILD_FOR_ATTRIBUTES, 'NO'), buildForTesting: 'YES' } as const;
+const ALL_YES_FLAGS = Struct.Record(BUILD_FOR_ATTRIBUTES, 'YES');
 
 const line: Xml.Text = { _tag: 'Text', text: '\n' };
 

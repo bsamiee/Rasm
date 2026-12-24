@@ -1,6 +1,7 @@
 import { homedir, userInfo } from 'node:os';
 import { basename, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
+import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, PathFilter, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
@@ -60,102 +61,101 @@ const install = executor(
         const executables = commands.map(({ source, destination }) => [source, destination] as const);
         const signers = new Map(commands.map(({ sign, destination }) => [destination, sign]));
         const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
-        yield* Array.isReadonlyArrayNonEmpty(runs)
-            ? Effect.gen(function* () {
-                  const native = yield* Effect.cached(
-                      Effect.gen(function* () {
-                          const [{ Ffi }, { CoreFoundation }, { Notifications }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/ffi'), import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/notifications'), import('@rasm/darwin/processes')]));
-                          const ffi = yield* Ffi.make;
-                          const coreFoundation = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, ffi));
-                          const processes = yield* Processes.make.pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.provideService(CoreFoundation, coreFoundation), Effect.provideService(Ffi, ffi));
-                          return { coreFoundation, processes };
-                      }),
-                  );
-                  const fs = yield* FileSystem.FileSystem;
-                  const builds = yield* Effect.forEach(
-                      runs,
-                      Effect.fnUntraced(function* ({ run: argv, folder: configured }) {
-                          const output = yield* UndefinedOr.match(configured, {
-                              onUndefined: () => fs.makeTempDirectoryScoped(),
-                              onDefined: (directory) => {
-                                  const at = resolve(root, directory);
-                                  return fs.makeDirectory(at, { recursive: true }).pipe(Effect.andThen(fs.makeTempDirectoryScoped({ directory: at })));
-                              },
-                          });
-                          const folder = configured ?? output;
-                          const distribution = join(output, 'Products');
-                          const debugSymbols = join(output, 'dSYMs');
-                          yield* runSanitized([...argv, `OBJROOT=${resolve(root, folder, 'Intermediates.noindex')}`, `SYMROOT=${resolve(root, folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
-                          return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
-                              Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
-                              Effect.map(Array.map((application) => ({ source: join(distribution, application), destination: join('/', application), debug: join(debugSymbols, `${basename(application)}.dSYM`) }))),
-                          );
-                      }),
-                  );
-                  const bundles = yield* Effect.forEach(
-                      builds.flat(),
-                      Effect.fnUntraced(function* ({ source, destination, debug }) {
-                          const directory = join(source, 'Contents', 'Library', 'LaunchAgents');
-                          const agents = yield* Effect.forEach(
-                              (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')),
-                              Effect.fnUntraced(function* (name) {
-                                  const { coreFoundation } = yield* native;
-                                  const { Label, BundleProgram } = yield* fs.readFile(join(directory, name)).pipe(
-                                      Effect.flatMap(coreFoundation.decodePropertyList),
-                                      Effect.flatMap(decodeAgent),
-                                      Effect.filterOrFail(
-                                          (agent) => NxWorkspace.isContained(normalize(agent.BundleProgram)),
-                                          (agent) => new Cause.UnknownError(agent.BundleProgram, `Invalid program path for ${agent.Label}`),
-                                      ),
-                                  );
-                                  yield* fs.access(join(source, BundleProgram));
-                                  return { label: Label, program: join(destination, BundleProgram) };
-                              }),
-                          );
-                          const artifacts = symbols === undefined ? [] : [[(yield* fs.exists(debug)) ? debug : undefined, resolve(root, symbols, `${basename(destination)}.dSYM`)] as const];
-                          return { destination, agents, pairs: [[source, destination] as const, ...artifacts] };
-                      }),
-                  );
-                  yield* delivery.install([...bundles.flatMap(({ pairs }) => pairs), ...executables], signProduct);
-                  const replaced = yield* DateTime.now;
-                  yield* Effect.forEach(
-                      bundles.filter(({ agents }) => agents.length > 0),
-                      Effect.fnUntraced(function* ({ destination, agents }) {
-                          const { processes } = yield* native;
-                          yield* run(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
-                          yield* Effect.forEach(
-                              agents,
-                              Effect.fnUntraced(function* ({ label, program }) {
-                                  const activate = Effect.fnUntraced(function* (...flags: readonly string[]) {
-                                      const { stdout } = yield* run(['launchctl', 'kickstart', ...flags, '-p', `gui/${userInfo().uid}/${label}`], { cwd: root });
-                                      return yield* processes.watch(yield* decodePid(stdout.trim())).pipe(
-                                          Stream.filter(({ executable }) => !Option.contains(executable, '/usr/libexec/xpcproxy')),
-                                          Stream.runHead,
-                                          Effect.flatMap(Effect.fromOption),
-                                      );
-                                  });
-                                  const current = yield* activate();
-                                  const { pid, executable, started } = DateTime.isLessThan(current.started, replaced) ? yield* activate('-k') : current;
-                                  const installed = yield* fs.realPath(program);
-                                  yield* DateTime.isLessThan(started, replaced) || !Option.contains(executable, installed) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installed}`);
-                              }),
-                              { discard: true },
-                          );
-                      }),
-                      { discard: true },
-                  );
-                  const stale = yield* Effect.filter(
-                      bundles.filter(({ agents }) => agents.length === 0).map(Struct.get('destination')),
-                      (destination) =>
-                          fs.realPath(destination).pipe(
-                              Effect.flatMap((bundle) => run(['lsappinfo', 'find', `bundlepath=${bundle}`], { cwd: root })),
-                              Effect.map(({ stdout }) => String.isNonEmpty(stdout.trim())),
-                          ),
-                      { concurrency: 'unbounded' },
-                  );
-                  yield* Array.isReadonlyArrayNonEmpty(stale) ? Console.log(`stale until relaunch: ${stale.map((destination) => basename(destination, '.app')).join(', ')}`) : Effect.void;
-              })
-            : delivery.install(executables, signProduct);
+        yield* Array.match(runs, {
+            onEmpty: () => (Array.isReadonlyArrayNonEmpty(executables) ? delivery.install(executables, signProduct) : Effect.void),
+            onNonEmpty: Effect.fnUntraced(function* () {
+                const native = yield* Effect.cached(
+                    Effect.gen(function* () {
+                        const [{ Ffi }, { CoreFoundation }, { Notifications }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/ffi'), import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/notifications'), import('@rasm/darwin/processes')]));
+                        const ffi = yield* Ffi.make;
+                        const coreFoundation = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, ffi));
+                        const processes = yield* Processes.make.pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.provideService(CoreFoundation, coreFoundation), Effect.provideService(Ffi, ffi));
+                        return { coreFoundation, processes };
+                    }),
+                );
+                const fs = yield* FileSystem.FileSystem;
+                const folders = Array.dedupe(runs.flatMap(({ folder }) => Array.fromNullishOr(folder)).map((at) => resolve(root, at))).toSorted();
+                yield* Effect.forEach(folders, (at) => Runtime.hold(`${at}.lock`), { discard: true });
+                const builds = yield* Effect.forEach(
+                    runs,
+                    Effect.fnUntraced(function* ({ run: argv, folder: configured }, index) {
+                        const folder = yield* UndefinedOr.match(configured, { onUndefined: () => fs.makeTempDirectoryScoped(), onDefined: (at) => Effect.succeed(resolve(root, at)) });
+                        const output = join(folder, `Distribution-${index}`);
+                        const clear = fs.remove(output, { recursive: true, force: true });
+                        yield* Effect.acquireRelease(clear, () => Effect.orDie(clear));
+                        const distribution = join(output, 'Products');
+                        const debugSymbols = join(output, 'dSYMs');
+                        yield* runSanitized([...argv, `OBJROOT=${join(folder, 'Intermediates.noindex')}`, `SYMROOT=${join(folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
+                        return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
+                            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
+                            Effect.map(Array.map((application) => ({ source: join(distribution, application), destination: join('/', application), debug: join(debugSymbols, `${basename(application)}.dSYM`) }))),
+                        );
+                    }),
+                );
+                const bundles = yield* Effect.forEach(
+                    builds.flat(),
+                    Effect.fnUntraced(function* ({ source, destination, debug }) {
+                        const directory = join(source, 'Contents', 'Library', 'LaunchAgents');
+                        const agents = yield* Effect.forEach(
+                            (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')),
+                            Effect.fnUntraced(function* (name) {
+                                const { coreFoundation } = yield* native;
+                                const { Label, BundleProgram } = yield* fs.readFile(join(directory, name)).pipe(
+                                    Effect.flatMap(coreFoundation.decodePropertyList),
+                                    Effect.flatMap(decodeAgent),
+                                    Effect.filterOrFail(
+                                        (agent) => NxWorkspace.isContained(normalize(agent.BundleProgram)),
+                                        (agent) => new Cause.UnknownError(agent.BundleProgram, `Invalid program path for ${agent.Label}`),
+                                    ),
+                                );
+                                yield* fs.access(join(source, BundleProgram));
+                                return { label: Label, program: join(destination, BundleProgram) };
+                            }),
+                        );
+                        const artifacts = symbols === undefined ? [] : [[(yield* fs.exists(debug)) ? debug : undefined, resolve(root, symbols, `${basename(destination)}.dSYM`)] as const];
+                        return { destination, agents, pairs: [[source, destination] as const, ...artifacts] };
+                    }),
+                );
+                yield* delivery.install([...bundles.flatMap(({ pairs }) => pairs), ...executables], signProduct);
+                const replaced = yield* DateTime.now;
+                yield* Effect.forEach(
+                    bundles.filter(({ agents }) => agents.length > 0),
+                    Effect.fnUntraced(function* ({ destination, agents }) {
+                        const { processes } = yield* native;
+                        yield* run(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
+                        yield* Effect.forEach(
+                            agents,
+                            Effect.fnUntraced(function* ({ label, program }) {
+                                const activate = Effect.fnUntraced(function* (...flags: readonly string[]) {
+                                    const { stdout } = yield* run(['launchctl', 'kickstart', ...flags, '-p', `gui/${userInfo().uid}/${label}`], { cwd: root });
+                                    return yield* processes.watch(yield* decodePid(stdout.trim())).pipe(
+                                        Stream.filter(({ executable }) => !Option.contains(executable, '/usr/libexec/xpcproxy')),
+                                        Stream.runHead,
+                                        Effect.flatMap(Effect.fromOption),
+                                    );
+                                });
+                                const current = yield* activate();
+                                const { pid, executable, started } = DateTime.isLessThan(current.started, replaced) ? yield* activate('-k') : current;
+                                const installed = yield* fs.realPath(program);
+                                yield* DateTime.isLessThan(started, replaced) || !Option.contains(executable, installed) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installed}`);
+                            }),
+                            { discard: true },
+                        );
+                    }),
+                    { discard: true },
+                );
+                const stale = yield* Effect.filter(
+                    bundles.filter(({ agents }) => agents.length === 0).map(Struct.get('destination')),
+                    (destination) =>
+                        fs.realPath(destination).pipe(
+                            Effect.flatMap((bundle) => run(['lsappinfo', 'find', `bundlepath=${bundle}`], { cwd: root })),
+                            Effect.map(({ stdout }) => String.isNonEmpty(stdout.trim())),
+                        ),
+                    { concurrency: 'unbounded' },
+                );
+                yield* Array.isReadonlyArrayNonEmpty(stale) ? Console.log(`stale until relaunch: ${stale.map((destination) => basename(destination, '.app')).join(', ')}`) : Effect.void;
+            }),
+        });
         yield* Effect.forEach(commands, ({ destination }) => Console.log(`installed: ${destination}`), { discard: true });
     },
 );

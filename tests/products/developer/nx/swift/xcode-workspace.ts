@@ -1,7 +1,21 @@
-import { execFileSync } from 'node:child_process';
 import { basename, join } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Array, Effect, Formatter, Match, Predicate, Record, Stream } from 'effect';
+import { Xml } from 'effect/encoding';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const plistNode = (value: unknown): Xml.Element =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isBoolean, (flag) => ({ name: flag ? 'true' : 'false', attributes: {}, children: [] })),
+        Match.when(Predicate.isNumber, (num) => ({ name: Number.isInteger(num) ? 'integer' : 'real', attributes: {}, children: [`${num}`] })),
+        Match.when(
+            (input: unknown): input is readonly unknown[] => Array.isArray(input),
+            (items) => ({ name: 'array', attributes: {}, children: items.map(plistNode) }),
+        ),
+        Match.when(Predicate.isReadonlyObject, (record) => ({ name: 'dict', attributes: {}, children: Record.toEntries(record).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) })),
+        Match.orElse((text) => ({ name: 'string', attributes: {}, children: [globalThis.String(text)] })),
+    );
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -16,7 +30,7 @@ const test = Workspace.it
         { scope: 'file' },
         ({}) =>
             (entries: Readonly<Record<string, unknown>>) =>
-                execFileSync('plutil', ['-convert', 'xml1', '-o', '-', '-'], { input: Formatter.formatJson(entries), encoding: 'utf-8' }),
+                `<?xml version="1.0" encoding="UTF-8"?>\n${Effect.runSync(Stream.fromIterable(Xml.toEvents({ name: 'plist', attributes: { version: '1.0' }, children: [plistNode(entries)] })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString))}\n`,
     )
     .extend(
         'swiftpm',

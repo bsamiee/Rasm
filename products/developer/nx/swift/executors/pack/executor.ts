@@ -1,7 +1,7 @@
 import { basename, extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, Option, Schema } from 'effect';
+import { Array, Config, Effect, FileSystem, Option, Schema, UndefinedOr } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,26 +27,25 @@ const pack = executor(
     }).annotate({ description: 'Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and notarizes release archives with ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID' }),
     function* ({ exports, products, release, exportOptions, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
-        const staging = yield* Effect.cached(fs.makeTempDirectoryScoped());
-        const submitArgs = yield* release
+        const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
+        const releaseContext = yield* release
             ? Effect.asSome(
                   Effect.gen(function* () {
                       const { ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID } = yield* Config.all({ ASC_API_KEY_P8: Config.NonEmptyString('ASC_API_KEY_P8'), ASC_API_KEY_ID: Config.NonEmptyString('ASC_API_KEY_ID'), ASC_API_ISSUER_ID: Config.NonEmptyString('ASC_API_ISSUER_ID') });
-                      const keyPath = join(yield* staging, 'AuthKey.p8');
+                      const folder = yield* fs.makeTempDirectoryScoped();
+                      const keyPath = join(folder, 'AuthKey.p8');
                       yield* fs.writeFileString(keyPath, ASC_API_KEY_P8, { mode: 0o600 });
-                      return ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const;
+                      const plist = yield* exports.length === 0
+                          ? Effect.succeed('')
+                          : UndefinedOr.match(exportOptions, {
+                                onDefined: (at) => Effect.succeed(resolve(root, at)),
+                                onUndefined: () => {
+                                    const generated = join(folder, 'ExportOptions.plist');
+                                    return Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated);
+                                },
+                            });
+                      return { plist, submit: ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const };
                   }),
-              )
-            : Effect.succeedNone;
-        const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
-        const exportPlist = yield* release && exports.length > 0
-            ? Effect.asSome(
-                  exportOptions === undefined
-                      ? Effect.flatMap(staging, (folder) => {
-                            const generated = join(folder, 'ExportOptions.plist');
-                            return Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated);
-                        })
-                      : Effect.succeed(resolve(root, exportOptions)),
               )
             : Effect.succeedNone;
         yield* Effect.forEach(
@@ -62,8 +61,8 @@ const pack = executor(
                 const output = join(stage, `${name}.${release ? 'dmg' : 'zip'}`);
                 const exported = join(stage, 'export');
                 const volume = join(stage, 'volume', name);
-                yield* Option.match(Option.all({ plist: exportPlist, submit: submitArgs }), {
-                    onNone: () => run(['ditto', '-c', '-k', '--keepParent', join(archivePath, 'Products', application), output, ...words], { cwd: root, stdout: 'inherit', stderr: 'inherit' }),
+                yield* Option.match(releaseContext, {
+                    onNone: () => inherit(['ditto', '-c', '-k', '--keepParent', join(archivePath, 'Products', application), output, ...words]),
                     onSome: ({ plist, submit }) =>
                         runSanitized(['xcodebuild', '-exportArchive', '-archivePath', archivePath, '-exportPath', exported, '-exportOptionsPlist', plist], { cwd: root, stdout: 'inherit', stderr: 'inherit' }).pipe(
                             Effect.andThen(run(['ditto', join(exported, bundle), join(volume, bundle)], { cwd: root })),
@@ -90,9 +89,9 @@ const pack = executor(
                 const signed = join(stage, base);
                 const zip = join(stage, `${base}.zip`);
                 yield* run(['ditto', resolve(root, executable), signed], { cwd: root });
-                yield* inherit([...sign, '--sign', ...(Option.isNone(submitArgs) ? (['Apple Development'] as const) : (['Developer ID Application', '--timestamp'] as const)), signed]);
+                yield* inherit([...sign, '--sign', ...(Option.isNone(releaseContext) ? (['Apple Development'] as const) : (['Developer ID Application', '--timestamp'] as const)), signed]);
                 yield* inherit(['ditto', '-c', '-k', signed, zip, ...words]);
-                yield* Option.match(submitArgs, { onNone: () => Effect.void, onSome: (submit) => inherit([...submit, zip]) });
+                yield* Option.match(releaseContext, { onNone: () => Effect.void, onSome: ({ submit }) => inherit([...submit, zip]) });
                 yield* fs.rename(zip, join(outDir, basename(zip)));
             }, Effect.scoped),
             { discard: true },

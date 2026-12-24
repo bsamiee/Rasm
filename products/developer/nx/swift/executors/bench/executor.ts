@@ -88,7 +88,7 @@ const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { reado
     );
     yield* Array.match([...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed], { onEmpty: () => Effect.void, onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label)) });
     const files = (yield* NxWorkspace.list(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
-    return { mode, label, folder, rows: yield* Effect.forEach(files, (file) => decodeExport(folder, file)) };
+    return { mode, label, folder, rows: yield* Effect.forEach(files, (file) => decodeExport(folder, file), { concurrency: 'unbounded' }) };
 });
 
 const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<ReturnType<typeof decodeRun>>[]) {

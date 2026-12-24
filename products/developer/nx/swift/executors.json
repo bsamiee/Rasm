@@ -9,7 +9,7 @@
         "pack": {
             "implementation": "./dist/executors/pack/executor#pack",
             "schema": "./executors/pack/schema.json",
-            "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set"
+            "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and notarizes release archives with ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID"
         },
         "run": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks" },
         "upgrade": {

@@ -1,7 +1,7 @@
 import { basename, extname, isAbsolute, posix, resolve } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Xcconfig } from '@rasm/nx/xcconfig';
-import { Array, Cause, Effect, FileSystem, Function, Glob, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Cause, Effect, FileSystem, Function, Glob, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -109,7 +109,7 @@ const stemOf = (path: string) => basename(path, extname(path));
 const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, BuiltProject>) {
     const fs = yield* FileSystem.FileSystem;
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
-    const entries = (yield* fs.exists(resolve(workspaceRoot, sharedDir))) ? (yield* fs.readDirectory(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted() : [];
+    const entries = (yield* NxWorkspace.list(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const root = posix.dirname(container);
     const place = (ref: string) => Xcconfig.locate(root, ref.startsWith('container:') ? ref.slice('container:'.length) : ref);
     const childBuildables = (parent: Xml.Element) =>
@@ -137,17 +137,20 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
             const plans = planRefs.flatMap(({ attributes }) => (attributes['reference'] === undefined ? [] : [{ path: place(attributes['reference']), default: attributes['default'] === 'YES' }]));
             const testables = testableRefs.filter(({ attributes }) => attributes['skipped'] !== 'YES').flatMap(childBuildables);
             const plannedTests = yield* Effect.forEach(plans, ({ path }) =>
-                Effect.flatMap(fs.exists(resolve(workspaceRoot, path)), (present) =>
-                    present
-                        ? fs.readFileString(resolve(workspaceRoot, path)).pipe(
-                              Effect.mapError(failWith(path, 'unreadable')),
-                              Effect.flatMap((raw) => decodeJson5(path, raw, decodeTestPlan)),
-                              Effect.map(({ defaultOptions, configurations, testTargets }) => ({
-                                  codeCoverage: defaultOptions?.codeCoverage === true || configurations.some(({ options }) => options?.codeCoverage === true),
-                                  entries: testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier })),
-                              })),
-                          )
-                        : Effect.succeed({ codeCoverage: false, entries: Array.empty<{ readonly container: string; readonly target: string }>() }),
+                NxWorkspace.read(resolve(workspaceRoot, path)).pipe(
+                    Effect.mapError(failWith(path, 'unreadable')),
+                    Effect.flatMap(
+                        Option.match({
+                            onNone: () => Effect.succeed({ codeCoverage: false, entries: Array.empty<{ readonly container: string; readonly target: string }>() }),
+                            onSome: (raw) =>
+                                decodeJson5(path, raw, decodeTestPlan).pipe(
+                                    Effect.map(({ defaultOptions, configurations, testTargets }) => ({
+                                        codeCoverage: defaultOptions?.codeCoverage === true || configurations.some(({ options }) => options?.codeCoverage === true),
+                                        entries: testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier })),
+                                    })),
+                                ),
+                        }),
+                    ),
                 ),
             );
             const launch = launchActions[0]?.attributes['buildConfiguration'];
@@ -258,6 +261,21 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
         );
     const projectBase = yield* loadBaseConfigs(decoded.configurations, 'project');
     const projectAssignments = Xcconfig.assignments(decoded['build-settings']);
+    const [fileListCache, isFileCache, plistFeedCache] = yield* Effect.all([
+        Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (at: string) => NxWorkspace.read(resolve(workspaceRoot, at)) }),
+        Cache.make({
+            capacity: Number.POSITIVE_INFINITY,
+            lookup: (at: string) =>
+                fs.stat(resolve(workspaceRoot, at)).pipe(
+                    Effect.map(({ type }) => type === 'File'),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                ),
+        }),
+        Cache.make({
+            capacity: Number.POSITIVE_INFINITY,
+            lookup: (plistPath: string) => NxWorkspace.read(resolve(workspaceRoot, plistPath)).pipe(Effect.mapError(failWith(plistPath, 'unreadable')), Effect.flatMap(Option.match({ onNone: () => Effect.undefined, onSome: (plistText) => readPlistString(plistPath, plistText, 'SUFeedURL') }))),
+        }),
+    ]);
     const evaluatedTargets = yield* Effect.forEach(
         decoded.targets,
         Effect.fnUntraced(function* (target) {
@@ -271,14 +289,13 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                     const layers = [(projectBase.get(configuration) ?? []).flatMap(Struct.get('assignments')), projectAssignments, (targetBase.get(configuration) ?? []).flatMap(Struct.get('assignments')), targetAssignments];
                     const builtins: Record.ReadonlyRecord<string, string> = { SRCROOT: '.', PROJECT_DIR: '.', SOURCE_ROOT: '.', PROJECT_NAME: stemOf(container), TARGET_NAME: target.name, CONFIGURATION: configuration };
                     const defaults: Record.ReadonlyRecord<string, string> = { PRODUCT_NAME: target.name };
-                    const valueOf = (name: string) =>
-                        layers
-                            .toReversed()
-                            .flatMap((layer) => {
-                                const matching = layer.filter((a) => a.name === name && Record.toEntries(a.conditions).every(([key, pattern]) => key === 'config' && Glob.match(Glob.make(pattern), configuration)));
-                                return Array.fromNullishOr((matching.findLast((a) => Record.keys(a.conditions).length > 0) ?? matching.at(-1))?.value);
-                            })
-                            .at(0);
+                    const resolvedSettings = new Map(
+                        layers.flatMap((layer) => {
+                            const active = layer.filter((a) => Record.toEntries(a.conditions).every(([key, pattern]) => key === 'config' && Glob.match(Glob.make(pattern), configuration)));
+                            return Record.collect(Array.groupBy(active, Struct.get('name')), (name, matching) => [name, (matching.findLast((a) => Record.keys(a.conditions).length > 0) ?? Array.lastNonEmpty(matching)).value] as const);
+                        }),
+                    );
+                    const valueOf = (name: string) => resolvedSettings.get(name);
                     const expand = (text: string) => Xcconfig.expand(text, (name) => builtins[name] ?? valueOf(name) ?? defaults[name]);
                     const resolved = (name: string) => Option.fromUndefinedOr(valueOf(name)).pipe(Option.map(expand));
                     const resolvedEntries = RESOLVED_SETTINGS.flatMap((setting) => {
@@ -289,7 +306,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                     const fileLists = located(scripted.flatMap(Struct.get('lists')));
                     const listed = yield* Effect.forEach(fileLists, (at) =>
                         Effect.map(
-                            NxWorkspace.read(resolve(workspaceRoot, at)),
+                            Cache.get(fileListCache, at),
                             Option.match({
                                 onNone: Array.empty<string>,
                                 onSome: (text) =>
@@ -311,24 +328,14 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                                 .flatMap((raw) => Array.fromNullishOr(UndefinedOr.map(expand(raw), (at) => Xcconfig.locate(root, at))))
                                 .filter(NxWorkspace.isWorkspacePath),
                         ),
-                        (at) =>
-                            fs.stat(resolve(workspaceRoot, at)).pipe(
-                                Effect.map(({ type }) => type === 'File'),
-                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-                            ),
+                        (at) => Cache.get(isFileCache, at),
                         { concurrency: 'unbounded' },
                     );
                     const plistPath = resolvedEntries.find(({ setting }) => setting === 'INFOPLIST_FILE')?.ref.path;
                     const installable = target['product-type'] !== undefined && APPLICATION_TYPES.has(target['product-type']) && Option.getOrUndefined(resolved('SKIP_INSTALL')) !== 'YES';
                     const installed: readonly [string, string | undefined] | undefined = yield* installable
                         ? Effect.gen(function* () {
-                              const rawFeed =
-                                  plistPath !== undefined && (yield* fs.exists(resolve(workspaceRoot, plistPath)))
-                                      ? yield* fs.readFileString(resolve(workspaceRoot, plistPath)).pipe(
-                                            Effect.mapError(failWith(plistPath, 'unreadable')),
-                                            Effect.flatMap((plistText) => readPlistString(plistPath, plistText, 'SUFeedURL')),
-                                        )
-                                      : undefined;
+                              const rawFeed = plistPath === undefined ? undefined : yield* Cache.get(plistFeedCache, plistPath);
                               return yield* UndefinedOr.match(rawFeed !== undefined && rawFeed.length > 0 ? rawFeed : undefined, {
                                   onDefined: (feed) => {
                                       const expanded = expand(feed);

@@ -1,9 +1,9 @@
-import { dirname, extname, join, posix, relative, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
+import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject, isCI } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
 import { Array, Cause, Clock, Config, Duration, Effect, FileSystem, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
@@ -16,7 +16,7 @@ const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plu
 const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
 const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
-const TOOLS_RELEASE = /^\/\/ ?swift-tools-version: ?(?<major>\d+)\.(?<minor>\d+)/v;
+const TOOLS_RELEASE = /^\u{FEFF}?\/\/\s*swift-tools-version:\s*(?<major>\d+)\.(?<minor>\d+)/v;
 const LITERAL_PATH = /"(?<path>[^\n"\/\\]+(?:\/[^\n"\/\\]+)+)"/gv;
 const BUILD_CACHING = { flag: '--enable-build-caching', text: '6.5', rank: 6005 } as const;
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
@@ -73,40 +73,55 @@ class NewerToolsError extends Schema.TaggedError<NewerToolsError, { readonly bra
 const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
 
 const toolchain = Effect.fnUntraced(function* (workspaceRoot: string) {
-    const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
-    const swift = yield* Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option);
-    const developer = yield* Effect.fromOption(swift).pipe(Effect.andThen(Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())])), Effect.tap(fs.access), Effect.option);
-    const located = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
-    const selected = yield* Effect.fromOption(Option.liftPredicate(located, Array.isReadonlyArrayNonEmpty)).pipe(
-        Effect.flatMap((files) =>
-            NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected }).read(
-                Record.map(selection, Option.getOrNull),
-                hashObject(files.map((at) => [at, hashFile(at)])),
-                Effect.all(
-                    {
-                        swift: Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(Effect.tap(fs.access)),
-                        compilerVersion: runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
-                            Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
-                            Effect.map(Struct.get('compilerVersion')),
-                        ),
-                    },
-                    { concurrency: 'unbounded' },
-                ),
-            ),
-        ),
-        Effect.option,
-    );
-    const installed = located.length === 0 ? [] : Array.dedupe([...located, ...Option.toArray(selected).map(Struct.get('swift'))]);
-    const compiler = Option.map(selected, Struct.get('compilerVersion'));
-    return { developer, installed, compiler: Option.flatMap(compiler, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compiler)], ...Record.toEntries(Record.map(selection, Option.getOrNull))]) };
+    const selectedEnv = Record.map(selection, Option.getOrNull);
+    return yield* platform === 'darwin'
+        ? Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const swift = yield* Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option);
+              const developer = yield* Effect.fromOption(swift).pipe(
+                  Effect.andThen(Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())])),
+                  Effect.tap(fs.access),
+                  Effect.option,
+              );
+              const located = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
+              const locatedHashes = located.map((at) => [at, hashFile(at)] as const);
+              const selected = yield* Effect.fromOption(Option.liftPredicate(located, Array.isReadonlyArrayNonEmpty)).pipe(
+                  Effect.flatMap(() =>
+                      NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected }).read(
+                          selectedEnv,
+                          hashObject(locatedHashes),
+                          Effect.all(
+                              {
+                                  swift: Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(Effect.tap(fs.access)),
+                                  compilerVersion: runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
+                                      Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
+                                      Effect.map(Struct.get('compilerVersion')),
+                                  ),
+                              },
+                              { concurrency: 'unbounded' },
+                          ),
+                      ),
+                  ),
+                  Effect.option,
+              );
+              const extraSwift = selected.pipe(
+                  Option.map(Struct.get('swift')),
+                  Option.filter((at) => !located.includes(at)),
+              );
+              const installed = [...located, ...Option.toArray(extraSwift)];
+              const installedHashes = [...locatedHashes, ...Option.toArray(extraSwift).map((at) => [at, hashFile(at)] as const)];
+              const compiler = Option.map(selected, Struct.get('compilerVersion'));
+              return { developer, installed, compiler: Option.flatMap(compiler, released(COMPILER_RELEASE)), stamp: hashObject([...installedHashes, ['compilerVersion', Option.getOrNull(compiler)], ...Record.toEntries(selectedEnv)]) };
+          })
+        : Effect.succeed({ developer: Option.none<string>(), installed: Array.empty<string>(), compiler: Option.none<{ readonly text: string; readonly rank: number }>(), stamp: hashObject([['compilerVersion', null], ...Record.toEntries(selectedEnv)]) });
 });
 
 const scratch = (cacheRoot: string) => (folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
 
 // --- [PACKAGES]
 
-const manifestSources = (file: string) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')];
+const manifestSources = (file: string) => [escapeGlob(file), posix.join(escapeGlob(posix.dirname(file)), 'Package@swift-*.swift')];
 
 const resolveTargetPath = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, target: { readonly name: string; readonly type: string; readonly path?: string | null }, singleRegular: boolean) {
     const fs = yield* FileSystem.FileSystem;
@@ -129,14 +144,18 @@ const SwiftPackage = {
         const deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(limit);
         const expired = (file: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, file);
         const [{ developer, installed, compiler, stamp }, sources] = yield* Effect.all(
-            [toolchain(workspaceRoot), Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, manifests.map(manifestSources)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Swift package manifests') })],
+            [
+                toolchain(workspaceRoot),
+                manifests.length === 0 || platform !== 'darwin' ? Effect.succeed(Array.empty<string>()) : Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, manifests.map(manifestSources)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Swift package manifests') }),
+            ],
             { concurrency: 'unbounded' },
         ).pipe(Effect.timeoutOrElse({ duration: limit, orElse: () => expired(workspaceRoot) }));
         const sourceHashes = new Map(Array.zip(manifests, sources));
         const scratchFor = scratch(cacheRoot);
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
-        const dump = (file: string) =>
-            dumps.read(
+        const dump = (file: string) => {
+            const folder = posix.dirname(file);
+            return dumps.read(
                 { file },
                 hashObject([sourceHashes.get(file) ?? '', stamp]),
                 Clock.monotonicTimeNanos.pipe(
@@ -145,44 +164,63 @@ const SwiftPackage = {
                         (left) => left > 0n,
                         () => expired(file),
                     ),
-                    Effect.flatMap((left) => run(['swift', 'package', '--package-path', dirname(file), '--scratch-path', scratchFor(dirname(file)), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot, within: Duration.nanos(left) })),
+                    Effect.flatMap((left) => runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratchFor(folder), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot, within: Duration.nanos(left) })),
                     Effect.catchTag('TimeoutError', () => expired(file)),
                     Effect.map(Struct.get('stdout')),
                 ),
             );
+        };
         return {
             developer,
             installed,
             dump,
             read: Effect.fnUntraced(function* (file: string) {
-                const tools = released(TOOLS_RELEASE)(yield* (yield* FileSystem.FileSystem).readFileString(resolve(workspaceRoot, file)));
+                const fs = yield* FileSystem.FileSystem;
+                const tools = released(TOOLS_RELEASE)(yield* fs.readFileString(resolve(workspaceRoot, file)));
                 const required = [...Option.toArray(tools).map((held) => ({ ...held, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
                 yield* compiler.pipe(
                     Option.flatMap((running) => Array.findFirst(required, ({ rank }) => rank > running.rank).pipe(Option.map((held) => [held, running] as const))),
                     Option.match({ onNone: () => Effect.void, onSome: ([held, running]) => Effect.fail(new NewerToolsError({ message: `${file}: ${held.subject} needs Swift ${held.text}, and ${TOOLCHAIN_ENVIRONMENT.join(', ')} select Swift ${running.text}` })) }),
                 );
                 const dumped = yield* decodeDumped(yield* dump(file));
-                const folder = dirname(file);
+                const folder = posix.dirname(file);
                 const singleRegular = dumped.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
-                const resolvedTargets = yield* Effect.forEach(dumped.targets, (target) => Effect.map(resolveTargetPath(workspaceRoot, folder, target, singleRegular), (path) => ({ ...target, path })));
+                const resolvedTargets = yield* Effect.forEach(dumped.targets, (target) => Effect.map(resolveTargetPath(workspaceRoot, folder, target, singleRegular), (path) => ({ ...target, path })), { concurrency: 'unbounded' });
                 const targetDirs = resolvedTargets.map(({ path }) => NxWorkspace.normalizeRoot(posix.join(folder, path)));
-                const globOf = (dir: string) => (dir === '.' ? '**/*' : posix.join(escapeGlob(dir), '**/*'));
-                const listings = Array.dedupe(targetDirs).map(globOf);
-                const fileGroups = listings.length > 0 ? yield* Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, targetDirs.map(globOf)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package sources') }) : [];
+                const uniqueDirs = Array.dedupe(targetDirs);
+                const listings = uniqueDirs.map((dir) => (dir === '.' ? '**/*' : posix.join(escapeGlob(dir), '**/*')));
+                const fileGroups = listings.length > 0 ? yield* Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, listings), catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package sources') }) : [];
+                const filesByDir = new Map(Array.zip(uniqueDirs, fileGroups));
                 const reads = yield* Effect.forEach(
                     resolvedTargets,
                     ({ type }, index) =>
-                        Effect.forEach(type === 'plugin' ? (fileGroups[index] ?? []).filter((entry) => extname(entry) === '.swift') : [], (entry) => FileSystem.FileSystem.use((fs) => fs.readFileString(resolve(workspaceRoot, entry)))).pipe(
-                            Effect.map((texts) => Array.dedupe(texts.flatMap((text) => text.matchAll(LITERAL_PATH).toArray()).flatMap(({ groups }) => Array.fromNullishOr(groups?.['path']))).map((path) => posix.join(folder, path))),
-                            Effect.flatMap(
-                                Effect.filter((path) =>
-                                    FileSystem.FileSystem.use((fs) => fs.stat(resolve(workspaceRoot, path))).pipe(
-                                        Effect.map((found) => found.type === 'File'),
-                                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-                                    ),
-                                ),
-                            ),
-                        ),
+                        type === 'plugin'
+                            ? Effect.forEach(
+                                  (filesByDir.get(targetDirs[index] ?? '') ?? []).filter((entry) => posix.extname(entry) === '.swift'),
+                                  (entry) => fs.readFileString(resolve(workspaceRoot, entry)),
+                                  { concurrency: 'unbounded' },
+                              ).pipe(
+                                  Effect.map((texts) =>
+                                      Array.dedupe(
+                                          texts
+                                              .flatMap((text) => text.matchAll(LITERAL_PATH).toArray())
+                                              .flatMap(({ groups }) => Array.fromNullishOr(groups?.['path']))
+                                              .map((path) => posix.join(folder, path))
+                                              .filter(NxWorkspace.isWorkspacePath),
+                                      ),
+                                  ),
+                                  Effect.flatMap(
+                                      Effect.filter(
+                                          (path) =>
+                                              fs.stat(resolve(workspaceRoot, path)).pipe(
+                                                  Effect.map((found) => found.type === 'File'),
+                                                  Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                                              ),
+                                          { concurrency: 'unbounded' },
+                                      ),
+                                  ),
+                              )
+                            : Effect.succeed(Array.empty<string>()),
                     { concurrency: 'unbounded' },
                 );
                 const targetNames = new Set(resolvedTargets.map(Struct.get('name')));
@@ -201,13 +239,13 @@ const SwiftPackage = {
                 }));
                 const targets = resolvedTargets.map((target, index) => {
                     const targetDir = targetDirs[index] ?? posix.join(folder, target.path);
-                    const excluded = target.exclude.map((entry) => posix.join(targetDir, entry));
-                    const listed = fileGroups[index] ?? [];
+                    const excluded = target.exclude.map((entry) => NxWorkspace.normalizeRoot(posix.join(targetDir, entry)));
+                    const listed = filesByDir.get(targetDir) ?? [];
                     const found = listed
                         .filter((entry) => !excluded.some((skip) => entry === skip || entry.startsWith(`${skip}/`)))
-                        .map((entry) => relative(targetDir, entry))
+                        .map((entry) => posix.relative(targetDir, entry))
                         .toSorted();
-                    const isClang = !found.some((e) => extname(e) === '.swift') && found.some((e) => C_FAMILY_EXTENSIONS.has(extname(e)));
+                    const isClang = !found.some((e) => posix.extname(e) === '.swift') && found.some((e) => C_FAMILY_EXTENSIONS.has(posix.extname(e)));
                     const moduleType = Record.get(FIXED_MODULE_TYPES, target.type).pipe(Option.getOrElse(() => (isClang ? ('ClangTarget' as const) : ('SwiftTarget' as const))));
                     const targetDependencies = Array.dedupe(target.dependencies.flatMap(({ byName, target: dep }) => Array.fromNullishOr(byName?.[0] ?? dep?.[0]).filter((name) => targetNames.has(name))));
                     const productDependencies: readonly { readonly used: string; readonly owner: string | null }[] = target.dependencies.flatMap(({ product, byName }) => [
@@ -223,7 +261,7 @@ const SwiftPackage = {
                         path: target.path,
                         sources: found,
                         reads: reads[index] ?? [],
-                        shaders: listed.some((entry) => extname(entry) === '.metal'),
+                        shaders: listed.some((entry) => posix.extname(entry) === '.metal'),
                         exclude: target.exclude,
                         pkgConfig: target.pkgConfig?.match(/\S+/gv) ?? [],
                         publicHeadersPath: target.publicHeadersPath ?? undefined,

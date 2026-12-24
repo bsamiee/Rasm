@@ -25,13 +25,13 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 });
 
 const runSanitized = Object.assign(
-    Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
+    Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: Parameters<typeof run>[1]) {
         const fs = yield* FileSystem.FileSystem;
         const named = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
         const products = argv.includes('build-for-testing') ? named('-testProductsPath').at(-1) : undefined;
         const locks = Array.dedupe(LOCKED_FLAGS.flatMap(named)).toSorted();
         yield* Effect.forEach(locks, (at) => Runtime.hold(`${at}.lock`), { discard: true });
-        const staged = products === undefined ? undefined : join(yield* fs.makeTempDirectoryScoped({ directory: dirname(products) }), basename(products));
+        const staged = products === undefined ? undefined : join(yield* fs.makeDirectory(dirname(products), { recursive: true }).pipe(Effect.andThen(fs.makeTempDirectoryScoped({ directory: dirname(products) }))), basename(products));
         const destination = argv.lastIndexOf('-testProductsPath');
         const prefixMapping =
             options?.cwd !== undefined && basename(argv[0]) === 'xcodebuild' && argv.some((word) => Predicate.isString(word) && XCODE_BUILD_ACTIONS.has(word)) && !argv.some((word) => Predicate.isString(word) && word.startsWith('SWIFT_OTHER_PREFIX_MAPPINGS='))
