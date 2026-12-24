@@ -5,7 +5,7 @@ project(rasm-rhino-values-tests LANGUAGES CXX OBJCXX)
 # --- [BOUNDARY]
 
 add_executable(rasm-rhino-boundary-tests boundary_test.mm callbacks_test.mm)
-target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
+target_sources(rasm-rhino-boundary-tests PRIVATE "$<LIST:FILTER,$<TARGET_OBJECTS:rasm-rhino-values>,INCLUDE,callbacks>")
 set_target_properties(rasm-rhino-boundary-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 target_link_libraries(rasm-rhino-boundary-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
 target_frameworks(rasm-rhino-boundary-tests PRIVATE Foundation CoreFoundation)

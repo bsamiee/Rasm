@@ -10,7 +10,7 @@ include(consumer)
 
 # --- [INTERFACE]
 
-test_consumer(rasm-denoising SYMBOLS metal_)
+test_consumer(rasm-denoising)
 
 # --- [RUNTIME]
 

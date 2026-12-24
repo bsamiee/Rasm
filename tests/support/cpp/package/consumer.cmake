@@ -47,9 +47,9 @@ endfunction()
 # --- [TESTS] ----------------------------------------------------------------------------
 
 function(test_consumer package)
-    cmake_parse_arguments(PARSE_ARGN consumer "" "SYMBOLS" "HOST_DEPENDENCIES")
-    if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES OR NOT consumer_SYMBOLS)
-        message(FATAL_ERROR "Use test_consumer(package SYMBOLS prefix [HOST_DEPENDENCIES install_names...])")
+    cmake_parse_arguments(PARSE_ARGN consumer "" "" "HOST_DEPENDENCIES")
+    if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "Use test_consumer(package [HOST_DEPENDENCIES install_names...])")
     endif()
 
     # --- [HOST_DEPENDENCIES]
@@ -207,8 +207,8 @@ function(test_consumer package)
     add_test(
         NAME exports
         COMMAND
-            "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dsymbols=${consumer_SYMBOLS}" "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}"
-            "-Dapi=${api}" "-Dhost_dependencies=${host_dependencies}" "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json"
-            "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}" "-Dapi=${api}"
+            "-Dhost_dependencies=${host_dependencies}" "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json" "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>" -P
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
     )
 endfunction()

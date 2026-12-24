@@ -3,11 +3,9 @@ import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 const { it } = Workspace;
 

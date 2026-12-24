@@ -58,21 +58,15 @@ const Metal = {
         const root = realpathSync(workspace);
         return !INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name])) && [config, ...group.manifests, ...group.includes, ...group.units, ...group.headers].every((file) => under(existsSync(resolve(root, file)) ? realpathSync(resolve(root, file)) : resolve(root, file), root));
     },
-    groups: (workspace: string, packages: readonly { readonly file: string; readonly decoded: SwiftPackage }[], { probes, includes, headers }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly ShaderGroup[] => {
+    groups: (workspace: string, packages: readonly SwiftPackage[], { probes, includes, headers }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly ShaderGroup[] => {
         const absolute = (at: string) => resolve(workspace, at);
         const isDirectory = (at: string) => statSync(absolute(at), { throwIfNoEntry: false })?.isDirectory() === true;
         const byRoot = new Map(
-            packages.map(({ file, decoded }) => {
-                const folder = dirname(file);
-                const targets = new Map(
-                    decoded.targets.map((target) => {
-                        const dir = join(folder, target.path);
-                        return [target.name, { ...target, file, dir, metal: join(dir, 'Metal') }] as const;
-                    }),
-                );
+            packages.map(({ file, folder, localDependencies, ...held }) => {
+                const targets = new Map(held.targets.map((target) => [target.name, { ...target, file, metal: join(target.at, 'Metal') }] as const));
                 const named = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
-                const products = new Map(decoded.products.map((product) => [product.name, named(product.targets)] as const));
-                return [absolute(folder), { targets, named, products, locals: decoded.localDependencies }] as const;
+                const products = new Map(held.products.map((product) => [product.name, named(product.targets)] as const));
+                return [absolute(folder), { targets, named, products, locals: localDependencies }] as const;
             }),
         );
         const dependencies = new Map(
@@ -86,27 +80,26 @@ const Metal = {
         );
         const targets = [...dependencies.keys()];
         const direct = (target: (typeof targets)[number]) => dependencies.get(target) ?? [];
-        const isNative = ({ moduleType }: (typeof targets)[number]) => moduleType === 'ClangTarget' || moduleType === 'SystemLibraryTarget';
+        const isNative = ({ headerRoot }: (typeof targets)[number]) => headerRoot !== undefined;
         const libraries = targets
-            .filter(({ pluginUsages }) => pluginUsages.some(({ plugin }) => plugin?.[0] === 'MetalShaderPlugin'))
+            .filter(({ targetDependencies, productDependencies }) => [...targetDependencies, ...productDependencies.map(Struct.get('used'))].includes('MetalShaderPlugin'))
             .flatMap((entry): ShaderGroup[] => {
                 const reachable = Reach.from([entry], direct);
                 const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && isDirectory(dep.metal));
                 const linked = direct(entry).filter(isNative);
                 const native = Array.dedupe([entry, ...Reach.from([...linked, ...imported.flatMap(direct).filter(isNative)], direct)]).filter(isNative);
-                const declared = entry.sources.filter((at) => extname(at) === '.metal').map((at) => join(entry.dir, at));
-                const roots = [entry.metal, ...linked.map(Struct.get('dir'))].filter(isDirectory);
+                const declared = entry.sources.filter((at) => extname(at) === '.metal').map((at) => join(entry.at, at));
+                const roots = [entry.metal, ...linked.map(Struct.get('at'))].filter(isDirectory);
                 const units = Array.dedupe([...roots.flatMap((at) => globSync('**/*.metal', { cwd: absolute(at) }).map((s) => join(at, s))), ...declared.filter((at) => existsSync(absolute(at)))]).toSorted();
-                const headerRoots = [...declared.map(dirname), ...native.map(({ moduleType, dir, publicHeadersPath }) => (moduleType === 'ClangTarget' ? join(dir, publicHeadersPath ?? 'include') : dir)), ...imported.map(Struct.get('metal'))];
-                const clang = native.filter(({ moduleType }) => moduleType === 'ClangTarget').flatMap(({ settings, dir }) => settings.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => join(dir, value))));
-                const search = Array.dedupe([...clang, ...(native.length > 0 ? includes : [])]);
+                const headerRoots = [...declared.map(dirname), ...native.flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot)), ...imported.map(Struct.get('metal'))];
+                const search = Array.dedupe([...native.flatMap(Struct.get('searchPaths')), ...(native.length > 0 ? includes : [])]);
                 const owned = Array.dedupe([entry.metal, ...headerRoots]);
                 const patterns = [...owned.map((at) => join(at, '**/*')), ...search.flatMap((at) => (owned.includes(at) ? [] : [join(at, owned.some((child) => under(child, at)) ? '*' : '**/*')]))];
                 return Array.isArrayNonEmpty(units)
                     ? [
                           {
                               name: entry.name,
-                              root: entry.dir,
+                              root: entry.at,
                               units,
                               includes: Array.dedupe([...Array.filter([entry.metal], isDirectory), ...headerRoots, ...search]),
                               pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),

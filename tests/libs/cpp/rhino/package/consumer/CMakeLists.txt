@@ -10,7 +10,7 @@ include(consumer)
 
 # --- [INTERFACE]
 
-test_consumer(rasm-rhino SYMBOLS rhino_ HOST_DEPENDENCIES ${rhino_host_dependencies})
+test_consumer(rasm-rhino HOST_DEPENDENCIES ${rhino_host_dependencies})
 
 # --- [RUNTIME]
 
