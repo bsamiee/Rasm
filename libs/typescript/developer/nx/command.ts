@@ -26,7 +26,7 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
                 ),
             }),
         });
-        return options.dryRun === true ? Console.log(`would run: ${planned}`) : Effect.asVoid(Effect.when(run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }), allowed));
+        return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(allowed), Effect.asVoid);
     };
 }
 

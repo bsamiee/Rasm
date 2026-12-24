@@ -95,7 +95,11 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly toolchain?: typeof Launch.Toolchain.Type;
 };
 type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
-type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metadata'> & { readonly metadata?: ProjectConfiguration['metadata'] & Pick<TargetRow, 'channels'>; readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[]; readonly clean?: CleanContribution };
+type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metadata'> & {
+    readonly metadata?: ProjectConfiguration['metadata'] & Pick<TargetRow, 'channels'>;
+    readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[];
+    readonly clean?: CleanContribution | readonly CleanContribution[];
+};
 type StampTrackers = { readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables: readonly string[] };
 type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.ReadonlyRecord<string, ProjectDefinition>; readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>; readonly edges?: readonly RawProjectGraphDependency[]; readonly warnings?: readonly string[] };
 type PluginContext<Options> = ReturnType<typeof makePluginContext<Options>>;
@@ -103,7 +107,7 @@ type PackageClosure = { readonly workspace: readonly { readonly name: string; re
 type ImportResult = PackageClosure & { readonly files: readonly string[]; readonly edges: readonly (readonly [from: string, to: string])[]; readonly dynamic: readonly (PackageClosure & { readonly name: string })[] };
 type Plugin<Options = unknown> = { readonly Context: PluginContext<Options>; readonly CleanContribution: CleanContribution; readonly ProjectDefinition: ProjectDefinition; readonly TargetRow: TargetRow; readonly NodeResult: NodeResult };
 
-const Limits = Schema.Struct({ os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), ...NxWorkspace.dependencyFields });
+const Limits = Schema.Struct({ os: NxWorkspace.listOf(Schema.String), ...NxWorkspace.dependencyFields });
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
@@ -202,6 +206,18 @@ const spreadTarget = (target: TargetConfiguration, shared: (option: string) => b
         ...(target.outputs !== undefined && { outputs: extendDependencies(target.outputs) }),
         ...(Predicate.isObject(target.options) && { options: spread(target.options) }),
         ...(target.configurations !== undefined && { configurations: Record.map(target.configurations, (held: object) => spread(held)) }),
+    };
+};
+const joinTargets = (earlier: TargetConfiguration, target: TargetConfiguration): TargetConfiguration => {
+    const same = earlier.executor !== undefined && earlier.executor === target.executor;
+    const next = mergeTargetConfigurations(same ? spreadTarget(target, Function.constTrue) : target, earlier, undefined, undefined, undefined, false);
+    const technologies = Array.dedupe([...(earlier.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
+    const descriptions = Array.dedupe([earlier, target].flatMap((described) => Array.fromNullishOr(described.metadata?.description)));
+    return {
+        ...next,
+        ...(next.dependsOn !== undefined && { dependsOn: Array.dedupe(next.dependsOn) }),
+        ...((technologies.length > 0 || descriptions.length > 0) && { metadata: { ...next.metadata, ...(technologies.length > 0 && { technologies }), ...(descriptions.length > 0 && { description: descriptions.join('. ') }) } }),
+        ...(same && (earlier.parallelism === false || target.parallelism === false) && { parallelism: false }),
     };
 };
 const within = <Entry extends object>(entries: readonly Entry[] = [], cwd?: string) => entries.map((entry) => (cwd === undefined || 'executor' in entry ? entry : { cwd, ...(Array.isArray(entry) ? { command: entry } : entry) }));
@@ -591,10 +607,10 @@ const Plugin = Object.assign(
                     cachePath,
                 );
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
-            const manifest = NxWorkspace.findManifest(spec.module);
+            const home = NxWorkspace.findManifest(spec.module);
             const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
             const source = fileURLToPath(spec.module);
-            const module = hashArray([source, ...Array.fromNullishOr(manifest)].map(portable));
+            const module = hashArray([source, ...Array.fromNullishOr(home)].map(portable));
             const hashes = decodeDigestCache(digestCache.get(module)).pipe(
                 Option.filter((held) => held.files.every((file, index) => hashFileMemo(resolve(workspaceRoot, file)) === held.hashes[index])),
                 Option.match({
@@ -603,9 +619,9 @@ const Plugin = Object.assign(
                         const { files: loaded, installed } = imports({
                             workspaceRoot,
                             files: [source, ...Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(spec.module).resolve)('#/worker')), import.meta.filename],
-                            follow: (at: string) => !isInstalled(realpathMemo(at)) || (manifest !== undefined && NxWorkspace.isContained(relative(dirname(manifest), at))),
+                            follow: (at: string) => !isInstalled(realpathMemo(at)) || (home !== undefined && NxWorkspace.isContained(relative(dirname(home), at))),
                         });
-                        const read = [...Array.fromNullishOr(manifest), ...loaded.filter((at) => !at.endsWith('/**/*')), ...installed];
+                        const read = [...Array.fromNullishOr(home), ...loaded.filter((at) => !at.endsWith('/**/*')), ...installed];
                         const found = read.map(hashFileMemo);
                         digestCache.set(module, { files: read.map(portable), hashes: found });
                         (getDaemonClientEnvGeneration() === envGen ? [digestCache] : []).forEach((held) => held.writeToDisk());
@@ -675,44 +691,30 @@ const Plugin = Object.assign(
                         const suite = SUITES.has(verb);
                         const launch = (suite || verb === 'bench' || row.channels !== undefined) && executor !== undefined && !executor.startsWith('nx:');
                         const settings = { ...((launch || verb === 'check') && executor === RUN && { keepGoing: true }), ...(Predicate.isObject(options) && options), ...(row.channels !== undefined && { channels: row.channels }) };
-                        const whole = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
-                        const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
+                        const base = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
                         const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: LAUNCH, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
                     });
-                    const merged = Array.reduce(rows, Record.empty<string, TargetConfiguration>(), (held, { name, target }) => ({
-                        ...held,
-                        [name]: Option.match(Record.get(held, name), {
-                            onNone: () => target,
-                            onSome: (earlier): TargetConfiguration => {
-                                const same = earlier.executor !== undefined && earlier.executor === target.executor;
-                                const next = mergeTargetConfigurations(same ? spreadTarget(target, Function.constTrue) : target, earlier, undefined, undefined, undefined, false);
-                                const technologies = Array.dedupe([...(earlier.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
-                                const descriptions = Array.dedupe([earlier, target].flatMap((described) => Array.fromNullishOr(described.metadata?.description)));
-                                return {
-                                    ...next,
-                                    ...(next.dependsOn !== undefined && { dependsOn: Array.dedupe(next.dependsOn) }),
-                                    ...((technologies.length > 0 || descriptions.length > 0) && { metadata: { ...next.metadata, ...(technologies.length > 0 && { technologies }), ...(descriptions.length > 0 && { description: descriptions.join('. ') }) } }),
-                                    ...(same && (earlier.parallelism === false || target.parallelism === false) && { parallelism: false }),
-                                };
-                            },
-                        }),
-                    }));
+                    const merged = Array.reduce(rows, Record.empty<string, TargetConfiguration>(), (held, { name, target }) => ({ ...held, [name]: Option.match(Record.get(held, name), { onNone: () => target, onSome: (earlier) => joinTargets(earlier, target) }) }));
                     const declared = Record.map(merged, (target): TargetConfiguration => {
                         const states = Array.filterMap([target.options, ...Record.values<string, unknown>(target.configurations ?? {})], Filter.fromPredicateOption(decodeStatedOutputs));
-                        return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((i) => `{options.outputs.${i}}`) }), ...target };
+                        return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((i) => `{options.outputs.${i}}`) }), ...(SEQUENCED_EXECUTORS.has(target.executor ?? '') ? spreadTarget(target) : target) };
                     });
                     const releaseTargets = Array.dedupe(rows.filter(Struct.get('release')).map(Struct.get('name')));
-                    const { cwd, commands, cacheCommands, patterns, cachePatterns, ...cleaned }: CleanContribution = clean ?? {};
-                    const removals = { ...(commands !== undefined && { commands: within(commands, cwd) }), ...(patterns !== undefined && { patterns }), ...(cacheCommands !== undefined && { cacheCommands: within(cacheCommands, cwd) }), ...(cachePatterns !== undefined && { cachePatterns }) };
+                    const cleans = Array.ensure<CleanContribution>(clean ?? []);
+                    const cleaning = Array.map(Array.isReadonlyArrayNonEmpty(cleans) ? cleans : Array.of<CleanContribution>({}), ({ cwd, commands, cacheCommands, patterns, cachePatterns, ...cleaned }): TargetConfiguration => ({
+                        executor: `${NxWorkspace.library.name}:clean`,
+                        ...cleaned,
+                        metadata: { ...technologyOf(spec.technology), ...cleaned.metadata },
+                        options: { ...(commands !== undefined && { commands: within(commands, cwd) }), ...(patterns !== undefined && { patterns }), ...(cacheCommands !== undefined && { cacheCommands: within(cacheCommands, cwd) }), ...(cachePatterns !== undefined && { cachePatterns }) },
+                        configurations: { cache: { cache: true } },
+                    }));
                     const extra: Record.ReadonlyRecord<string, TargetConfiguration> = {
                         ...(releaseTargets.length > 0 && { [targetName('attach')]: { executor: `${NxWorkspace.library.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} }, metadata: technologyOf(spec.technology) } }),
-                        ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || clean !== undefined) && {
-                            [targetName('clean')]: { ...spreadTarget({ executor: `${NxWorkspace.library.name}:clean`, ...cleaned, metadata: { ...technologyOf(spec.technology), ...cleaned.metadata }, options: removals, configurations: { cache: { cache: true } } }), inputs: [] },
-                        }),
+                        ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || cleans.length > 0) && { [targetName('clean')]: { ...spreadTarget(Array.reduce(Array.tailNonEmpty(cleaning), Array.headNonEmpty(cleaning), joinTargets)), inputs: [] } }),
                     };
                     const combined = Record.union(declared, extra, mergeTargetConfigurations);
                     const resolvedRelease = release !== undefined && versionActions !== undefined && release.version?.versionActions === undefined ? { ...release, version: { versionActions, ...release.version } } : release;

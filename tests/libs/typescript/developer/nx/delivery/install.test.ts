@@ -16,7 +16,7 @@ const test = Workspace.it.extend('installed', ({ workspace }) => {
     return {
         at,
         read: (folder: string) => Record.fromEntries([...workspace.files()].filter((file) => file.startsWith(`${folder}${sep}`)).map((file) => [file.slice(folder.length + 1), readFileSync(at(file), 'utf-8')] as const)),
-        run: (pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, Error>) =>
+        run: (pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, Error, Runtime['Services']>) =>
             Runtime(install(pairs, prepare))
                 .then(() => undefined)
                 .catch((error: unknown) => error),

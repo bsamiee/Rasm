@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { constants, type Dirent } from 'node:fs';
 import { chmod, cp, lstat, readdir } from 'node:fs/promises';
 import { type } from 'node:os';
 import process, { pid } from 'node:process';
-import { promisify } from 'node:util';
+import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
 import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
@@ -35,10 +34,6 @@ const discard = Effect.fnUntraced(function* (folder: string) {
     const [fs, { join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     yield* Effect.when(Effect.andThen(unseal(folder), fs.remove(folder, { recursive: true, force: true })), fs.exists(join(folder, MARK)));
 });
-
-const isEnded = (owner: number) => Option.exists(Result.getFailure(Result.try({ try: () => process.kill(owner, 0), catch: (cause) => cause })), (cause) => Predicate.hasProperty(cause, 'code') && cause.code === 'ESRCH');
-
-const copy = (from: string, to: string) => Effect.uninterruptible(io<unknown>('cp', from, () => (type() === 'Darwin' ? promisify(execFile)('/bin/cp', ['-cpR', from, to]) : cp(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))));
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
     const [fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -71,7 +66,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* copy(origin, artifact);
+                    yield* Effect.uninterruptible(type() === 'Darwin' ? run(['/bin/cp', '-cpR', origin, artifact]) : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
                     yield* unseal(folder);
                     yield* prepare(artifact, destination);
                     return yield* io('lstat', artifact, () => lstat(artifact));
@@ -86,16 +81,13 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     yield* Effect.forEach(
         staged,
         Effect.fnUntraced(function* ({ at, folder, artifact, previous, made }) {
-            const retain = (cause: unknown) => Effect.andThen(fs.remove(join(folder, MARK)), Effect.die(new Error(`Could not restore ${at}. Previous installation remains at ${previous}`, { cause })));
-            const clear = fs.remove(at, { recursive: true, force: true });
-            const aside = fs.rename(at, previous);
-            yield* Effect.acquireRelease(
-                (Option.exists(made, (stats) => stats.isFile()) ? Effect.catch(fs.link(at, previous), () => aside) : aside).pipe(
-                    Effect.as(true),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-                ),
-                (held, exit) => Effect.orDie(Exit.match(exit, { onSuccess: () => Effect.void, onFailure: () => (held ? Effect.catch(Effect.andThen(clear, fs.rename(previous, at)), retain) : clear) })),
+            const restore = fs.remove(at, { recursive: true, force: true }).pipe(
+                Effect.andThen(Effect.when(fs.rename(previous, at), fs.exists(previous))),
+                Effect.catch((error) => fs.remove(join(folder, MARK)).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${at}. Previous installation remains at ${previous}`, { cause: error }))))),
+                Effect.orDie,
             );
+            const aside = fs.rename(at, previous);
+            yield* Effect.acquireRelease((Option.exists(made, (stats) => stats.isFile()) ? Effect.catch(fs.link(at, previous), () => aside) : aside).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)), (_, exit) => (Exit.isSuccess(exit) ? Effect.void : restore));
             yield* Option.isSome(made) ? fs.rename(artifact, at) : Effect.void;
         }),
         { discard: true },
@@ -106,7 +98,10 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             Array.map((name) => ({ at: join(directory, name), owner: STAGING.exec(name)?.groups?.['owner'] })),
         ),
     );
-    const abandoned = beside.flat().filter(({ owner }) => owner !== undefined && isEnded(Number(owner)));
+    const abandoned = beside.flat().filter(({ owner }) => {
+        const signalled = Result.try({ try: () => owner === undefined || process.kill(Number(owner), 0), catch: (cause) => cause });
+        return Result.isFailure(signalled) && Predicate.hasProperty(signalled.failure, 'code') && signalled.failure.code === 'ESRCH';
+    });
     yield* Effect.forEach(abandoned, ({ at }) => Effect.ignore(discard(at)), { discard: true });
 }, Effect.scoped);
 
