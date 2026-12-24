@@ -3,6 +3,7 @@ import type { KuraOptions } from 'kura-pdf-wasm';
 import { Finding } from '#/conformance/finding';
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -92,6 +93,7 @@ class Kura extends Context.Service<Kura>()('@rasm/pdf/conformance/kura', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeDate = Schema.encodeSync(PdfObject.Date);
 const decodeRejected = Schema.decodeUnknownOption(Rejected);
 const decodeStandard = Schema.decodeUnknownOption(Standard);
 const decodeChecked = Schema.decodeUnknownEffect(Checked);
@@ -108,12 +110,7 @@ const wasm = Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js
                     engine.convert(
                         input,
                         Option.getOrElse(level, () => ''),
-                        {
-                            ...options,
-                            ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => (Array.isArray(objects) ? objects.join(',') : objects)) }),
-                            now: `D:${DateTime.formatIso(now).replaceAll(/[\-:T]|\.\d+/gv, '')}`,
-                            ...(embedSource === true && { embedSource: input }),
-                        },
+                        { ...options, ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => (Array.isArray(objects) ? objects.join(',') : objects)) }), now: encodeDate(now), ...(embedSource === true && { embedSource: input }) },
                     ),
                 catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),
             });

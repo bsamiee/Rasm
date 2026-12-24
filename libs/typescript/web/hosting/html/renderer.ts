@@ -41,9 +41,12 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
                 };
             }),
         );
+        const defaultStrip = Option.fromUndefinedOr(noncePlaceholder).pipe(Option.filter(String.isNonEmpty), Option.map(nonceAttribute));
         return {
             shell: cache ? yield* Cache.makeWith(readTemplate, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }).pipe(Effect.map((cached) => (path: string) => Cache.get(cached, path))) : readTemplate,
             defaults: { budget, noncePlaceholder, responses },
+            stripNonce: (template: string, override?: string): string =>
+                (override === undefined || override === noncePlaceholder ? defaultStrip : Option.liftPredicate(override, String.isNonEmpty).pipe(Option.map(nonceAttribute))).pipe(Option.match({ onNone: () => template, onSome: (pattern) => template.replaceAll(pattern, '') })),
             cacheControl: yield* Option.fromUndefinedOr(cacheControl).pipe(Option.map(encodePolicy), Effect.transposeOption, Effect.orDie),
         };
     }),
@@ -62,15 +65,13 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
             readonly tags?: readonly string[] | undefined;
         } = {},
     ) {
-        const { shell, defaults, cacheControl } = yield* Renderer;
+        const { shell, defaults, stripNonce, cacheControl } = yield* Renderer;
         const { headers, nonces } = yield* (options.responses ?? defaults.responses).issue();
         const template = yield* shell(options.template ?? '/');
         const rendered = yield* HtmlServer.renderToHtml(component, props, { budget: options.budget ?? defaults.budget, key: options.key, static: options.static, includeProps: options.includeProps, nonce: Option.getOrUndefined(nonces.style) });
         yield* Effect.forEach(rendered.failures, (failure) => Effect.logError('Server render reported a component failure', failure.cause).pipe(Effect.annotateLogs({ component: component.definition.name, path: failure.path, in: failure.in })), { discard: true });
-        const placeholder = options.noncePlaceholder ?? defaults.noncePlaceholder;
         const html = yield* Effect.try({
-            try: () =>
-                HtmlServer.document(Option.isNone(nonces.script) && placeholder !== undefined && placeholder !== '' ? template.replaceAll(new RegExp(`\\s+nonce=(["'])${RegExp.escape(placeholder)}\\1`, 'giu'), '') : template, rendered, { nonce: Option.getOrUndefined(nonces.script), noncePlaceholder: placeholder }),
+            try: () => HtmlServer.document(Option.isNone(nonces.script) ? stripNonce(template, options.noncePlaceholder) : template, rendered, { nonce: Option.getOrUndefined(nonces.script), noncePlaceholder: options.noncePlaceholder ?? defaults.noncePlaceholder }),
             catch: HostingError.from({ _tag: 'Invalid' }, component.definition.name),
         });
         return HttpServerResponse.text(html, {
@@ -85,6 +86,11 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodePolicy = Schema.encodeEffect(CacheControl);
+
+const nonceAttribute = (placeholder: string) => {
+    const escaped = RegExp.escape(placeholder);
+    return new RegExp(`\\s+nonce\\s*=\\s*(?:(["'])${escaped}\\1|${escaped}(?=[\\s/>]))`, 'giu');
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

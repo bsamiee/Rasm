@@ -634,7 +634,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
                 ).catch(($, e, next) => recoverHook($, { e, next, refuse: (): EventResult<'agent.offer'> => ({ isOffered: false }) }));
             }),
             Option.map(Option.liftPredicate(Array.dedupe(Record.toEntries(state.commands).flatMap(([key, { spec }]) => [key, ...(spec.aliases ?? [])])), Array.isReadonlyArrayNonEmpty), (commands) => () => {
-                on('command.run', { command: new RegExp(`^(?:${commands.map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
+                on('command.run', { command: commands }, ($, e, next) =>
                     serveEntry($, {
                         state,
                         e,

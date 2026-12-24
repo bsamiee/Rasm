@@ -1,4 +1,5 @@
 import { run } from '@rasm/process/child/run';
+import { Signal } from '@rasm/process/posix/signal';
 import { ProcessTree } from '@rasm/process/tree';
 import { Array, Config, Context, Data, DateTime, Effect, FileSystem, Option, Path, Schema, SchemaTransformation, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -56,7 +57,7 @@ class Detached extends Context.Service<Detached>()('@rasm/claude-harness/session
         const copy = yield* random.uuidV7();
         const read = (prefix: string) => Effect.flatMap(store.keys, (keys) => Effect.forEach(keys.filter(String.startsWith(prefix)), (entry) => store.get(entry, DetachedChild).pipe(Effect.option, Effect.map(Option.flatten)), { concurrency: 'unbounded' })).pipe(Effect.map(Array.getSomes));
         const shell = (script: string, words: readonly CommandLine.Word[], options: ChildProcess.CommandOptions = {}) => run(ChildProcess.make('bash', ['-c', script, 'bash', ...words], options)).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));
-        const kill = (child: DetachedChild, signal: ChildProcess.Signal) => engine.process.run(['kill', '-s', signal.replace(/^SIG/v, ''), '--', `-${child.pid}`]).pipe(Effect.ignore({ log: 'Warn', message: `signal ${signal} to process group ${child.pid} failed` }));
+        const kill = (child: DetachedChild, signal: ChildProcess.Signal) => engine.process.run(['kill', '-s', Signal.shortName(signal), '--', `-${child.pid}`]).pipe(Effect.ignore({ log: 'Warn', message: `signal ${signal} to process group ${child.pid} failed` }));
         const release = (child: DetachedChild) => engine.process.run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec rm -rf -- "$1"`, 'bash', child.folder]).pipe(Effect.andThen(store.remove(child.entry)));
         const stop = (child: DetachedChild) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child)));
         const started = (pids: readonly number[]) => ProcessTree.started(pids).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));

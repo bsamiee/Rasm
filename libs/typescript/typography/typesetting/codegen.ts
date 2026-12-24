@@ -47,7 +47,10 @@ const encodePattern = Schema.encodeEffect(PatternJson);
 const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
     const fs = yield* FileSystem.FileSystem;
     const at = (kind: keyof typeof HYPHENATION.folders, ...name: readonly string[]) => join(data, 'tex-hyphen', HYPHENATION.folders[kind], ...name);
-    const tags = Array.filterMap(yield* fs.readDirectory(at('patterns')), (name) => decodePatternFile(name)).map(([, tag]) => tag);
+    const tags = Array.sort(
+        Array.filterMap(yield* fs.readDirectory(at('patterns')), (name) => decodePatternFile(name)).map(([, tag]) => tag),
+        Order.String,
+    );
     const sources = yield* Effect.forEach(
         tags,
         Effect.fnUntraced(function* (tag) {
@@ -214,7 +217,7 @@ const italicMappings = Effect.fnUntraced(function* ({ data }: { readonly data: s
 
 const macEncodings = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
     const mappings = join(data, 'apple-mappings');
-    const scripts = yield* FileSystem.FileSystem.use((fs) => fs.readDirectory(mappings)).pipe(Effect.flatMap(Effect.forEach((file) => Effect.map(read(mappings, file), (mapping) => ({ name: parse(file).name, mapping })), { concurrency: 'unbounded' })));
+    const scripts = yield* FileSystem.FileSystem.use((fs) => fs.readDirectory(mappings)).pipe(Effect.map(Array.sort(Order.String)), Effect.flatMap(Effect.forEach((file) => Effect.map(read(mappings, file), (mapping) => ({ name: parse(file).name, mapping })), { concurrency: 'unbounded' })));
     return render([
         `const MacEncodings: { readonly [script in ${scripts.map(({ name }) => Codegen.literal(name)).join(' | ')}]: { readonly characters: string; readonly leads: ReadonlySet<number> } } = {\n${scripts
             .map(({ name, mapping }) => {

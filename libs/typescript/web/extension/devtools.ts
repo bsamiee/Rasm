@@ -16,26 +16,31 @@ const observeDevTools = (key: string, want: DevToolsWant) => {
             .map((node) => node.textContent.trim())
             .filter((text) => text.length > 0);
     const before = new Set(raised());
-    const showing = () =>
-        new Set(
-            document
-                .querySelectorAll('[role=status], [aria-live]')
-                .values()
-                .filter((node) => node.textContent.trim() === want.value),
-        );
-    const held = { stale: showing() };
-    const shows = {
+    const satisfied = {
         Said: () => {
-            const shown = showing();
-            held.stale = held.stale.intersection(shown);
-            return shown.size > held.stale.size;
+            const showing = () =>
+                new Set(
+                    document
+                        .querySelectorAll('[role=status], [aria-live]')
+                        .values()
+                        .filter((node) => node.textContent.trim() === want.value),
+                );
+            const held = { stale: showing() };
+            return () => {
+                const shown = showing();
+                held.stale = held.stale.intersection(shown);
+                return shown.size > held.stale.size;
+            };
         },
-        Present: () => document.querySelector(want.value) !== null,
-        Absent: () => document.querySelector(want.value) === null,
-        Item: () => new URLPattern({ pathname: want.value }).exec(location.href)?.pathname.groups['item'] !== undefined,
-    };
+        Present: () => () => document.querySelector(want.value) !== null,
+        Absent: () => () => document.querySelector(want.value) === null,
+        Item: () => {
+            const pattern = new URLPattern({ pathname: want.value });
+            return () => pattern.exec(location.href)?.pathname.groups['item'] !== undefined;
+        },
+    }[want._tag]();
     const check = () =>
-        shows[want._tag]()
+        satisfied()
             ? resolve()
             : raised()
                   .filter((text) => !before.has(text))

@@ -1,5 +1,5 @@
 import { Locale } from '@rasm/format/locale';
-import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
+import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { DocumentPermission, PDFDocument } from 'mupdf';
 import { Standard } from '#/conformance/standard';
@@ -26,8 +26,6 @@ const FRESH: readonly Xml.Event[] = [
     ...Xml.toEvents({ name: 'x:xmpmeta', namespace: NAMESPACES.x, localName: 'xmpmeta', attributes: { 'xmlns:x': NAMESPACES.x }, children: [{ name: 'rdf:RDF', namespace: NAMESPACES.rdf, localName: 'RDF', attributes: { 'xmlns:rdf': NAMESPACES.rdf }, children: [] }] }),
     PACKET.end,
 ];
-const DATE = /^(?:D:)?(?<year>\d{4})(?<month>\d{2})?(?<day>\d{2})?(?<hour>\d{2})?(?<minute>\d{2})?(?<second>\d{2})?(?:(?<zone>[+\-Z])(?<zoneHour>\d{2})?'?(?<zoneMinute>\d{2})?'?)?$/v;
-const ZONES: Record.ReadonlyRecord<string, number> = { '+': 1, '-': -1, Z: 0 };
 const PERMISSIONS = { print: true, copy: true, edit: true, annotate: true, form: true, accessibility: true, assemble: true, 'print-hq': true } as const satisfies Record<DocumentPermission, true>;
 const CONTAINERS = { Alt: { 'xml:lang': 'x-default' }, Seq: {}, Bag: {} } as const satisfies Record<string, Record.ReadonlyRecord<string, string>>;
 const ENTRIES = { Text: { read: PdfObject.text, write: (document: PDFDocument, value: string) => document.newString(value) }, Name: { read: PdfObject.named, write: (document: PDFDocument, value: string) => document.newName(value) } } as const;
@@ -45,26 +43,6 @@ const FIELDS = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const seconds = (instant: DateTime.Utc) => instant.pipe(DateTime.startOf('second'), DateTime.formatIso).replace(/\.\d+(?=Z$)/v, '');
-
-const PdfDate = Schema.String.pipe(
-    Schema.decodeTo(Schema.DateTimeUtc, {
-        decode: SchemaGetter.transformEffect((text, options) =>
-            pipe(
-                Option.fromNullishOr(DATE.exec(text)?.groups),
-                Option.flatMap(({ zone = 'Z', zoneHour = '0', zoneMinute = '0', ...parts }) =>
-                    Option.all({ local: DateTime.make(Record.map(Record.filter(parts, Predicate.isNotUndefined), Number)), sign: Record.get(ZONES, zone) }).pipe(Option.map(({ local, sign }) => DateTime.subtract(local, { minutes: sign * (Number(zoneHour) * 60 + Number(zoneMinute)) }))),
-                ),
-                Effect.fromOption,
-                Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'ISO 32000-2 date' }, text, options)),
-            ),
-        ),
-        encode: SchemaGetter.transform((instant) => `D:${seconds(instant).replaceAll(/[\-:T]/gv, '')}`),
-    }),
-);
-
-const XmpDate = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform(seconds) }));
-
 const Trapped = Schema.Literals(['True', 'False', 'Unknown']).pipe(Schema.optionalKey);
 
 const spelled = <D extends Schema.Codec<DateTime.Utc, unknown>>(date: D) => ({
@@ -81,8 +59,8 @@ const spelled = <D extends Schema.Codec<DateTime.Utc, unknown>>(date: D) => ({
 
 const Info = Schema.DateTimeUtc.pipe(spelled, Schema.Struct);
 
-const Entries = PdfDate.pipe(spelled, Schema.Struct);
-const Statements = XmpDate.pipe(spelled, Schema.Struct);
+const Entries = PdfObject.Date.pipe(spelled, Schema.Struct);
+const Statements = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((at) => Temporal.Instant.fromEpochMilliseconds(at.epochMilliseconds).toString({ smallestUnit: 'second', roundingMode: 'floor' })) }), spelled, Schema.Struct);
 
 const OutputIntent = Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) });
 

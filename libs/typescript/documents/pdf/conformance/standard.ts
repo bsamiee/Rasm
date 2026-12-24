@@ -1,4 +1,4 @@
-import { Array, DateTime, Equal, Option, pipe, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, type DateTime, Equal, Option, pipe, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
 import type { ValidationProfile } from '#/conformance/page-validation';
 
@@ -83,7 +83,7 @@ const Standard = Object.assign(Literals, {
         const { properties, ...named } = identification(standard);
         const stamped = FAMILIES[facts[standard].family].modified.pipe(
             Option.toArray,
-            Record.fromIterableWith((key) => [key, DateTime.formatIso(at).replace(/\.\d+(?=Z$)/v, '')]),
+            Record.fromIterableWith((key) => [key, Temporal.Instant.fromEpochMilliseconds(at.epochMilliseconds).toString({ smallestUnit: 'second', roundingMode: 'floor' })]),
         );
         return { ...named, properties: { ...Record.getSomes(properties), ...stamped } };
     },

@@ -1,5 +1,10 @@
-import { Array, Chunk, HashSet, MutableRef, Option } from 'effect';
+import { Array, Chunk, DateTime, Effect, HashSet, MutableRef, Option, pipe, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import type { PDFObject } from 'mupdf';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DATE = /^(?:D:)?(?<year>\d{4})(?<month>\d{2})?(?<day>\d{2})?(?<hour>\d{2})?(?<minute>\d{2})?(?<second>\d{2})?(?:(?<zone>[+\-Z])(?<zoneHour>\d{2})?'?(?<zoneMinute>\d{2})?'?)?$/v;
+const ZONES: Record.ReadonlyRecord<string, number> = { '+': 1, '-': -1, Z: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,6 +32,24 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
 };
 
 const PdfObject = {
+    Date: Schema.String.pipe(
+        Schema.decodeTo(Schema.DateTimeUtc, {
+            decode: SchemaGetter.transformEffect((text, options) =>
+                pipe(
+                    Option.fromNullishOr(DATE.exec(text)?.groups),
+                    Option.flatMap(({ zone = 'Z', zoneHour = '0', zoneMinute = '0', ...parts }) =>
+                        Option.all({ local: DateTime.make(Record.map(Record.filter(parts, Predicate.isNotUndefined), Number)), sign: Record.get(ZONES, zone) }).pipe(Option.map(({ local, sign }) => DateTime.subtract(local, { minutes: sign * (Number(zoneHour) * 60 + Number(zoneMinute)) }))),
+                    ),
+                    Effect.fromOption,
+                    Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'ISO 32000-2 date' }, text, options)),
+                ),
+            ),
+            encode: SchemaGetter.transform((instant) => {
+                const { year, month, day, hour, minute, second } = DateTime.toPartsUtc(instant);
+                return `D:${[year, month, day, hour, minute, second].map((part, index) => `${part}`.padStart(index === 0 ? 4 : 2, '0')).join('')}Z`;
+            }),
+        }),
+    ),
     elements,
     items: (value: PDFObject): readonly PDFObject[] => present(value).pipe(Option.match({ onNone: Array.empty, onSome: (held) => (held.isArray() ? elements(held) : [held]) })),
     pairs,

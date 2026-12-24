@@ -16,7 +16,7 @@ runCommand "carapace-exports-${carapace.version}.json"
     mkdir home programs
     carapace --list >completers.json
     jq --raw-output0 'to_entries[] | select(any(.value[]; .group != "bridge")) | .key' completers.json |
-      xargs -0 -r -n 1 -P "$NIX_BUILD_CORES" sh -c 'carapace "$1" export >"programs/$1"' _
+      xargs -0 -r -n 1 -P "$NIX_BUILD_CORES" sh -c 'carapace "$1" export >"programs/$1" || exit 255' _
     jq -n --arg version "$(carapace --version)" --slurpfile completers completers.json '
       { release: { $version, completers: $completers[0] }, programs: (reduce inputs as $program ({}; .[input_filename | ltrimstr("programs/")] = $program)) }
     ' programs/* >"$out"

@@ -1,6 +1,10 @@
 import { type Option, pipe, Schema, String } from 'effect';
 import type { ChildProcess } from 'effect/process';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PREFIX = 'SIG';
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Signal = Object.assign(
@@ -44,7 +48,7 @@ const Signal = Object.assign(
         'SIGXCPU',
         'SIGXFSZ',
     ]),
-    { parse: (raw: string): Option.Option<ChildProcess.Signal> => pipe(raw, String.trim, String.toUpperCase, String.replace(/^(?!SIG)/v, 'SIG'), decodeSignal) },
+    { parse: (raw: string): Option.Option<ChildProcess.Signal> => pipe(raw, String.trim, String.toUpperCase, (name) => (name.startsWith(PREFIX) ? name : `${PREFIX}${name}`), decodeSignal), shortName: (signal: ChildProcess.Signal): string => signal.slice(PREFIX.length) },
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture, type CaptureFrame } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
@@ -5,10 +6,11 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { ServerHandle } from '@rasm/mcp/server';
-import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Result, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
+import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, pipe, Predicate, Record, Result, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
+import { Url } from 'effect/http';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
@@ -109,7 +111,7 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
             }),
         );
 });
-const movieAt = (into: URL, index: number) => (index === 0 ? into : new URL(into.href.replace(/(?=\.[^.\/]+$)/v, `-${index}`)));
+const movieAt = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ root, dir, name, ext }) => Url.setPathname(into, posix.format({ root, dir, name: `${name}-${index}`, ext }))));
 const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly CaptureFrame[]) {
     const [{ add }, handle, random] = yield* Effect.all([ToolCall, ServerHandle, SecureRandom.SecureRandom]);
     const initial = bounds(before);

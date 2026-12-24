@@ -237,34 +237,7 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
     }
     search(query: string | RegExp, matching: TextMatching = {}): readonly Array.NonEmptyReadonlyArray<Quad>[] {
         const fold = TextMatching.fold(matching);
-        const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
-        const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
-        return this.blocks.flatMap(passages).flatMap((lines) => {
-            const [, units] = Array.mapAccum(
-                lines.flatMap((line) =>
-                    Array.append(
-                        Array.map(line.flow(), (character) => ({ text: fold(character.text), place: Option.some({ character, line }) })),
-                        { text: line.joined ? '' : '\n', place: Option.none() },
-                    ),
-                ),
-                0,
-                (start, unit) => [start + unit.text.length, { ...unit, start, end: start + unit.text.length }] as const,
-            );
-            return units
-                .map(Struct.get('text'))
-                .join('')
-                .matchAll(pattern)
-                .filter(([matched]) => String.isNonEmpty(matched))
-                .map((match) => Array.filterMap(units, ({ start, end, place }) => (start < match.index + match[0].length && end > match.index ? Result.fromOption(place, Function.constVoid) : Result.failVoid)))
-                .filter((places) => Array.isArrayNonEmpty(places))
-                .map((places) =>
-                    Array.map(
-                        Array.groupWith(places, (next, head) => next.line === head.line),
-                        (group) => Array.headNonEmpty(group).line.quad(Array.map(group, Struct.get('character'))),
-                    ),
-                )
-                .toArray();
-        });
+        return Option.match(compileQuery(query, matching, fold), { onNone: Array.empty, onSome: (pattern) => searchBlocks(this.blocks, pattern, fold) });
     }
 }
 
@@ -302,6 +275,40 @@ const Options = Schema.Struct({ ...StextOptions.fields, direction: Schema.option
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly TextLine[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, (): readonly (readonly TextLine[])[] => []);
+
+const compileQuery = (query: string | RegExp, matching: TextMatching, fold: (text: string) => string): Option.Option<RegExp> =>
+    Option.map(
+        Predicate.isRegExp(query) ? Option.liftPredicate(query, ({ source }) => source !== '(?:)') : Option.liftPredicate(fold(query).trim(), String.isNonEmpty).pipe(Option.map((trimmed) => ({ source: trimmed.split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' }))),
+        ({ source, flags }) => new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join('')),
+    );
+
+const searchBlocks = (blocks: readonly (typeof Block.Type)[], pattern: RegExp, fold: (text: string) => string): readonly Array.NonEmptyReadonlyArray<Quad>[] =>
+    blocks.flatMap(passages).flatMap((lines) => {
+        const [, units] = Array.mapAccum(
+            lines.flatMap((line) =>
+                Array.append(
+                    Array.map(line.flow(), (character) => ({ text: fold(character.text), place: Option.some({ character, line }) })),
+                    { text: line.joined ? '' : '\n', place: Option.none() },
+                ),
+            ),
+            0,
+            (start, unit) => [start + unit.text.length, { ...unit, start, end: start + unit.text.length }] as const,
+        );
+        return units
+            .map(Struct.get('text'))
+            .join('')
+            .matchAll(pattern)
+            .filter(([matched]) => String.isNonEmpty(matched))
+            .map((match) => Array.filterMap(units, ({ start, end, place }) => (start < match.index + match[0].length && end > match.index ? Result.fromOption(place, Function.constVoid) : Result.failVoid)))
+            .filter((places) => Array.isArrayNonEmpty(places))
+            .map((places) =>
+                Array.map(
+                    Array.groupWith(places, (next, head) => next.line === head.line),
+                    (group) => Array.headNonEmpty(group).line.quad(Array.map(group, Struct.get('character'))),
+                ),
+            )
+            .toArray();
+    });
 
 const decodeStextNode = Schema.decodeUnknownEffect(StextTree);
 
@@ -484,11 +491,18 @@ const Text = {
     Word,
     extract,
     pages,
-    search: (document: PDFDocument, query: string | RegExp, options: typeof Options.Type & TextMatching & { readonly pages?: readonly number[] } = {}) =>
-        pages(document, Struct.omit(options, Struct.keys(TextMatching.fields))).pipe(
-            Stream.map(({ page, layout }) => layout.search(query, Struct.pick(options, Struct.keys(TextMatching.fields))).map((quads) => ({ page, quads }))),
-            Stream.flattenIterable,
-        ),
+    search: (document: PDFDocument, query: string | RegExp, options: typeof Options.Type & TextMatching & { readonly pages?: readonly number[] } = {}) => {
+        const matching = Struct.pick(options, Struct.keys(TextMatching.fields));
+        const fold = TextMatching.fold(matching);
+        return Option.match(compileQuery(query, matching, fold), {
+            onNone: () => Stream.empty,
+            onSome: (pattern) =>
+                pages(document, Struct.omit(options, Struct.keys(TextMatching.fields))).pipe(
+                    Stream.map(({ page, layout }) => searchBlocks(layout.blocks, pattern, fold).map((quads) => ({ page, quads }))),
+                    Stream.flattenIterable,
+                ),
+        });
+    },
     write: Effect.fn('Text.write')(function* (document: PDFDocument, format: Format, { pages: selected = Document.indices(document), ...flags }: typeof StextOptions.Type & { readonly pages?: readonly number[] } = {}) {
         return yield* written(
             format,
