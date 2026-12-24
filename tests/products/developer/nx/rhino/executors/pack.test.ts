@@ -55,7 +55,7 @@ describe('pack executor', () => {
 
     it.for([
         { case: 'a publish folder without manifest.yml', publish: { 'out/publish/Arches.rhp': 'plug-in' }, yak: 'touch arches-0.1.0-rh9_0-any.yak', refusal: /missing \(out\/publish\/manifest\.yml\)/v },
-        { case: 'a yak build that writes two archives', publish: { 'out/publish/manifest.yml': arches }, yak: 'touch arches-0.1.0-rh9_0-any.yak arches-0.1.0-rh9_0-mac.yak', refusal: /must write one \.yak archive/v },
+        { case: 'a yak build that writes two archives', publish: { 'out/publish/manifest.yml': arches }, yak: 'touch arches-0.1.0-rh9_0-any.yak arches-0.1.0-rh9_0-mac.yak', refusal: /Arches: ambiguous \(arches-0\.1\.0-rh9_0-any\.yak, arches-0\.1\.0-rh9_0-mac\.yak\)/v },
         { case: 'an archive whose name states no version', publish: { 'out/publish/manifest.yml': arches }, yak: 'touch arches.yak', refusal: /Invalid Yak archive filename: arches\.yak/v },
     ])('refuses $case and preserves the previous archive bytes', async ({ publish, yak, refusal }, { workspace, pack }) => {
         const prior = 'out/package/arches-0.0.9-rh9_0-any.yak';

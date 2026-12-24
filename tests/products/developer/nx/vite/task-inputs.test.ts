@@ -1,20 +1,15 @@
 import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import process from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record } from 'effect';
 import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
 
-const INSTALLED = { vite: '8.0.0', forwarded: '1.0.0', unread: '1.0.0' };
-
-const hashed = (workspace: Workspace, graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string> = INSTALLED) =>
-    workspace.hashed({ graph: { ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) }, project: 'web', target: 'build' }, process.env);
+const hashed = (workspace: Workspace, graph: ProjectGraph) => workspace.hashed({ graph, project: 'web', target: 'build' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -31,8 +26,9 @@ it.beforeEach(({ workspace }) => {
             'tools/vite/base.ts': "export const outDir = 'dist';\nexport { forwarded } from 'forwarded';\n",
             'libs/plugin/package.json': '{ "name": "plugin", "type": "module", "exports": "./index.js" }',
             'libs/plugin/index.js': "export const named = 'plugin';\n",
-            'node_modules/forwarded/package.json': '{ "name": "forwarded", "type": "module", "exports": "./index.js" }',
+            'node_modules/forwarded/package.json': '{ "name": "forwarded", "version": "1.0.0", "type": "module", "exports": "./index.js" }',
             'node_modules/forwarded/index.js': 'export const forwarded = 1;\n',
+            'node_modules/unread/package.json': '{ "name": "unread", "version": "1.0.0" }',
             'apps/web/package.json': '{ "name": "web", "type": "module" }',
             'apps/web/tsconfig.json': '{ "extends": "../../tsconfig.shared.json", "compilerOptions": { "noEmit": true } }',
             'apps/web/index.html': '<!doctype html>\n',
@@ -80,7 +76,7 @@ it.for([
 ])('hashes the build apart after a release of the installed package $moved: $changes', async ({ moved, changes }, { workspace }) => {
     const graph = await workspace.graph(plugin);
 
-    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { ...INSTALLED, [moved]: '9.0.0' })]);
+    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, Workspace.released(graph, { [moved]: '0.0.1' }))]);
 
     expect(before !== after).toBe(changes);
 });

@@ -13,12 +13,7 @@ const publish = executor(
     Schema.Struct({ dryRun: executor.dryRun, ...WebStore.Names.fields }).annotate({ description: 'Uploads the packed Chrome extension archive to the Chrome Web Store API after gating on HEAD tag and credentials, then submits it for review' }),
     function* ({ dryRun, credential, publisher }, context) {
         const { files, project, root } = context;
-        yield* dryRun
-            ? Effect.void
-            : Effect.flatMap(
-                  Release.tag(context),
-                  Effect.fromOption(() => Cause.Done(`skipped ${project.name}: no tag at HEAD`)),
-              );
+        yield* dryRun ? Effect.void : Release.tag(context, { dryRun });
         const store = yield* WebStore.connect({ credential, publisher });
         yield* !dryRun && Option.isNone(store) ? new Cause.NoSuchElementError(`${project.name}: ${credential} or ${publisher} not set`) : Effect.void;
         const packed = yield* Effect.flatMap(

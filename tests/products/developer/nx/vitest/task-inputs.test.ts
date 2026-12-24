@@ -21,8 +21,7 @@ const it = test.extend('counter', ({ scratch }) => {
     const file = join(scratch('vitest-config-'), 'loads');
     return { source: `import { appendFileSync } from 'node:fs';\n\nappendFileSync(${Formatter.formatJson(file)}, '+');\n\n`, loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0) };
 });
-const released = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Record.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
-const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph: released(graph), project, target: 'test' }).then(({ files }) => files);
+const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph, project, target: 'test' }).then(({ files }) => files);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -220,9 +219,9 @@ test('hashes the test apart after an edit to a file its codegen dependency write
             'libs/lib/vitest.config.ts': 'export default {};\n',
         })
         .graph(plugin);
-    const first = await workspace.hashed({ graph: released(before), project: 'lib', target: 'test' });
+    const first = await workspace.hashed({ graph: before, project: 'lib', target: 'test' });
 
     const after = await workspace.write({ 'libs/lib/generated/data.json': '{ "rows": 2 }\n' }).graph(plugin);
 
-    await expect(workspace.hashed({ graph: released(after), project: 'lib', target: 'test' })).resolves.not.toBe(first);
+    await expect(workspace.hashed({ graph: after, project: 'lib', target: 'test' })).resolves.not.toBe(first);
 });

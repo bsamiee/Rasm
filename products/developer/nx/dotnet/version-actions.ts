@@ -27,7 +27,7 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({ options: 
         );
     },
     writeVersion: MSBuild.version.write,
-    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases } }, newVersion) {
+    updateVersion: Effect.fnUntraced(function* (_, newVersion, { tree, options: { releases } }) {
         const version = yield* Effect.fromResult(SemVer.parse(newVersion));
         const moved = yield* Effect.forEach(
             SemVer.isPrerelease(version) ? [] : releases,
