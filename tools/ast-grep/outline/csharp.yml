@@ -21,72 +21,28 @@ id: csharp-local-function
 language: csharp
 role: item
 symbolType: function
-rule: { kind: local_function_statement, has: { field: name, pattern: $NAME }, inside: { kind: global_statement }, pattern: $DECLARATION }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|=>|;|\n).*$', by: '' } } }
+rule: { kind: local_function_statement, has: { field: name, pattern: $NAME }, inside: { kind: global_statement } }
 name: $NAME
-signature: $SIGNATURE
 isExported: false
 ---
 id: csharp-variable
 language: csharp
 role: item
 symbolType: variable
-rule: { kind: variable_declarator, has: { field: name, pattern: $NAME }, inside: { stopBy: end, kind: global_statement }, not: { inside: { stopBy: end, kind: 'local_function_statement, lambda_expression' } } }
+rule: { kind: local_declaration_statement, has: { stopBy: { kind: lambda_expression }, kind: variable_declarator, has: { field: name, pattern: $NAME } }, inside: { kind: global_statement } }
 name: $NAME
 isExported: false
 ---
-id: csharp-member-class
+id: csharp-member-type
 language: csharp
 role: member
 parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
 symbolType: class
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: class_declaration, pattern: $DECLARATION, inside: { kind: declaration_list } } }
+rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: 'class_declaration, record_declaration, struct_declaration, interface_declaration, enum_declaration, delegate_declaration', pattern: $DECLARATION, inside: { kind: declaration_list } } }
 transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|;|\n).*$', by: '' } } }
 name: $NAME
 signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] } }
----
-id: csharp-member-struct
-language: csharp
-role: member
-parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
-symbolType: struct
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: 'struct_declaration, record_declaration', pattern: $DECLARATION, inside: { kind: declaration_list } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|;|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] } }
----
-id: csharp-member-interface
-language: csharp
-role: member
-parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
-symbolType: interface
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: interface_declaration, pattern: $DECLARATION, inside: { kind: declaration_list } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|;|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] } }
----
-id: csharp-member-enum
-language: csharp
-role: member
-parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
-symbolType: enum
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: enum_declaration, pattern: $DECLARATION, inside: { kind: declaration_list } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|;|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] } }
----
-id: csharp-member-delegate
-language: csharp
-role: member
-parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
-symbolType: function
-rule: { kind: delegate_declaration, has: { field: name, pattern: $NAME }, inside: { kind: declaration_list } }
-name: $NAME
-isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] }
+isPublic: { inside: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } } }] } }
 ---
 id: csharp-member-parameter
 language: csharp
@@ -102,41 +58,33 @@ language: csharp
 role: member
 parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
 symbolType: event
-rule:
-    kind: 'event_declaration, event_field_declaration'
-    any: [{ has: { field: name, pattern: $NAME } }, { has: { stopBy: end, kind: variable_declarator, has: { field: name, pattern: $NAME } } }]
+rule: { kind: 'event_declaration, event_field_declaration', any: [{ has: { field: name, pattern: $NAME } }, { has: { stopBy: end, kind: variable_declarator, has: { field: name, pattern: $NAME } } }] }
 name: $NAME
-isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] }
+isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } } }] }
 ---
 id: csharp-member-indexer
 language: csharp
 role: member
 parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
 symbolType: property
-rule: { kind: indexer_declaration, pattern: $DECLARATION }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|=>|;|\n).*$', by: '' } } }
+rule: { kind: indexer_declaration }
 name: this
-signature: $SIGNATURE
-isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] }
+isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } } }] }
 ---
 id: csharp-member-operator
 language: csharp
 role: member
 parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
 symbolType: operator
-rule: { kind: 'operator_declaration, conversion_operator_declaration', pattern: $DECLARATION }
-transform:
-    SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|=>|;|\n).*$', by: '' } }
-    NAME: { replace: { source: $SIGNATURE, replace: '(?s)^.*?\b(operator[\t ]*[^\t (]+)[\t ]*\(.*$', by: '$1' } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] }
+rule: { any: [{ kind: operator_declaration, has: { field: operator, pattern: $$NAME } }, { kind: conversion_operator_declaration, has: { field: type, pattern: $NAME } }] }
+name: operator $NAME
+isPublic: { any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } } }] }
 ---
 id: csharp-member-nested-enum
 language: csharp
 role: member
 parentRuleIds: [csharp-class, csharp-record, csharp-struct, csharp-interface]
 symbolType: enumMember
-rule: { kind: enum_member_declaration, has: { field: name, pattern: $NAME }, inside: { kind: enum_member_declaration_list, inside: { kind: enum_declaration, has: { field: name, pattern: $ENUM } } } }
+rule: { kind: enum_member_declaration, has: { field: name, pattern: $NAME }, inside: { stopBy: end, kind: enum_declaration, has: { field: name, pattern: $ENUM } } }
 name: $ENUM.$NAME
-isPublic: { inside: { kind: enum_member_declaration_list, inside: { kind: enum_declaration, any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } }, not: { has: { kind: modifier, regex: '^(?:private|internal)$' } } }] } } }
+isPublic: { inside: { stopBy: end, kind: enum_declaration, any: [{ has: { kind: modifier, regex: '^public$' } }, { inside: { kind: declaration_list, inside: { kind: interface_declaration } } }] } }

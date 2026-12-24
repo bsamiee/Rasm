@@ -5,13 +5,13 @@ rule:
     has: { field: key, pattern: $KEY }
     inside:
         matches: yaml-rule-body
-        has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?(?:item|member)["'']?$' } } } } }
+        has: { all: [{ has: { field: key, regex: '^["'']?role["'']?$' } }, { has: { field: value, regex: '^["'']?(?:item|member)["'']?$' } }] }
     any:
         - not: { has: { field: key, regex: '^["'']?(?:id|language|role|symbolType|rule|name|signature|constraints|utils|transform|rewriters|parentRuleIds|isImport|isExported|isPublic)["'']?$' } }
         - all:
               - has: { field: key, regex: '^["'']?(?:isImport|isExported)["'']?$' }
-              - inside: { has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?member["'']?$' } } } } } }
+              - inside: { has: { all: [{ has: { field: key, regex: '^["'']?role["'']?$' } }, { has: { field: value, regex: '^["'']?member["'']?$' } }] } }
         - all:
               - has: { field: key, regex: '^["'']?(?:isPublic|parentRuleIds)["'']?$' }
-              - inside: { has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?item["'']?$' } } } } } }
+              - inside: { has: { all: [{ has: { field: key, regex: '^["'']?role["'']?$' } }, { has: { field: value, regex: '^["'']?item["'']?$' } }] } }
 message: 'Outline loads extractor key `$KEY` silently and ignores it, items take `isImport` and `isExported`, members `isPublic` and `parentRuleIds`, every extractor `id`, `language`, `role`, `symbolType`, `rule`, `name`, `signature`, `constraints`, `utils`, `transform`, and `rewriters`'

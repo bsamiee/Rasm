@@ -2,89 +2,48 @@ id: cpp-function
 language: cpp
 role: item
 symbolType: function
-utils:
-    scope: { inside: { kind: 'translation_unit, declaration_list, template_declaration' } }
-    internal:
-        any:
-            - inside: { kind: declaration, has: { kind: storage_class_specifier, regex: '^static$' } }
-            - inside: { stopBy: end, kind: namespace_definition, not: { has: { field: name, kind: 'namespace_identifier, nested_namespace_specifier' } } }
-    named: { kind: 'identifier, qualified_identifier, operator_name, destructor_name, template_function', pattern: $NAME }
-    prototype: { kind: function_declarator, has: { field: declarator, matches: named } }
 rule:
-    any:
-        - kind: function_declarator
-          matches: prototype
-          pattern: $DECLARATOR
-          inside: { kind: 'declaration, pointer_declarator, reference_declarator', stopBy: { kind: declaration }, matches: scope, has: { field: type, pattern: $TYPE } }
-        - kind: init_declarator
-          pattern: $DECLARATOR
-          has: { field: value, kind: lambda_expression }
-          all: [{ has: { field: declarator, matches: named } }, { inside: { kind: declaration, matches: scope, has: { field: type, pattern: $TYPE } } }]
-rewriters:
-    - { id: body, rule: { kind: compound_statement, inside: { kind: lambda_expression, field: body } }, fix: '' }
-transform:
-    HEADER: rewrite($DECLARATOR, rewriters=[body])
-    LINE: replace($HEADER, replace='[\t-\r ]*\n[\t-\r ]*', by=' ')
-    SIGNATURE: replace($LINE, replace='([(\[]) | ([)\]])|[\t-\r ]+$', by='$1$2')
+    kind: 'declaration, field_declaration'
+    inside: { kind: 'translation_unit, declaration_list, template_declaration' }
+    has:
+        stopBy: { kind: 'compound_statement, parameter_list, template_argument_list' }
+        any:
+            - { kind: function_declarator, has: { field: declarator, kind: 'identifier, qualified_identifier, operator_name, destructor_name, template_function', pattern: $NAME } }
+            - { kind: init_declarator, has: { field: declarator, kind: identifier, pattern: $NAME }, all: [{ has: { field: value, kind: lambda_expression } }] }
 name: $NAME
-signature: $TYPE $SIGNATURE
-isExported: { not: { matches: internal } }
+isExported: { not: { any: [{ has: { kind: storage_class_specifier, regex: '^static$' } }, { inside: { stopBy: end, kind: namespace_definition, not: { has: { field: name, pattern: $_ } } } }] } }
 ---
 id: cpp-constant
 language: cpp
 role: item
 symbolType: constant
-utils:
-    binding:
-        kind: init_declarator, identifier
-        inside: { kind: declaration, inside: { kind: 'translation_unit, declaration_list, template_declaration' }, has: { kind: type_qualifier, regex: '^const(?:expr)?$' } }
-        not: { has: { field: value, kind: lambda_expression } }
-        any: [{ has: { field: declarator, pattern: $NAME } }, { kind: identifier, pattern: $NAME }]
-    internal:
-        any:
-            - inside: { kind: declaration, has: { kind: storage_class_specifier, regex: '^static$' } }
-            - inside: { stopBy: end, kind: namespace_definition, not: { has: { field: name, kind: 'namespace_identifier, nested_namespace_specifier' } } }
-rule: { matches: binding, inside: { kind: declaration, has: { field: type, pattern: $TYPE } } }
+rule:
+    kind: declaration
+    inside: { kind: 'translation_unit, declaration_list, template_declaration' }
+    all: [{ has: { kind: type_qualifier, regex: '^const(?:expr)?$' } }]
+    has: { field: declarator, any: [{ kind: init_declarator, has: { field: declarator, pattern: $NAME } }, { kind: identifier, pattern: $NAME }] }
 name: $NAME
-signature: $TYPE $NAME
-isExported: { not: { matches: internal } }
+isExported: { not: { any: [{ has: { kind: storage_class_specifier, regex: '^static$' } }, { inside: { stopBy: end, kind: namespace_definition, not: { has: { field: name, pattern: $_ } } } }] } }
 ---
 id: cpp-variable
 language: cpp
 role: item
 symbolType: variable
-utils:
-    binding:
-        kind: init_declarator, identifier
-        inside: { kind: declaration, inside: { kind: 'translation_unit, declaration_list, template_declaration' }, not: { has: { kind: type_qualifier, regex: '^const(?:expr)?$' } } }
-        not: { has: { field: value, kind: lambda_expression } }
-        any: [{ has: { field: declarator, pattern: $NAME } }, { kind: identifier, pattern: $NAME }]
-    internal:
-        any:
-            - inside: { kind: declaration, has: { kind: storage_class_specifier, regex: '^static$' } }
-            - inside: { stopBy: end, kind: namespace_definition, not: { has: { field: name, kind: 'namespace_identifier, nested_namespace_specifier' } } }
-rule: { matches: binding, inside: { kind: declaration, has: { field: type, pattern: $TYPE } } }
+rule:
+    kind: declaration
+    inside: { kind: 'translation_unit, declaration_list, template_declaration' }
+    has: { field: declarator, any: [{ kind: init_declarator, has: { field: declarator, pattern: $NAME } }, { kind: identifier, pattern: $NAME }] }
 name: $NAME
-signature: $TYPE $NAME
-isExported: { not: { matches: internal } }
+isExported: { not: { any: [{ has: { kind: storage_class_specifier, regex: '^static$' } }, { inside: { stopBy: end, kind: namespace_definition, not: { has: { field: name, pattern: $_ } } } }] } }
 ---
 id: cpp-alias
 language: cpp
 role: item
 symbolType: struct
 rule:
-    kind: alias_declaration, type_definition, union_specifier
-    pattern: $DECLARATION
     inside: { kind: 'translation_unit, declaration_list, template_declaration' }
     any:
         - { kind: alias_declaration, has: { field: name, pattern: $NAME } }
         - { kind: type_definition, has: { field: declarator, pattern: $NAME } }
-        - { kind: union_specifier, has: { field: name, pattern: $NAME }, all: [{ has: { field: body, kind: field_declaration_list } }] }
-rewriters:
-    - { id: body, rule: { kind: field_declaration_list, inside: { kind: union_specifier, field: body } }, fix: '' }
-transform:
-    HEADER: rewrite($DECLARATION, rewriters=[body])
-    LINE: replace($HEADER, replace='[\t-\r ]*\n[\t-\r ]*', by=' ')
-    SIGNATURE: replace($LINE, replace='([(\[]) | ([)\]])|[\t-\r ;]+$', by='$1$2')
+        - { kind: union_specifier, has: { field: name, pattern: $NAME }, all: [{ has: { field: body, pattern: $_ } }] }
 name: $NAME
-signature: $SIGNATURE

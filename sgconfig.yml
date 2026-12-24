@@ -9,7 +9,6 @@ outlineRules:
     cpp: tools/ast-grep/outline/cpp.yml
     csharp: tools/ast-grep/outline/csharp.yml
     java: tools/ast-grep/outline/java.yml
-    javascript: tools/ast-grep/outline/javascript.yml
     python: tools/ast-grep/outline/python.yml
     rust: tools/ast-grep/outline/rust.yml
     swift: tools/ast-grep/outline/swift.yml

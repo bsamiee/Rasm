@@ -12,16 +12,11 @@ id: ts-export-function
 language: typescript
 role: item
 symbolType: function
-utils:
-    exported: { inside: { kind: program, has: { kind: export_statement, not: { has: { field: source, kind: string } }, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } } }
 rule:
-    any:
-        - kind: lexical_declaration
-          all:
-              - has: { kind: variable_declarator, all: [{ has: { field: name, kind: identifier, pattern: $NAME } }, { has: { field: value, kind: 'arrow_function, function_expression, generator_function' } }] }
-              - not: { has: { kind: variable_declarator, precedes: { kind: variable_declarator } } }
-              - matches: exported
-        - { kind: function_declaration, all: [{ has: { field: name, pattern: $NAME } }, { matches: exported }] }
+    kind: 'function_declaration, lexical_declaration'
+    all:
+        - any: [{ has: { field: name, pattern: $NAME } }, { has: { kind: variable_declarator, all: [{ has: { field: name, kind: identifier, pattern: $NAME } }, { has: { field: value, kind: 'arrow_function, function_expression, generator_function' } }] } }]
+        - { inside: { kind: program, has: { kind: export_statement, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } } }
 name: $NAME
 ---
 id: ts-export-const
@@ -30,11 +25,9 @@ role: item
 symbolType: constant
 rule:
     kind: lexical_declaration
-    regex: '^const(?-u:\b)'
     all:
-        - has: { kind: variable_declarator, has: { field: name, kind: identifier, pattern: $NAME }, not: { has: { field: value, kind: 'arrow_function, function_expression, generator_function' } } }
-        - not: { has: { kind: variable_declarator, precedes: { kind: variable_declarator } } }
-        - inside: { kind: program, has: { kind: export_statement, not: { has: { field: source, kind: string } }, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } }
+        - has: { kind: variable_declarator, has: { field: name, kind: identifier, pattern: $NAME } }
+        - { inside: { kind: program, has: { kind: export_statement, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } } }
 name: $NAME
 ---
 id: ts-export-class
@@ -42,12 +35,10 @@ language: typescript
 role: item
 symbolType: class
 rule:
-    any:
-        - kind: 'class_declaration, abstract_class_declaration'
-          all:
-              - has: { field: name, pattern: $NAME }
-              - inside: { kind: program, has: { kind: export_statement, not: { has: { field: source, kind: string } }, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } }
-        - { kind: export_statement, has: { field: declaration, kind: abstract_class_declaration, has: { field: name, pattern: $NAME } } }
+    kind: 'class_declaration, abstract_class_declaration'
+    all:
+        - has: { field: name, pattern: $NAME }
+        - any: [{ inside: { kind: export_statement } }, { inside: { kind: program, has: { kind: export_statement, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } } }]
 name: $NAME
 ---
 id: ts-export-interface
@@ -58,7 +49,7 @@ rule:
     kind: interface_declaration
     all:
         - has: { field: name, pattern: $NAME }
-        - inside: { kind: program, has: { kind: export_statement, not: { has: { field: source, kind: string } }, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } }
+        - { inside: { kind: program, has: { kind: export_statement, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } } }
 name: $NAME
 ---
 id: ts-export-type
@@ -69,14 +60,14 @@ rule:
     kind: type_alias_declaration
     all:
         - has: { field: name, pattern: $NAME }
-        - inside: { kind: program, has: { kind: export_statement, not: { has: { field: source, kind: string } }, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } }
+        - { inside: { kind: program, has: { kind: export_statement, has: { kind: export_clause, has: { kind: export_specifier, has: { field: name, pattern: $NAME } } } } } }
 name: $NAME
 ---
 id: ts-export-default
 language: typescript
 role: item
 symbolType: constant
-rule: { kind: export_statement, has: { field: value, pattern: $_ }, not: { has: { field: source, kind: string } } }
+rule: { kind: export_statement, has: { field: value, pattern: $_ } }
 name: default
 ---
 id: ts-call
@@ -86,9 +77,7 @@ symbolType: function
 rule:
     kind: call_expression
     inside: { kind: expression_statement, inside: { kind: program } }
-    any:
-        - { has: { field: arguments, has: { kind: 'string, template_string', nthChild: 1, pattern: $NAME } } }
-        - { has: { field: function, pattern: $NAME } }
+    any: [{ has: { field: arguments, has: { kind: 'string, template_string', nthChild: 1, pattern: $NAME } } }, { has: { field: function, pattern: $NAME } }]
 transform: { FIRST: { replace: { source: $NAME, replace: '(?s)[\t\r ]*\n.*$', by: '' } } }
 name: $FIRST
 isExported: false
@@ -97,7 +86,7 @@ id: ts-binding
 language: typescript
 role: item
 symbolType: constant
-rule: { kind: 'object_pattern, array_pattern, assignment_expression', any: [{ inside: { kind: variable_declarator, field: name, inside: { inside: { kind: 'program, export_statement' } } } }, { inside: { kind: expression_statement, inside: { kind: program } } }], pattern: $NAME }
+rule: { kind: 'object_pattern, array_pattern, assignment_expression', pattern: $NAME, not: { inside: { stopBy: end, kind: 'statement_block, arrow_function, class_body' } } }
 name: $NAME
 isExported: { inside: { stopBy: end, kind: export_statement } }
 ---
@@ -106,11 +95,7 @@ language: typescript
 role: member
 parentRuleIds: [ts-call]
 symbolType: method
-rule:
-    kind: 'string, template_string'
-    pattern: $NAME
-    nthChild: 1
-    inside: { kind: arguments, inside: { kind: call_expression, has: { field: function, regex: '^(?:bench|describe|group|it|layer|suite|test)(?-u:\b)' } } }
+rule: { kind: 'string, template_string', pattern: $NAME, nthChild: 1, inside: { kind: arguments, inside: { kind: call_expression, has: { field: function, regex: '^(?:bench|describe|group|it|layer|suite|test)(?-u:\b)' } } } }
 name: $NAME
 signature: $NAME
 ---

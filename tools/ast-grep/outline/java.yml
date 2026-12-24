@@ -6,56 +6,23 @@ rule: { kind: package_declaration, has: { kind: 'identifier, scoped_identifier',
 name: $NAME
 isExported: false
 ---
-id: java-member-class
+id: java-member-type
 language: java
 role: member
 parentRuleIds: [java-class, java-interface, java-enum, java-record, java-annotation-type]
 symbolType: class
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: class_declaration, pattern: $DECLARATION, inside: { kind: 'class_body, interface_body, enum_body_declarations, annotation_type_body' } } }
+rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: 'class_declaration, interface_declaration, enum_declaration, record_declaration, annotation_type_declaration', pattern: $DECLARATION, inside: { kind: 'class_body, interface_body, enum_body_declarations, annotation_type_body' } } }
 transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
 name: $NAME
 signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { pattern: public } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] } }
----
-id: java-member-interface
-language: java
-role: member
-parentRuleIds: [java-class, java-interface, java-enum, java-record, java-annotation-type]
-symbolType: interface
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: 'interface_declaration, annotation_type_declaration', pattern: $DECLARATION, inside: { kind: 'class_body, interface_body, enum_body_declarations, annotation_type_body' } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { pattern: public } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] } }
----
-id: java-member-enum
-language: java
-role: member
-parentRuleIds: [java-class, java-interface, java-enum, java-record, java-annotation-type]
-symbolType: enum
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: enum_declaration, pattern: $DECLARATION, inside: { kind: 'class_body, interface_body, enum_body_declarations, annotation_type_body' } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { pattern: public } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] } }
----
-id: java-member-record
-language: java
-role: member
-parentRuleIds: [java-class, java-interface, java-enum, java-record, java-annotation-type]
-symbolType: struct
-rule: { kind: identifier, pattern: $NAME, inside: { field: name, kind: record_declaration, pattern: $DECLARATION, inside: { kind: 'class_body, interface_body, enum_body_declarations, annotation_type_body' } } }
-transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '(?s)[ \t]*(?:\{|\n).*$', by: '' } } }
-name: $NAME
-signature: $SIGNATURE
-isPublic: { inside: { any: [{ has: { kind: modifiers, has: { pattern: public } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] } }
+isPublic: { inside: { any: [{ has: { kind: modifiers, has: { pattern: public } } }, { inside: { kind: 'interface_body, annotation_type_body' } }] } }
 ---
 id: java-member-record-component
 language: java
 role: member
 parentRuleIds: [java-record]
 symbolType: field
-rule: { kind: formal_parameter, has: { field: name, pattern: $NAME }, inside: { kind: formal_parameters, inside: { kind: record_declaration, not: { inside: { kind: 'class_body, interface_body, enum_body_declarations, annotation_type_body', stopBy: end } } } } }
+rule: { kind: formal_parameter, has: { field: name, pattern: $NAME }, inside: { kind: formal_parameters, inside: { kind: record_declaration, not: { inside: { stopBy: end, kind: 'class_body, interface_body, enum_body_declarations' } } } } }
 name: $NAME
 ---
 id: java-member-constant
@@ -63,5 +30,5 @@ language: java
 role: member
 parentRuleIds: [java-interface, java-annotation-type]
 symbolType: constant
-rule: { kind: constant_declaration, has: { field: declarator, has: { field: name, pattern: $NAME } }, inside: { kind: 'interface_body, annotation_type_body' } }
+rule: { kind: constant_declaration, has: { field: declarator, has: { field: name, pattern: $NAME } } }
 name: $NAME

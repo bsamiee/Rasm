@@ -1,5 +1,5 @@
 import { workspaceRoot } from '@nx/devkit';
-import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
+import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, Ruleset, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
@@ -9,7 +9,6 @@ import { Xcconfig } from '@rasm/nx/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
 import { Cause, Duration, Effect, Option, Record } from 'effect';
-import { createBuildCaches } from '#/build-caches';
 import { Hosting } from '#/hosting';
 import { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
@@ -22,7 +21,8 @@ import { configureZone } from '#/zone';
 const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, hosted, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'localDomain', string>> & { readonly hosted: readonly string[] }) {
     const inventory = yield* Inventory.read;
     const {
-        cloudflare: { accountId },
+        cloudflare: { accountId, buckets },
+        nixCacheUrl: { hostname },
         secretReferences,
     } = inventory;
     const receiver = yield* Hosting.webhook(hosted);
@@ -36,18 +36,50 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     );
     const { zoneId, dnsToken } = configureZone(inventory);
     const { webhook } = yield* configureTailnet({ ...inventory, repository: `${owner}/${name}`, webhookUrl: receiver.url });
-    const buildCaches = createBuildCaches({ ...inventory, zoneId });
+
+    // --- [BUCKETS]
+
+    const { nixCache, nxCache, updates } = Record.map(
+        {
+            nixCache: { key: buckets.nixCache, title: buckets.nixCache, rules: { abortMultipartUpload: Duration.days(2) } },
+            nxCache: { key: buckets.nxCache, title: buckets.nxCache, rules: { abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } } },
+            updates: { key: `${name}-updates`, title: `${name} updates`, rules: { abortMultipartUpload: Duration.days(2) } },
+        },
+        ({ key, title, rules }) => {
+            const bucket = new R2Bucket(key, { accountId, name: key.toLowerCase() }, { protect: true });
+            createR2BucketRules(`${key}-lifecycle`, bucket, rules);
+            return { bucket, ...createR2Credentials(`${key}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${title} R2` }) };
+        },
+    );
+    const nixCacheRules = new Ruleset('nix-cache-rules', {
+        zoneId,
+        name: 'Nix cache edge rules',
+        kind: 'zone',
+        phase: 'http_request_cache_settings',
+        rules: [
+            {
+                ref: 'nix_cache_nar',
+                description: 'Cache immutable Nix NAR archives for 30 days without caching 404 responses',
+                enabled: true,
+                expression: `(http.host eq "${hostname}" and starts_with(http.request.uri.path, "/nar/"))`,
+                action: 'set_cache_settings',
+                actionParameters: { cache: true, edgeTtl: { mode: 'override_origin', default: Duration.toSeconds(Duration.days(30)), statusCodeTtls: [{ statusCode: 404, value: -1 }] } },
+            },
+            {
+                ref: 'nix_cache_metadata',
+                description: 'Cache 200 Nix narinfo and cache info for 300s without caching 404 responses',
+                enabled: true,
+                expression: `(http.host eq "${hostname}" and (ends_with(http.request.uri.path, ".narinfo") or http.request.uri.path eq "/nix-cache-info"))`,
+                action: 'set_cache_settings',
+                actionParameters: { cache: true, edgeTtl: { mode: 'bypass_by_default', statusCodeTtls: [{ statusCode: 200, value: Duration.toSeconds(Duration.minutes(5)) }] } },
+            },
+        ],
+    });
 
     // --- [REPOSITORIES]
 
     const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;
     const { repository, fullName, provider, dopplerProject, configs, environments, ...origin } = yield* createRepositories({ owner, name, project, description });
-
-    // --- [UPDATES]
-
-    const updatesBucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
-    createR2BucketRules(`${name}-updates-lifecycle`, updatesBucket, { abortMultipartUpload: Duration.days(2) });
-    const updatesCredentials = createR2Credentials(`${name}-updates-r2`, { buckets: [updatesBucket], access: ['Read', 'Write'], title: `${name} updates R2` });
 
     // --- [IDENTITIES]
 
@@ -74,8 +106,8 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     const createLoginItem = ({ accessKeyId, secretAccessKey, endpoint }: Pick<ReturnType<typeof createR2Credentials>, 'accessKeyId' | 'secretAccessKey' | 'endpoint'>) => ({ category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin });
     const items = {
         PREVIEW_CA: { category: 'secure_note', noteValue: root.certPem },
-        NIX_CACHE_R2_ACCESS_KEY: createLoginItem(buildCaches.nixCache),
-        NX_CACHE_S3_ACCESS_KEY: createLoginItem(buildCaches.nxCache),
+        NIX_CACHE_R2_ACCESS_KEY: createLoginItem(nixCache),
+        NX_CACHE_S3_ACCESS_KEY: createLoginItem(nxCache),
         CLOUDFLARE_DNS_TOKEN: { category: 'password', password: dnsToken.value },
         NIKS3_TOKEN: { category: 'password', passwordRecipes: [{ length: 64, digits: true, symbols: false }] },
     } satisfies Partial<Record<keyof Inventory['secretReferences'], Omit<ItemArgs, 'vault' | 'title'>>>;
@@ -83,18 +115,18 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         repository: fullName,
         preview: Record.collect({ PREVIEW_CERTIFICATE: certificate.certPem, PREVIEW_PRIVATE_KEY: leaf.privateKeyPem }, (key, value) => new doppler.Secret(`${project}-dev-${key}`, { project: dopplerProject, config: configs.dev.config, name: key, value }).name),
         webhooks: secret({ [receiver.variable]: webhook.secret }),
-        nixCache: buildCaches.nixCacheDomain.domain,
-        nixCacheRules: buildCaches.nixCacheRules.id,
+        nixCache: new R2CustomDomain(hostname, { accountId, bucketName: nixCache.bucket.name, domain: hostname, enabled: true, minTls: '1.2', zoneId }).domain,
+        nixCacheRules: nixCacheRules.id,
         items: Record.collect(items, (secretName, args) => new Item(secretReferences[secretName].item, { vault, title: secretReferences[secretName].item, ...args }).title),
         accessTeamDomain: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true }).authDomain,
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
         release: {
             secrets: Record.collect(
-                { RCLONE_S3_ACCESS_KEY_ID: updatesCredentials.accessKeyId, RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updatesCredentials.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updatesBucket.name}` },
+                { RCLONE_S3_ACCESS_KEY_ID: updates.accessKeyId, RCLONE_S3_ENDPOINT: updates.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updates.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updates.bucket.name}` },
                 (secretName, value) => new doppler.Secret(`${name}-updates-${secretName}`, { project: dopplerProject, config: configs.release.config, name: secretName, value }).name,
             ),
-            feed: new R2CustomDomain(feedHostname, { accountId, bucketName: updatesBucket.name, domain: feedHostname, enabled: true, zoneId }).domain,
+            feed: new R2CustomDomain(feedHostname, { accountId, bucketName: updates.bucket.name, domain: feedHostname, enabled: true, zoneId }).domain,
         },
         deploy: new github.ActionsEnvironmentSecret(
             `${name}-deploy-DOPPLER_TOKEN`,
