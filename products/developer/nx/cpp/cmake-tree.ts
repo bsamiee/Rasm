@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { availableParallelism, type } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import process from 'node:process';
@@ -21,6 +21,7 @@ const UNBOUNDED = { concurrency: 'unbounded' } as const;
 const STEPS = ['configure', 'build', 'test', 'package'] as const;
 const MACRO = /\$(?<ns>p?env|vendor)?\{(?<name>[^\}]+)\}/gv;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
+const MANIFESTS = ['vcpkg.json', 'vcpkg-configuration.json'] as const;
 const HOSTS = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows' } as const;
 const VCPKG_CACHES = ['VCPKG_DEFAULT_BINARY_CACHE', 'VCPKG_DOWNLOADS', 'X_VCPKG_REGISTRIES_CACHE'] as const;
 const TIDY_WRAPPERS = new Set(['clang-tidy-cache', 'ctcache']);
@@ -140,7 +141,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             yield* Effect.forEach([...presets.caches(preset), join(folder, markers), queries], (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queries, kind), ''), { ...UNBOUNDED, discard: true });
             yield* run(current ? ['cmake', '--build', folder, '--target', 'build.ninja'] : ['cmake', '--preset', preset, ...(kept ? [] : ['--fresh']), ...(presets.tidy(preset).length > 0 ? ['-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'] : []), ...args], live);
-            yield* Effect.when(run(['ninja', '-C', folder, '-t', 'cleandead'], shell), fs.exists(join(folder, 'build.ninja')));
+            yield* presets.generator(preset) === 'Ninja' ? run(['ninja', '-C', folder, '-t', 'cleandead'], shell) : Effect.void;
             yield* fs.writeFileString(join(folder, markers, preset), settings);
             const parent = dirname(folder);
             const retired = (yield* fs.glob(posix.join('*', markers, '*'), { root: parent })).filter((at) => !presets.declared.has(basename(at))).map((at) => resolve(parent, at.slice(0, at.indexOf(owned))));
@@ -307,8 +308,7 @@ const evaluateCondition = (condition: Condition, expand: (text: string) => strin
 // --- [VCPKG]
 
 const registries = Effect.fnUntraced(function* (manifest: string) {
-    const files = ['vcpkg.json', 'vcpkg-configuration.json'].map((name) => join(manifest, name));
-    const entries = yield* Effect.forEach(files, (file) => NxWorkspace.decodeOptionalFile(Registries, file).pipe(Effect.map(Option.map((document) => ({ file, document })))), UNBOUNDED);
+    const entries = yield* Effect.forEach(MANIFESTS, (name) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, name)).pipe(Effect.map(Option.map((document) => ({ file: join(manifest, name), document })))), UNBOUNDED);
     return Array.getSomes(entries);
 });
 const named = (dependencies: typeof Dependencies.Type = []) => dependencies.map((dependency) => (Predicate.isString(dependency) ? dependency : dependency.name));
@@ -363,7 +363,8 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const lineage = (kind: Step, name: string) => kinds[kind].get(name) ?? [];
     const stated = <K extends keyof typeof Preset.Type>(kind: Step, name: string, key: K) => lineage(kind, name).find(({ preset }) => preset[key] !== undefined);
     const valueOf = <K extends keyof typeof Preset.Type>(kind: Step, name: string, key: K) => stated(kind, name, key)?.preset[key];
-    const mergedEnv = (kind: Step, name: string, configure = valueOf(kind, name, 'configurePreset')) => {
+    const mergedEnv = (kind: Step, name: string) => {
+        const configure = valueOf(kind, name, 'configurePreset');
         const [self, ...parents] = lineage(kind, name);
         const inherit = configure !== undefined && valueOf(kind, name, 'inheritConfigureEnvironment') !== false;
         return { ...presetEnvironment(parents), ...(inherit && presetEnvironment(lineage('configure', configure))), ...self?.preset.environment };
@@ -389,52 +390,51 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             );
             const environment = Record.map(mergedEnv('configure', name), (text) => (text === null ? undefined : expand(text)));
             const env = (key: string) => (Record.has(environment, key) ? environment[key] : variables[key]);
-            const files = [[field('toolchainFile'), cache['CMAKE_TOOLCHAIN_FILE'], env('CMAKE_TOOLCHAIN_FILE')].find(Boolean), cache['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']].filter(Predicate.isString).map((at) => (existsSync(resolve(binary, at)) ? resolve(binary, at) : resolve(sourceDir, at)));
-            return [name, { binary, cache, env, environment, files, install: field('installDir') }] as const;
+            const files = [[field('toolchainFile'), cache['CMAKE_TOOLCHAIN_FILE'], env('CMAKE_TOOLCHAIN_FILE')].find(Boolean), cache['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']].filter(Predicate.isString).flatMap((at) => [resolve(binary, at), resolve(sourceDir, at)]);
+            return [name, { binary, cache, env, environment, files, generator: valueOf('configure', name, 'generator') ?? env('CMAKE_GENERATOR'), install: field('installDir') }] as const;
         }),
     );
     const value = (name: string, key: string) => effective.get(name)?.cache[key];
-    const cacheVariable = (name: string, key: string) => Option.fromUndefinedOr(value(name, key));
+    const list = (name: string, key: string) => (value(name, key) ?? '').split(';').filter(String.isNonEmpty);
     const binaryDir = (name: string) => effective.get(name)?.binary ?? sourceDir;
     const manifestsByDir = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: registries });
     const overlays = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: overlayPorts });
-    const includes = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (file: string) => Effect.sync(() => CMakeLists.read(workspaceRoot, NxWorkspace.relativize(workspaceRoot, file)).files) });
+    const includes = yield* Cache.make({
+        capacity: Number.POSITIVE_INFINITY,
+        lookup: (file: string) =>
+            Effect.sync(() => {
+                const at = NxWorkspace.relativize(workspaceRoot, file);
+                return [at, ...CMakeLists.read(workspaceRoot, at).files];
+            }),
+    });
     const ports = Effect.fnUntraced(function* (name: string) {
         const { files = [], env = (key: string) => variables[key], binary = sourceDir } = effective.get(name) ?? {};
-        const variable = (key: string) => cacheVariable(name, key);
         const directory = resolve(sourceDir, value(name, 'VCPKG_MANIFEST_DIR') ?? '.');
         const manifests = yield* Cache.get(manifestsByDir, directory);
         const declared = manifests.flatMap(({ document }) => [document.configuration, document['vcpkg-configuration'], document]).filter(Predicate.isNotUndefined);
-        const options = Option.toArray(variable('VCPKG_INSTALL_OPTIONS')).flatMap(String.split(';'));
+        const options = list(name, 'VCPKG_INSTALL_OPTIONS');
         const overlay = Record.map(OVERLAYS, (keyName, key) => {
             const flag = `--${key}=`;
-            const pathsFromArgs = [...Option.toArray(variable(keyName)).flatMap(String.split(';')), ...options.filter(String.startsWith(flag)).map((arg) => arg.slice(flag.length))];
+            const pathsFromArgs = [...list(name, keyName), ...options.filter(String.startsWith(flag)).map((arg) => arg.slice(flag.length))];
             const paths = (entries: readonly string[]) => entries.filter(String.isNonEmpty).map((at) => resolve(sourceDir, at));
             return Array.dedupe([...paths(pathsFromArgs), ...declared.flatMap((held) => (held[key] ?? []).map((at) => resolve(directory, at))), ...paths((env(keyName) ?? '').split(delimiter))]);
         });
         const staged = options.flatMap((option) => Array.fromNullishOr(/^--x-(?:buildtrees|packages)-root=(?<dir>.+)$/v.exec(option)?.groups?.['dir']));
-        const features = Option.toArray(variable('VCPKG_MANIFEST_FEATURES')).flatMap(String.split(';'));
-        const defaults = !Option.exists(variable('VCPKG_MANIFEST_NO_DEFAULT_FEATURES'), (held) => /^(?:1|on|true|y|yes)$/iv.test(held));
-        const direct = manifests.flatMap(({ document }) => [...named(document.dependencies), ...[...features, ...(defaults ? (document['default-features'] ?? []) : [])].flatMap((feature) => named(document.features?.[feature]?.dependencies))]);
-        const fs = yield* FileSystem.FileSystem;
-        const triplets = yield* Effect.forEach(['VCPKG_TARGET_TRIPLET', 'VCPKG_HOST_TRIPLET'], (key) =>
-            Effect.findFirst(
-                Option.toArray(variable(key)).flatMap((triplet) => overlay['overlay-triplets'].map((folder) => join(folder, `${triplet}.cmake`))),
-                (file) => fs.exists(file),
-            ),
-        );
+        const defaults = !/^(?:1|on|true|y|yes)$/iv.test(value(name, 'VCPKG_MANIFEST_NO_DEFAULT_FEATURES') ?? '');
+        const direct = manifests.flatMap(({ document }) => [...named(document.dependencies), ...[...list(name, 'VCPKG_MANIFEST_FEATURES'), ...(defaults ? (document['default-features'] ?? []) : [])].flatMap((feature) => named(document.features?.[feature]?.dependencies))]);
+        const triplets = ['VCPKG_TARGET_TRIPLET', 'VCPKG_HOST_TRIPLET'].flatMap((key) => list(name, key)).flatMap((triplet) => overlay['overlay-triplets'].map((folder) => join(folder, `${triplet}.cmake`)));
         const found = (yield* Effect.forEach(overlay['overlay-ports'], (at) => Cache.get(overlays, at), UNBOUNDED)).flat();
         const held = new Map(found.toReversed().map((port) => [port.name, port] as const));
         const relative = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(sourceDir, at));
         const installed = relative(value(name, 'VCPKG_INSTALLED_DIR') ?? join(binary, 'vcpkg_installed'));
-        const toolchains = Array.dedupe((yield* Effect.forEach([...files, ...Array.getSomes(triplets)], (at) => Cache.get(includes, at), UNBOUNDED)).flat());
+        const toolchains = Array.dedupe((yield* Effect.forEach([...files, ...triplets], (at) => Cache.get(includes, at), UNBOUNDED)).flat());
         return {
             installed,
             manifests: manifests.map(({ file }) => relative(file)),
             overlays: overlay['overlay-ports'].map(relative).filter(NxWorkspace.isContained),
             caches: [...(manifests.length === 0 ? [] : [installed]), ...staged.map(relative)],
             toolchains,
-            sources: [...manifests.map(({ file }) => relative(file)), ...toolchains],
+            sources: [...MANIFESTS.map((file) => relative(join(directory, file))), ...toolchains],
             platforms: Record.fromEntries(
                 manifests
                     .flatMap(({ document }) => [document, ...Record.values(document.features ?? {})])
@@ -475,34 +475,28 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         installed: presetFiles.map((at) => join(workspaceRoot, at)),
         configures,
         planned: [...configures.map((configure) => workflows.find(({ name }) => name === configure) ?? plainPlan(configure)), ...workflows.filter(({ name, configure }) => name !== configure)],
-        platforms: Record.collect(HOSTS, (platform, system) => ({ platform, held: [...kinds.configure.keys()].some((name) => visible('configure', name, system)) })).flatMap(({ platform, held }) => (held ? [platform] : [])),
+        platforms: Struct.keys(HOSTS).filter((platform) => kinds.configure.keys().some((name) => visible('configure', name, HOSTS[platform]))),
         binaryDir,
+        generator: (name: string) => effective.get(name)?.generator,
         declared: kinds.configure,
         value,
-        outputs: (name: string) => Array.dedupe(['ARCHIVE', 'LIBRARY', 'RUNTIME'].flatMap((kind) => Option.toArray(cacheVariable(name, `CMAKE_${kind}_OUTPUT_DIRECTORY`)))).map((at) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), at))),
-        compileJobs: (name: string) =>
-            Option.gen(function* () {
-                const pool = yield* cacheVariable(name, 'CMAKE_JOB_POOL_COMPILE');
-                const pools = yield* cacheVariable(name, 'CMAKE_JOB_POOLS');
-                return Number((yield* Array.findFirst(pools.split(';'), String.startsWith(`${pool}=`))).slice(pool.length + 1));
-            }).pipe(Option.getOrUndefined),
+        outputs: (name: string) => Array.dedupe(['ARCHIVE', 'LIBRARY', 'RUNTIME'].flatMap((kind) => Array.fromNullishOr(value(name, `CMAKE_${kind}_OUTPUT_DIRECTORY`)))).map((at) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), at))),
+        compileJobs: (name: string) => {
+            const pools = new Map(list(name, 'CMAKE_JOB_POOLS').map((pool) => [pool.slice(0, pool.indexOf('=')), Number(pool.slice(pool.indexOf('=') + 1))] as const));
+            return pools.get(value(name, 'CMAKE_JOB_POOL_COMPILE') ?? '');
+        },
         ports,
         configuration: ([, preset = '']: readonly string[]) => valueOf('build', preset, 'configuration'),
         tidy: (name: string) =>
             LANGUAGES.flatMap((language) =>
-                cacheVariable(name, `CMAKE_${language}_CLANG_TIDY`)
-                    .pipe(Option.filter(String.isNonEmpty), Option.toArray)
+                Array.fromNullishOr(value(name, `CMAKE_${language}_CLANG_TIDY`))
+                    .filter(String.isNonEmpty)
                     .map((launcher) => {
                         const tokens = launcher.split(';');
                         const leading = Array.takeWhile(tokens, (word) => !word.startsWith('-'));
                         const unwrapped = Array.dropWhile(leading, (word) => TIDY_WRAPPERS.has(basename(word, '.exe').toLowerCase()));
                         const { 'config-file': file } = parseArgs({ args: launcher.replaceAll(/(?<=^|;)-(?!-)/gv, '--').split(';'), options: { 'config-file': { type: 'string' } }, strict: false, allowPositionals: true }).values;
-                        return {
-                            launcher,
-                            tool: Array.isReadonlyArrayNonEmpty(unwrapped) ? unwrapped : leading,
-                            config: Option.map(Option.liftPredicate(file, Predicate.isString), (at) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), at))),
-                            fixes: Option.exists(cacheVariable(name, `CMAKE_${language}_CLANG_TIDY_EXPORT_FIXES_DIR`), String.isNonEmpty),
-                        };
+                        return { tool: Array.isReadonlyArrayNonEmpty(unwrapped) ? unwrapped : leading, config: Predicate.isString(file) ? NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), file)) : undefined, fixes: String.isNonEmpty(value(name, `CMAKE_${language}_CLANG_TIDY_EXPORT_FIXES_DIR`) ?? '') };
                     }),
             ),
         caches: (name: string) => VCPKG_CACHES.map((key) => effective.get(name)?.env(key) ?? '').filter(String.isNonEmpty),
@@ -510,14 +504,14 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             const { cache, env, environment, install } = effective.get(name) ?? {};
             return hashObject([sourceDir, name, (['generator', 'architecture', 'toolset'] as const).map((key) => valueOf('configure', name, key)), cache, environment, install, [...IDENTITY, ...INITIAL].map((key) => env?.(key)), files.map((file) => hashFile(join(workspaceRoot, file)))]);
         },
-        buildJobs: (name: string | undefined) => Option.liftPredicate(name === undefined ? 0 : (valueOf('build', name, 'jobs') ?? 0), (jobs) => jobs > 0).pipe(Option.getOrUndefined),
+        buildJobs: (name = '') => Array.fromNullishOr(valueOf('build', name, 'jobs')).find((jobs) => jobs > 0),
         testJobs: (name: string) => {
             const jobs = lineage('test', name).find(({ preset }) => preset.execution?.jobs !== undefined)?.preset.execution?.jobs ?? 1;
             return jobs === '' || jobs === 0 ? undefined : jobs;
         },
-        testEnvironment: (test: string, configure: string) => {
-            const testing = mergedEnv('test', test, configure);
-            return externalEnv(Record.values(testing).filter(Predicate.isString), new Set(Record.keys(Record.filter(testing, Predicate.isString))));
+        testEnvironment: (name: string) => {
+            const testing = mergedEnv('test', name);
+            return externalEnv(testing, new Set(Record.keys(Record.filter(testing, Predicate.isString))));
         },
         environment: Array.dedupe([
             ...externalEnv(
@@ -528,6 +522,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                 ]),
             ),
             ...Record.values(OVERLAYS),
+            'CMAKE_TOOLCHAIN_FILE',
         ]),
     };
 });
