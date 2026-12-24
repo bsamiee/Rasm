@@ -87,7 +87,7 @@
                     "sshd": "testcontainers/sshd:1.4.0@sha256:bdae17f702908bee93c877ab3e97eddd782e2fb5bdd23a9f29869b9a87b30acd",
                     "pg-bouncer": "edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c",
                     "valkey": "valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d",
-                    "postgres-text-search": "ghcr.io/bsamiee/zirbana-postgres:19@sha256:5f6331ca5f4e2af66746bb0898921452ecf71e224aba46f2665e8d2467dbcf0c"
+                    "postgres-text-search": "ghcr.io/bsamiee/zirbana-postgres:19@sha256:3b5eb3e8c461747abd8b6c0256a9a439c52548d309cdc9c717b04a20fb0b14d4"
                 }
             }
         }
