@@ -13,6 +13,9 @@ history = "full"
 
 # --- [ENVIRONMENT] ----------------------------------------------------------------------
 
+[run]
+script = "flakenv exec --"
+
 [run.env]
 XDG_CACHE_HOME = "$HOME/.local/cache"
 PATH           = "$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
@@ -39,9 +42,8 @@ curl -fsSL https://github.com/NixOS/nix-installer/releases/latest/download/nix-i
 
 [[ensure]]
 name            = "tools"
-after           = "nix"
 key_files       = ["flake.lock"]
-check           = "command -v flakenv sccache"
+check           = "command -v flakenv >/dev/null && command -v sccache >/dev/null"
 timeout_seconds = 1800
 run             = '''
 forge="github:bsamiee/Parametric_Forge/$(jq -r .nodes.platform.locked.rev flake.lock)"
@@ -51,8 +53,8 @@ nix profile add "$forge#flakenv" "$forge#sccache"
 
 [[ensure]]
 name            = "workspace"
-after           = "tools"
-key_files       = ["flake.lock", "pnpm-lock.yaml", "uv.lock", "Cargo.lock", "vcpkg.json"]
+key_files       = ["flake.lock", "pnpm-lock.yaml", "uv.lock"]
+check           = "test -d node_modules && test -x .venv/bin/python"
 timeout_seconds = 3600
 run             = "flakenv exec -- dev-setup"
 
@@ -60,19 +62,26 @@ run             = "flakenv exec -- dev-setup"
 
 [build]
 output_dirs = [".artifacts", ".cache/.build"]
-cache_dirs  = ["incremental"]
 
 [base]
-warm         = "flakenv exec -- nx show projects >/dev/null"
-stale_inputs = ["flake.lock", "pnpm-lock.yaml", "uv.lock", "Cargo.lock", "vcpkg.json"]
+warm         = "flakenv exec -- nx run-many -t check || true"
 ref          = "main"
 auto_refresh = true
-
-# --- [COMMANDS] -------------------------------------------------------------------------
+stale_inputs = [
+    "flake.lock",
+    "flake.nix",
+    ".config/nix",
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "Cargo.lock",
+    ".cargo/config.toml",
+    "rust-toolchain.toml",
+    "Directory.Packages.props",
+    "global.json",
+    "vcpkg.json",
+    "nx.json",
+    ".gitignore",
+]
 
 [gate]
 command = "flakenv exec -- nx affected -t check"
-
-[commands]
-nx = "flakenv exec -- nx"
-hk = "flakenv exec -- hk"
