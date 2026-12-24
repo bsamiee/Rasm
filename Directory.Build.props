@@ -31,7 +31,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">
-        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration> <!-- dotnet format takes no configuration switch and reads one from the environment -->
+        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration> <!-- dotnet format takes no configuration switch, so a named format run states one in a file imported ahead of this one -->
         <DebugType>embedded</DebugType>
         <DeterministicSourcePaths>true</DeterministicSourcePaths>
         <EmbedAllSources>true</EmbedAllSources>

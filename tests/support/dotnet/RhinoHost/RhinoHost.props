@@ -71,7 +71,7 @@
         <Configurations>Interface;Headless;Debug</Configurations>
         <Configurations Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(Configurations);guard-malloc</Configurations>
         <Configuration Condition="'$(Configuration)' == 'Release' and '$(IsTestApplication)' == 'true'">Interface</Configuration>
-        <Configuration Condition="'$(Configuration)' == 'Release'">Headless</Configuration> <!-- Root props default to Release, and dotnet format states another configuration through the environment -->
+        <Configuration Condition="'$(Configuration)' == 'Release'">Headless</Configuration> <!-- Root props default to Release, and a named dotnet format run states another configuration ahead of them -->
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
         <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>

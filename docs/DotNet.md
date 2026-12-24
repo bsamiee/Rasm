@@ -319,7 +319,7 @@ Inference rules:
 - `check` and `fix` pass batched projects to `dotnet format` as one solution, covering every target framework and loading shared references once
 - `--include` limits that run to the files its projects compile, as a solution load holds every referenced project too
 - Each finding on standard error ends with its project, which fails that project alone. A run with any other line fails every project of its batch
-- `check -c <configuration>` formats in that configuration through the `Configuration` environment variable
+- `check -c <configuration>` formats projects declaring that configuration in it, and other projects of its load in their own default
 - `NxCheckTarget` targets run in `check--msbuild`, which hashes the sources below the project
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
