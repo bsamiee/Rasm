@@ -10,15 +10,15 @@ import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents'], Schema.Array(Schema.String)) });
+const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'documents'], Schema.Array(Schema.String)) });
 const Report = Schema.fromJsonString(
     Schema.Struct({
         nodes: Schema.Array(
             Schema.Struct({
-                ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
+                ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'assets', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable', 'portable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], Schema.Array(Schema.String)),
+                ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'packages', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks'], Schema.Array(Schema.String)),
                 ...Struct.Record(
                     ['platforms', 'nativeRuntimes'],
                     Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() })),
@@ -29,7 +29,6 @@ const Report = Schema.fromJsonString(
                 declared: Schema.Array(Mode),
                 implicit: Schema.Array(Schema.Struct({ name: Schema.String, ...Struct.Record(['linked', 'copied'], Schema.Boolean) })),
                 references: Schema.Array(Schema.Struct({ ...Struct.Record(['root', 'declared'], Schema.String), ...Struct.Record(['linked', 'copied', 'namedOutput'], Schema.Boolean) })),
-                packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
                 releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
             }),
         ),

@@ -5,14 +5,13 @@ import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { format as formatter } from '@rasm/nx-dotnet/executors/format/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -28,7 +27,6 @@ const project = (properties: string, items: string) => `<Project Sdk="Microsoft.
 const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0]) => {
     const graph = await workspace.write(files).graph(plugin);
     const task = { graph, project: 'a' };
-    vi.stubEnv(NxWorkspace.invocation, workspace.root);
     return {
         graph,
         compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),

@@ -164,37 +164,6 @@ describe('project references', () => {
     });
 });
 
-describe('locked packages', () => {
-    it('adds each package of the lock file as an external node, linked from the project for a direct one and from each package naming it as a dependency', async ({ workspace, projectFile }) => {
-        const lock = {
-            version: 2,
-            dependencies: {
-                'net10.0': {
-                    'Serilog.Sinks.File': { type: 'Direct', requested: '[7.0.0, )', resolved: '7.0.0', contentHash: 'c2luaw==', dependencies: { sErIlOg: '4.3.0' } },
-                    'Serilog.Sinks.Console': { type: 'Direct', requested: '[6.1.1, )', resolved: '6.1.1', contentHash: 'Y29uc29sZQ==', dependencies: { Serilog: '4.3.0', 'Serilog.Expressions': '5.0.0' } },
-                    'Serilog.Expressions': { type: 'Transitive', resolved: '5.0.0', contentHash: 'ZXhwcmVzc2lvbnM=' },
-                    Serilog: { type: 'Transitive', resolved: '4.3.0', contentHash: 'c2VyaWxvZw==' },
-                },
-            },
-        };
-        const graph = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/packages.lock.json': Formatter.formatJson(lock) }).graph(plugin);
-
-        expect({ serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'], app: new Set(graph.dependencies['App']), file: graph.dependencies['nuget:Serilog.Sinks.File@7.0.0'], console: new Set(graph.dependencies['nuget:Serilog.Sinks.Console@6.1.1']), leaf: graph.dependencies['nuget:Serilog@4.3.0'] ?? [] }).toStrictEqual({
-            serilog: { type: 'nuget', name: 'nuget:Serilog@4.3.0', data: { version: '4.3.0', packageName: 'Serilog', hash: 'c2VyaWxvZw==' } },
-            app: new Set([
-                { source: 'App', target: 'nuget:Serilog.Sinks.File@7.0.0', type: 'implicit' },
-                { source: 'App', target: 'nuget:Serilog.Sinks.Console@6.1.1', type: 'implicit' },
-            ]),
-            file: [{ source: 'nuget:Serilog.Sinks.File@7.0.0', target: 'nuget:Serilog@4.3.0', type: 'static' }],
-            console: new Set([
-                { source: 'nuget:Serilog.Sinks.Console@6.1.1', target: 'nuget:Serilog@4.3.0', type: 'static' },
-                { source: 'nuget:Serilog.Sinks.Console@6.1.1', target: 'nuget:Serilog.Expressions@5.0.0', type: 'static' },
-            ]),
-            leaf: [],
-        });
-    });
-});
-
 describe('analysis cache', () => {
     it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, counted }) => {
         workspace.write({ 'apps/App/App.csproj': projectFile(), 'libs/Other/Other.csproj': projectFile() });

@@ -120,13 +120,15 @@ const build = executor.batch(
                         const reported = new Map(rows.flatMap(({ ended, outcome }) => ended.map((each) => [each, outcome?.success === true] as const)));
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));
                         const ran = new Set(group);
-                        yield* Effect.forEach(
-                            group.filter((each) => !requires(each, (dependency) => ran.has(dependency) && !passed.has(dependency))),
-                            (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: [stdout, unattributed].filter(String.isNonEmpty).join('\n') })),
-                            { discard: true },
-                        );
-                        yield* single || String.isEmpty(unattributed) ? Effect.void : Console.error(unattributed);
-                        return yield* succeeded || (reason._tag === 'Exited' && passed.size < group.length) ? Effect.succeed(passed) : ExitError.of({ subject: command.join(' '), reason, stdout, stderr: unattributed, cwd: root });
+                        const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => ran.has(dependency) && !passed.has(dependency)));
+                        yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
+                        const shared = single ? [] : Array.take([unattributed, left.length > 0 ? stdout : ''].filter(String.isNonEmpty), 1);
+                        return yield* succeeded || (reason._tag === 'Exited' && passed.size < group.length)
+                            ? Effect.as(
+                                  Effect.forEach(shared, (text) => Console.error(text)),
+                                  passed,
+                              )
+                            : ExitError.of({ subject: command.join(' '), reason, stdout, stderr: unattributed, cwd: root });
                     }, Effect.scoped);
                     yield* Stream.unfold(members, (left) => {
                         const waiting = new Set(left);

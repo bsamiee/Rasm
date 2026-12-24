@@ -14,7 +14,15 @@ import { expect } from 'vitest';
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 const plugins = createRequire(join(workspaceRoot, 'package.json'));
 const EXECUTORS = Record.map(
-    { cmake: '@rasm/nx-cpp/executors/cmake/executor#runCmake', cargo: '@rasm/nx-rust/executors/cargo/executor#runCargo', check: '@rasm/nx-python/executors/run/executor#run', test: '@rasm/nx-vitest/executors/run/executor#run', build: '@rasm/nx-typescript/executors/build/executor#build' },
+    {
+        cmake: '@rasm/nx-cpp/executors/cmake/executor#runCmake',
+        cargo: '@rasm/nx-rust/executors/cargo/executor#runCargo',
+        check: '@rasm/nx-python/executors/run/executor#run',
+        test: '@rasm/nx-vitest/executors/run/executor#run',
+        build: '@rasm/nx-typescript/executors/build/executor#build',
+        dotnet: '@rasm/nx-dotnet/executors/build/executor#build',
+        style: '@rasm/nx-dotnet/executors/format/executor#format',
+    },
     (at) => {
         const [module = '', name = ''] = at.split('#');
         const implementation = `${plugins.resolve(module)}#${name}`;
@@ -45,6 +53,8 @@ const suite = (name: string, body: string) =>
         { 'package.json': Formatter.formatJson({ name, type: 'module' }), 'vitest.config.ts': `export default { test: { name: '${name}', reporters: ['default'] } };\n`, 'one.test.ts': `import { test } from 'vitest';\n\ntest('says', () => { ${body} });\n` },
     );
 const compiled = (name: string, value: string) => project(name, 'said:build', { compiler: 'typescript', solution: 'tsconfig.json', outDir: `out/${name}`, emitDeclarationOnly: true }, { 'package.json': Formatter.formatJson({ name }), 'index.ts': `export const held: 'held' = '${value}';\n` });
+const compiledByMsbuild = (name: string) => project(name, 'said:dotnet', { project: `${name}/${name}.csproj`, command: ['build'] }, { [`${name}.csproj`]: '<Project />' });
+const styled = (name: string) => project(name, 'said:style', { project: `${name}/${name}.csproj`, sources: [], nested: [], command: ['format'] });
 
 const SAID = [
     'cmake:configure',
@@ -60,6 +70,11 @@ const SAID = [
     'vitest-passes:log',
     'vitest-fails:error',
     'types-fails:diagnostic',
+    'dotnet-passes:diagnostic',
+    'dotnet-fails:diagnostic',
+    'dotnet-refused:reason',
+    'style-fails:finding',
+    'style-breaks:reason',
 ].map((marker) => `said:${marker}:`);
 
 const it = Workspace.it.extend('repository', ({ workspace }) =>
@@ -81,6 +96,15 @@ code=0
 for word in "$@"; do case "$word" in
 python-*) echo "$word/one.py:1: said:$word:finding:" ;;
 esac; case "$word" in python-fails) code=1 ;; esac; done
+exit $code`,
+            dotnet: `[ "$1" = --version ] && exit 0
+code=0
+for path in $(printf '%s\\n' "$2" "$(cat "$2")" | grep -o '[^"]*\\.csproj' | sort -u); do name=\${path##*/}; name=\${name%.csproj}; case "$name" in
+style-fails) echo "said:$name:finding: [$path]" >&2; code=2 ;;
+style-breaks) echo "said:$name:reason:" >&2; code=1 ;;
+dotnet-refused) echo "said:$name:reason:"; code=1; case "$2" in *batch.proj) echo "said:$name:reason:" >&2 ;; esac ;;
+dotnet-*) echo "said:$name:diagnostic:"; success=true; [ $name = dotnet-passes ] || { success=false; code=1; }; case "$2" in *batch.proj) printf '{"project":"%s","success":%s,"terminalOutput":"said:%s:diagnostic:"}\\n' "$path" $success $name >&2 ;; esac ;;
+esac; done
 exit $code`,
         })
         .write({
@@ -109,6 +133,11 @@ exit $code`,
             ...suite('vitest-fails', "throw new Error(['said', 'vitest-fails', 'error', ''].join(':'));"),
             ...compiled('types-passes', 'held'),
             ...compiled('types-fails', 'said:types-fails:diagnostic:'),
+            ...compiledByMsbuild('dotnet-passes'),
+            ...compiledByMsbuild('dotnet-fails'),
+            ...compiledByMsbuild('dotnet-refused'),
+            ...styled('style-fails'),
+            ...styled('style-breaks'),
         }),
 );
 
