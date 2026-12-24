@@ -39,30 +39,29 @@ Libraries have no entry file, no `.` entry, and no index module, and the manifes
 
 ## [04]-[MODULES]
 
-Modules hold one concept and export each name callers construct, match, annotate or compose:
+Each module has at most one export, the concept its callers use. One name can serve as both type and value.
 - Concepts are a schema, a class with members acting on its instances, a service with its layer, or a tagged union with its matcher
 - Schemas are `const` values read as `typeof Page.Type`. Classes serve a schema with members, a brand, recursion, or a type consumers name
-- Statics hold constructors, codecs and variants derived from their class (`Manifest.Json`), and schema values callers read beside it
-- Classes take their own export, as consumers cannot name a private class another class exposes (`static readonly Line = Line`)
-- Records a concept reads or returns sit in its module under its word (`InvoiceLine`), and a record shared by concepts takes its own module
+- Constructors, codecs and variants derive from their class (`Manifest.Json`)
+- Derive input and result types from the public schema or operation so downstream declarations can name them
+- Rebuild the operation and its callers together. Keep its private records local and remove redundant helpers
 - Operations with no owner type a consumer names (a workflow across types) take the operation's name as export and file
-- Companion type and value share one name, and one export serves both positions
 - Package errors take `errors.ts`, one file name every package shares, in place of their export's name
 - Modules a host loads by default export (config files, host plugins, program handlers) export by default, every other module by name
 
 Keep related declarations together:
 
-| [INDEX] | [SMELL]                                                              | [REBUILD]                                              |
-| :-----: | :------------------------------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Object collecting module-level functions (`{ read, write }`, `a: b`) | Members of the type they act on, or module per concept |
-|  [02]   | Destructured export of another value (`const { a } = B`)             | Readers import `B`                                     |
-|  [03]   | Default beside a named export of one value                           | One named export                                       |
-|  [04]   | `export { a as b }`, `export * from`, re-export of an import         | Readers import from the declaring module               |
-|  [05]   | Export named for a category (`Helpers`, `Actions`, `Utils`)          | Module per concept its members serve                   |
-|  [06]   | Module exporting unrelated records side by side                      | Module per concept                                     |
-|  [07]   | Private class exposed as another class's static                      | Class exported by name, or schema value                |
-|  [08]   | Class of statics alone, never constructed                            | Exports by name, or members of the type they act on    |
-|  [09]   | Class without members or brand, its type unnamed by consumers        | Schema value                                           |
+| [INDEX] | [SMELL]                                                              | [REBUILD]                                        |
+| :-----: | :------------------------------------------------------------------- | :----------------------------------------------- |
+|  [01]   | Object collecting module-level functions (`{ read, write }`, `a: b`) | Members of the type they act on                  |
+|  [02]   | Destructured export of another value (`const { a } = B`)             | Readers import `B`                               |
+|  [03]   | Default beside a named export of one value                           | One named export                                 |
+|  [04]   | `export { a as b }`, `export * from`, re-export of an import         | Readers import from the declaring module         |
+|  [05]   | Export named for a category (`Helpers`, `Actions`, `Utils`)          | Operation callers use                            |
+|  [06]   | Extra exports hidden in a namespace or split into tiny files         | Rebuild the model and its callers                |
+|  [07]   | Private class exposed as another class's static                      | Public schema or signature                       |
+|  [08]   | Class of statics alone, never constructed                            | One operation or members of the type they act on |
+|  [09]   | Class without members or brand, its type unnamed by consumers        | Schema value                                     |
 
 ## [05]-[VISIBILITY]
 

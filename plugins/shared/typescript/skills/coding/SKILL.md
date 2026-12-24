@@ -25,7 +25,7 @@ Modules are designed and rebuilt in dependency order:
 3. Write branches and transforms as total expressions (`flow`, `Match`, `Filter`, `Option`, `Result`)
 4. Return expected failures as `Schema.TaggedError` reason unions, and keep defects for violated invariants
 5. Hold resources and external dependencies behind `Context.Service`, `Scope`, and `Layer`, run once at the entry point
-6. Give each concept a module exporting every name callers construct, match, annotate, or compose
+6. Give each file at most one export and derive its inputs and results from that public contract
 
 ## [02]-[BASELINE]
 
@@ -48,9 +48,9 @@ Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptional
 |  [13]   | Fold threading a buffer, `for`, `while`, `.push`             | Member naming the loop shape                                             |
 |  [14]   | `Effect.acquireUseRelease` around known steps                | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`     |
 |  [15]   | `Effect.runSync` inside a library                            | Returned `Effect`, run at the entry point                                |
-|  [16]   | Object or static class of unrelated functions, `X as Y`      | Module per concept, operations members of the type they act on           |
+|  [16]   | Object or static class of unrelated functions, `X as Y`      | Operations on the type they serve                                        |
 |  [17]   | Module-level cache, `WeakMap`, or hand-built memo helper     | Cache held by the constructor or service `make` building the values      |
-|  [18]   | Private class exposed as another class's static              | Class exported by name, or a schema value                                |
+|  [18]   | Private class exposed as another class's static              | Public schema or operation signature                                     |
 |  [19]   | Schema class without members, brand, or a caller of its type | `const` schema read as `typeof Page.Type`                                |
 
 ## [03]-[CONTROL_FLOW]
@@ -84,7 +84,7 @@ Absence, failure, and termination each have a type in the signature:
 ## [05]-[MODULES]
 
 Module boundaries stay flat, erasable, and free of side effects:
-- Modules hold one concept and export its names as declared: a type and the records it reads, a service beside its `layer`, or a schema
+- One name serves type and value. Rebuild callers with the owner instead of nesting extra exports or splitting them into tiny files
 - Members serve views more than one caller reads, and a step read by one caller stays inside it
 - Imports name members of `effect` and platform package roots (`import { Effect } from 'effect'`)
 - Workspace packages expose no `.` entry or barrel, so importers name a module subpath (`@scope/vite/checks`)
