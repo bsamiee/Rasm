@@ -1,0 +1,14 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
+        "solution": { "type": "string", "minLength": 1, "description": "Solution file, relative to the workspace root" },
+        "workloads": { "type": "string", "minLength": 1, "description": "File pinning workload manifests, relative to the workspace root" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
+    "required": ["solution"],
+    "additionalProperties": true,
+    "description": "Moves central package versions of a solution to the newest releases their ranges and consuming frameworks allow, and pinned workload manifests to the newest releases of their feature bands"
+}

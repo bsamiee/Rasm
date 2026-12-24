@@ -137,7 +137,7 @@ const plugin = Plugin({
                       };
                   };
               })
-            : (configFile: string) => ({ sources: [escapeGlob(configFile)] }),
+            : () => ({}),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -37,7 +37,7 @@ describe('Version in the project file', () => {
 describe('Yak registry', () => {
     it.for([
         { case: 'the newest semantic version listed, prereleases included', file: undefined, response: () => new Response(LISTED), version: '0.10.1-rc.1' },
-        { case: 'the version whose distribution a Windows path names, in any case', file: String.raw`out\ARCHES-0.9.0-RH9_0-MAC.YAK`, response: () => new Response(LISTED), version: '0.9.0' },
+        { case: 'the version whose distribution an archive names, in any case', file: 'out/ARCHES-0.9.0-RH9_0-MAC.YAK', response: () => new Response(LISTED), version: '0.9.0' },
         { case: 'no version for an archive no distribution lists', file: 'out/arches-0.9.0-rh9_0-win.yak', response: () => new Response(LISTED), version: undefined },
         { case: 'no version for a package the registry answers 404 for', file: undefined, response: () => new Response(null, { status: 404 }), version: undefined },
     ])('reads $case', async ({ file, response, version }) => {

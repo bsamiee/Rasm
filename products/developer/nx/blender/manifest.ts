@@ -5,7 +5,7 @@ import process, { arch, platform } from 'node:process';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, identity, Option, Path, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
+import { Array, Effect, identity, Option, Path, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,10 +17,8 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true });
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
     version: Schema.NonEmptyString,
-    type: Schema.optionalKey(Schema.Literals(['add-on', 'asset-library', 'theme'])),
     platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     wheels: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    asset_library: Schema.optionalKey(Schema.Struct({ remote_url: Schema.NonEmptyString, auth: Schema.optionalKey(Schema.Struct({ required: Schema.Boolean, auth_method: Schema.Literal('TOKEN') })) })),
     build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) })),
     document: Schema.Record(Schema.String, Schema.Unknown),
 }) {
@@ -69,11 +67,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
                 (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && (found.supported()?.some((supported) => Option.contains(host, supported)) ?? true)),
                 { concurrency: 'unbounded' },
             ),
-        ).pipe(
-            Effect.filterOrFail(Array.isArrayNonEmpty<string>, () => NxError.of({ _tag: 'Missing', expected: 'built platform archive' }, subject)),
-            Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of({ _tag: 'Ambiguous', candidates }, subject)),
-            Effect.map(([only]) => only),
-        );
+        ).pipe(Effect.flatMap((archives) => NxError.single(archives, 'built platform archive', subject)));
     }
 }
 

@@ -164,37 +164,6 @@ describe('project references', () => {
     });
 });
 
-describe('locked packages', () => {
-    it('adds each package of the lock file as an external node, linked from the project for a direct one and from each package naming it as a dependency', async ({ workspace, projectFile }) => {
-        const lock = {
-            version: 2,
-            dependencies: {
-                'net10.0': {
-                    'Serilog.Sinks.File': { type: 'Direct', requested: '[7.0.0, )', resolved: '7.0.0', contentHash: 'c2luaw==', dependencies: { sErIlOg: '4.3.0' } },
-                    'Serilog.Sinks.Console': { type: 'Direct', requested: '[6.1.1, )', resolved: '6.1.1', contentHash: 'Y29uc29sZQ==', dependencies: { Serilog: '4.3.0', 'Serilog.Expressions': '5.0.0' } },
-                    'Serilog.Expressions': { type: 'Transitive', resolved: '5.0.0', contentHash: 'ZXhwcmVzc2lvbnM=' },
-                    Serilog: { type: 'Transitive', resolved: '4.3.0', contentHash: 'c2VyaWxvZw==' },
-                },
-            },
-        };
-        const graph = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/packages.lock.json': Formatter.formatJson(lock) }).graph(plugin);
-
-        expect({ serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'], app: new Set(graph.dependencies['App']), file: graph.dependencies['nuget:Serilog.Sinks.File@7.0.0'], console: new Set(graph.dependencies['nuget:Serilog.Sinks.Console@6.1.1']), leaf: graph.dependencies['nuget:Serilog@4.3.0'] ?? [] }).toStrictEqual({
-            serilog: { type: 'nuget', name: 'nuget:Serilog@4.3.0', data: { version: '4.3.0', packageName: 'Serilog', hash: 'c2VyaWxvZw==' } },
-            app: new Set([
-                { source: 'App', target: 'nuget:Serilog.Sinks.File@7.0.0', type: 'implicit' },
-                { source: 'App', target: 'nuget:Serilog.Sinks.Console@6.1.1', type: 'implicit' },
-            ]),
-            file: [{ source: 'nuget:Serilog.Sinks.File@7.0.0', target: 'nuget:Serilog@4.3.0', type: 'static' }],
-            console: new Set([
-                { source: 'nuget:Serilog.Sinks.Console@6.1.1', target: 'nuget:Serilog@4.3.0', type: 'static' },
-                { source: 'nuget:Serilog.Sinks.Console@6.1.1', target: 'nuget:Serilog.Expressions@5.0.0', type: 'static' },
-            ]),
-            leaf: [],
-        });
-    });
-});
-
 describe('analysis cache', () => {
     it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, counted }) => {
         workspace.write({ 'apps/App/App.csproj': projectFile(), 'libs/Other/Other.csproj': projectFile() });
@@ -223,9 +192,9 @@ describe('analysis cache', () => {
     });
 
     it.for([
-        { kind: 'Directory.Build.props MSBuild probes for', added: 'apps/Directory.Build.props', text: '<Project />\n' },
-        { kind: '.editorconfig no evaluation probes for', added: 'apps/.editorconfig', text: 'root = false\n' },
-    ])('analyzes again once $kind lands in a folder above the project, and hashes it in build', async ({ added, text }, { workspace, projectFile, counted }) => {
+        { added: 'apps/Directory.Build.props', text: '<Project />\n', stated: false, analyses: 2 },
+        { added: 'apps/.editorconfig', text: 'root = false\n', stated: true, analyses: 1 },
+    ])('hashes $added in build once it lands above the project, stated before that ($stated) and read by $analyses analyses', async ({ added, text, stated, analyses }, { workspace, projectFile, counted }) => {
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
@@ -236,25 +205,7 @@ describe('analysis cache', () => {
         workspace.write({ [added]: text });
         const after = await read();
 
-        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), counted.analyses()]).toStrictEqual([false, true, 2]);
-    });
-
-    it('reuses the analysis after an edit to an .editorconfig above the project, and re-analyzes once it is removed', async ({ workspace, projectFile, counted }) => {
-        const read = async () => {
-            const { nodes } = await workspace.graph(plugin);
-            return nodes['App']?.data.targets?.['build']?.inputs ?? [];
-        };
-        workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n', 'apps/.editorconfig': 'root = false\n' });
-        const before = await read();
-
-        workspace.write({ 'apps/.editorconfig': 'root = false\n\n[*.cs]\nindent_size = 2\n' });
-        const afterEdit = await read();
-        const afterEditAnalyses = counted.analyses();
-
-        workspace.write({ 'apps/.editorconfig': null });
-        const afterRemove = await read();
-
-        expect([before.includes('{workspaceRoot}/apps/.editorconfig'), afterEdit.includes('{workspaceRoot}/apps/.editorconfig'), afterEditAnalyses, afterRemove.includes('{workspaceRoot}/apps/.editorconfig'), counted.analyses()]).toStrictEqual([true, true, 1, false, 2]);
+        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), counted.analyses()]).toStrictEqual([stated, true, analyses]);
     });
 
     it('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {

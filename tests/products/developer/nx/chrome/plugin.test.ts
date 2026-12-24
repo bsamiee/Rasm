@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { attach } from '@rasm/nx/executors/attach/executor';
@@ -55,6 +55,17 @@ test.for([
     expect(Record.map(graph.nodes, ({ data }) => ({ root: data.root, tags: data.tags, targets: Record.keys(data.targets ?? {}).toSorted() }))).toStrictEqual({
         [project]: { root: 'clipper', tags: ['release', ...('clipper/package.json' in files ? ['npm:private'] : [])], targets: ['attach', 'clean', 'deploy', 'dry-run', 'install', 'nx-release-publish', 'pack'] },
     });
+});
+
+test('makes a project of an extension inside another project once it holds a manifest of its own', async ({ workspace }) => {
+    const nested = workspace.write({ 'package.json': '{ "name": "repository", "private": true, "workspaces": ["suite", "suite/panel"] }', 'suite/package.json': '{ "name": "suite" }', 'suite/panel/manifest.json': MANIFEST });
+    const fixture = await nested.graph(chrome);
+    const product = await nested.write({ 'suite/panel/package.json': '{ "name": "panel" }' }).graph(chrome);
+    rmSync(join(workspace.root, 'suite/panel/package.json'));
+    rmSync(join(workspace.root, 'suite/package.json'));
+    const alone = await nested.graph(chrome);
+
+    expect([fixture, product, alone].map(({ nodes }) => Record.keys(nodes).filter((name) => name === 'panel'))).toStrictEqual([[], ['panel'], ['panel']]);
 });
 
 test('reports an invalid extension manifest', async ({ workspace }) => {

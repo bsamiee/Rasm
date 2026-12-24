@@ -37,5 +37,34 @@ add_executable(
 )
 target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES finish/surface.hpp)
 target_link_libraries(rasm-imaging-shader-tests PRIVATE rasm-test-metal rasm-imaging-shaders rasm-shading magic_enum::magic_enum)
+set(precompiled_headers
+    Metal/MTLPixelFormat.h
+    Metal/MTLTexture.h
+    Metal/MTLTypes.h
+    catch2/catch_test_macros.hpp
+    catch2/generators/catch_generators.hpp
+    catch2/matchers/catch_matchers_range_equals.hpp
+    algorithm
+    array
+    bit
+    cmath
+    concepts
+    cstddef
+    cstdint
+    expected
+    format
+    functional
+    initializer_list
+    optional
+    ranges
+    source_location
+    span
+    string
+    utility
+    variant
+    vector
+)
+list(TRANSFORM precompiled_headers REPLACE "^(.+)$" "$<$<COMPILE_LANGUAGE:OBJCXX>:<\\1$<ANGLE-R>>")
+target_precompile_headers(rasm-imaging-shader-tests PRIVATE ${precompiled_headers})
 target_metallib(rasm-imaging-shader-tests INCLUDE_TARGETS rasm-imaging-shaders)
 catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60)

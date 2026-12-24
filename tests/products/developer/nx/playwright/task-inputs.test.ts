@@ -2,18 +2,15 @@ import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Record } from 'effect';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' };
 const CI = { CI: 'true' };
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, variables: NodeJS.ProcessEnv = CI, versions: Record.ReadonlyRecord<string, string> = INSTALLED) =>
-    workspace.hashed({ graph: { ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) }, project: 'e2e', target: 'test' }, variables);
+const hashed = (workspace: Workspace, graph: ProjectGraph, variables: NodeJS.ProcessEnv = CI) => workspace.hashed({ graph, project: 'e2e', target: 'test' }, variables);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,6 +20,7 @@ test.beforeEach(({ workspace }) => {
         'tools/pw/base.js': 'module.exports = {};\n',
         'tools/pw/setup.js': 'module.exports = async () => {};\n',
         'suites/e2e/home.spec.js': "const { test } = require('@playwright/test');\n\ntest('passes', () => {});\n",
+        'node_modules/unread/package.json': '{ "name": "unread", "version": "1.0.0" }',
         'libs/shared/package.json': '{ "name": "shared", "main": "index.js" }',
         'libs/shared/index.js': 'module.exports = {};\n',
         'apps/e2e/package.json': '{ "name": "e2e" }',
@@ -47,13 +45,13 @@ test.for([
 });
 
 test.for([
-    { change: 'a release of @playwright/test', variables: { CI: 'true' }, versions: { ...INSTALLED, '@playwright/test': '1.67.0' }, changes: true },
-    { change: 'a release of a package nothing loads', variables: { CI: 'true' }, versions: { ...INSTALLED, unread: '2.0.0' }, changes: false },
-    { change: 'CI, which --forbid-only pins', variables: {}, versions: INSTALLED, changes: false },
+    { change: 'a release of @playwright/test', variables: CI, versions: { '@playwright/test': '0.0.1' }, changes: true },
+    { change: 'a release of a package nothing loads', variables: CI, versions: { unread: '2.0.0' }, changes: false },
+    { change: 'CI, which --forbid-only pins', variables: {}, versions: {}, changes: false },
 ])('hashes test apart after $change: $changes', async ({ variables, versions, changes }, { workspace }) => {
     const graph = await workspace.graph(plugin);
 
-    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, variables, versions)]);
+    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, Workspace.released(graph, versions), variables)]);
 
     expect(before !== after).toBe(changes);
 });
@@ -83,9 +81,9 @@ test.for([
 });
 
 test('hashes test apart after a release of an external package a globalSetup script requires', async ({ workspace }) => {
-    const graph = await workspace.write({ 'node_modules/setup-dep/package.json': '{ "name": "setup-dep", "main": "index.js" }', 'node_modules/setup-dep/index.js': 'module.exports = {};\n', 'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n" }).graph(plugin);
+    const graph = await workspace.write({ 'node_modules/setup-dep/package.json': '{ "name": "setup-dep", "version": "1.0.0", "main": "index.js" }', 'node_modules/setup-dep/index.js': 'module.exports = {};\n', 'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n" }).graph(plugin);
 
-    const [before, after] = await Promise.all([hashed(workspace, graph, CI, { ...INSTALLED, 'setup-dep': '1.0.0' }), hashed(workspace, graph, CI, { ...INSTALLED, 'setup-dep': '2.0.0' })]);
+    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, Workspace.released(graph, { 'setup-dep': '2.0.0' }))]);
 
     expect(after).not.toBe(before);
 });

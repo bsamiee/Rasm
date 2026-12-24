@@ -431,9 +431,9 @@ describe('inferred projects', () => {
             glob: '**/marker.txt',
             options: Schema.Struct({}),
             nodes:
-                (_missed, { isProject, unregistered }) =>
+                (_missed, { isProject }) =>
                 (file) =>
-                    isProject(dirname(file)) ? { sources: [file], projects: { [dirname(file)]: { metadata: { description: 'inferred' } } } } : unregistered(dirname(file)),
+                    isProject(dirname(file)) ? { projects: { [dirname(file)]: { metadata: { description: 'inferred' } } } } : {},
         });
         const members = (...folders: readonly string[]) => Formatter.formatJson({ name: 'repo', private: true, workspaces: folders });
 

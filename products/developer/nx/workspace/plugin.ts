@@ -1,9 +1,7 @@
-import process, { execPath } from 'node:process';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
-import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
 import { recordTasks } from '#/record-tasks';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,7 +19,7 @@ const plugin = Plugin({
     glob: '{package,project}.json',
     options: Schema.Struct({}),
     nodes:
-        (_, { configFiles, glob, unregistered, upgrade }) =>
+        (_, { configFiles, glob, upgrade }) =>
         (file: string) =>
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
@@ -36,7 +34,6 @@ const plugin = Plugin({
                           ...Array.map(locks, () => RELOCK),
                       ];
                       return {
-                          ...unregistered('.'),
                           listings: UPGRADE_INPUTS,
                           projects: {
                               '.': {
@@ -57,11 +54,8 @@ const plugin = Plugin({
                           },
                       };
                   })
-                : unregistered('.'),
+                : {},
     hooks: {
-        preTasksExecution: (_, { id }) => {
-            process.env[NxWorkspace.invocation] = (getInvocationAncestorPids().length > 0 ? process.env[NxWorkspace.invocation] : undefined) ?? id;
-        },
         postTasksExecution: Effect.fnUntraced(function* (_, context) {
             const { taskResults, workspaceRoot, targetName } = context;
             const clean = Record.values(taskResults).find(({ status, task: { projectRoot, target } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache');

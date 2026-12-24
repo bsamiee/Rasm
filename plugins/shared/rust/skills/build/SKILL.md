@@ -236,6 +236,7 @@ section-timings            = true
 - Machine `RUSTC_WRAPPER` routes rustc through sccache, caching `rlib`, `staticlib`, proc-macro, and metadata units
 - `CARGO_INCREMENTAL=1` turns incremental compilation on for one command, `SCCACHE_ALLOW_INCREMENTAL=1` passing its crates through uncached
 - Linux objects keep their DWARF (`split-debuginfo = "off"`), as `unpacked` writes `.dwo` files sccache leaves out of a hit
+- Linux DWARF stays uncompressed, as `-Zdebuginfo-compression=zstd` strips file and line from std's backtraces and nixpkgs' LLDB cannot read it. `zlib` keeps both and lengthens each link
 - Workspaces on one nightly with equal dependency profiles and flags share every registry crate of equal features through sccache
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 

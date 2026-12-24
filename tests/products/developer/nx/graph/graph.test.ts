@@ -47,7 +47,7 @@ it.beforeAll(({ cold }) => cold, Duration.toMillis('2 minutes'));
 it('starts no process or thread, reads or writes no files, and imports no heavy runtime from plugin code once warm', ({ cold, fileWorkspace, graph }) => {
     const trace = join(fileWorkspace.root, 'trace.jsonl');
     const cache = join(fileWorkspace.environment().NX_WORKSPACE_DATA_DIRECTORY, basename(nxFileMap));
-    const warm = graph({ ...OWNERS, NODE_OPTIONS: `--import=${import.meta.resolve('#/trace')}`, GRAPH_TRACE: trace, GRAPH_CACHE: cache });
+    const warm = graph({ ...OWNERS, NODE_OPTIONS: `--import=${import.meta.resolve('#/trace')}`, GRAPH_TRACE: trace });
     const observed = events(readFileSync(trace, 'utf-8').trimEnd().split('\n'));
 
     expect(warm).toStrictEqual(cold);

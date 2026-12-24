@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -15,7 +15,7 @@ const plugin = Plugin({
     technology: 'claude-code',
     versionActions: true,
     nodes:
-        (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, unregistered, pack, install }) =>
+        (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, pack, install }) =>
         (file) =>
             Effect.map(NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot }), ({ name, version }) => {
                 const root = Manifest.root(file);
@@ -49,9 +49,9 @@ const plugin = Plugin({
                                 ],
                             },
                         },
-                        listings: [escapeGlob(marketplace), posix.join(escapeGlob(root), 'vite.config.{ts,mts,cts,js,mjs,cjs}')],
+                        listings: [escapeGlob(marketplace), Plugin.configFile('vite', escapeGlob(root))],
                     }),
-                    ...(registered ? { sources: [escapeGlob(file)] } : unregistered(root, [escapeGlob(file)])),
+                    folders: [root],
                 };
             }),
 });

@@ -6,6 +6,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Stream } from 'effect';
 import { ExecutorCommand } from '#/command';
 import { install } from '#/delivery/install';
+import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { Generator } from '#/generator';
 
@@ -65,7 +66,7 @@ const codegen = executor.batch(
                         Effect.flatMap(node(name), ({ data }) => {
                             const configuration = data.targets?.[target]?.defaultConfiguration;
                             const written = getOutputs(projectGraph.nodes, { project: name, target, ...(configuration !== undefined && { configuration }) }, {}).filter((at) => output === undefined || basename(at) === output);
-                            return Predicate.isTupleOf(written, 1) ? Effect.succeed(join(root, written[0])) : new Cause.NoSuchElementError(`one output ${output ?? ''} of ${name}:${target} in ${written.join(', ')}`);
+                            return Effect.map(NxError.single(written, output ?? 'output', `${name}:${target}`), (file) => join(root, file));
                         }),
                     ),
                     Match.orElse(({ project: name }) => Effect.map(node(name), ({ data }) => join(root, data.root))),

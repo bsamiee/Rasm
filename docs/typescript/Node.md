@@ -68,7 +68,7 @@ Built-in usage rules:
 - `node:ffi` replaces spawned macOS shell tools (`defaults`, `sw_vers`, Cocoa queries) via one service over a `DynamicLibrary` symbol image
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
-- `@rasm/vite/single-executable` packs VFS via `effect/encoding` `Zip`, builds via `--build-sea`, and signs macOS binaries
+- `@rasm/vite/single-executable` packs VFS via `node:zlib` `ZipEntry`, builds via `--build-sea`, and signs macOS binaries
 - `@rasm/vite/single-executable` outputs embed V8 code cache for each VFS module (`useCodeCache`, `useVfs`), `execArgv` holding `--enable-source-maps`
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]

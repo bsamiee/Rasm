@@ -304,12 +304,7 @@ auto placement_of(const scene::Reader& reader, std::span<const rhino_motion> mot
 
 auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion>;
 
-inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
-    const std::span<const rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
-    const std::span<const rhino_motion> dragged = scene::drag_motions(rows, part);
-    const auto carries = [dragged](const rhino_motion& motion) { return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; }); };
-    return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
-}
+auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion>;
 
 auto motion_input_of(const scene::Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double>;
 

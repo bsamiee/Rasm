@@ -188,7 +188,7 @@ test('keeps the projects of every other lock while one lock fails to decode', as
 
     const graphed = workspace.graph(python);
 
-    await expect(graphed).rejects.toSatisfy(matchError(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml\)/v));
+    await expect(graphed).rejects.toSatisfy(matchError(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml: /v));
     await expect(graphed).rejects.toHaveProperty(['cause', 'partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
 });
 

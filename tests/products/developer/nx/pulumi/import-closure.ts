@@ -53,14 +53,7 @@ const test = Workspace.it
             .graph(pulumi),
     }))
     .extend('released', () => (graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string>): ProjectGraph => ({
-        ...graph,
-        externalNodes: {
-            ...graph.externalNodes,
-            ...Record.mapEntries(versions, (version, packageName) => {
-                const name = `npm:${packageName}`;
-                return [name, { type: 'npm', name, data: { packageName, version, hash: `${packageName}@${version}` } }] as const;
-            }),
-        },
+        ...Workspace.released(graph, versions),
         dependencies: {
             ...graph.dependencies,
             ...Record.map(graph.nodes, (_, source) => [

@@ -414,7 +414,8 @@ const plugin = Plugin({
                 result: {
                     projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean: cleaning([]), targets: workspaceTargets } }), ...projects },
                     edges: crates.flatMap(({ root, nx }) => nx.implicitDependencies.filter(isForeignProject).map((target) => ({ source: root, target, type: DependencyType.implicit }) satisfies RawProjectGraphDependency)),
-                    sources: Array.dedupe([...manifests, ...lintManifests, posix.join(cwd, 'project.json'), posix.join(cwd, NxWorkspace.MANIFESTS[0]), ...[config, ...Record.values(installConfigs)].flatMap(Struct.get('candidates')), ...candidates]).map(escapeGlob),
+                    folders: [cwd],
+                    sources: Array.dedupe([...manifests, ...lintManifests, ...[config, ...Record.values(installConfigs)].flatMap(Struct.get('candidates')), ...candidates]).map(escapeGlob),
                     listings: [DISCOVERED],
                     installed: config.installed,
                     environment: Array.dedupe([config, ...Record.values(installConfigs)].flatMap(Struct.get('environment'))),
@@ -441,7 +442,7 @@ const plugin = Plugin({
         return (file: string) =>
             Effect.fromNullishOr(owners.get(file)).pipe(
                 Effect.flatMap((owner) => Effect.fromResult(owner)),
-                Effect.map(({ manifest, result }) => ({ ...(manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)] }), executables: ['cargo'] })),
+                Effect.map(({ manifest, result: { environment = [], ...result } }) => ({ ...(manifest === file ? result : { sources: [escapeGlob(manifest)] }), environment: ['RUSTUP_*', ...environment], executables: ['cargo'] })),
             );
     }),
 });

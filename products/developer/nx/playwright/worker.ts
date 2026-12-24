@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { isAbsolute, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { getCallSites } from 'node:util';
@@ -48,7 +48,7 @@ const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, variables = {} }: { readonly entry: string; readonly workspaceRoot: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
+const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }: { readonly entry: string; readonly workspaceRoot: string; readonly variables: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
     const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
@@ -61,16 +61,18 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, 
     } = yield* decodeLoader(Object.assign({}, ...modules));
     addToCompilationCache({ sourceMaps: [], fileDependencies: [], memoryCache: serializeCompilationCache().memoryCache.map(([file]) => [file, {}]) });
     const root = realpathSync(workspaceRoot);
+    const loader = dirname(createRequire(pwEntry).resolve('playwright/package.json'));
+    const isConfigured = (at: string) => isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at));
     const environment = new Set<string>();
     const track = (key: string | symbol) => {
         Array.fromNullishOr(
             Predicate.isString(key) &&
                 !environment.has(key) &&
                 !Record.has(variables, key) &&
-                getCallSites(200).some(({ scriptName }) => {
-                    const at = scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName;
-                    return isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at));
-                })
+                Array.findFirst(
+                    getCallSites(200).map(({ scriptName }) => (scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName)),
+                    (at) => isConfigured(at) || NxWorkspace.isContained(relative(loader, at)),
+                ).pipe(Option.exists(isConfigured))
                 ? key
                 : undefined,
         ).forEach((name) => {
@@ -103,20 +105,20 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, 
         const decoded = Option.getOrUndefined(decodeReporter(options));
         const outputDir = decoded?.outputDir ?? decoded?.outputFolder;
         const preset = Record.get(REPORTS, name);
-        const routes = outputPath !== undefined && Option.isSome(preset);
+        const routes = !Record.isEmptyReadonlyRecord(variables) && Option.isSome(preset);
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
     });
     const silent = Array.dedupe(reports.flatMap(({ name, routes, written }) => (routes || written.length > 0 ? [] : [name])));
     const allWebServers = [...webServers, ...projects.flatMap(({ project }) => project.webServer)];
     return {
-        loaded: Array.dedupe([...globalSetups, ...globalTeardowns]),
-        environment: Array.dedupe([...environment, ...(silent.length === 0 ? ['CI'] : [])]),
-        routes: Array.dedupe(reports.flatMap(({ name, routes }) => (routes ? [name] : []))),
-        reported: Array.dedupe(reports.flatMap(Struct.get('written'))),
+        loaded: [...globalSetups, ...globalTeardowns],
+        environment: [...environment, ...(silent.length === 0 ? ['CI'] : [])],
+        routes: reports.flatMap(({ name, routes }) => (routes ? [name] : [])),
+        reported: reports.flatMap(Struct.get('written')),
         quiet: Array.match(silent, { onEmpty: () => [defaultReporter], onNonEmpty: Function.identity }),
         workers: config.workers,
-        webServerCount: allWebServers.length,
+        hasWebServer: allWebServers.length > 0,
         commands: allWebServers.flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
         suites: Iterator.zip([projects, found])
             .map(([project, files]) => {

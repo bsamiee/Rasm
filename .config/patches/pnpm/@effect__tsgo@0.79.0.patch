@@ -1,0 +1,84 @@
+diff --git a/dist/effect-tsgo.cjs b/dist/effect-tsgo.cjs
+index 818db6fa1e3ddc5e5557ebb647a7a5b39c489399..2a0e5e71bf9816f59eb2997a5f3221a793d340a8 100755
+--- a/dist/effect-tsgo.cjs
++++ b/dist/effect-tsgo.cjs
+@@ -64498,33 +64498,27 @@ const preparePatch = (targets, options) => gen(function* () {
+ 		});
+ 	}
+ 	for (const { backupExists, replacementPath, target } of available) {
+-		const backupPath = `${target.binaryPath}.original`;
+-		if (backupExists) {
+-			const quarantinePath = `${target.binaryPath}.${(0, node_crypto.randomUUID)()}.patched`;
+-			operations.push({
+-				_tag: "Rename",
+-				sourcePath: target.binaryPath,
+-				destinationPath: quarantinePath
+-			});
+-			cleanup.push({
+-				_tag: "Remove",
+-				path: quarantinePath
+-			});
+-		} else operations.push({
+-			_tag: "Rename",
+-			sourcePath: target.binaryPath,
+-			destinationPath: backupPath
+-		});
++		const stagedPath = `${target.binaryPath}.${(0, node_crypto.randomUUID)()}.staged`;
+ 		operations.push({
+ 			_tag: "Copy",
+ 			sourcePath: replacementPath,
+-			destinationPath: target.binaryPath
++			destinationPath: stagedPath
+ 		});
+ 		if (!target.binaryPath.endsWith(".node") && target.component !== "oxlint-dts") operations.push({
+ 			_tag: "Chmod",
+-			path: target.binaryPath,
++			path: stagedPath,
+ 			mode: 493
+ 		});
++		if (!backupExists) operations.push({
++			_tag: "Keep",
++			sourcePath: target.binaryPath,
++			destinationPath: `${target.binaryPath}.original`
++		});
++		operations.push({
++			_tag: "Swap",
++			sourcePath: stagedPath,
++			destinationPath: target.binaryPath
++		});
+ 	}
+ 	return {
+ 		operations,
+@@ -64574,6 +64568,8 @@ const prepareUnpatch = (targets) => gen(function* () {
+ const operationPaths = (operation) => {
+ 	switch (operation._tag) {
+ 		case "Rename":
++		case "Keep":
++		case "Swap":
+ 		case "Copy": return [operation.sourcePath, operation.destinationPath];
+ 		case "Remove":
+ 		case "Chmod": return [operation.path];
+@@ -64590,8 +64586,8 @@ const preflight = (plan) => gen(function* () {
+ 			continue;
+ 		}
+ 		if (!state.get(operation.sourcePath)) return yield* new PatcherError({ reason: `Transaction source does not exist: ${operation.sourcePath}` });
+-		if (state.get(operation.destinationPath)) return yield* new PatcherError({ reason: `Transaction destination already exists: ${operation.destinationPath}` });
+-		if (operation._tag === "Rename") state.set(operation.sourcePath, false);
++		if (operation._tag !== "Keep" && operation._tag !== "Swap" && state.get(operation.destinationPath)) return yield* new PatcherError({ reason: `Transaction destination already exists: ${operation.destinationPath}` });
++		if (operation._tag === "Rename" || operation._tag === "Swap") state.set(operation.sourcePath, false);
+ 		state.set(operation.destinationPath, true);
+ 	}
+ });
+@@ -64599,8 +64595,12 @@ const runOperation = (operation) => gen(function* () {
+ 	const fs = yield* FileSystem;
+ 	switch (operation._tag) {
+ 		case "Rename":
++		case "Swap":
+ 			yield* fs.rename(operation.sourcePath, operation.destinationPath);
+ 			break;
++		case "Keep":
++			yield* fs.link(operation.sourcePath, operation.destinationPath).pipe(catch_((error) => error.reason._tag === "AlreadyExists" ? void_$1 : fail$5(error)));
++			break;
+ 		case "Copy":
+ 			yield* fs.copyFile(operation.sourcePath, operation.destinationPath);
+ 			break;

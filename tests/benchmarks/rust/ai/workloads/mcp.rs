@@ -14,7 +14,7 @@ use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest};
 use rasm_mcp::report::{Report, Row};
 use rasm_mcp::routing::resources::ResourceRouter;
-use rasm_mcp::routing::{Router, Routers, Server, Settings};
+use rasm_mcp::routing::{Routers, Server, Settings};
 use rasm_mcp::{Connection, Hub};
 use reqwest::Client;
 use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolRoute, ToolRouter};
@@ -156,7 +156,7 @@ impl Server for Form {}
 struct Submissions {
     client: RunningService<RoleClient, ()>,
     calls: Vec<Submission>,
-    _server: RunningService<RoleServer, Connection<Router<Form>>>,
+    _server: RunningService<RoleServer, Connection>,
 }
 
 impl Submissions {

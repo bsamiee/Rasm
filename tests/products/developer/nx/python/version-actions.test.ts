@@ -1,5 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, normalize, posix } from 'node:path';
 import { assert, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
@@ -9,7 +8,7 @@ import python from '@rasm/nx-python';
 import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Array, Effect, Schema, Struct } from 'effect';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -121,11 +120,13 @@ test.for([
     await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', current);
 });
 
-test('relocks every uv.lock after versioning and reports the locks that changed', async ({ workspace, write, lock, member }) => {
+test('writes the lock of a moved version where UV_FROZEN and UV_LOCKED forbid it', async ({ workspace, write, lock, member }) => {
     lock({ 'pyproject.toml': { tool: { uv: { workspace: { members: ['packages/my-lib'] } } } }, ...member('packages/my-lib') });
-    const before = readFileSync(join(workspace.root, 'uv.lock'), 'utf-8');
     write(member('packages/my-lib', { project: { version: '0.2.0' } }));
+    vi.stubEnv('UV_FROZEN', '1');
+    vi.stubEnv('UV_LOCKED', '1');
 
     await expect(afterAllProjectsVersioned(workspace.root, { verbose: false, dryRun: false })).resolves.toStrictEqual({ changedFiles: ['uv.lock'], deletedFiles: [] });
-    expect([readFileSync(join(workspace.root, 'uv.lock'), 'utf-8') !== before, spawnSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'])).status]).toStrictEqual([true, 0]);
+
+    execFileSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'], { env: { UV_FROZEN: undefined, UV_LOCKED: undefined } }));
 });

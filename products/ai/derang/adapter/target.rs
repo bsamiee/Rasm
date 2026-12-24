@@ -82,7 +82,7 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    pub(crate) async fn prepare<'places>(&self, start: &Start<Target>, caller: &Utf8Path, places: impl IntoIterator<Item = &'places SourcePath>) -> Result<Prepared, DerangError> {
+    pub(crate) async fn prepare(&self, start: &Start<Target>, caller: &Utf8Path, places: &[&SourcePath]) -> Result<Prepared, DerangError> {
         let Self { program: target, args, env, python } = self;
         let (program, module, arguments, folder) = match target {
             LaunchTarget::Program(program) => (Some(program.as_path()), None, Cow::Borrowed(args.as_slice()), program.parent().map(Utf8Path::to_owned)),

@@ -54,7 +54,7 @@ const upgradeImages = executor(
             ...dockerfiles.map((file) => ({
                 file,
                 read: (text: string) =>
-                    Effect.try({ try: () => parseDockerfileAst(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) }).pipe(
+                    Effect.try({ try: () => parseDockerfileAst(text), catch: NxError.undecodable(file) }).pipe(
                         Effect.map(({ instructions, escapeToken }) => {
                             const literal = new ShellLex(escapeToken, { skipUnsetEnv: false });
                             const starts = Array.scan(text.split(/(?<=\n)/v), 0, (offset, line) => offset + line.length);

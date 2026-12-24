@@ -5,12 +5,11 @@ import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN, validRange } from '@renovatebot/pep440';
-import { Array, Effect, Formatter, Function, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LOCK = 'uv.lock';
-const FROZEN_ENV = { UV_LOCKED: 'false', UV_FROZEN: 'true' } as const;
 const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 const UNSUPPORTED_TAG = /^(?:android|ios|maccatalyst|musllinux|tvos)_/iv;
@@ -126,7 +125,7 @@ class UvWorkspace {
             pending,
             ({ platform, arch, needsBuild }) => {
                 const triple = arch === undefined ? { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform] : `${ARCHITECTURES[arch]}-${SYSTEMS[platform]}`;
-                return run(['uv', 'tree', '--quiet', '--frozen', '--project', '.', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder, env: FROZEN_ENV }).pipe(
+                return run(['uv', 'tree', '--quiet', '--frozen', '--project', '.', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder }).pipe(
                     Effect.flatMap(({ stdout }) => NxWorkspace.decode(Tree, folder)(stdout)),
                     Effect.map(({ resolution }) => {
                         const { reach } = Reach(
@@ -184,12 +183,12 @@ class UvWorkspace {
 const resolved = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
-    const uv = (...args: readonly string[]) => run(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { ...FROZEN_ENV, UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
+    const uv = (...args: readonly string[]) => run(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
     const listed = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>
-            Effect.filter(members, ({ path }) => Effect.map(NxWorkspace.read(join(path, 'pyproject.toml')), Option.isNone), { concurrency: 'unbounded' }).pipe(
+            FileSystem.FileSystem.use((fs) => Effect.filter(members, ({ path }) => Effect.map(fs.exists(join(path, 'pyproject.toml')), (exists) => !exists), { concurrency: 'unbounded' })).pipe(
                 Effect.filterOrFail(Array.isReadonlyArrayEmpty, (gone) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${gone.map(Struct.get('name')).join(', ')} without a pyproject.toml` }, lock)),
             ),
         ),
@@ -198,7 +197,7 @@ const resolved = (workspaceRoot: string, root: string) => {
             (error) => (Predicate.isTagged(error, 'NxError') ? error.reason._tag === 'Mismatch' : Predicate.isTagged(error, 'ExitError') && error.reason._tag === 'Exited' && error.reason.code === 1),
             ({ message }) => Effect.map(Effect.all([listed(), listed('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
         ),
-        Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [lock] }, lock)),
+        Effect.mapError(NxError.undecodable(lock)),
         Effect.cached,
         Effect.runSync,
     );

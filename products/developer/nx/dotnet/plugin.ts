@@ -5,7 +5,7 @@ import { hashObject } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,7 +23,6 @@ const Options = Schema.Struct(Struct.Record(['benchOutputPath', 'workloads'], Sc
 
 const literal = (path: string) => escapeGlob(path).replaceAll(',', '[,]');
 const isProject = (file: string) => PROJECTS.includes(posix.extname(file).toLowerCase());
-const formatExternalName = ({ id, version }: { readonly id: string; readonly version: string }) => `nuget:${id}@${version}`;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -38,7 +37,7 @@ const plugin = Plugin({
         const { options, workspaceRoot } = context;
         const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('#/msbuild'), import('#/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
-        const evaluation = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions)));
+        const evaluation = yield* MSBuild.evaluate(context, missed);
         const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
         const nodes = evaluation.nodes.map((node) => {
@@ -63,51 +62,46 @@ const plugin = Plugin({
             nodes,
             edges.filter(([, target]) => !target.released),
         );
-        const owners = new Map(Array.sortWith(Record.toEntries(evaluation.solutions), ([file]) => file, Order.flip(Order.String)).flatMap(([file, { members }]) => members.map((member) => [member, file] as const)));
         const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
         const workloadOwner = UndefinedOr.map(options.workloads, (at) => NxWorkspace.ancestorsOrSelf(posix.dirname(at)).find((folder) => solutionRoots.has(folder)));
         const buildName = context.targetName('build');
         const packName = context.targetName('pack');
-        const restoreName = context.targetName('restore');
         const prerequisites = [`^${buildName}`];
-        const restore = (subject: string, cwd: string, modes: readonly string[], inputs: NonNullable<TargetConfiguration['inputs']>) => {
-            const command = ['dotnet', 'restore', subject, ...(isProject(subject) ? ['--no-dependencies'] : [])];
-            return {
-                verb: 'restore',
-                target: {
-                    executor: context.nxExecutor('run'),
-                    weight: context.cores,
-                    options: { commands: [command], cwd, env: MsbuildAnalyzer.environment },
-                    configurations: Record.fromIterableWith(modes, (configuration) => [configuration.toLowerCase(), { commands: [[...command, `-p:Configuration=${configuration}`]] }] as const),
-                    cache: false,
-                    inputs,
-                    metadata: { description: `Restores NuGet packages for ${posix.basename(subject)}, writing its lock files outside CI` },
-                },
-            };
-        };
+        const restore = (project: string, configurations: readonly string[], files: readonly string[], environment: readonly string[] = []) => ({
+            verb: 'restore',
+            target: {
+                executor: context.executor('restore'),
+                weight: context.cores,
+                options: { project },
+                configurations: Record.fromIterableWith(configurations, (configuration) => [configuration.toLowerCase(), { configuration }] as const),
+                cache: false,
+                inputs: [...Array.dedupe([project, ...files]).map((at) => NxWorkspace.fileset(at)), ...environment.map((env) => ({ env })), { runtime: 'dotnet --version' }],
+                metadata: { description: `Restores NuGet packages for ${posix.basename(project)}, writing its lock files outside CI` },
+            },
+        });
         const results = {
             ...Record.map(evaluation.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
                 const members = stated.filter(NxWorkspace.isContained);
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
                 const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
-                const rolled = options.workloads !== undefined && workloadOwner === root ? options.workloads : undefined;
+                const rolled = workloadOwner === root ? options.workloads : undefined;
                 return {
                     projects: {
                         [root]: {
                             name: context.readProjectName(root, posix.parse(file).name),
                             targets: [
-                                restore(solution, root, configurations, [...declared, { runtime: 'dotnet --version' }]),
+                                restore(file, configurations, [...inputs, ...members]),
                                 context.upgrade({
                                     weight: context.cores,
-                                    options: { cwd: root, commands: [evaluation.upgrade(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
+                                    options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rolled !== undefined && { workloads: rolled }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                     inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
                                     description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
                                 }),
                             ],
                         },
                     },
-                    ...stamp(root, { files: [file, ...members, ...inputs, ...upgrade] }),
+                    ...stamp(root, { files: [...members, ...inputs, ...upgrade] }),
                 };
             }),
             ...Record.fromIterableWith(nodes, (node) => [
@@ -127,7 +121,7 @@ const plugin = Plugin({
                             ...linked
                                 .filter((reference) => !reference.linked)
                                 .flatMap(({ target }) => [target.evaluated, ...target.declared])
-                                .flatMap(({ outputs, published }) => [...outputs, ...published])
+                                .flatMap(Struct.get('outputs'))
                                 .flatMap((at) => [literal(at), `${literal(at)}/**`]),
                         ]),
                     ];
@@ -135,7 +129,7 @@ const plugin = Plugin({
                     const assembles = node.implicit.some(Struct.get('copied')) || linked.some((reference) => reference.linked && reference.copied);
                     const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                     const hosted = node.testHost !== null;
-                    const containers = node.packages.some(({ id }) => id === 'Testcontainers');
+                    const containers = node.packages.includes('Testcontainers');
                     const runtimeHost = node.testHost ?? node.benchHost;
                     const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (held) => held.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
                     const installed = Array.dedupe(closure.flatMap(Struct.get('externalPaths'))).toSorted();
@@ -163,7 +157,7 @@ const plugin = Plugin({
                         ...(external.length > 0 ? [{ externalDependencies: external.map(Struct.get('name')) }] : []),
                         ...runtimeInputs(node.runtime),
                     ];
-                    const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input))];
+                    const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => posix.join('{workspaceRoot}', input))];
                     const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
                     const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                         executor: context.executor('build'),
@@ -172,17 +166,13 @@ const plugin = Plugin({
                         cache: true,
                         inputs: hashed,
                     });
-                    const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                     const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                     const nested = closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`);
-                    const sources = [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()))];
+                    const sources = [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase())).map((at) => at.replaceAll('\\', ''))];
                     const format = (...command: readonly [string, ...string[]]) => ({ executor: context.executor('format'), weight: buildWeight, ...configure(({ configuration }) => ({ project: node.file, sources, nested, command, env: { Configuration: configuration } })) });
                     const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                     const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
-                    const known = new Set([...ownImports, ...node.locks]);
-                    const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap((notes) => Record.values(notes))].map((at) => posix.join(escapeGlob(posix.dirname(at)), `*${escapeGlob(posix.extname(at) || posix.basename(at))}`)));
-                    const releaseNotes = Array.fromNullishOr(node.releases).flatMap((notes) => Record.values(notes));
-                    const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
+                    const releaseNotes = Array.fromNullishOr(node.releases).flatMap((notes) => Record.values(notes).map(escapeGlob));
                     const hostIndependent = node.portable && node.implicit.length === 0 && node.nativeRuntimes.length === 0 && node.externalPaths.length === 0 && runtimeHost === null && !node.publishable && !node.test && node.checks.length === 0;
                     const hostInputs = hostIndependent ? [] : [context.platformInput];
                     const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
@@ -195,7 +185,6 @@ const plugin = Plugin({
                                 projectType: node.projectType,
                                 metadata: {
                                     technologies: ['dotnet', node.language],
-                                    nuget: { project: Option.getOrElse(restorer, () => node.name), target: restoreName },
                                     ...(node.platforms.length > 0 && { platforms: node.platforms }),
                                     ...(runtimeHost !== null && { host: runtimeHost }),
                                     ...(compilerDependencies.length > 0 && { compilerDependencies }),
@@ -204,15 +193,15 @@ const plugin = Plugin({
                                 ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
                                 ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases } } } }),
                                 targets: [
-                                    ...Option.match(restorer, { onNone: () => [restore(node.file, '.', node.declared.map(Struct.get('configuration')), [NxWorkspace.fileset(node.file), { runtime: 'dotnet --version' }])], onSome: () => [] }),
+                                    restore(node.file, node.declared.map(Struct.get('configuration')), [...closure.flatMap(({ file, locks, assets }) => [file, ...locks, assets]), ...ownImports], Array.dedupe(closure.flatMap(Struct.get('environment')))),
                                     {
                                         verb: 'build',
                                         target: {
-                                            ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, published, documents }) => {
+                                            ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, documents }) => {
                                                 const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                 return {
                                                     command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
-                                                    outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
+                                                    outputs: [...outputs.map(escapeGlob), ...documents],
                                                     solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                                                 };
                                             }),
@@ -257,7 +246,7 @@ const plugin = Plugin({
                                                       dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                                       cache: !hosted,
                                                       parallelism: !hosted,
-                                                      inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, ...[...TEST_ENVIRONMENT, ...(locked.has('cscheck') ? SAMPLE_ENVIRONMENT : [])].map((env) => ({ env }))),
+                                                      inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, ...[...TEST_ENVIRONMENT, ...(node.packages.includes('CsCheck') ? SAMPLE_ENVIRONMENT : [])].map((env) => ({ env }))),
                                                       outputs: ['{options.resultsDirectory}'],
                                                       metadata: { description: `Runs ${hosted ? `${node.testHost} host ` : ''}tests of ${node.name}` },
                                                   },
@@ -293,7 +282,7 @@ const plugin = Plugin({
                                                 },
                                                 description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
                                             });
-                                            return [{ ...row, target: { ...row.target, cache: false } }];
+                                            return [row];
                                         },
                                     }),
                                     ...(node.packable
@@ -324,22 +313,13 @@ const plugin = Plugin({
                                 ],
                             },
                         },
-                        externalNodes: {
-                            ...Record.fromIterableWith(external, (dependency) => [dependency.name, dependency] as const),
-                            ...Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => {
-                                const name = formatExternalName(reference);
-                                return [name, { type: 'nuget', name, data: { version: reference.version, packageName: reference.id, hash: reference.hash } }];
-                            }),
-                        },
+                        externalNodes: Record.fromIterableBy(external, Struct.get('name')),
                         edges: [
                             ...external.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: name, type: DependencyType.implicit })),
                             ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
                             ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: named.get(name) ?? name, type: DependencyType.implicit })),
-                            ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
-                            ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                         ],
-                        ...stamp(node.root, { files: [node.file, ...ownImports, ...node.locks, ...solutions, ...closure.map(Struct.get('file'))], installed: [...installed, ...node.restored.map((at) => resolve(workspaceRoot, at))] }),
-                        listings: [...listings, '**/*.{sln,slnx}'],
+                        ...stamp(node.root, { files: [...closure.map(Struct.get('file')), ...ownImports, ...node.locks], listings: releases.flatMap((notes) => Record.values(notes)), installed: [...installed, ...node.restored.map((at) => resolve(workspaceRoot, at))] }),
                     };
                 },
             ]),

@@ -1,11 +1,9 @@
-import { join, posix, resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct } from 'effect';
-import { Xml } from 'effect/encoding';
+import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct } from 'effect';
+import { restore } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
-
-import { restore } from '#/restore';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -22,15 +20,12 @@ const format = executor.batch(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const { root } = context;
-                    yield* restore(context, group);
                     const fs = yield* FileSystem.FileSystem;
                     const { command, env, __unparsed__ } = Array.headNonEmpty(group).options;
                     const directory = yield* fs.makeTempDirectoryScoped();
-                    const solution = join(directory, 'batch.slnx');
-                    yield* Stream.fromIterable(Xml.toEvents({ name: 'Solution', attributes: {}, children: group.map(({ options }) => ({ name: 'Project', attributes: { Path: resolve(root, options.project) }, children: [] })) })).pipe(
-                        Stream.pipeThroughChannel(Xml.encodeString()),
-                        Stream.mkString,
-                        Effect.flatMap((text) => fs.writeFileString(solution, text)),
+                    const solution = yield* restore.writeSolution(
+                        directory,
+                        group.map(({ options }) => resolve(root, options.project)),
                     );
                     const nested = Array.difference(
                         group.flatMap(({ options }) => options.nested),
@@ -39,19 +34,23 @@ const format = executor.batch(
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
                     const { success, stdout, stderr, message } = yield* run(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...env, TMPDIR: directory } }).pipe(
-                        Effect.map((ran) => ({ ...ran, success: true, message: '' })),
+                        Effect.map((ran) => ({ ...ran, stdout: '', success: true, message: '' })),
                         Effect.catchTag('ExitError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
                     );
                     const owners = Array.map(group, ({ id, options }) => ({ id, suffix: `[${resolve(root, options.project)}]` }));
                     const findings = Array.dedupe(Array.fromIterable(String.linesIterator(stderr)).filter(String.isNonEmpty)).map((line) => ({ line, owner: owners.find(({ suffix }) => line.endsWith(suffix))?.id }));
-                    const isolated = findings.length > 0 && findings.every(({ owner }) => owner !== undefined);
+                    const unowned = findings.filter(({ owner }) => owner === undefined).map(Struct.get('line'));
+                    const isolated = findings.length > 0 && unowned.length === 0;
+                    const shared = isolated ? [] : Array.take([[stdout, ...unowned].filter(String.isNonEmpty).join('\n'), message].filter(String.isNonEmpty), 1);
+                    yield* Effect.forEach(owners.length > 1 ? shared : [], (text) => Console.error(text), { discard: true });
                     return owners.map(({ id }) => {
-                        const own = findings.filter(({ owner }) => owner === undefined || owner === id).map(Struct.get('line'));
-                        return { task: id, result: { success: success || (isolated && own.length === 0), terminalOutput: success || isolated ? own.join('\n') : [stdout, stderr, message].filter(String.isNonEmpty).join('\n') } };
+                        const own = findings.filter(({ owner }) => owner === id).map(Struct.get('line'));
+                        return { task: id, result: { success: success || (isolated && own.length === 0), terminalOutput: [...own, ...(owners.length > 1 ? [] : shared)].join('\n') } };
                     });
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,
+            Stream.onStart(restore.prepare(context)),
         ),
 );
 

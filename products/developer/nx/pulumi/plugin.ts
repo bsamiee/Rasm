@@ -26,7 +26,7 @@ const plugin = Plugin({
     technology: 'pulumi',
     options: Schema.Struct({}),
     nodes: (_missed, context) => {
-        const { workspaceRoot, isProject, input, targetName, readProjectName, glob, unregistered } = context;
+        const { workspaceRoot, isProject, input, targetName, readProjectName, glob } = context;
         const build = targetName('build');
         const codegen = targetName('codegen');
         const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']> }) =>
@@ -40,25 +40,13 @@ const plugin = Plugin({
             return yield* Option.match(
                 Option.flatMapNullishOr(manifest, ({ main, nx }) => UndefinedOr.map(main, (stated) => ({ main: stated, ...nx.metadata.pulumi }))),
                 {
-                    onNone: () => Effect.succeed({ sources: [file, manifestFile].map(escapeGlob) }),
+                    onNone: () => Effect.succeed<Plugin['NodeResult']>({}),
                     onSome: Effect.fnUntraced(function* ({ main, appConfig, assets }) {
                         const projectName = readProjectName(root);
                         const programInput = input(root);
                         const hasPackages = !Record.isEmptyRecord(packages);
-                        const sdks = posix.join(root, PulumiProject.sdks);
                         const inspect = Effect.fnUntraced(function* (home: string, entry: string) {
-                            const {
-                                files,
-                                packages: external,
-                                installed,
-                            } = Plugin.imports({
-                                workspaceRoot,
-                                file: entry,
-                                follow: (at) => {
-                                    const path = NxWorkspace.relativize(workspaceRoot, at);
-                                    return NxWorkspace.isWorkspacePath(path) && !NxWorkspace.isContained(posix.relative(sdks, path));
-                                },
-                            });
+                            const { files, packages: external, installed } = Plugin.imports({ workspaceRoot, file: entry, follow: true, exclude: posix.join(root, PulumiProject.sdks) });
                             const reached = files.map((at) => NxWorkspace.relativize(workspaceRoot, at));
                             const loaded = (yield* glob(reached.map(escapeGlob))).flat();
                             return {
@@ -129,8 +117,9 @@ const plugin = Plugin({
                         ]);
                         return {
                             projects: { [root]: programProject, ...hostedProjects },
-                            sources: [...[file, program.entry, ...[program, ...hosted].flatMap(Struct.get('loaded'))].map(escapeGlob), ...unowned.flatMap((at) => unregistered(posix.dirname(at)).sources ?? [])],
-                            listings,
+                            folders: unowned.map((at) => posix.dirname(at)),
+                            sources: [program.entry, ...[program, ...hosted].flatMap(Struct.get('loaded'))].map(escapeGlob),
+                            listings: [...listings, ...[program, ...hosted].flatMap(Struct.get('builders')).map((at) => posix.join(escapeGlob(at), '**/*'))],
                             installed: [...compilers, program, ...hosted].flatMap(({ installed }) => installed),
                         };
                     }),
@@ -139,7 +128,7 @@ const plugin = Plugin({
         });
         return (file: string) => {
             const root = posix.dirname(file);
-            return isProject(root) ? buildNode(file, root) : unregistered(root, [escapeGlob(file)]);
+            return isProject(root) ? buildNode(file, root) : {};
         };
     },
 });

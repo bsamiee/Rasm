@@ -27,7 +27,6 @@ const project = (properties: string, items: string) => `<Project Sdk="Microsoft.
 const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0]) => {
     const graph = await workspace.write(files).graph(plugin);
     const task = { graph, project: 'a' };
-    await Promise.all(Record.keys(graph.nodes).map((name) => workspace.execute(runCommands, { graph, project: name, target: 'restore' })));
     return {
         graph,
         compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
@@ -173,9 +172,9 @@ describe('test host, benchmark, and affected discovery', () => {
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {
-        const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, target: data.targets['bench'] }]));
+        const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, cached: data.targets['bench'].cache === true, target: data.targets['bench'] }]));
 
-        expect(benchmarks).toMatchObject([{ name: 'Run', target: { cache: false, parallelism: false, options: { project: 'bench/run/Run.csproj', configuration: 'Release' } } }]);
+        expect(benchmarks).toMatchObject([{ name: 'Run', cached: false, target: { parallelism: false, options: { project: 'bench/run/Run.csproj', configuration: 'Release' } } }]);
     });
 
     it('selects tests after changes to project references or linked runtime inputs and hashes linked runtime inputs', async ({ workspace }) => {

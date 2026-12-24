@@ -1,11 +1,11 @@
 import { createRequire, findPackageJSON } from 'node:module';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
+import process from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
+import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
-import { Array, Config, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -70,8 +70,7 @@ const normalizeRoot = (root: string): string => posix.normalize(normalizePath(ro
 const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
     const decodeValue = Schema.decodeUnknownEffect(schema);
-    const undecodable = NxError.from({ _tag: 'Undecodable', files: [file] }, file);
-    return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> => Result.match(parse(input), { onFailure: (e) => Effect.fail(undecodable(e)), onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(undecodable)) });
+    return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> => Result.match(parse(input), { onFailure: (e) => Effect.fail(NxError.undecodable(file)(e)), onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(NxError.undecodable(file))) });
 };
 const readPackageManifest = (moduleUrl: string) =>
     Result.fromOption(Option.fromUndefinedOr(findManifest(moduleUrl)), () => NxError.of({ _tag: 'Missing', expected: 'package.json' }, moduleUrl)).pipe(
@@ -81,7 +80,6 @@ const readPackageManifest = (moduleUrl: string) =>
 
 const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
-    invocation: 'NX_TASK_REQUEST',
     library: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     dependencyFields,
@@ -100,8 +98,12 @@ const NxWorkspace = {
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
+    excluded: (root: string, glob: string): string => {
+        const within = posix.relative(escapeGlob(root), glob);
+        return `!${isContained(within) ? posix.join('{projectRoot}', within) : posix.join('{workspaceRoot}', glob)}`;
+    },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
-    userCache: Config.option(Config.NonEmptyString('XDG_CACHE_HOME')).pipe(Config.map(Option.getOrElse(() => join(homedir(), '.cache')))),
+    cacheRoot: (workspaceRoot: string): string => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
@@ -121,35 +123,6 @@ const NxWorkspace = {
         const { type, amount } = detectIndent(text);
         const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) };
         return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));
-    },
-    cache: <A, Encoded>({ workspaceRoot, name, schema }: { readonly workspaceRoot: string; readonly name: string; readonly schema: Schema.Codec<A, Encoded> }) => {
-        const envGen = getDaemonClientEnvGeneration();
-        const cache = new PluginCache<{ readonly stamp: string; readonly encoded: Encoded }>(NxWorkspace.dataDirectory(workspaceRoot, `${name}.hash`));
-        const optional = Schema.decodeUnknownOption(schema);
-        const decodeCached = Schema.decodeEffect(schema);
-        const find = (key: object, stamp: string) =>
-            Option.fromUndefinedOr(cache.get(hashObject(key))).pipe(
-                Option.filter((e) => e.stamp === stamp),
-                Option.flatMap(({ encoded }) => Option.map(optional(encoded), (decoded) => ({ encoded, decoded }))),
-            );
-        return {
-            find,
-            read: <E, R>(key: object, stamp: string, compute: Effect.Effect<Encoded, E, R>): Effect.Effect<A, E | Schema.SchemaError, R> =>
-                Option.match(find(key, stamp), {
-                    onSome: ({ decoded }) => Effect.succeed(decoded),
-                    onNone: Effect.fnUntraced(function* () {
-                        const encoded = yield* compute;
-                        const decoded = yield* decodeCached(encoded);
-                        yield* getDaemonClientEnvGeneration() === envGen
-                            ? Effect.sync(() => {
-                                  cache.set(hashObject(key), { stamp, encoded });
-                                  cache.writeToDisk();
-                              })
-                            : Effect.void;
-                        return decoded;
-                    }),
-                }),
-        };
     },
 } as const;
 

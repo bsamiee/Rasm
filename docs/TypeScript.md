@@ -20,6 +20,7 @@ Shared tools and package selection belong to the workspace root.
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
+- pnpm links each `node_modules` to one copy of a package per version and peer set in its store, shared by every checkout, so an install script can run beside another checkout's
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Upstream artifact aggregates (`build`, `codegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
 

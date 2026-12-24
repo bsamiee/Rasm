@@ -17,6 +17,8 @@ const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const Trace = { recording: true };
+
 const locations = (path: string) => [path, pathToFileURL(path).href];
 const ownedBy = (scripts: readonly string[], at: string) => scripts.some((script) => at.startsWith(script));
 
@@ -27,7 +29,7 @@ const wrap = <O extends object, K extends keyof O & string>(owner: O, names: rea
         Object.defineProperty(owner, name, {
             value: new Proxy(held, {
                 apply(target, receiver: unknown, args: readonly unknown[]): unknown {
-                    record(name, args[0]);
+                    (Trace.recording ? [name] : []).forEach((kind) => record(kind, args[0]));
                     return Reflect.apply(target, receiver, args);
                 },
             }),
@@ -47,8 +49,8 @@ const describe = Match.type<unknown>().pipe(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX, GRAPH_CACHE } = process.env;
-assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined && GRAPH_CACHE !== undefined);
+const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = process.env;
+assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined);
 const traced = fs.openSync(GRAPH_TRACE, 'a');
 const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);
 const nx = locations(GRAPH_NX);
@@ -67,15 +69,28 @@ const logEffect = (kind: string, what: unknown) => {
 };
 const logRead = (kind: string, what: unknown) => {
     const { at, throughNx } = stackInfo();
-    const owned = at !== '' && !throughNx;
-    Array.fromNullishOr(owned || what === GRAPH_CACHE ? { kind, what: describe(what), at, owned } : undefined).forEach(writeEvent);
+    writeEvent({ kind, what: describe(what), at, owned: at !== '' && !throughNx });
 };
-
+const logLookup = (kind: string, what: unknown) => writeEvent({ kind, what: describe(what), at: '', owned: false });
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
 wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], logEffect);
 wrap(fs.promises, ['writeFile', 'appendFile'], logEffect);
 wrap(fs, ['readFile', 'readFileSync', 'readdir', 'readdirSync'], logRead);
 wrap(fs.promises, ['readFile', 'readdir'], logRead);
+wrap(fs, ['access', 'accessSync', 'existsSync', 'lstat', 'lstatSync', 'open', 'openSync', 'readlink', 'readlinkSync', 'realpath', 'realpathSync', 'stat', 'statSync'], logLookup);
+wrap(fs.promises, ['access', 'lstat', 'open', 'readlink', 'realpath', 'stat'], logLookup);
+Object.defineProperty(process, 'env', {
+    value: new Proxy(process.env, {
+        get(target, name): unknown {
+            const { scriptName: reader = '' } = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url) ?? {};
+            (Trace.recording && !/^node:|\/node_modules\//v.test(reader) ? [name] : []).filter(Predicate.isString).forEach((read) => {
+                logLookup('variable', read);
+            });
+            return Reflect.get(target, name);
+        },
+        set: (target, name, value: unknown) => Reflect.set(target, name, value),
+    }),
+});
 Object.assign(workerThreads, {
     Worker: class extends workerThreads.Worker {
         constructor(...args: ConstructorParameters<typeof workerThreads.Worker>) {
@@ -93,6 +108,7 @@ registerHooks({
         return resolved;
     },
     load: (url, context, nextLoad) => {
+        Array.fromNullishOr(ownedBy(owners, url) ? url : undefined).forEach((loaded) => logLookup('load', loaded));
         Array.fromNullishOr(pendingImports.get(url))
             .filter(({ specifier, at }) => HEAVY.test(specifier) && ownedBy(owners, at))
             .forEach(({ specifier, at }) => writeEvent({ kind: 'import', what: specifier, at, owned: true }));
@@ -101,3 +117,7 @@ registerHooks({
     },
 });
 syncBuiltinESMExports();
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Trace };

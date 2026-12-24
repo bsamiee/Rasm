@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { platform } from 'node:process';
 import uxp from '@rasm/nx-uxp';
 import { install } from '@rasm/nx-uxp/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -13,6 +12,8 @@ import { expect, vi } from 'vitest';
 const Registry = Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ pluginId: Schema.String, path: Schema.String, status: Schema.String, versionString: Schema.String, hostMinVersion: Schema.String })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 const homes = join(tmpdir(), 'uxp-home-');
 
@@ -34,7 +35,7 @@ const it = Workspace.it
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('installs the plugin, registers it with each host it names that UXP serves, and removes its earlier UXP and CEP folders', { skip: platform !== 'darwin' }, async ({ workspace, adobe }) => {
+it('installs the plugin, registers it with each host it names that UXP serves, and removes its earlier UXP and CEP folders', async ({ workspace, adobe }) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);
     const oldExternal = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_1.0.0');
     const oldCep = join(adobe, 'CEP', 'extensions', 'com.example.suite');
@@ -57,7 +58,7 @@ it('installs the plugin, registers it with each host it names that UXP serves, a
     expect(Schema.decodeSync(Registry)(readFileSync(indesignRegistry, 'utf-8')).plugins).toStrictEqual([{ pluginId: 'com.example.suite', path: '$localPlugins/External/com.example.suite_2.0.0', status: 'enabled', versionString: '2.0.0', hostMinVersion: '20.0.0' }]);
 });
 
-it('installs the .uxpaddon its build writes beside the plugin at the root of the installed folder', { skip: platform !== 'darwin' }, async ({ workspace, adobe }) => {
+it('installs the .uxpaddon its build writes beside the plugin at the root of the installed folder', async ({ workspace, adobe }) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);
     const graph = await workspace
         .write({
