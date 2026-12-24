@@ -39,24 +39,48 @@
 
         # --- [WORKSPACE]
 
+        workspace = {
+          packages = [
+            pkgs.bash
+            pkgs.jq
+            pkgs.rsync
+          ]
+          ++ lib.optionals isLinux [
+            pkgs.coreutils
+            pkgs.curl
+            pkgs.findutils
+            pkgs.gawk
+            pkgs.gitMinimal
+            pkgs.gnugrep
+            pkgs.gnused
+            pkgs.gnutar
+            pkgs.gzip
+            pkgs.xz
+            pkgs.zstd
+          ];
+          variables = {
+            ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
+            CACHE_DIR = "$PRJ_ROOT/.cache/.build";
+          }
+          // lib.optionalAttrs isLinux {
+            SSL_CERT_FILE = "\${SSL_CERT_FILE:-${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt}";
+          };
+        };
+
         base = {
+          requires = [ "workspace" ];
           node = { };
           packages = [
             pkgs.ast-grep
             pkgs.local.hk
             pkgs.local.uv
-            pkgs.bash
-            pkgs.jq
             pkgs.ripgrep
             pkgs.fd
             pkgs.gh
             pkgs.openssh
-            pkgs.rsync
           ];
           variables = {
-            ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
             BUILDX_EXPERIMENTAL = "1";
-            CACHE_DIR = "$PRJ_ROOT/.cache/.build";
             CF_QUIET = "1";
             CLOUDFLARE_DEV_REGISTRY_PATH = "$PRJ_ROOT/.cache/.build/cloudflare/registry";
             DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
@@ -125,7 +149,7 @@
                 unifont
                 ;
             };
-            fonts = pkgs.runCommandLocal "fonts" { nativeBuildInputs = [ pkgs.xmlstarlet ]; } ''
+            fonts = portable.runCommand "fonts" { nativeBuildInputs = [ portable.xmlstarlet ]; } ''
               root=${portable.fontconfig.out}/etc/fonts
               mkdir -p "$out/conf.d"
               ln -s "$root"/conf.d/*.conf "$out/conf.d/"
@@ -218,8 +242,16 @@
           variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
         };
 
+        rust-build = {
+          requires = [ "workspace" ];
+          rust.components = [ ];
+        };
+
         rust = {
-          requires = [ "native-build" ];
+          requires = [
+            "native-build"
+            "rust-build"
+          ];
           rust = { };
           packages = [
             pkgs.cargo-edit
@@ -245,7 +277,10 @@
         # --- [DOTNET]
 
         dotnet = {
-          requires = [ "fonts" ];
+          requires = [
+            "workspace"
+            "fonts"
+          ];
           dotnet = { };
           packages = [
             pkgs.local.yak
