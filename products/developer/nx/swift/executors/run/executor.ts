@@ -60,11 +60,11 @@ const run = executor(
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runSanitized(argv, { cwd: root }), ({ stdout }) => stdout.trim());
         const located = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
+        const [[program] = []] = [...runs, ...checks];
         const invoke = (argv: Array.NonEmptyReadonlyArray<string>, added: readonly string[] = [], stdout: NonNullable<ChildProcess.CommandOptions['stdout']> = 'inherit') => {
             const cached = argv[0] === 'clang-tidy-cache' && unparsed.length === 0;
             const command = argv[0] === 'clang-tidy-cache' && !cached ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            const words = runs.length === 0 && record !== undefined && argv[0] === 'xcodebuild' ? [] : unparsed;
-            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...words, ...added], { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit', ...(cached && { env: { CTCACHE_STRIP: root, CTCACHE_STRIP_SRC: '1', CTCACHE_HASH_INCLUDED_FILES: '1', CTCACHE_SAVE_OUTPUT: '1' } }) });
+            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit', ...(cached && { env: { CTCACHE_STRIP: root, CTCACHE_STRIP_SRC: '1', CTCACHE_HASH_INCLUDED_FILES: '1', CTCACHE_SAVE_OUTPUT: '1' } }) });
         };
         const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
         const sources = new Map(
@@ -100,7 +100,7 @@ const run = executor(
                 Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
                 Sink.as(new Uint8Array()),
             );
-            yield* Effect.forEach(round, (argv) => invoke(argv, [], teed), { discard: true });
+            const compiled = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, [], teed), { discard: true }));
             const records = yield* Effect.filter(
                 yield* readInvocations(printed, at),
                 ({ sources: held }) =>
@@ -112,6 +112,7 @@ const run = executor(
             );
             yield* fs.writeFileString(merged, records.map(({ line }) => `${line}\n`).join(''));
             yield* fs.rename(merged, at);
+            yield* compiled;
             return records.flatMap(Struct.get('sources'));
         }, Effect.scoped);
         const locked = <A, E, R>(at: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(Runtime.hold(`${at}.lock`)), Effect.andThen(body), Effect.scoped);
