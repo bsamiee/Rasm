@@ -32,9 +32,9 @@ public sealed class CallsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AClosedDocumentReturnsItsSerialAsTheMissingScriptTarget() {
-        (RhinoDoc closed, uint serial) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.lift(() => (doc, doc.RuntimeSerialNumber))));
+        RhinoDoc closed = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.pure(doc)));
         Fin<RhinoDoc> result = await RhinoHost.RunSafeAsync(IO.lift(() => Calls.Scripted(closed)).OnMainThread);
 
-        Assert.Equal(serial, Assert.IsType<uint>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
+        Assert.Equal(closed.RuntimeSerialNumber, Assert.IsType<uint>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
     }
 }
