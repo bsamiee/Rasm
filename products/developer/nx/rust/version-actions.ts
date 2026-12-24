@@ -1,5 +1,5 @@
 import { isAbsolute, posix } from 'node:path';
-import { TomlDocument } from '@decimalturn/toml-patch';
+import { parse, patch } from '@decimalturn/toml-patch';
 import { joinPathFragments } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Release } from '@rasm/nx/release';
@@ -36,13 +36,6 @@ const rows = (file: string, scope: readonly string[], tables: typeof Tables.Type
         ).flat(),
     );
 
-const documentOf = Effect.fnUntraced(function* (file: string, text: string) {
-    const document = yield* Effect.try({ try: () => new TomlDocument(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) });
-    const raw: unknown = document.toJsObject;
-    const manifest = yield* NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(raw);
-    return { document, manifest, raw };
-});
-
 const setField = (value: unknown, path: readonly string[], next: string): unknown =>
     Array.matchLeft(path, {
         onEmpty: () => next,
@@ -52,43 +45,53 @@ const setField = (value: unknown, path: readonly string[], next: string): unknow
         },
     });
 
+const crate = Effect.fnUntraced(function* <E, R>(
+    { read, options: { workspace } }: { readonly read: (file?: string) => Effect.Effect<{ readonly text: string; readonly file: string; readonly manifest: { readonly document: unknown; readonly stated: typeof Manifest.Type } }, E, R>; readonly options: { readonly workspace?: string } },
+    at?: string,
+) {
+    const member = yield* read(at);
+    const { file } = member;
+    const own = member.manifest.stated;
+    const version = own.package?.version ?? '0.0.0';
+    const dependencies = [...rows(file, [], own), ...Record.collect(own.target ?? {}, (platform, tables) => rows(file, ['target', platform], tables)).flat()];
+    const root = !Predicate.isString(version) || dependencies.some(Struct.get('inherited')) ? yield* read(workspace ?? file) : member;
+    const shared = root.manifest.stated.workspace;
+    const catalog = Map.groupBy(rows(root.file, ['workspace'], shared ?? {}), Struct.get('key'));
+    return {
+        version: Predicate.isString(version) ? { file, field: ['package', 'version'], current: version, inherited: false } : { file: root.file, field: ['workspace', 'package', 'version'], current: shared?.package?.version ?? '0.0.0', inherited: true },
+        required: dependencies.flatMap((row) => (row.inherited ? (catalog.get(row.key) ?? []).map((held) => ({ ...held, at: row.at, kind: row.kind })) : [row])),
+        edit: (edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) =>
+            Record.collect(Array.groupBy(edits, Struct.get('file')), (target, group) => {
+                const { text, manifest } = target === file ? member : root;
+                return {
+                    file: target,
+                    text: patch(
+                        text,
+                        group.reduce((held, { field, value }) => setField(held, field, value), manifest.document),
+                    ),
+                };
+            }),
+    };
+});
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const RustVersionActions: versionActions['Class'] = versionActions({
     manifests: ['Cargo.toml'],
     options: Schema.Struct(Struct.Record(['workspace', 'registry'], Schema.optionalKey(Schema.NonEmptyString))),
-    decode: Effect.fnUntraced(function* ({ text, file }, { tree, options: { workspace = file } }) {
-        const member = yield* documentOf(file, text);
-        const own = member.manifest;
-        const version = own.package?.version ?? '0.0.0';
-        const dependencies = [...rows(file, [], own), ...Record.collect(own.target ?? {}, (platform, tables) => rows(file, ['target', platform], tables)).flat()];
-        const inherited = !Predicate.isString(version) || dependencies.some(Struct.get('inherited'));
-        const root = inherited && workspace !== file ? yield* documentOf(workspace, yield* versionActions.readText(tree, workspace)) : member;
-        const catalog = Map.groupBy(rows(workspace, ['workspace'], root.manifest.workspace ?? {}), Struct.get('key'));
-        return {
-            name: own.package?.name,
-            version: Predicate.isString(version) ? { file, field: ['package', 'version'], current: version, inherited: false } : { file: workspace, field: ['workspace', 'package', 'version'], current: root.manifest.workspace?.package?.version ?? '0.0.0', inherited: true },
-            required: dependencies.flatMap((row) => (row.inherited ? (catalog.get(row.key) ?? []).map((held) => ({ ...held, at: row.at, kind: row.kind })) : [row])),
-            patch: (edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) =>
-                Record.collect(Array.groupBy(edits, Struct.get('file')), (target, group) => {
-                    const { document, raw } = target === file ? member : root;
-                    document.patch(group.reduce((held, { field, value }) => setField(held, field, value), raw));
-                    return { file: target, text: document.toTomlString };
-                }),
-        };
-    }),
+    decode: ({ text, file }) => Effect.try({ try: (): unknown => parse(text), catch: NxError.undecodable(file) }).pipe(Effect.flatMap((document) => Effect.map(NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(document), (stated) => ({ document, stated })))),
 })({
-    validate: ({ actions, read }) =>
-        read().pipe(
+    validate: (context) =>
+        crate(context).pipe(
             Effect.filterOrFail(
-                ({ manifest: { version } }) => !version.inherited || actions.releaseGroup.projectsRelationship !== 'independent',
-                ({ file, manifest: { version } }) => new Cause.UnknownError(version, `${file}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`),
+                ({ version }) => !version.inherited || context.actions.releaseGroup.projectsRelationship !== 'independent',
+                ({ version }) => new Cause.UnknownError(version, `${context.manifestPath()}: version inherited from ${version.file}, ${context.actions.projectGraphNode.name} needs a fixed release group, ${context.actions.releaseGroup.name} is independent`),
             ),
             Effect.asVoid,
         ),
-    readSource: ({ read }) => Effect.map(read(), ({ manifest: { version } }) => ({ manifestPath: version.file, currentVersion: version.current })),
+    readSource: (context) => Effect.map(crate(context), ({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
     readRegistry: Effect.fnUntraced(function* ({ tree, root, options, read }) {
-        const crateName = yield* Effect.fromNullishOr((yield* read()).manifest.name);
+        const crateName = yield* Effect.fromNullishOr((yield* read()).manifest.stated.package?.name);
         const index = yield* UndefinedOr.match(options.registry, {
             onUndefined: () => Effect.succeed(new URL('https://index.crates.io/')),
             onDefined: (registry) =>
@@ -112,20 +115,20 @@ const RustVersionActions: versionActions['Class'] = versionActions({
         const versions = Array.filterMap(String.split(text, '\n'), (row) => Result.flatMap(decodeIndexRow(row), ({ vers, yanked }) => (yanked ? Result.failVoid : Result.succeed(vers))));
         return Release.latestSemver(versions, `the sparse index of ${options.registry ?? 'crates.io'}`);
     }),
-    readDependencies: ({ actions, read }, projectGraph) => Effect.map(read(), ({ manifest: { required } }) => (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root))),
-    readDependency: ({ read }, projectGraph, dependencyProjectName) =>
-        Effect.map(read(), ({ manifest: { required } }) => {
+    readDependencies: (context, projectGraph) => Effect.map(crate(context), ({ required }) => (projectGraph.dependencies[context.actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root))),
+    readDependency: (context, projectGraph, dependencyProjectName) =>
+        Effect.map(crate(context), ({ required }) => {
             const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
             return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
         }),
-    updateVersion: ({ manifest: { patch, version } }, newVersion) => Effect.succeed(patch([{ ...version, value: newVersion }])),
-    updateDependencies: Effect.fnUntraced(function* ({ actions, read }, { projectGraph, dependenciesToUpdate }) {
-        const { manifest } = yield* read();
-        const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
-        const updates = manifest.required.flatMap((row) =>
+    updateVersion: ({ file }, newVersion, context) => Effect.map(crate(context, file), ({ edit, version }) => edit([{ ...version, value: newVersion }])),
+    updateDependencies: Effect.fnUntraced(function* (context, { projectGraph, dependenciesToUpdate }) {
+        const { edit, required } = yield* crate(context);
+        const preserve = versionActions.preservedDependencyCollections(context.actions.finalConfigForProject.preserveMatchingDependencyRanges);
+        const updates = required.flatMap((row) =>
             Option.toArray(Option.all({ current: Option.fromUndefinedOr(row.current), value: Record.findFirst(projectGraph.nodes, ({ data }) => data.root === row.root).pipe(Option.flatMap(([name]) => Record.get(dependenciesToUpdate, name))) })).map((stated) => ({ ...row, ...stated })),
         );
-        return manifest.patch(
+        return edit(
             yield* Effect.filter(updates, ({ current, value, kind, key, file }) => {
                 const requirement = current
                     .split(',')

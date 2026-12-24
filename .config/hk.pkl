@@ -255,7 +255,7 @@ local configured: Mapping<String, Step> = new {
     glob = pattern
     check =
       reads(
-        "clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet \(sdk) {{files}} \(flags)",
+        "clang-tidy-cache clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet \(sdk) {{files}} \(flags)",
       )
     diagnostic_format = "gcc"
   }

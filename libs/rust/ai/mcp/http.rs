@@ -1,10 +1,11 @@
 use core::future::ready;
 use core::net::SocketAddr;
-use core::pin::pin;
+use core::pin::{Pin, pin};
 use core::time::Duration;
 use std::io;
 
 use axum::body::{Body, HttpBody as _};
+use axum::extract::Request;
 use axum::response::Response;
 use axum::{Router, middleware};
 use futures::future::Either;
@@ -16,9 +17,13 @@ use itertools::Itertools as _;
 use jiff::fmt::friendly::SpanPrinter;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};
 use opentelemetry_semantic_conventions::attribute::{SERVER_ADDRESS, SERVER_PORT};
+use rmcp::transport::StreamableHttpService;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use tokio::net::{self, TcpListener};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
+
+use crate::Connection;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -80,6 +85,8 @@ pub async fn bind(authority: Authority, port: u16) -> Result<NEVec<(SocketAddr, 
         .map(|tail| NEVec::from((head, tail)))
 }
 
+pub async fn handle(service: &StreamableHttpService<Connection, LocalSessionManager>, request: Request) -> Response { service.handle(request).await.map(Body::new) }
+
 pub async fn serve(
     listeners: NEVec<(SocketAddr, TcpListener)>,
     router: impl FnOnce(CancellationToken) -> Router,
@@ -92,26 +99,7 @@ pub async fn serve(
     let _accepting_guard = accepting.drop_guard_ref();
     let closing = CancellationToken::new();
     let mut close = Some(closing.drop_guard_ref());
-    let ending = closing.clone();
-    let router = router(closing.clone()).layer(middleware::map_response(move |response: Response| {
-        ready(response.map(|body| match body.size_hint().exact() {
-            Some(_) => body,
-            None => Body::new(StreamBody::new(BodyStream::new(body).take_until(ending.clone().cancelled_owned()))),
-        }))
-    }));
-    let servers = pin!(
-        listeners
-            .into_iter()
-            .map(|(address, listener)| {
-                axum::serve(listener, router.clone()).with_graceful_shutdown(accepting.clone().cancelled_owned()).into_future().map_err(move |source| ServeError::Endpoint {
-                    stage: Stage::Server,
-                    address,
-                    source,
-                })
-            })
-            .collect::<stream::FuturesUnordered<_>>()
-            .try_collect::<()>()
-    );
+    let servers = run_listeners(listeners, router(closing.clone()), accepting.clone(), closing.clone());
 
     let mut requests = pin!(requests.fuse());
     let (requested, finishing) = {
@@ -143,4 +131,31 @@ pub async fn serve(
         let stage = close.map_or(Stage::Server, |_| Stage::Drain);
         Err(deadline.map_or(ServeError::Interrupted { stage }, |elapsed| ServeError::Expired { stage, grace: elapsed }))
     })
+}
+
+fn run_listeners(
+    listeners: NEVec<(SocketAddr, TcpListener)>,
+    router: Router,
+    accepting: CancellationToken,
+    closing: CancellationToken,
+) -> Pin<Box<dyn Future<Output = Result<(), ServeError>> + Send>> {
+    let router = router.layer(middleware::map_response(move |response: Response| {
+        ready(response.map(|body| match body.size_hint().exact() {
+            Some(_) => body,
+            None => Body::new(StreamBody::new(BodyStream::new(body).take_until(closing.clone().cancelled_owned()))),
+        }))
+    }));
+    Box::pin(
+        listeners
+            .into_iter()
+            .map(move |(address, listener)| {
+                axum::serve(listener, router.clone()).with_graceful_shutdown(accepting.clone().cancelled_owned()).into_future().map_err(move |source| ServeError::Endpoint {
+                    stage: Stage::Server,
+                    address,
+                    source,
+                })
+            })
+            .collect::<stream::FuturesUnordered<_>>()
+            .try_collect::<()>(),
+    )
 }

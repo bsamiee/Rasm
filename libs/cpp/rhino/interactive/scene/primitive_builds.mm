@@ -535,7 +535,10 @@ auto cache_of(const Reader& reader, const Primitive& row) -> Primitive_cache {
         [&](const rhino_place& point) { return Primitive_cache{.anchor = place_of(reader, point)}; },
         [&](const values::One_of<rhino_label, rhino_burst> auto& anchored) { return Primitive_cache{.anchor = place_of(reader, anchored.at)}; },
         [&](const rhino_image& image) { return Primitive_cache{.anchor = place_of(reader, image.at), .image_half = 0.5 * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)}}; },
-        [&](const rhino_inset& inset) { return Primitive_cache{.anchor = inset_anchor(reader, inset)}; },
+        [&](const rhino_inset& inset) {
+            const auto places = places_of(reader, inset.anchor);
+            return Primitive_cache{.anchor = places.empty() ? place_of(reader, inset.center) : places.front()};
+        },
         [](const values::One_of<rhino_uuid, rhino_field, Aperture_marker> auto&) static { return Primitive_cache{}; }
     });
 }

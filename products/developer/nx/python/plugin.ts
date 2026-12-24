@@ -96,7 +96,7 @@ const parseManyWith = (fs: FileSystem.FileSystem, workspaceRoot: string, fileLis
                 Effect.mapBoth({ onFailure: (cause) => ({ file, cause }), onSuccess: (table) => [file, table] as const }),
             ),
         { concurrency: 'unbounded' },
-    ).pipe(Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', files: Array.map(failures, Struct.get('file')) }, lock, failures.map(Struct.get('cause')))));
+    ).pipe(Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, lock)));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -570,7 +570,7 @@ const plugin = Plugin({
                 sources: [posix.join(root, 'uv.toml'), ...tables.keys()].map(escapeGlob),
                 listings: [`**/${posix.basename(lock)}`, settingFiles, ...sourceGlobs],
                 installed: Record.values(manifests).flatMap(({ editables }) => editables.flatMap((dir) => editablesOf(dir).tracked)),
-                environment: ['UV_PYTHON', MYPY_WORKERS],
+                environment: ['UV_*', MYPY_WORKERS],
                 executables: ['uv'],
                 warnings: Array.fromNullishOr(stale).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
                 projects: Record.fromIterableWith(defined, ({ root: at, checks, clean: { cachePatterns, ...clean }, project }) => {

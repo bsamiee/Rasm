@@ -30,6 +30,7 @@ Workspace configuration and operations for Nx plugins.
 - Publish rows wait on the publishing of their dependencies
 - Track what a plugin reads while inferring targets, tools it looked for in vain included. Use glob listings when the target depends on which paths exist
 - `Plugin` tracks each matched file, the matches and manifests beside it, and whether its folder is a workspace project
+- Name other folders an entry depends on in `folders`, and `Plugin` tracks their manifests and whether each is a workspace project
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling
@@ -90,6 +91,7 @@ Workspace configuration and operations for Nx plugins.
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
+- Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run

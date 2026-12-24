@@ -1,6 +1,5 @@
 import { hash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
-import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
@@ -84,11 +83,7 @@ const runCargo = executor.batch(
                                     Stream.tap(({ line, message }) => (message === undefined ? Console.log(line) : Effect.void)),
                                     Stream.runCollect,
                                 ),
-                                handle.stderr.pipe(
-                                    Stream.decodeText,
-                                    Stream.tap((chunk) => Effect.sync(() => process.stderr.write(chunk))),
-                                    Stream.mkString,
-                                ),
+                                handle.stderr.pipe(Stream.decodeText, Stream.mkString),
                                 handle.exitCode,
                             ],
                             { concurrency: 'unbounded' },
@@ -125,7 +120,9 @@ const runCargo = executor.batch(
                             return { ...task, failed, passed, said, startTime: Number.min(task.startTime, startTime), endTime: own.at(-1)?.at ?? ended };
                         });
                         const attributed = results.some(Struct.get('failed'));
-                        const fallbackOutput = `${stderr}${stderr === '' || stderr.endsWith('\n') ? '' : '\n'}${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`;
+                        const alone = group.length === 1 && !attributed && results.some(({ passed }) => !passed);
+                        yield* alone || String.isEmpty(stderr) ? Effect.void : Console.error(stderr.trimEnd());
+                        const fallbackOutput = `${alone && String.isNonEmpty(stderr) ? `${stderr.trimEnd()}\n` : ''}${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`;
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
                             const next = Array.tailNonEmpty(task.commands);
                             const result = attributed && !failed && !passed ? { success: false, status: 'skipped' as const, terminalOutput: task.said.join('') } : { success: passed, terminalOutput: (failed || passed ? task.said : [...task.said, fallbackOutput]).join(''), startTime: task.startTime, endTime };

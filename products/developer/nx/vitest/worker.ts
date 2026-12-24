@@ -9,18 +9,15 @@ import type { resolveConfig, Vite } from 'vitest/node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeProjectDir = Schema.decodeOption(Schema.Struct({ dir: Schema.NonEmptyString }));
 const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir'], Schema.optionalKey(Schema.String))));
-const decodeStrings = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const strings = (value: unknown): readonly string[] => Option.getOrElse(decodeStrings(value), Array.empty);
 const resolutionError = (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : Formatter.format(cause));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly entry: string; readonly pluginName: string }) {
+const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string }) {
     Object.assign(process.env, { NODE_ENV: process.env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
     const folder = dirname(entry);
     const require: { (specifier: 'vite'): typeof Vite; (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig }; (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults } } = createRequire(entry);
@@ -29,7 +26,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
             retryOnRequireEsmRace(() =>
                 require('vitest/node').resolveConfig(
                     { config: entry, configLoader: 'native', watch: false },
-                    { logLevel: 'silent', plugins: [{ name: pluginName, enforce: 'pre', config: { order: 'pre', handler: (config) => ({ root: resolve(folder, config.root ?? '.'), ...(config.test?.root !== undefined && { test: { root: resolve(folder, config.test.root) } }) }) } }] },
+                    { logLevel: 'silent', plugins: [{ name: 'config-root', enforce: 'pre', config: { order: 'pre', handler: (config) => ({ root: resolve(folder, config.root ?? '.'), ...(config.test?.root !== undefined && { test: { root: resolve(folder, config.test.root) } }) }) } }] },
                 ),
             ),
         catch: resolutionError,
@@ -60,13 +57,13 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                                   {
                                       project: parents.get(viteConfig) ?? name,
                                       maxWorkers: projectConfig.maxWorkers,
-                                      base: Option.match(decodeProjectDir(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
+                                      base: resolve(projectConfig.root, ...Array.fromNullishOr(projectConfig.dir)),
                                       loaded: viteConfig.configFileDependencies,
                                       setup: [...setupFiles, ...Array.ensure(globalSetup)],
                                       written: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],
                                       providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
-                                      benchmark: { include: [...strings(benchmark.include), ...strings(benchmark.includeSource)], exclude: strings(benchmark.exclude), ...(benchmark.provider !== undefined && { provider: benchmark.provider }) },
-                                      test: { include: [...strings(projectConfig.include), ...strings(projectConfig.includeSource)], exclude: strings(projectConfig.exclude) },
+                                      benchmark: { include: [...benchmark.include, ...benchmark.includeSource], exclude: benchmark.exclude, ...(benchmark.provider !== undefined && { provider: benchmark.provider }) },
+                                      test: { include: [...projectConfig.include, ...Array.fromNullishOr(projectConfig.includeSource).flat()], exclude: projectConfig.exclude },
                                   },
                               ];
                     }),

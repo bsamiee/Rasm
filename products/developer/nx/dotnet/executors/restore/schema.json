@@ -1,0 +1,13 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "project": { "type": "string", "minLength": 1, "description": "Project or solution file, relative to the workspace root" },
+        "configuration": { "type": "string", "minLength": 1, "description": "MSBuild configuration to restore in" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
+    "required": ["project"],
+    "additionalProperties": true,
+    "description": "Restores the NuGet packages of the batched projects and of every project they reference in one run, writing their lock files outside CI"
+}

@@ -11,18 +11,15 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::errors::{ToolError, fail, refuse};
-use rasm_mcp::hub::uses_legacy_lifecycle;
+use rasm_mcp::hub::{negotiate_initialize, uses_legacy_lifecycle};
 use rasm_mcp::{McpError, Progress, Publisher};
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, CallToolResponse, CancelTaskParams, CancelTaskRequest, ClientRequest, ClientResult, CompleteRequest, CompleteRequestParams, CompleteResult, CustomRequest,
-    CustomResult, DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetSkillRequest, GetSkillRequestParams, GetSkillResult,
-    GetTaskParams, GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult, InputResponses, ListPromptsRequest, ListPromptsResult,
-    ListResourceTemplatesRequest, ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult,
-    PaginatedRequestParams, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResponse,
-    RequestMetaObject, ServerConfig, ServerNotification, ServerPeerInfo, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
+    CallToolRequest, CallToolRequestParams, ClientNotification, ClientRequest, ClientResult, DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams,
+    InputRequest, InputRequiredResult, InputResponses, ReadResourceRequest, ReadResourceRequestParams, RequestMetaObject, ServerConfig, ServerNotification, ServerPeerInfo, ServerRequest,
+    ServerResult, SetLevelRequestMethod, SubscriptionFilter,
 };
-use rmcp::service::{PeerRequestOptions, RequestContext};
-use rmcp::{ErrorData, Peer, RoleClient, RoleServer, ServerHandler, ServiceError};
+use rmcp::service::{NotificationContext, PeerRequestOptions, RequestContext};
+use rmcp::{ErrorData, Peer, RoleClient, RoleServer, Service, ServiceError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
@@ -297,55 +294,28 @@ impl Relay {
     }
 }
 
-macro_rules! forward {
-    (@optional $request:ident, $params:ident) => { $request { params: $params, ..Default::default() } };
-    (@binding (), $result:ident) => { _ };
-    (@binding $answer:ident, $result:ident) => { $result };
-    (@answer (), $result:ident) => { () };
-    (@answer $answer:ident, $result:ident) => { $result.into() };
-    (@$build:ident $request:ident, $params:ident) => { $request::$build($params) };
-    ($($method:ident($params:ty) $build:ident $request:ident -> $answer:tt { $($variant:ident),+ };)*) => {$(
-        async fn $method(&self, request: $params, context: RequestContext<RoleServer>) -> Result<$answer, ErrorData> {
-            match self.forward(ClientRequest::$request(forward!(@$build $request, request)), context).await? {
-                $(ServerResult::$variant(forward!(@binding $answer, result)) => Ok(forward!(@answer $answer, result)),)+
-                _ => Err(refuse(ServiceError::UnexpectedResponse)),
-            }
-        }
-    )*};
-}
-
-impl ServerHandler for Relay {
+impl Service<RoleServer> for Relay {
     fn get_info(&self) -> ServerConfig { self.state.borrow().last.as_ref().map_or_default(|(info, _)| server_config(info)) }
 
-    async fn discover(&self, context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
-        let info = self.reach(&context.ct, |generation| generation.ready.get().map(|(_, info)| info.clone())).await?;
-        Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), server_config(&info)))
+    async fn handle_request(&self, request: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
+        match request {
+            ClientRequest::InitializeRequest(request) => {
+                self.reach(&context.ct, |_| Some(())).await?;
+                let negotiated = negotiate_initialize(self.get_info(), self.supported_protocol_versions(), &request.params);
+                context.peer.set_peer_info(request.params);
+                negotiated.map(ServerResult::InitializeResult)
+            }
+            ClientRequest::DiscoverRequest(_) => {
+                let info = self.reach(&context.ct, |generation| generation.ready.get().map(|(_, info)| info.clone())).await?;
+                Ok(ServerResult::DiscoverResult(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), server_config(&info))))
+            }
+            ClientRequest::PingRequest(_) => Ok(ServerResult::empty(())),
+            ClientRequest::SetLevelRequest(_) => Err(ErrorData::method_not_found::<SetLevelRequestMethod>()),
+            incoming => self.forward(incoming, context).await,
+        }
     }
 
-    async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
-        self.reach(&context.ct, |_| Some(())).await?;
-        let negotiated = self.negotiate_initialize(&request);
-        context.peer.set_peer_info(request);
-        negotiated
-    }
-
-    forward! {
-        complete(CompleteRequestParams) new CompleteRequest -> CompleteResult { CompleteResult };
-        get_prompt(GetPromptRequestParams) new GetPromptRequest -> GetPromptResponse { GetPromptResult, InputRequiredResult };
-        list_prompts(Option<PaginatedRequestParams>) optional ListPromptsRequest -> ListPromptsResult { ListPromptsResult };
-        list_resources(Option<PaginatedRequestParams>) optional ListResourcesRequest -> ListResourcesResult { ListResourcesResult };
-        list_resource_templates(Option<PaginatedRequestParams>) optional ListResourceTemplatesRequest -> ListResourceTemplatesResult { ListResourceTemplatesResult };
-        read_resource(ReadResourceRequestParams) new ReadResourceRequest -> ReadResourceResponse { ReadResourceResult, InputRequiredResult };
-        call_tool(CallToolRequestParams) new CallToolRequest -> CallToolResponse { CallToolResult, CreateTaskResult, InputRequiredResult };
-        list_tools(Option<PaginatedRequestParams>) optional ListToolsRequest -> ListToolsResult { ListToolsResult };
-        get_task(GetTaskParams) new GetTaskRequest -> GetTaskResult { GetTaskResult };
-        update_task(UpdateTaskParams) new UpdateTaskRequest -> () { TaskAckResult, EmptyResult };
-        cancel_task(CancelTaskParams) new CancelTaskRequest -> () { TaskAckResult, EmptyResult };
-        list_skills(Option<PaginatedRequestParams>) optional ListSkillsRequest -> ListSkillsResult { ListSkillsResult };
-        get_skill(GetSkillRequestParams) new GetSkillRequest -> GetSkillResult { GetSkillResult };
-        read_resource_directory(ReadResourceDirectoryRequestParams) new ReadResourceDirectoryRequest -> ReadResourceDirectoryResult { ListResourcesResult };
-        on_custom_request(CustomRequest) from CustomRequest -> CustomResult { CustomResult };
-    }
+    fn handle_notification(&self, _: ClientNotification, _: NotificationContext<RoleServer>) -> impl Future<Output = Result<(), ErrorData>> + Send + '_ { ready(Ok(())) }
 }
 
 impl Publisher for Relay {

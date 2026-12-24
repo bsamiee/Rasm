@@ -49,7 +49,7 @@ Generated paths, which Git ignores:
 |  [08]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
 |  [09]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
 |  [10]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
-|  [11]   | `$XDG_CACHE_HOME/ctcache/<environment>/`                 | Results of clang-tidy per source file            |
+|  [11]   | `$XDG_CACHE_HOME/ctcache/`                               | Results of clang-tidy per source file            |
 |  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
 |  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
 |  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
@@ -122,7 +122,7 @@ Family toolchains:
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
-- `clang.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
+- `package.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
 - `unreal.cmake` builds both macOS architectures with Apple's `clang++`, `ar` and `ranlib` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
@@ -188,7 +188,7 @@ Settings in force beyond tool defaults:
 |  [10]   | `-fstrict-flex-arrays=3`                       | `clang.cmake`                | Bounded trailing arrays                                |
 |  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`   | `clang.cmake`                | No fused multiply-add, traps abort                     |
 |  [12]   | `_FORTIFY_SOURCE=3`                            | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
-|  [13]   | `-g`                                           | `clang.cmake`                | Release debug info                                     |
+|  [13]   | `-gline-tables-only`                           | `clang.cmake`                | Release line tables for stack traces and dSYMs         |
 |  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`  | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
 |  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`    | `clang.cmake`                | Apple links drop unused code and load commands         |
 |  [16]   | `TOOLCHAIN_SANITIZERS`                         | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
@@ -216,7 +216,6 @@ Presets:
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
 - `tidy` runs clang-tidy through ctcache, which skips a unit it passed with the same preprocessed source, configuration and arguments, in any checkout
-- `CTCACHE_DIR` names `CMAKE_SYSTEM_ENVIRONMENT_ID`, as the key of ctcache leaves out the clang-tidy version
 - `tidy-fix` disables ctcache so every unit exports fixes and treats findings as warnings
 - CMake resolves `fixes` relative to each target’s binary directory
 
@@ -331,6 +330,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
 - `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
+- Each shader compiles once per tree and option set with the header roots of its own member, and every library holding it links that result
 - Metal fixtures open the library beside their executable, and other targets embed it with `#embed "<target>.metallib"`
 - Metal support and Metal suites build and run on Apple silicon
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
@@ -352,7 +352,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Shared libraries generate `interface_digest.h`, declaring constant `<library>_interface_digest`, and a `.digest` sidecar
 - Digests are the first 64 bits of a SHA-256 over sorted header paths and declarations, so comments and spacing keep it
 - Changed digests rebuild only units including `interface_digest.h`
-- Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
+- Shared libraries take Mach-O versions from `PROJECT_VERSION` and publish their C standard
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
 - `package.cmake` gives each project a folder of its own under the output directories a preset states, dSYMs and digests included

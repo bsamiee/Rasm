@@ -15,6 +15,11 @@ const Report = Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite), com
 const encodeReport = Schema.encodeSync(Report);
 
 const BenchGate = {
+    resident: (cases: readonly { readonly name: string; readonly shares: readonly number[] }[], subject: string) => {
+        const floor = 0.98;
+        const findings = cases.flatMap(({ name, shares }) => shares.filter((share) => !Number.between(share, { minimum: floor, maximum: 1 })).map((share) => `${name}: ${share}`));
+        return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `P-core residency below ${floor * 100}%`, findings }, subject)) : Effect.void;
+    },
     options: <const K extends keyof typeof Policy.thresholds>(defaults: Readonly<Record<K, number>>) => ({
         ...pipe(
             Policy.thresholds,

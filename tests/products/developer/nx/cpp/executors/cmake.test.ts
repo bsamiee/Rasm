@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { Record } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -45,6 +45,21 @@ describe('cmake executor', () => {
 
             expect(outcomes(results, 'missing')).toStrictEqual({ 'base:build:default': [false, true], 'user:build:default': ['skipped', false], 'apart:build:default': [true, false] });
         });
+    });
+
+    test('shows each step of one project as it ends, and returns what the steps reported', async ({ workspace, graphed }) => {
+        const step = (output: string, ...commands: readonly string[]) => `add_custom_command(OUTPUT ${output} COMMENT ${output} VERBATIM ${commands.map((command) => `COMMAND ${command}`).join(' ')} COMMAND \${CMAKE_COMMAND} -E touch ${output}`;
+        const graph = await graphed({
+            'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES NONE)\nadd_subdirectory(core)\n',
+            'core/CMakeLists.txt': `project(core LANGUAGES NONE)\n${step('first', '${CMAKE_COMMAND} -E echo reported')})\n${step('second', 'sh -c "for turn in $(seq 200); do [ -e shown ] && exit; sleep 0.05; done; exit 1"')} DEPENDS first)\nadd_custom_target(core ALL DEPENDS second)\n`,
+        });
+        const logged = vi.spyOn(console, 'log').mockImplementation((line: string) => {
+            workspace.write(/\] first$/mv.test(line) ? { 'build/default/core/shown': '' } : {});
+        });
+
+        const { success, result } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
+
+        expect({ success, reported: result.terminalOutput.trim(), steps: logged.mock.calls.flatMap(([line]) => String(line).match(/(?<=^\[\d\/\d\] ).*/gmv) ?? []) }).toStrictEqual({ success: true, reported: 'reported', steps: ['first', 'second'] });
     });
 
     test.for([

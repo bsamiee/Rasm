@@ -122,7 +122,7 @@ const executor = Object.assign(
                                 return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
                             }),
                             Stream.unwrap,
-                            Stream.tap(({ result }) => (singleTask && String.isNonEmpty(result.terminalOutput) ? Console.log(result.terminalOutput) : Effect.void)),
+                            Stream.tap(({ result }) => ((singleTask || result.status === 'skipped') && String.isNonEmpty(result.terminalOutput) ? Console.log(result.terminalOutput) : Effect.void)),
                             Stream.map(({ task, result }) => ({ task, result, success: result.success })),
                             Runtime.batch,
                         )

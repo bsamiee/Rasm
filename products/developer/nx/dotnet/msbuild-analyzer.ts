@@ -6,7 +6,8 @@ import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Boolean, Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
+import { Boolean, Config, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
+import { Xml } from 'effect/encoding';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
 import { hashWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
@@ -57,7 +58,14 @@ const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
     return yield* editable ? Effect.scoped(published) : shipped;
 });
 
-const MsbuildAnalyzer = { environment: ENVIRONMENT, variables: Struct.keys(Limits.fields), maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))), settings, locate } as const;
+const MsbuildAnalyzer = {
+    environment: ENVIRONMENT,
+    variables: Struct.keys(Limits.fields),
+    maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
+    encode: (element: Xml.Element) => Stream.fromIterable(Xml.toEvents(element)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
+    settings,
+    locate,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
