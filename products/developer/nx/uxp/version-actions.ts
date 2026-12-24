@@ -8,7 +8,7 @@ import { Effect, Schema, SemVer } from 'effect';
 const UxpVersionActions: versionActions['Class'] = versionActions({ options: Schema.Struct({}), manifests: [UxpManifest.file], decode: ({ text, file }) => NxWorkspace.decode(UxpManifest.Package, file)(text) })({
     readVersion: ({ manifest }) => manifest.version.pipe(SemVer.format, Effect.succeed),
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
-    writeVersion: ({ text, file }, next) => Effect.map(versionActions.requireStableSemver(next, file), (version) => NxWorkspace.editJson(text, [[['version'], version]])),
+    writeVersion: ({ text }, next) => Effect.succeed(NxWorkspace.editJson(text, [[['version'], next]])),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

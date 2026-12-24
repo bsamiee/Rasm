@@ -45,7 +45,7 @@ const plugin = Plugin({
     technology: 'blender',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, glob, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
+        const { workspaceRoot, glob, commands, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const { testsRoot, testSupport, suites } = options;
         const suiteDirs = (file: string) => {
             const dir = posix.dirname(file);
@@ -184,7 +184,7 @@ const plugin = Plugin({
                                               credentials: [options.credential],
                                           },
                                           description: `Publishes packed ${declared.id} archives to ${options.storeUrl.href}`,
-                                          help: `${exec()} nx run --help`,
+                                          help: `${commands().exec} nx run --help`,
                                       }),
                                   ]),
                         ],

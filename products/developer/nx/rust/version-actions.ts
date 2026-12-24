@@ -37,7 +37,7 @@ const rows = (file: string, scope: readonly string[], tables: typeof Tables.Type
     );
 
 const documentOf = Effect.fnUntraced(function* (file: string, text: string) {
-    const document = yield* Effect.try({ try: () => new TomlDocument(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) });
+    const document = yield* Effect.try({ try: () => new TomlDocument(text), catch: NxError.undecodable(file) });
     const raw: unknown = document.toJsObject;
     const manifest = yield* NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(raw);
     return { document, manifest, raw };

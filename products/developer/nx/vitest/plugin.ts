@@ -38,10 +38,10 @@ const Reply = Schema.Struct({
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
+    glob: Plugin.configFile('{vite,vitest}'),
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, settings, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
+        const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, commands, executor, targetName, isProject, input, settings, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
         const codegen = targetName('codegen');
         const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
         return (file: string) => {
@@ -83,14 +83,13 @@ const plugin = Plugin({
                                   }),
                                   { concurrency: 'unbounded' },
                               );
-                              const sharedJsonCache = new Map();
                               const evaluatedSuites = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
                                   const { host, platforms, implicitDependencies, ...sections } = settings(root);
                                   const present = Array.filter<string>((at) => existsSync(join(workspaceRoot, at)));
                                   const browserPackages = host === 'browser' ? NxWorkspace.dependencyNames(sections, ['dependencies', 'devDependencies', 'optionalDependencies']).filter((name) => BROWSER_PACKAGES.test(name)) : [];
                                   const { packages, installed } = Plugin.imports({ workspaceRoot, files: [...Array.take(present([posix.join(root, 'package.json'), file]), 1), ...present(loadedConfigFiles)], specifiers: ['vitest', ...browserPackages] });
-                                  const configInput = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen, jsonCache: sharedJsonCache });
+                                  const configInput = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen });
                                   const sharedInputs = Array.dedupe([
                                       ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap(NxWorkspace.filesIn),
                                       ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
@@ -131,7 +130,7 @@ const plugin = Plugin({
                                                   dependsOn: [...configInput.dependsOn, ...buildDeps],
                                                   inputs: Array.dedupe([testRootInput, ...sharedInputs, runtimeInput(providers), ...excluded.map((at) => NxWorkspace.excluded(root, at))]),
                                                   outputs: written.flatMap((at) => (Array.isReadonlyArrayEmpty(Array.intersection(written, NxWorkspace.ancestors(at))) ? [NxWorkspace.fileset(at)] : [])),
-                                                  metadata: { help: Plugin.help(`${exec()} vitest run --help`, '--reporter', 'verbose') },
+                                                  metadata: { help: Plugin.help(`${commands().exec} vitest run --help`, '--reporter', 'verbose') },
                                               },
                                           };
                                       }),
@@ -141,7 +140,7 @@ const plugin = Plugin({
                                                     platforms,
                                                     ...Plugin.bench(context, {
                                                         technology: 'vitest',
-                                                        help: `${exec()} vitest bench --help`,
+                                                        help: `${commands().exec} vitest bench --help`,
                                                         dependsOn: [...configInput.dependsOn, ...buildDeps],
                                                         inputs: Array.dedupe(['default', ...sharedInputs, runtimeInput(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
                                                         options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
@@ -157,7 +156,7 @@ const plugin = Plugin({
                               const patternListings = suite.listed
                                   ? [
                                         ...buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive,
-                                        '**/vitest.config.{js,mjs,ts,cjs,mts,cts}',
+                                        Plugin.configFile('vitest'),
                                         ...patterns.flatMap(({ kept, positive }) => (kept.every((raw) => NxWorkspace.isContained(posix.normalize(normalizePath(raw)))) ? kept.map((raw) => posix.join('**', normalizePath(raw))) : positive)),
                                     ]
                                   : patterns.flatMap(Struct.get('positive'));
@@ -170,18 +169,15 @@ const plugin = Plugin({
                                               ...nodes[owner],
                                               clean: {
                                                   cacheCommands: [{ command: Array.make('vitest', '--clearCache', '--config', posix.basename(file)), cwd: folder }],
-                                                  metadata: { description: `Under configuration cache, empties every Vitest cache of ${file}`, help: Plugin.help(`${exec()} vitest --help`, '--clearCache') },
+                                                  metadata: { description: `Under configuration cache, empties every Vitest cache of ${file}`, help: Plugin.help(`${commands().exec} vitest --help`, '--clearCache') },
                                               },
                                           },
                                       }),
                                   }),
+                                  folders: [...NxWorkspace.ancestors(file), ...projects.flatMap(Struct.get('folders'))],
                                   installed: Array.dedupe([...config.installed, ...evaluatedSuites.flatMap(Struct.get('installed'))]),
                                   sources: Array.dedupe([...config.sources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob), ...NxWorkspace.MANIFESTS]),
-                                  listings: Array.dedupe([
-                                      ...patternListings,
-                                      ...prepared.map(({ root }) => posix.join(escapeGlob(root), 'playwright.config.{js,mjs,ts,cjs,mts,cts}')),
-                                      ...[...NxWorkspace.ancestors(file), ...projects.flatMap(({ folders, root }) => folders.filter((at) => at !== root))].flatMap((at) => ['package.json', 'project.json'].map((name) => escapeGlob(posix.join(at, name)))),
-                                  ]),
+                                  listings: Array.dedupe([...patternListings, ...prepared.map(({ root }) => Plugin.configFile('playwright', escapeGlob(root)))]),
                                   environment: ['NODE_ENV', 'ARTIFACTS_DIR', ...(projects.some(({ providers }) => providers.length > 0) ? ['CI'] : [])],
                               };
                           }),

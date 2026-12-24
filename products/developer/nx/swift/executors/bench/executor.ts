@@ -159,7 +159,7 @@ const bench = executor(
     function* ({ packagePath, mode, target, executable, outputDir, base, __unparsed__: words, ...gating }, context) {
         const { root, project } = context;
         const cwd = join(root, packagePath);
-        const scratch = resolve(root, SwiftPackage.scratch(yield* SwiftPackage.cacheRoot, packagePath));
+        const scratch = resolve(root, SwiftPackage.scratch(NxWorkspace.cacheRoot(root), packagePath));
         const fs = yield* FileSystem.FileSystem;
         const report = outputDir === undefined ? undefined : resolve(root, outputDir);
         const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
