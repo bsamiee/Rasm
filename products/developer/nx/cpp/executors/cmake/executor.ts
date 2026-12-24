@@ -98,7 +98,10 @@ const runCmake = executor.batch(
                     const causes = exits.filter(Exit.isFailure).map(Struct.get('cause'));
                     const failures = causes.filter((cause) => !Cause.hasInterruptsOnly(cause)).flatMap(({ reasons }) => reasons.flatMap((reason) => (Cause.isFailReason(reason) ? Array.ensure(reason.error) : Cause.prettyErrors(Cause.fromReasons([reason])))));
                     const messages = failures.flatMap((error) => (Schema.is(ExitError)(error) && String.isNonEmpty(error.stderr) && String.isNonEmpty(error.stdout) ? [error.stdout, error.message] : [error.message]));
-                    const terminalOutput = [...exits.filter(Exit.isSuccess).map(Struct.get('value')), ...messages].filter(String.isNonEmpty).join('\n').slice(-64 * 1024);
+                    const terminalOutput = [...exits.filter(Exit.isSuccess).map(Struct.get('value')), ...messages]
+                        .filter(String.isNonEmpty)
+                        .join('\n')
+                        .slice(-64 * 1024);
                     const absent = causes.length > 0 && failures.every((error) => Schema.is(NxError)(error) && error.reason._tag === 'Unsupported');
                     return { task: task.id, result: absent ? { success: false, status: 'skipped' as const, terminalOutput } : { success: causes.length === 0, terminalOutput } };
                 }),

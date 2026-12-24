@@ -195,11 +195,15 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                         onNonEmpty: (steps) => (own.length === 0 && blocking.some(({ root }) => batched.has(root)) ? Effect.interrupt : Effect.fail(ExitError.of({ ...Array.headNonEmpty(steps).error, stdout: steps.map(Struct.get('text')).join('') }))),
                     });
                 });
-                return yield* Effect.forEach(members, (member) =>
-                    (failures.length === 0 ? built : settle(member)).pipe(
-                        Effect.exit,
-                        Effect.map((exit) => ({ member, exit })),
-                    ), { concurrency: availableParallelism() });
+                return yield* Effect.forEach(
+                    members,
+                    (member) =>
+                        (failures.length === 0 ? built : settle(member)).pipe(
+                            Effect.exit,
+                            Effect.map((exit) => ({ member, exit })),
+                        ),
+                    { concurrency: availableParallelism() },
+                );
             });
             return {
                 live,

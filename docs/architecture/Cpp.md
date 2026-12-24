@@ -222,7 +222,7 @@ Names derive from the path, `<library>` being an installed package's name after 
 | :-----: | :---------------------------------- | :---------------------------------------------------- | :------------------------- |
 |  [01]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` | Link items naming a library in place of a target      | Root `CMakeLists.txt`      |
 |  [02]   | Header units                        | Headers failing alone, C++ in `.h` files              | `package.cmake` lint trees |
-|  [03]   | Symbol-graph export lists           | Shared library exports beyond public C functions      | `package.cmake`            |
+|  [03]   | `-exported_symbol` prefix           | Shared library exports beyond public C functions      | Member `CMakeLists.txt`    |
 |  [04]   | `misc-include-cleaner`              | Unused includes, names reached through another header | `.clang-tidy`              |
 |  [05]   | `misc-header-include-cycle`         | Include cycles                                        | `.clang-tidy`              |
 |  [06]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares   | `.clang-tidy`              |

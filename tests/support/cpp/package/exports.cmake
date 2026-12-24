@@ -7,12 +7,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/inventory.cmake")
 # --- [DECLARATIONS]
 
 function(declaration_command command directory)
-    if(NOT compile_commands)
-        set(${command} "${compiler};-x;c;-std=c2y;-ffreestanding;-isysroot;${sdk};-I;${prefix}/include;${api}" PARENT_SCOPE)
-        set(${directory} "${CMAKE_CURRENT_BINARY_DIR}" PARENT_SCOPE)
-        return()
-    endif()
-
     cmake_path(REPLACE_EXTENSION api LAST_ONLY ".c" OUTPUT_VARIABLE source)
     cmake_path(NORMAL_PATH source)
     file(READ "${compile_commands}" database)

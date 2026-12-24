@@ -122,7 +122,7 @@ Family toolchains:
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
-- `package.cmake` prunes LLD ThinLTO caches past 1 day or 8 GiB, and Apple `ld` by `TOOLCHAIN_LTO_CACHE_PERCENT`, during links
+- `clang.cmake` prunes ThinLTO caches past 1 day during links, or past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
 - `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
@@ -134,7 +134,7 @@ Family toolchains:
 - `default-features` names every feature the tree builds with, for every preset, and `platform` of a dependency limits it to a system
 - Preset `unreal` takes no default feature and names `boost-scope` alone, as it builds libraries without their suites
 - Features outside `default-features` install nowhere
-- `configuration` names the overlay roots, and root `CMakeLists.txt` reads both keys and makes every overlay file a configure input
+- `configuration` names the overlay roots, and root `CMakeLists.txt` makes every file under them a configure input
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
 - `oidn` patches stream the Metal network in strips of rows to limit memory use. Unpatched devices can exceed `maxMemoryMB`
 - Overlay port `sqlite-vec` builds `vec0.dll` for Windows ARM64. The registry port supplies only a static library
@@ -199,7 +199,7 @@ Settings in force beyond tool defaults:
 |  [21]   | `errors` (author, unusedCli)                   | `CMakePresets.json` `tree`   | Author findings and unread variables fail a configure  |
 |  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`            | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
 |  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`       | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
-|  [24]   | Symbol-graph export lists                      | `package.cmake`              | Shared libraries export public C functions alone       |
+|  [24]   | `-exported_symbol` prefix                      | Member `CMakeLists.txt`      | Shared libraries export public C functions alone       |
 |  [25]   | `--experimental-custom-checks`, `CustomChecks` | Preset `tidy`, `.clang-tidy` | Queries run as `custom-*` checks                       |
 |  [26]   | `--allow-enabling-analyzer-alpha-checkers`     | Preset `tidy`, `.clang-tidy` | Block reading a freed stack frame, named by glob       |
 
@@ -228,11 +228,9 @@ Toolchain flags:
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
-- Lint trees compile each header a member's folder holds as its own unit once, `.h` as C and the rest in the target's language
+- Lint trees compile each header once through CMake's `VERIFY_<SCOPE>_HEADER_SETS`, `.h` as C and the rest in the target's language
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
-- Shared libraries built from object libraries compile no units. Their headers belong to both the object library and the shared `INTERFACE` set
-- CMake only compiles headers from the `HEADERS` sets of the target that owns the units
-- Every unit depends on the clang-tidy program and its config file, and a config change lints every unit again
+- Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
 Triplets:
@@ -282,9 +280,8 @@ Tasks configure what they need, with no step before them:
 - Failed steps belong to the project holding their output. Projects such a step stops end as `skipped` beside it, and fail with its output alone
 - Groups of more than one project keep building past a failure
 - Steps without a build or follow-up command always run CMake
-- Configure steps run `cmake --fresh` after a failed run or a change to a preset's lineage, environment, or toolchain files
-- Every other change configures in place and keeps the cache, earlier `-D` arguments included
-- On a configured Ninja tree, Ninja updates `build.ninja` before the executor selects targets. A new File API index replaces the earlier target list
+- Configure steps run `cmake --fresh` after a failed run or a change to the resolved preset, its environment, or toolchain files
+- On an unchanged Ninja tree, Ninja updates `build.ninja` before the executor selects targets. The tree keeps earlier `-D` arguments
 
 Executables are classified by the words their targets and the targets they link state:
 - Hosted executables name a `.metal` source, Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package
@@ -350,7 +347,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 `package.cmake` packages each member declaring `project(VERSION)` and exporting a `HEADERS` file set from an interface, static, or shared library:
 - Shared libraries install a CPS package through `install(PACKAGE_INFO)`, and others CMake configs through `install(EXPORT)` under `<project>::`
 - Config packages find `package_dependencies` again and take `SameMinorVersion`, architecture-independent for header-only members
-- Shared libraries export their public headers' C functions alone, read from clang's symbol graph into an export list or version script
+- Shared libraries export the C functions of one prefix through `-exported_symbol`, and package suites compare them with the installed headers
 - Shared libraries generate `interface_digest.h`, declaring constant `<library>_interface_digest`, and a `.digest` sidecar
 - Digests are the first 64 bits of a SHA-256 over sorted header paths and declarations, so comments and spacing keep it
 - Changed digests rebuild only units including `interface_digest.h`
