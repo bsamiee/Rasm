@@ -93,10 +93,10 @@ local configured: Mapping<String, Step> = new {
   }
 
   ["oxfmt"] = (Builtins.oxfmt) {
-    exclude =
-      (super.exclude as List<String>)
-        + List("**/*.{css,html,md,yaml,yml}", "**/vcpkg.json", Builtins.tombi_format.glob as String)
-    depends = List("ast-grep", "oxlint")
+    glob =
+      "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,mdx,vue,json,jsonc,json5,markdown,htm,scss,less,graphql,gql,handlebars,hbs}"
+    exclude = List("**/package-lock.json", "**/vcpkg.json")
+    depends = List("ast-grep", "oxlint", "stylelint")
     check_diff = null
   }
 
@@ -165,14 +165,14 @@ local configured: Mapping<String, Step> = new {
         #"""
         classes=$(mktemp -d)
         trap 'rm -rf -- "$classes"' EXIT
-        classpath=$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path "${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (nix develop)}/Ghidra" | paste -sd: -)
+        classpath=$(<"${GHIDRA_CLASSPATH:?}")
         javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
           -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (nix develop)}" \
           "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
           -Xlint:all,-path -d "$classes" -cp "$classpath:$JAVAC_PLUGINS" \
           -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}} |& tee "$classes/output"
         pmd check --rulesets .config/pmd.xml --no-cache --no-progress \
-          --aux-classpath "$classes:${JAVA_HOME:?}/lib/jrt-fs.jar:$classpath" {{files}} | sd '^(\S+:\d+:)\t(\w+):\t(.*)$' '$1 error: $3 [$2]'
+          --aux-classpath "$classes:${JAVA_HOME:?}/lib/jrt-fs.jar:$classpath" {{files}} | sd '^([^\t]+:\d+:)\t(\w+):\t(.*)$' '$1 error: $3 [$2]'
         [[ ! -s $classes/output ]]
         """#,
         "write",
@@ -189,12 +189,11 @@ local configured: Mapping<String, Step> = new {
 
   local selectScripts =
     #"""
-    shopt -s lastpipe
+    shopt -s lastpipe array_expand_once
     paths=({{files}})
-    {
-      rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]]
-      printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^((?s:.+)\.py)\.lock$' || [[ $? == 1 ]]
-    } | sort -zu | mapfile -t -d '' scripts
+    declare -A modules
+    for path in "${paths[@]%.lock}"; do modules[$path]=1; done
+    { rg --files-with-matches --null '^# /// script$' -- "${!modules[@]}" || [[ $? == 1 ]]; } | mapfile -t -d '' scripts
     """#
 
   local function perEnvironment(checker: String, options: String): CommandSpec =
@@ -203,10 +202,11 @@ local configured: Mapping<String, Step> = new {
       \#(selectScripts)
       status=0
       for script in "${scripts[@]}"; do
+        unset 'modules[$script]'
         \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
       done
-      [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - <([[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}") | mapfile -t -d '' modules
-      [[ -z ${modules[*]} ]] || \#(checker) "${modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
+      unset script
+      [[ "{{workspace}}" != . || -z ${modules[*]} ]] || \#(checker) "${!modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
       exit "$status"
       """#,
       "write",
@@ -234,7 +234,7 @@ local configured: Mapping<String, Step> = new {
   ["mypy"] = (scripts) {
     workspace_indicator = "pyproject.toml"
     depends = "uv-lock-scripts"
-    check = perEnvironment("mypy", #"--cache-dir "${CACHE_DIR:?}/mypy/scripts""#)
+    check = perEnvironment("mypy", #"--cache-dir "${CACHE_DIR:?}/mypy/${script:-modules}""#)
     diagnostic_format = Builtins.mypy.diagnostic_format
   }
 
@@ -250,8 +250,8 @@ local configured: Mapping<String, Step> = new {
       command(
         #"""
         \#(selectScripts)
-        [[ -z ${scripts[*]} ]] || yq --input-format toml --output-format tsv '.tool.uv.environments[]' pyproject.toml |
-          rg --only-matching --replace '$1' "sys_platform == '([^']+)'" | sort -u | xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
+        [[ -z ${scripts[*]} ]] || yq -p toml -o tsv '[.tool.uv.environments[] | capture("sys_platform\\s*==\\s*[\\x27\"](?P<os>[^\\x27\"]+)[\\x27\"]").os] | unique | .[]' pyproject.toml |
+          xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
         """#,
         "write",
       )
@@ -415,18 +415,17 @@ local configured: Mapping<String, Step> = new {
   // --- [WEB]
 
   ["oxlint"] = (Builtins.ox_lint) {
-    check = null
-    fix { command { argv = List("oxlint", "--config", "oxlint.config.ts", "--fix", "{{files}}") } }
+    local lint = List("oxlint", "--config", "oxlint.config.ts", "--format", "stylish")
+    diagnostic_format = "stylish"
+    check { command { argv = lint + List("{{files}}") } }
+    fix { command { argv = lint + List("--fix", "{{files}}") } }
   }
 
   ["stylelint"] = (Builtins.stylelint) {
-    check = null
+    local lint = List("stylelint", "--config", ".config/stylelint.config.ts")
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    fix {
-      command {
-        argv = List("stylelint", "--config", ".config/stylelint.config.ts", "--fix", "{{files}}")
-      }
-    }
+    check { command { argv = lint + List("{{files}}") } }
+    fix { command { argv = lint + List("--fix", "{{files}}") } }
   }
 }
 
@@ -434,19 +433,6 @@ local configured: Mapping<String, Step> = new {
 
 hooks {
   ["check"] {
-    fix = false
-    steps = new {
-      for (name, step in configured) {
-        when (step.check != null || step.check_diff != null || step.check_list_files != null) {
-          [name] = (step) {
-            depends = if (step.fix == null) step.depends else List()
-          }
-        }
-      }
-    }
-  }
-
-  ["fix"] {
     fix = true
     steps = configured
   }

@@ -13,7 +13,7 @@ Workspace configuration and operations for Nx plugins.
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them, as a join writes nothing
 - Suites, benchmarks and rows with `channels` use `@rasm/nx/launch` for a private home, channels and seed. The host's `OTEL_*` stays outside
-- Run `hk fix` on edited files and `hk check` for read-only review. Nx runs compilers and project checkers
+- Run `hk check` once to repair and format edited files. Nx runs compilers and project checkers
 - TypeScript batches compile projects in dependency order. A consumer reads the declarations its dependencies emit
 - Where a consumer looks cached before a dependency runs, Nx waits for the new outputs and hashes the consumer again before restoring it
 - Targets with `metadata.requiresTaskHash` join batches once their dependencies finish so they receive the final hash

@@ -207,7 +207,8 @@ Catalog rules (`Directory.Packages.props`):
 - `Rhino Tests` and `Rhino Benchmarks` inherit C# defaults and map `Release` to `Interface` and `Headless` respectively
 - Set `RestoreUseStaticGraphEvaluation` in `Directory.Solution.props` for the solution wrapper and `Directory.Build.props` for individual projects
 - `Workspace.slnx` becomes Nx project `rasm`, which owns `restore` for its members and `upgrade`
-- A build, pack, format, test or benchmark that needs to run requests its owner's restore. Workers share a successful restore for the same configuration and options within that Nx invocation. A run served entirely from cache skips restore
+- Builds, packs, formatters, tests and benchmarks request restore when they run. Cache hits skip it
+- Workers in one Nx invocation share a successful restore for the same owner, configuration and options
 
 ## [04]-[SETTINGS]
 
@@ -283,7 +284,7 @@ Graph evaluation:
 - Every other workspace, suite fixtures included, runs `msbuild/dist/`, the output of `MsbuildAnalyzer:build` that the package ships
 - `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from the first build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for that build and the evaluation
-- `NxExternalPath` items name installed files or directories. Nx hashes file contents and directory entry names, including missing files, and uses the evaluated selection for each project.
+- `NxExternalPath` selects installed paths per project. Nx hashes file contents, directory entry names and missing paths
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
 Inference rules:
@@ -328,7 +329,7 @@ Inference rules:
 Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
-- `hk fix` formats changed C# files. `hk check` reports whitespace differences without editing
+- `hk check` formats changed C# files
 - `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style`
 - `dotnet format style` reports `IDE0001` and `IDE0002` (redundant qualifiers, inferred type arguments), which Roslyn never reports in a build
 - Both rules take most of that run, as they bind each call chain again without the name they test

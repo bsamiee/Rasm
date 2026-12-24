@@ -264,8 +264,9 @@ Inference rules:
 - Members join a process under the names others import them by, through their projection link, or by their path where nothing installs them
 - Other packaged members run alone, as mypy refuses a file it finds under a second name
 - Checkers share one environment of the workspace, mypy only where its settings turn `import-not-found` off
-- Each uv root keeps one mypy cache. Checks serialize its writers and reserve the configured worker count. Refurb runs a separate serial parse with the cache disabled.
-- Batch tasks share an installation for the same selection and interpreter. Compiler variables distinguish installations when a target builds a source distribution. Vulture installs only its tool group when declared.
+- Each uv root shares one mypy cache. Checks serialize writers and reserve the configured workers. Refurb parses serially without caching
+- Batch tasks share an installation per selection and interpreter. Builds from source include compiler variables in that choice
+- Vulture installs only its tool group where declared
 - `typeCheckFiles` in `nx.json` gives Blender's ty check the shared `ocio.py` fixture and the debugging templates, and their cache inputs
 - Tasks without `environmentPath` use `--isolated`
 - Each tool runs with the dependency group of its member or uv root whose closure holds it, and a tool outside every group gets no target
@@ -283,7 +284,7 @@ Inference rules:
 - Use `docs/Nx.md` for hashing and selection rules every plugin shares
 
 Diagnostic coverage:
-- `hk check --all` runs Ruff, formatting, ast-grep, TOML checks, mypy, refurb, and Vulture outside members, and script lock and ty checks
+- `hk check` applies Ruff fixes and formatting. It runs mypy, refurb and Vulture outside members and checks script locks and types
 - Run both workspace checks and each member check for project diagnostics. An affected run can skip unchanged projects
 
 Commands:
@@ -394,7 +395,7 @@ Cases that cost sessions time:
 - Lower bound of a shared distribution moved -> relock both roots in one change, as the other root's lock breaks
 - Preview `resolution-inputs` or `build-lazy-imports` -> keep both out, as one rewrites the Blender lock format and the other breaks native sdists
 - Setting reading `$CACHE_DIR` or another shell variable -> name a path relative to the config folder, as outside the shell a literal folder appears
-- Ruff cache or Hypothesis storage moved through a flake variable -> remove `RUFF_CACHE_DIR` to use the root `cache-dir`, or edit `rasm.testing.plugin` for Hypothesis
+- Remove `RUFF_CACHE_DIR` to use the root `cache-dir`. Set Hypothesis storage in `rasm.testing.plugin`
 - Setuptools, `uv_build`, or Hatchling exact editables -> map through Hatchling and projection links, as the others leave litter or unresolved imports
 - `targets.wheel.sources` key `""` or `dev-mode-dirs` under `targets.wheel` -> use key `"."` and shared `[tool.hatch.build]`, which Tombi accepts
 - Tombi run by hand exits 0 on warnings -> pass `--error-on-warnings`, as hk does

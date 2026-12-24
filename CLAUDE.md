@@ -1,7 +1,7 @@
 # [MONOREPO_STANDARDS]
 
 @README.md
-- List all files in `docs/` at the start of the session, for guidance on code quality, workspace, and other guidance to read and follow (corrections if needed)
+- List all files in `docs/` at the start of each session. Read, follow and correct the guidance for the work
 - Every language is functional: pure expression-oriented code over few, rich algebraic types
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
@@ -11,12 +11,13 @@
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
 - Tests are written only at user request
-- Run `hk fix` once on edits for file rules and formatting. Use `hk check` for read-only review
+- Run `hk check` once on edited files to apply repairs, format them and report remaining file issues
 - Run `nx check <project>` for project diagnostics or `nx affected -t check` when other projects read the change
 - Use `nx fix <project>` for project repairs. Only `check` reports the full set of C# diagnostics, including name simplification
 - Use `nx test <project>` for tests. Never call `dotnet`, `cmake`, `cargo`, `swift`, `xcodebuild` or `clang-tidy` directly on project code
 - Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for remote hosts, deploys, and releases
-- Tests, benchmarks, and automation suites own their environment: pure decisions take supplied records, time, input, and preferences, and native behavior runs in a fixture owning its app, profile, HOME, document, or container, never the owner's desktop, input, accounts, or running apps
+- Tests, benchmarks and automation supply time, input, records and preferences to pure decisions
+- Native fixtures own their app, profile, HOME, document or container. Leave the owner's desktop, input, accounts and running apps alone
 
 ## [01]-[ARCHITECTURE]
 
@@ -25,14 +26,14 @@
 - Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
 - Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
 - Capability only grows: each operation, case, option, and setting stays reachable, read today or not, and half-built features get finished
-- Extracting product logic builds the general operation in the package owning the field, so the product keeps only the values it decides; moving product code with its names, numbers, and branches, or a package shaped around one product, is a shuffle
-- A requested look (weight, color, hover, line, motion, shader) is one value of a library degree carried down to the code that draws it, set by the product, with the earlier look kept reachable as another value
+- Put the general operation in the library that owns it. Keep product names, constants and decisions in the product
+- Let products choose appearance through library parameters. Carry each choice to the renderer and keep earlier options available
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, full API depth over shallow wrappers:
 - Close dependency gaps with a package, package configuration, a newer release, or a typed decode at the boundary, never a copy of external types
 - Target the newest package, host, and language release, prereleases included, an older release from memory is a defect
 - Reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
-- A claimed host or SDK limit cites the newest release's SDK, release notes, or source, and the step on our side blocking it is fixed, never shipped as an approximation or a held-back pin
+- Cite host limits from the latest SDK, release notes or source. Fix our blockers without approximations or older pins
 
 [DERIVATION]: Values and behavior derive from the code, host, or package that already states them:
 - Decode boundary strings once into the typed value or union they stand for, never let a string decide behavior or rename strings in an enum

@@ -147,8 +147,8 @@ Ecosystem details where a host or tool decides:
 ## [05]-[COMMANDS]
 
 Use hk for files and Nx for projects.
-- Run `hk fix` once to apply file fixes, format the result and report remaining file issues. Use `hk check` for read-only review
-- Both select uncommitted changes by default. Name paths to narrow the work or use `--all` to include unchanged files
+- Run `hk check` once to repair and format edited files and report remaining file issues
+- It selects uncommitted changes by default. Name paths to narrow the work or use `--all` to include unchanged files
 - Run `nx check <project>` for project diagnostics or `nx affected -t check` when other projects read the change
 - `nx affected -t <target>` -> runs targets whose inputs changed since `origin/main`, uncommitted edits included
 - `nx <target> <project>` / `nx run-many -t <target>` -> runs a target, `-c` selecting a configuration the target declares

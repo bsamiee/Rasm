@@ -156,6 +156,14 @@
           ];
           variables = {
             GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
+            GHIDRA_CLASSPATH = toString (
+              pkgs.runCommandLocal "ghidra-classpath" { } ''
+                shopt -s globstar
+                jars=(${pkgs.local.ghidra.installDir}/Ghidra/**/lib/*.jar)
+                IFS=:
+                printf %s "''${jars[*]}" > "$out"
+              ''
+            );
             GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=$PRJ_ROOT/.cache/.build/ghidra/cache -Dapplication.tempdir=$PRJ_ROOT/.cache/.build/ghidra/tmp";
             JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
           };
@@ -202,7 +210,6 @@
             ];
           };
           packages = [ pkgs.local.ctcache ];
-          variables.CTCACHE_DIR = "$XDG_CACHE_HOME/ctcache/$CMAKE_SYSTEM_ENVIRONMENT_ID";
         };
 
         cpp = {
@@ -226,7 +233,6 @@
           ++ lib.optional isLinux pkgs.valgrind;
           variables = {
             CLANG_PATH = lib.getExe' sysroot "clang";
-            DYLINT_HOME = "$XDG_CACHE_HOME/dylint";
             LIBCLANG_PATH = "${sysroot}/lib";
           };
         };

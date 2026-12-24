@@ -98,7 +98,7 @@ Checks that need types, symbols, or resolved names use a rule API. Syntax patter
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
 - Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
 - `hk` sends only `sgconfig.yml` and the ast-grep catalogs, rules and utilities to the YAML rules. Arbitre handles workflows and shell blocks
-- `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
+- `hk check` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
 - `outlineRules` extend the bundled extractors for navigation. The compiler and language server resolve symbols and references
 
 ## [04]-[LANGUAGES]
@@ -217,8 +217,8 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 `hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
 - Standalone scripts use their own language tools. Build a C# file-based app with `dotnet build <file.cs>`
-- Use `hk fix` once after edits. It applies file fixes before formatting and runs read-only steps on the resulting files
-- Use `hk check` for read-only review. Nx owns project linting. `hk fix` applies Oxlint and Stylelint repairs to edited files
+- Run `hk check` once on edited files. It applies repairs, formats files and reports remaining findings
+- Oxlint and Stylelint repair selected files. `nx check` covers project inputs, compiler diagnostics and the declarations that packages publish
 - SwiftLint disables linting while correcting. Its read-only step runs after SwiftLint corrections and Swift formatting
 - CI runs no check, as both runners give the same result locally
 
@@ -232,7 +232,7 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
-- Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk fix` formats last
+- Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk check` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes

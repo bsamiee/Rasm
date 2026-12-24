@@ -236,11 +236,12 @@ Inference rules:
 - Executors hold a lock on the DerivedData and test products an `xcodebuild` run names, so one run at a time writes each
 - Xcode and benchmark `build` run uncached, as their products stay in the incremental state of `xcodebuild` and SwiftPM
 - `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each source for SwiftLint
-- Xcode prints an invocation only when it compiles and names those of package modules nowhere else, as `-showBuildSettingsForIndex` lists project targets alone
-- `Rasm-Package:check` joins that analysis and the SwiftLint row of each Swift module, app library modules included, so an edit lints the modules reaching it
-- Apps get an analysis of their own only for source files their target compiles (`RelayMain.swift`), as Xcode copies and signs all an app embeds to analyze it
+- Xcode prints compiler calls only during compilation. `-showBuildSettingsForIndex` omits package modules
+- `Rasm-Package:check` joins that analysis with SwiftLint for each module, including app libraries. Edits reach every dependent module
+- Analyze only sources the app target compiles itself (`RelayMain.swift`). Xcode copies and signs all embedded files for this analysis
 - Module checks take one slot each, as SwiftLint analyzes a module in one thread that caches gigabytes of syntax trees
-- SwiftLint merges the compiler records from each successful run. Missing sources trigger an incremental analysis and, if still absent, a full analysis in private DerivedData. An incomplete log fails the check.
+- SwiftLint merges compiler records after each successful run. Missing inputs prompt incremental analysis, then a full run in private DerivedData
+- Incomplete compiler records after the full run fail the check
 - `test` builds and runs its test products in one cached task, and `build-for-testing` builds them once for the suites with a host
 - Build tool plugins count as dependencies of the targets using them, with each file their sources name by a path in the package
 - Targets holding `.metal` sources hash the version of `metal`
@@ -250,7 +251,8 @@ Inference rules:
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
 - Targets of `Rasm-Package` name that generator, so a Mac updates its files ahead of each target reading them
-- Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency, whose `build` and `codegen` run ahead of `build`, `install`, and `archive`
+- Embedding `.artifacts/vite/...` or `libDarwinExports.dylib` adds an implicit dependency on its producer
+- Producers run `build` and `codegen` before the app runs `build`, `install` or `archive`
 - Package `build` defaults to release where `package.json` `files` publishes a product or a product is a dynamic library, which dependents receive
 - Package `build` caches each product file with its dSYM, bundles, and frameworks where every product is an executable or dynamic library
 - Other packages build uncached, and their `check` caches the diagnostics of that build
@@ -263,7 +265,7 @@ Inference rules:
 - Packages needing a newer SwiftPM than the selected toolchain stay out of the graph with a warning
 
 Commands:
-- `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests
+- `hk check --all --glob '**/*.swift'` -> applies SwiftLint fixes, formats Swift files and reports remaining issues
 - `nx build Rasm-Package` -> compiles the library and tool targets of the root package
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test

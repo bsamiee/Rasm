@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { cp } from 'node:fs/promises';
-import { dirname, join, posix } from 'node:path';
+import { delimiter, dirname, join, posix } from 'node:path';
 import process, { execPath, platform } from 'node:process';
 import { ReadOnlyConformanceTree } from '@nx/conformance';
 import { resolveRule } from '@nx/conformance/resolve-rule';
@@ -38,11 +38,11 @@ const SOURCES = {
 } as const;
 const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
 const HK_LANES = [
-    { lane: 'lint', flags: [], patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
-    { lane: 'typescript', flags: ['-S', 'oxfmt'], patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
-    { lane: 'rust', flags: [], patterns: ['libs/rust/**/*.rs'], limit: 2 },
-    { lane: 'python', flags: [], patterns: ['libs/python/**/*.py'], limit: 2 },
-    ...(platform === 'darwin' ? [{ lane: 'swift', flags: [], patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
+    { lane: 'lint', patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
+    { lane: 'typescript', patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
+    { lane: 'rust', patterns: ['libs/rust/**/*.rs'], limit: 2 },
+    { lane: 'python', patterns: ['libs/python/**/*.py'], limit: 2 },
+    ...(platform === 'darwin' ? [{ lane: 'swift', patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
 ] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -345,26 +345,28 @@ const suites = {
 
     hk: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
+        const workspace = yield* cloneWorkspace(context.workspace);
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'hk-bench-' });
-        const pathEntries = [join(context.workspace, 'node_modules/.bin'), ...Array.fromNullishOr(process.env['PATH'])].join(':');
+        const pathEntries = [join(workspace, 'node_modules/.bin'), ...Array.fromNullishOr(process.env['PATH'])].join(delimiter);
         const resolvedLanes = yield* Effect.forEach(
             HK_LANES,
-            Effect.fnUntraced(function* ({ lane, flags, patterns, limit }) {
-                const files = yield* fs.glob([...patterns], { root: context.workspace }).pipe(Effect.map((matched) => matched.toSorted(Order.String).slice(0, limit)));
-                return Array.isReadonlyArrayNonEmpty(files) ? [{ lane, flags, files }] : [];
+            Effect.fnUntraced(function* ({ lane, patterns, limit }) {
+                const files = (yield* fs.glob([...patterns], { root: workspace })).toSorted(Order.String).slice(0, limit);
+                return Array.isReadonlyArrayNonEmpty(files) ? [{ lane, files }] : [];
             }),
         ).pipe(Effect.map(Array.flatten));
         return yield* Effect.forEach(
             resolvedLanes,
-            Effect.fnUntraced(function* ({ lane, flags, files }) {
+            Effect.fnUntraced(function* ({ lane, files }) {
                 const cacheDir = join(scratch, lane, 'cache');
                 const stateDir = join(scratch, lane, 'state');
                 const laneEnv = { ...process.env, PATH: pathEntries, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
-                const hkArgv = ['hk', 'check', '--cd', context.workspace, '--format=json', '--no-progress', ...flags, ...files] as const;
+                const hkArgv = ['hk', 'check', '--format=json', '--no-progress', ...files] as const;
+                const restore = yield* Effect.fromResult(CommandLine.join(['git', 'restore', '--worktree', '--', ...files]));
                 const clearCache = yield* Effect.fromResult(CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir]));
-                const measureHk = Effect.fnUntraced(function* (name: string, { prepare, runs }: { readonly prepare?: string; readonly runs: number }) {
-                    const output = join(scratch, `${name.replaceAll(/[^\w\-.]+/gv, '-')}.json`);
-                    const processed = yield* Hyperfine.measure(hkArgv, { name, runs: context.mode === 'profile' ? 1 : runs, output, prepare, cwd: context.workspace, env: laneEnv });
+                const measureHk = Effect.fnUntraced(function* (name: string, runs: number, prepare: string) {
+                    const output = join(scratch, `${name.replaceAll(':', '-')}.json`);
+                    const processed = yield* Hyperfine.measure(hkArgv, { name, runs: context.mode === 'profile' ? 1 : runs, output, prepare, cwd: workspace, env: laneEnv });
                     const parsed = yield* fs.readFileString(output).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
                     const ran = parsed.steps.filter(({ status }) => status !== 'skipped');
                     const diagnosticCount = Number.sumAll(ran.map(({ diagnostics }) => diagnostics.length));
@@ -376,11 +378,7 @@ const suites = {
                         ...(failures.length > 0 && { error: failures.join('; ') }),
                     } satisfies (typeof Suite.Encoded)['benchmarks'][number];
                 });
-                const cold = yield* measureHk(`hk:cold:${lane}`, { prepare: clearCache, runs: 3 });
-                yield* fs.makeDirectory(dirname(cacheDir), { recursive: true });
-                yield* run(hkArgv, { cwd: context.workspace, env: laneEnv, extendEnv: false });
-                const warm = yield* measureHk(`hk:warm:${lane}`, { runs: 5 });
-                return [cold, warm];
+                return yield* Effect.all([measureHk(`hk:cold:${lane}`, 3, `${restore} && ${clearCache}`), measureHk(`hk:warm:${lane}`, 5, restore)]);
             }),
         ).pipe(Effect.map(Array.flatten));
     }, Effect.scoped),
