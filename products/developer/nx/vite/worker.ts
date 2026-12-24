@@ -3,12 +3,8 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { Array, Cause, Effect, MutableRef, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { ConfigEnv, InlineConfig, Plugin, PluginOption, resolveConfig, resolveEnvPrefix, UserConfig, UserConfigExport, UserConfigFn } from 'vite';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const loadId = MutableRef.make(0);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,19 +19,29 @@ const flattenPlugins = (option: PluginOption): Effect.Effect<readonly Plugin[], 
         Effect.flatMap((resolved) => (Array.isArray(resolved) ? Effect.forEach(resolved, flattenPlugins, { concurrency: 'unbounded' }).pipe(Effect.map(Array.flatten)) : Effect.succeed(Predicate.isObject(resolved) ? [resolved] : Array.empty<Plugin>()))),
     );
 
-const withNodeEnv = <A, E>(defaultNodeEnv: 'production' | 'development', run: Effect.Effect<A, E>) =>
+const applyEnvironment = (target: NodeJS.ProcessEnv) => {
+    Record.keys<string, unknown>(process.env)
+        .filter((key) => target[key] === undefined)
+        .forEach((key) => {
+            Reflect.deleteProperty(process.env, key);
+        });
+    Object.assign(process.env, Record.filter(target, Predicate.isNotUndefined));
+};
+
+const withEnvironment = <A, E>(defaultNodeEnv: 'production' | 'development', environment: NodeJS.ProcessEnv, run: Effect.Effect<A, E>) =>
     Effect.acquireRelease(
         Effect.sync(() => {
-            const previous = process.env['NODE_ENV'];
-            Reflect.set(process.env, 'NODE_ENV', previous !== undefined && previous.length > 0 ? previous : defaultNodeEnv);
-            return previous;
+            const snapshot = { ...process.env };
+            const nodeEnv = environment['NODE_ENV'] ?? '';
+            applyEnvironment({ ...environment, NODE_ENV: String.isNonEmpty(nodeEnv) ? nodeEnv : defaultNodeEnv });
+            return snapshot;
         }),
-        (previous) => Effect.sync(() => (previous === undefined ? Reflect.deleteProperty(process.env, 'NODE_ENV') : Reflect.set(process.env, 'NODE_ENV', previous))),
+        (snapshot) => Effect.sync(() => applyEnvironment(snapshot)),
     ).pipe(Effect.andThen(run), Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry: string; readonly outDir?: string }) {
+const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { readonly entry: string; readonly environment: NodeJS.ProcessEnv; readonly outDir?: string }) {
     const require: (specifier: 'vite') => { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
     const vite = yield* Effect.try({ try: () => require('vite'), catch: fail('resolves no vite package') });
     const serves = MutableRef.make(false);
@@ -54,29 +60,29 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
         Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) })),
         () => Effect.sync(() => Object.assign(process, { cwd: priorCwd })),
     );
-    const entryUrl = pathToFileURL(entry);
-    entryUrl.searchParams.set('load', String(MutableRef.updateAndGet(loadId, Number.increment)));
     const resolveFor = (command: 'build' | 'serve', exported: UserConfig | UserConfigFn) => {
         const mode = command === 'build' ? 'production' : 'development';
         const configEnv = { mode, command, isSsrBuild: false, isPreview: false } satisfies ConfigEnv;
-        return withNodeEnv(
-            mode,
-            Effect.tryPromise({ try: () => Promise.resolve(Predicate.isFunction(exported) ? exported(configEnv) : exported), catch: fail(`vite.resolveConfig(${command}) failed`) }).pipe(
-                Effect.flatMap((raw) => {
-                    const inline: InlineConfig = { ...raw, configFile: false, plugins: [...Array.fromNullishOr(raw.plugins), capture], ...(command === 'serve' && { logLevel: 'silent' }), ...(outDir !== undefined && { build: { ...raw.build, outDir } }) };
-                    return Effect.tryPromise({
-                        try: () =>
-                            vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                                plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                            }),
-                        catch: fail(`vite.resolveConfig(${command}) failed`),
-                    }).pipe(Effect.map((config) => ({ raw, config })));
-                }),
-            ),
+        return Effect.tryPromise({ try: () => Promise.resolve(Predicate.isFunction(exported) ? exported(configEnv) : exported), catch: fail(`vite.resolveConfig(${command}) failed`) }).pipe(
+            Effect.flatMap((raw) => {
+                const inline: InlineConfig = { ...raw, configFile: false, plugins: [...Array.fromNullishOr(raw.plugins), capture], ...(command === 'serve' && { logLevel: 'silent' }), ...(outDir !== undefined && { build: { ...raw.build, outDir } }) };
+                return Effect.tryPromise({
+                    try: () =>
+                        vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                            plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+                        }),
+                    catch: fail(`vite.resolveConfig(${command}) failed`),
+                }).pipe(Effect.map((config) => ({ raw, config })));
+            }),
         );
     };
-    const exported = yield* withNodeEnv('production', Effect.tryPromise({ try: (): Promise<UserConfig | UserConfigFn> => import(entryUrl.href).then((mod: { readonly default?: UserConfigExport }) => mod.default ?? {}), catch: fail(`Failed to load ${entry}`) }));
-    const { raw, config } = yield* resolveFor('build', exported);
+    const { exported, raw, config } = yield* withEnvironment(
+        'production',
+        environment,
+        Effect.tryPromise({ try: (): Promise<UserConfig | UserConfigFn> => import(pathToFileURL(entry).href).then((mod: { readonly default?: UserConfigExport }) => mod.default ?? {}), catch: fail(`Failed to load ${entry}`) }).pipe(
+            Effect.flatMap((loaded) => resolveFor('build', loaded).pipe(Effect.map((resolved) => ({ exported: loaded, ...resolved })))),
+        ),
+    );
     const declare = (resolved: typeof config) =>
         Effect.forEach(
             resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
@@ -97,7 +103,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
     const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
     const serveHeld =
         buildable && !buildServed && (Predicate.isFunction(exported) || (yield* flattenPlugins(raw.plugins)).some(({ apply }) => apply === 'serve' || Predicate.isFunction(apply)))
-            ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(resolveFor('serve', Predicate.isFunction(exported) ? exported : raw)), Effect.map(Struct.get('config')), Effect.option, Effect.map(Option.getOrUndefined))
+            ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(withEnvironment('development', process.env, resolveFor('serve', Predicate.isFunction(exported) ? exported : raw))), Effect.map(Struct.get('config')), Effect.option, Effect.map(Option.getOrUndefined))
             : undefined;
     const active = serveHeld ?? config;
     const serveDeclared = serveHeld === undefined ? [] : yield* declare(serveHeld);

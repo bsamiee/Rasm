@@ -8,9 +8,9 @@ import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
-import { executor } from '@rasm/nx/executor';
-import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import type { executor } from '@rasm/nx/executor';
+import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Order, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
+import type { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { SerializedError } from 'vitest';
 import type { CliOptions, parseCLI, TestCase, Vitest } from 'vitest/node';
 
@@ -20,11 +20,14 @@ const Options = Schema.Struct({
     config: Schema.String.annotate({ description: 'Vitest configuration relative to the workspace root, its folder the working directory' }),
     projects: Schema.Array(Schema.String).annotate({ description: 'Names of Vitest projects to run' }),
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: 'Folder of test attachments, relative to the workspace root' }),
-    benchmark: executor.defaulted(Schema.Boolean, false, 'Runs matching benchmark files instead of test files'),
-});
+    benchmark: Schema.Boolean.annotate({ description: 'Runs matching benchmark files instead of test files', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+}).annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' });
 const Entry = Suite.fields.benchmarks.value;
 const Request = Schema.Struct({ ...Options.fields, root: Schema.String, words: Schema.Array(Schema.String), maxWorkers: Schema.Int.check(Schema.isGreaterThan(0)) });
 const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)), benchmarks: Entry.pipe(Schema.Array, Schema.optionalKey), host: Suite.fields.host });
+const encodeRequest = Schema.encodeEffect(Request);
+const decodeRequest = Schema.decodeUnknownEffect(Request);
+const decodeOutcome = Schema.decodeUnknownEffect(Outcome);
 const decodeHostMeta = Schema.decodeUnknownOption(Schema.Struct({ host: Suite.fields.host }));
 const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) }));
 const decodeEntry = Schema.decodeUnknownResult(Entry);
@@ -146,9 +149,11 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
 });
 
 const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environment?: ChildProcess.CommandOptions['env']) {
-    const encoded = yield* Schema.encodeEffect(Request)(request);
+    const require: (specifier: 'effect/process') => { readonly ChildProcess: typeof ChildProcess } = createRequire(import.meta.url);
+    const processModule = require('effect/process');
+    const encoded = yield* encodeRequest(request);
     const folder = dirname(resolve(request.root, request.config));
-    const handle = yield* ChildProcess.make(process.execPath, [import.meta.filename], {
+    const handle = yield* processModule.ChildProcess.make(process.execPath, [import.meta.filename], {
         cwd: folder,
         env: { NODE_ENV: process.env['NODE_ENV'] ?? 'test', PWD: folder, TEST: 'true', VITEST: 'true', ...environment },
         extendEnv: true,
@@ -161,36 +166,45 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
     const [chunks, status] = yield* Effect.all([Stream.runCollect(handle.getOutputFd(3)), handle.exitStatus], { concurrency: 'unbounded' });
     const exited = status._tag === 'Exited' && status.code === 0;
     const exitMessage = `Vitest runner did not exit successfully (${status._tag === 'Exited' ? status.code : status.signal})`;
-    const outcome = yield* Effect.try({ try: (): unknown => deserialize(Buffer.concat(chunks)), catch: (cause) => new Cause.UnknownError(cause, exited ? 'Vitest runner did not return a readable result' : exitMessage) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Outcome)));
+    const outcome = yield* Effect.try({ try: (): unknown => deserialize(Buffer.concat(chunks)), catch: (cause) => new Cause.UnknownError(cause, exited ? 'Vitest runner did not return a readable result' : exitMessage) }).pipe(Effect.flatMap(decodeOutcome));
     return exited || !outcome.success ? outcome : { ...outcome, success: false, terminalOutput: exitMessage };
 }, Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const run = Object.assign(
-    executor.batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' }), (tasks, { root, taskGraph }) => {
-        const cores = availableParallelism();
-        const workers = Semaphore.makeUnsafe(cores);
-        return Stream.fromIterable(tasks).pipe(
-            Stream.mapEffect(
-                ({ id, launch, options }) => {
-                    const maxWorkers = Number.min(cores, taskGraph?.tasks[id]?.weight ?? 1);
-                    const forked = fork({ ...options, root, words: options.__unparsed__, maxWorkers }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
-                    return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
-                        workers.withPermits(maxWorkers),
-                        Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),
-                    );
-                },
-                { concurrency: 'unbounded', unordered: true },
-            ),
-        );
-    }),
-    { fork },
+    (...call: Parameters<ReturnType<typeof executor.batch<typeof Options>>>) => {
+        const require: { (specifier: '@rasm/nx/executor'): { readonly executor: typeof executor }; (specifier: 'effect/process'): { readonly ChildProcessSpawner: typeof ChildProcessSpawner } } = createRequire(import.meta.url);
+        const executorModule = require('@rasm/nx/executor');
+        const processModule = require('effect/process');
+        return executorModule.executor.batch(Options, (tasks, { root, taskGraph }) => {
+            const cores = availableParallelism();
+            const workers = Semaphore.makeUnsafe(cores);
+            const weighted = Array.sortWith(
+                tasks.map((task) => ({ ...task, maxWorkers: Number.min(cores, taskGraph?.tasks[task.id]?.weight ?? 1) })),
+                Struct.get('maxWorkers'),
+                Order.flip(Order.Number),
+            );
+            return Stream.fromIterable(weighted).pipe(
+                Stream.mapEffect(
+                    ({ id, launch, options, maxWorkers }) => {
+                        const forked = fork({ ...options, root, words: options.__unparsed__, maxWorkers }).pipe(Effect.provideService(processModule.ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
+                        return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
+                            workers.withPermits(maxWorkers),
+                            Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),
+                        );
+                    },
+                    { concurrency: 'unbounded', unordered: true },
+                ),
+            );
+        })(...call);
+    },
+    { options: Options, fork },
 );
 
 if (import.meta.main) {
     Effect.tryPromise({ try: (): Promise<unknown> => buffer(process.stdin).then(deserialize), catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest input on stdin') }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Request)),
+        Effect.flatMap(decodeRequest),
         Effect.flatMap(execute),
         Effect.catchCause(failure),
         Effect.flatMap((outcome) => Effect.promise(() => promisify(writeFile)(3, serialize(outcome)))),

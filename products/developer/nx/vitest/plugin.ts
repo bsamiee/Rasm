@@ -2,16 +2,25 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
+import { Launch } from '@rasm/nx/launch';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, HashMap, Number, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BROWSER_PACKAGES = /^(?:@playwright\/|@vitest\/browser|playwright(?:-core)?$)/v;
+const HOST_BOUND_CHANNELS: ReadonlySet<typeof Launch.Channel.Type> = new Set(['display', 'gpu', 'profile']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const ProjectSettings = Schema.Struct({
+    metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString), platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.optionalKey), channels: Schema.Array(Launch.Channel).pipe(Schema.optionalKey) })),
+    implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+});
 const PackageSettings = Schema.Struct({ nx: ProjectSettings });
-const Limits = Schema.Struct({ os: Schema.Array(Schema.String) });
-const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
+const Limits = Schema.Struct({ ...WorkspaceDependencies.fields, os: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.optionalKey(Schema.String), options: Schema.optionalKey(Schema.Struct({ channels: Schema.Array(Launch.Channel).pipe(Schema.optionalKey) })) }));
 const FilePatterns = Schema.Struct(Struct.Record(['include', 'exclude'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
     suite: Schema.OptionFromOptionalKey(
@@ -24,6 +33,7 @@ const Reply = Schema.Struct({
                 Schema.Struct({
                     ...Struct.Record(['project', 'base'], Schema.String),
                     maxWorkers: Schema.Int,
+                    headless: Schema.Boolean,
                     ...Struct.Record(['loaded', 'setup', 'written', 'providers'], Schema.Array(Schema.String)),
                     benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }),
                     test: FilePatterns,
@@ -109,20 +119,26 @@ const plugin = Plugin({
                                   );
                               const evaluatedSuites = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
+                                  const { metadata: { host, platforms: declaredPlatforms, channels = [] } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () =>
+                                      readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx'))),
+                                  ).pipe(Option.getOrElse((): typeof ProjectSettings.Type => ({})));
+                                  const manifest = readJson(posix.join(root, 'package.json'), Limits);
+                                  const manifestPlatforms = NxWorkspace.platforms(Option.getOrUndefined(manifest)?.os ?? []);
+                                  const platforms = declaredPlatforms === undefined ? manifestPlatforms : manifestPlatforms.filter((system) => declaredPlatforms.includes(system));
+                                  const browserDeps = Option.match(host === 'browser' ? manifest : Option.none(), {
+                                      onNone: () => ({ packages: Array.empty<string>(), installed: Array.empty<string>() }),
+                                      onSome: (held) => Plugin.imports({ workspaceRoot, file: posix.join(root, 'package.json'), specifiers: WorkspaceDependencies.names(held, ['dependencies', 'devDependencies', 'optionalDependencies']).filter((name) => BROWSER_PACKAGES.test(name)) }),
+                                  });
                                   const configInput = Plugin.configInputs({
                                       workspaceRoot,
                                       root,
                                       input: input(root),
                                       loaded: loadedConfigFiles,
-                                      packages: Plugin.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at))), specifiers: ['vitest'] }).packages,
+                                      packages: Array.dedupe([...Plugin.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at))), specifiers: ['vitest'] }).packages, ...browserDeps.packages]),
                                       folders: [root, ...setup.map(posix.dirname)],
                                       codegen,
                                       jsonCache: sharedJsonCache,
                                   });
-                                  const { metadata: { host } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () => readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx')))).pipe(
-                                      Option.getOrElse((): typeof ProjectSettings.Type => ({})),
-                                  );
-                                  const platforms = readJson(posix.join(root, 'package.json'), Limits).pipe(Option.match({ onNone: Array.empty, onSome: ({ os }) => NxWorkspace.platforms(os) }));
                                   const sharedInputs = Array.dedupe([
                                       ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap((home) => [NxWorkspace.fileset(home, '**/*'), `!${NxWorkspace.fileset(home, '**/*.md')}`]),
                                       ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
@@ -132,7 +148,8 @@ const plugin = Plugin({
                                   const runtimeInput = (providers: readonly string[]) => ((providers.length > 0 || host === 'browser') && 'browser' in (nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput);
                                   const benched = benches.filter((patterns) => filesOf(patterns).length > 0);
                                   const builtProjects = implicitDependencies.filter((name) => !name.startsWith('!'));
-                                  const benchExecutor = decodeTarget(readDeclaredTargets(root)[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
+                                  const declaredTargets = readDeclaredTargets(root);
+                                  const benchExecutor = decodeTarget(declaredTargets[targetName('bench')]).pipe(Option.flatMapNullishOr(Struct.get('executor')));
                                   const benchmarkProviders = Array.dedupe(group.flatMap(({ benchmark }) => Array.fromNullishOr(benchmark.provider).flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained)))));
                                   const step = (selected: readonly string[], at = output) => ({ config: file, projects: selected, ...(at !== undefined && { attachmentsDir: posix.join(at, 'attachments') }) });
                                   const pools = Record.toEntries(Array.groupBy(group, ({ providers }): string => (providers.length > 0 ? 'browser' : 'node'))).flatMap(([pool, held]) => {
@@ -140,16 +157,25 @@ const plugin = Plugin({
                                       const run = tests.filter((patterns) => names.has(patterns.project) && patterns.rawPatterns.length > 0 && (filesOf(patterns).length > 0 || (benched.length === 0 && Option.isNone(benchExecutor))));
                                       return run.length > 0 ? [{ pool, held, projects: Array.dedupe(run.map(Struct.get('project'))), files: new Set(run.flatMap(filesOf)) }] : [];
                                   });
+                                  const buildDeps = builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [];
                                   const targets = [
                                       ...pools.map(({ pool, held, projects: selected, files }) => {
                                           const mixed = pools.length > 1;
                                           const providers = Array.dedupe(held.flatMap(Struct.get('providers')));
+                                          const targetChannels = [targetName('test'), ...(mixed ? [targetName('test', `vitest-${pool}`)] : [])].flatMap((name) =>
+                                              decodeTarget(declaredTargets[name]).pipe(
+                                                  Option.flatMapNullishOr(({ options: targetOptions }) => targetOptions?.channels),
+                                                  Option.getOrElse(Array.empty<typeof Launch.Channel.Type>),
+                                              ),
+                                          );
+                                          const hostBound = [...channels, ...targetChannels].some((channel) => HOST_BOUND_CHANNELS.has(channel));
                                           const stated = step(selected, mixed && output !== undefined ? posix.join(output, pool) : output);
                                           const whole = !mixed && Record.size(grouped) === 1;
                                           const written = Array.dedupe([...Array.fromNullishOr(stated.attachmentsDir), ...[...held.flatMap(Struct.get('written')), ...(whole ? [...(output === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(NxWorkspace.isContained);
                                           const excluded = [...benches.flatMap(Struct.get('positive')), ...pools.flatMap((other) => [...other.files.difference(files)]).map(escapeGlob)];
                                           return {
                                               verb: 'test',
+                                              portable: platforms.includes('linux') && (host === undefined || host === 'browser') && !hostBound && held.every(Struct.get('headless')),
                                               platforms,
                                               merge: mixed || Plugin.hasConfig(join(workspaceRoot, root), 'playwright'),
                                               technology: 'vitest',
@@ -160,7 +186,7 @@ const plugin = Plugin({
                                                   weight: Number.clamp(files.size, { minimum: 1, maximum: Array.max(Array.map(held, Struct.get('maxWorkers')), Number.Order) }),
                                                   options: stated,
                                                   cache: true,
-                                                  dependsOn: [...configInput.dependsOn, ...(builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [])],
+                                                  dependsOn: [...configInput.dependsOn, ...buildDeps],
                                                   inputs: Array.dedupe([
                                                       testRootInput,
                                                       ...sharedInputs,
@@ -182,7 +208,7 @@ const plugin = Plugin({
                                                     ...Plugin.bench(context, {
                                                         technology: 'vitest',
                                                         help: `${exec()} vitest bench --help`,
-                                                        dependsOn: configInput.dependsOn,
+                                                        dependsOn: [...configInput.dependsOn, ...buildDeps],
                                                         inputs: Array.dedupe(['default', ...sharedInputs, runtimeInput(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
                                                         options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
                                                     }),
@@ -190,7 +216,7 @@ const plugin = Plugin({
                                             ]
                                           : []),
                                   ];
-                                  return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, tsconfigs: configInput.tsconfigs };
+                                  return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, tsconfigs: configInput.tsconfigs, installed: browserDeps.installed };
                               });
                               const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
                               const patternListings = suite.listed
@@ -227,7 +253,7 @@ const plugin = Plugin({
                                           },
                                       }),
                                   }),
-                                  installed: config.installed,
+                                  installed: Array.dedupe([...config.installed, ...evaluatedSuites.flatMap(Struct.get('installed'))]),
                                   sources: Array.dedupe([...config.sources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob), ...NxWorkspace.MANIFESTS]),
                                   listings: Array.dedupe([
                                       ...siblingListings,
@@ -235,7 +261,7 @@ const plugin = Plugin({
                                       ...prepared.map(({ root }) => posix.join(escapeGlob(root), 'playwright.config.{js,mjs,ts,cjs,mts,cts}')),
                                       ...[...NxWorkspace.ancestors(file), ...projects.flatMap(({ folders, root }) => folders.filter((at) => at !== root))].flatMap((at) => ['package.json', 'project.json'].map((name) => escapeGlob(posix.join(at, name)))),
                                   ]),
-                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR'],
+                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR', ...(projects.some(({ providers }) => providers.length > 0) ? ['CI'] : [])],
                               };
                           }),
                       });
