@@ -164,14 +164,18 @@ test('reads the workspace again once a member manifest declares scripts, which n
     expect([before, after].map((graph) => 'install' in (graph.nodes['library']?.data.targets ?? {}))).toStrictEqual([false, true]);
 });
 
-test('keeps a member added without uv lock a project, warning once, failing the lock check, and withholding builds until a relock', async ({ workspace, write, lock, member }) => {
-    lock({ 'pyproject.toml': { project: { name: 'root', ...VERSION, 'requires-python': '>=3.13' }, tool: { uv: { workspace: { members: ['proj/*'] } } } }, ...member('proj/library') });
+test.for([
+    { change: 'added', files: { 'proj/added/pyproject.toml': { project: { name: 'added', ...VERSION, 'requires-python': '>=3.13' } } }, projects: ['added', 'library', 'removed', 'root'], reason: /Missing workspace member `added`/v },
+    { change: 'removed', files: { 'proj/removed/pyproject.toml': null, 'proj/removed/src/removed/__init__.py': null }, projects: ['library', 'root'], reason: /removed without a pyproject\.toml/v },
+])('keeps the members on disk as projects once one is $change without uv lock, warning once, failing the lock check, and withholding builds until a relock', async ({ files, projects, reason }, { workspace, write, lock, member }) => {
+    lock({ 'pyproject.toml': { project: { name: 'root', ...VERSION, 'requires-python': '>=3.13' }, tool: { uv: { workspace: { members: ['proj/*'], exclude: ['proj/excluded'] } } } }, ...member('proj/library'), ...member('proj/removed'), 'proj/excluded/pyproject.toml': { project: { name: 'excluded', ...VERSION } } });
     const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
-    const graph = await write({ 'proj/added/pyproject.toml': { project: { name: 'added', ...VERSION, 'requires-python': '>=3.13' } } }).graph(python);
+    const graph = await write(files).graph(python);
 
-    expect([Record.keys(graph.nodes).toSorted(), 'build' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([['added', 'library', 'root'], false]);
-    expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock: .*Missing workspace member `added`/v)]]);
+    expect([Record.keys(graph.nodes).toSorted(), 'build' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([projects, false]);
+    expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock: /v)]]);
+    expect(warned.mock.calls.flat().join('')).toMatch(reason);
     await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check' })).rejects.toMatchObject(EXITED);
 
     lock({});
