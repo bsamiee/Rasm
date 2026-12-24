@@ -682,7 +682,8 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014
 # --- [DEV]
 
 [profile.dev]
-debug = "full" # Debuggers read each variable of a member's frame, which Cargo's own line tables omit
+debug      = "full" # Debuggers read each variable of a member's frame, which Cargo's own line tables omit
+trim-paths = "all"  # rustc writes absolute paths into crate metadata under every narrower scope, which keys machines apart in the compiler cache
 
 [profile.dev.package."*"]
 debug = false # A panic names its file and line without them, and line tables take 9% more instructions
@@ -690,7 +691,8 @@ debug = false # A panic names its file and line without them, and line tables ta
 # --- [RELEASE]
 
 [profile.release]
-debug = "line-tables-only" # Retains backtrace locations for the release profile used by Dylint
+debug      = "line-tables-only" # Retains backtrace locations for the release profile used by Dylint
+trim-paths = "all"
 
 [profile.release.package.taraz]
 debug = "full"
