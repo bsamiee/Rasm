@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { availableParallelism, type } from 'node:os';
+import { type } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
@@ -123,7 +123,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     configure(preset: string, args: readonly string[] = []) {
         const { workspaceRoot, tree } = this;
         const cwd = join(workspaceRoot, tree);
-        const shell = { cwd, env: { NINJA_STATUS: '[%f/%t] ', ...this.environment } };
+        const parallel = NxWorkspace.parallel();
+        const shell = { cwd, env: { NINJA_STATUS: '[%f/%t] ', CMAKE_BUILD_PARALLEL_LEVEL: `${parallel}`, ...this.environment } };
         return Effect.gen({ self: this }, function* () {
             const presets = yield* this.presets;
             const fs = yield* FileSystem.FileSystem;
@@ -146,14 +147,14 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const parent = dirname(folder);
             const retired = (yield* fs.glob(posix.join('*', markers, '*'), { root: parent })).filter((at) => !presets.declared.has(basename(at))).map((at) => resolve(parent, at.slice(0, at.indexOf(owned))));
             yield* Effect.forEach(retired, (at) => Effect.andThen(Runtime.hold(join(at, owned, 'build.lock')), fs.remove(at, { recursive: true, force: true })), { discard: true });
-            return { cwd, shell, presets, folder };
+            return { cwd, shell, presets, folder, parallel };
         });
     }
 
     open(preset: string, build: readonly string[] = []) {
         const { workspaceRoot } = this;
         return Effect.gen({ self: this }, function* () {
-            const { cwd, shell, presets, folder } = yield* this.configure(preset);
+            const { cwd, shell, presets, folder, parallel } = yield* this.configure(preset);
             const { ninja, rules, projects, targets, fixes, ...configured } = yield* loadReply(workspaceRoot, cwd, folder, presets.configuration(build));
             const located = (at: string) => NxWorkspace.relativize(folder, resolve(folder, at));
             const analyzing = presets.tidy(preset).length > 0;
@@ -165,7 +166,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const pending = (units: readonly string[]) => Effect.map(query('-n', ...units), (stdout) => stepsOf(stdout).map(Struct.get('name')));
             const buildTogether = Effect.fnUntraced(function* <M extends { readonly root: string; readonly units: readonly string[] }>(command: readonly [string, ...string[]], members: readonly M[], report: (member: M, exit: Exit.Exit<string, Error>) => Effect.Effect<unknown>) {
                 const total = tally(yield* pending(members.flatMap(Struct.get('units'))));
-                const waiting = yield* Effect.forEach(members, (member) => Effect.map(pending(member.units), (names) => ({ member, names })), { concurrency: availableParallelism() });
+                const waiting = yield* Effect.forEach(members, (member) => Effect.map(pending(member.units), (names) => ({ member, names })), { concurrency: parallel });
                 const progress = yield* Ref.make({ tail: '', done: Record.empty<string, number>(), waiting });
                 const observe = Effect.fnUntraced(function* (chunk: string) {
                     const held = yield* Ref.get(progress);
@@ -220,7 +221,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             Effect.exit,
                             Effect.map((exit) => ({ member, exit })),
                         ),
-                    { concurrency: availableParallelism() },
+                    { concurrency: parallel },
                 );
             });
             return {

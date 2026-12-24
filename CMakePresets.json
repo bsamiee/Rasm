@@ -18,7 +18,7 @@
                 "CMAKE_ARCHIVE_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "CMAKE_JOB_POOL_LINK": "link",
-                "CMAKE_JOB_POOLS": "link=4;tidy=4",
+                "CMAKE_JOB_POOLS": "link=4",
                 "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/packages"
@@ -35,16 +35,7 @@
                 "CLANG_TIDY_MODE": "",
                 "PRESET_DIRECTORY": "lint"
             },
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}",
-                "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}",
-                "CMAKE_DISABLE_PRECOMPILE_HEADERS": true,
-                "CMAKE_JOB_POOL_COMPILE": "tidy",
-                "CMAKE_OBJC_CLANG_TIDY": "$env{CLANG_TIDY}",
-                "CMAKE_OBJCXX_CLANG_TIDY": "$env{CLANG_TIDY}",
-                "TOOLCHAIN_LTO": false
-            }
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_DISABLE_PRECOMPILE_HEADERS": true, "CMAKE_OBJC_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_OBJCXX_CLANG_TIDY": "$env{CLANG_TIDY}", "TOOLCHAIN_LTO": false }
         },
         {
             "name": "tidy-fix",

@@ -1,4 +1,4 @@
-import { availableParallelism, devNull } from 'node:os';
+import { devNull } from 'node:os';
 import { delimiter, join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
@@ -29,10 +29,9 @@ const run = executor.batch(
         base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder other projects import source from, relative to cwd, added to MYPYPATH' }),
         env: executor.env,
     }).annotate({ description: 'Runs a program in an environment uv installs from the lock, checking the projects of a batch in one process and giving each its own findings' }),
-    (tasks, { root, projectName, taskGraph }) => {
+    (tasks, { root, projectName, taskGraph, parallel }) => {
         const stdio = projectName === undefined ? 'pipe' : 'inherit';
-        const cores = availableParallelism();
-        const workers = Semaphore.makeUnsafe(cores);
+        const workers = Semaphore.makeUnsafe(parallel);
         const check = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof tasks)[number]>) {
             const [head] = group;
             const { cwd, command, env, source: _, base: __, __unparsed__: words, ...selected } = head.options;
@@ -42,7 +41,7 @@ const run = executor.batch(
             const bases = Array.dedupe(group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((at) => resolve(directory, at)));
             const { values } = parseArgs({ args: [...command, ...words], options: { 'cache-dir': { type: 'string' }, output: { type: 'string', short: 'O' } }, strict: false });
             const structured = group.length > 1 && program === 'mypy' && values.output === undefined;
-            const permits = Number.clamp(Math.round(taskGraph?.tasks[head.id]?.weight ?? head.project.data.targets?.[head.target]?.weight ?? 1), { minimum: 1, maximum: cores });
+            const permits = Number.clamp(Math.round(taskGraph?.tasks[head.id]?.weight ?? head.project.data.targets?.[head.target]?.weight ?? 1), { minimum: 1, maximum: parallel });
             yield* program === 'mypy' && Predicate.isString(values['cache-dir']) && values['cache-dir'] !== devNull ? Runtime.hold(join(resolve(directory, values['cache-dir']), '.lock')) : Effect.void;
             yield* Effect.acquireRelease(workers.take(permits), () => workers.release(permits));
             const startTime = yield* Clock.currentTimeMillis;

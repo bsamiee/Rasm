@@ -100,7 +100,7 @@ const plugin = Plugin({
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             const target = { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
                             const files = (suiteFiles.get(dir) ?? []).filter((each) => posix.basename(each).startsWith(`${group}_`)).length;
-                            const sessions = Number.clamp(Math.trunc(Number.min(context.cores, THREADS.suite) / THREADS.session), { minimum: 1, maximum: files });
+                            const sessions = Number.clamp(Math.trunc(Number.min(context.parallel, THREADS.suite) / THREADS.session), { minimum: 1, maximum: files });
                             return group === 'bench'
                                 ? Plugin.bench(context, { ...target, weight: context.cores, description })
                                 : {

@@ -1,4 +1,5 @@
 import { createRequire, findPackageJSON } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import process from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
@@ -7,6 +8,7 @@ import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
+import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { NxError } from '#/errors';
@@ -104,6 +106,7 @@ const NxWorkspace = {
     },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
     cacheRoot: (workspaceRoot: string): string => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')),
+    parallel: (): number => readParallelFromArgsAndEnv({}) ?? availableParallelism(),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),

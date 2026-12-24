@@ -40,7 +40,7 @@ const configured = <R extends { readonly name: string }, O extends Record.Readon
 });
 
 const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<typeof Options.Type>['Context'], stated: ReturnType<typeof CMakeLists.read>) {
-    const { workspaceRoot, options, cores, glob, targetName } = context;
+    const { workspaceRoot, options, cores, parallel, glob, targetName } = context;
     const { CMakeTree } = yield* Effect.promise(() => import('#/cmake-tree'));
     const tree = posix.dirname(file);
     const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
@@ -50,7 +50,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const layouts = yield* Effect.forEach(presets.planned, (plan) => Effect.map(presets.ports(plan.configure), (vcpkg) => ({ ...plan, vcpkg, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(plan.configure)), tidy: presets.tidy(plan.configure) })), UNBOUNDED);
     const plans = layouts
         .filter(({ folder }) => NxWorkspace.isContained(folder))
-        .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(presets.compileJobs(plan.configure) ?? cores, presets.buildJobs(plan.build) ?? cores) }));
+        .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(presets.compileJobs(plan.configure) ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
     const compiling = plans.filter(({ tidy }) => tidy.length === 0);
     const applying = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
     const linting = Array.difference(plans, [...compiling, ...applying]);

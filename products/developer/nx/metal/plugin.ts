@@ -105,7 +105,7 @@ const plugin = Plugin({
                                           technology: 'metal',
                                           target: {
                                               executor: executor('analyze'),
-                                              weight: context.cores,
+                                              weight: context.parallel,
                                               cache:
                                                   !redirected &&
                                                   [configFile, ...members.flatMap((group) => [...group.units, ...group.includes])].every((file) => {
