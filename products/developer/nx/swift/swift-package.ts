@@ -78,8 +78,6 @@ const decodeDumped = Schema.decodeEffect(
 const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString }).pipe(Schema.fromJsonString));
 const PublishedFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
 
-class NewerToolsError extends Schema.TaggedError<NewerToolsError, { readonly brand: unique symbol }>()('NewerToolsError', { message: Schema.String }) {}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
@@ -133,13 +131,8 @@ const SwiftPackage = {
                 const scratch = scratchAt(cacheRoot, folder);
                 const tools = released(TOOLS_RELEASE)(yield* fs.readFileString(resolve(workspaceRoot, file)));
                 const required = [...Option.toArray(tools).map((held) => ({ ...held, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
-                const newer = Option.flatMap(compiler, (running) =>
-                    Option.map(
-                        Array.findFirst(required, ({ rank }) => rank > running.rank),
-                        ({ subject, text }) => `${file}: ${subject} needs Swift ${text}, and ${TOOLCHAIN_ENVIRONMENT.join(', ')} select Swift ${running.text}`,
-                    ),
-                );
-                yield* Option.match(newer, { onNone: () => Effect.void, onSome: (message) => Effect.fail(new NewerToolsError({ message })) });
+                const newer = Option.toArray(compiler).flatMap((running) => required.filter(({ rank }) => rank > running.rank).map(({ subject, text }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${text} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file)));
+                yield* Effect.forEach(newer, Effect.fail, { discard: true });
                 const dumped = yield* dumps
                     .read({ file }, hashObject([hashes.get(file) ?? '', stamp]), runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(limited(file), Effect.map(Struct.get('stdout'))))
                     .pipe(Effect.flatMap(decodeDumped));
@@ -189,6 +182,7 @@ const SwiftPackage = {
                             .flat()
                             .filter(({ kind }) => kind.defaults === undefined);
                         const active = settings.filter(({ condition: { config = 'debug', platformNames = [] } = {} }) => config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')));
+                        const searchPaths = active.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => posix.join(at, value)));
                         const flagsOf = (language: keyof typeof standards) => {
                             const flags = active
                                 .filter(({ tool }) => tool === language)
@@ -234,11 +228,8 @@ const SwiftPackage = {
                             name: target.name,
                             type: target.type,
                             moduleType: module,
-                            path: posix.relative(folder, at),
-                            publicHeadersPath: target.publicHeadersPath ?? undefined,
                             pkgConfig,
-                            settings,
-                            pluginUsages: target.pluginUsages ?? [],
+                            searchPaths,
                             at,
                             sources: sources.map((entry) => posix.relative(at, entry)),
                             headerRoot,
@@ -261,10 +252,7 @@ const SwiftPackage = {
                                 NxWorkspace.fileset(at, '**/*'),
                                 ...(target.resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]),
                                 ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
-                                ...active
-                                    .flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => posix.join(at, value)))
-                                    .filter(NxWorkspace.isWorkspacePath)
-                                    .map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}')),
+                                ...searchPaths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}')),
                                 ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
                                 ...(files.some((entry) => extname(entry) === '.metal') ? [{ runtime: 'xcrun --sdk macosx metal --version | head -n 1' }] : []),
                                 ...pkgConfig.map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
@@ -297,4 +285,4 @@ type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof S
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { NewerToolsError, SwiftPackage };
+export { SwiftPackage };

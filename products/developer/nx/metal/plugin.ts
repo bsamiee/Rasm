@@ -1,7 +1,7 @@
 import { dirname, posix } from 'node:path';
 import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
-import { NewerToolsError, SwiftPackage } from '@rasm/nx-swift/swift-package';
+import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Record, Result, Schema, Struct } from 'effect';
@@ -29,8 +29,8 @@ const plugin = Plugin({
                       manifests,
                       (file) =>
                           reader.read(file).pipe(
-                              Effect.map(({ decoded, listings }) => Result.succeed({ file, decoded, listings })),
-                              Effect.catchIf(Schema.is(NewerToolsError), (error) => Effect.succeed(Result.fail(error.message))),
+                              Effect.map(({ decoded, listings }) => Result.succeed({ ...decoded, listings })),
+                              Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail(error.message))),
                           ),
                       { concurrency: 'unbounded' },
                   );

@@ -1,6 +1,7 @@
 import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -78,7 +79,7 @@ const plugin = Plugin({
         const { options, workspaceRoot, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot, cores } = context;
         const configFiles = context.configFiles.toSorted();
         const manifests = configFiles.filter((file) => basename(file) === 'Package.swift');
-        const [{ machine }, { NewerToolsError, SwiftPackage }, { bench }] = yield* Effect.all([Effect.promise(() => import('node:os')), Effect.promise(() => import('#/swift-package')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
+        const [{ machine }, { SwiftPackage }, { bench }] = yield* Effect.all([Effect.promise(() => import('node:os')), Effect.promise(() => import('#/swift-package')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
         const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
         const available = reader.installed.length > 0;
         const containerFiles = available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
@@ -121,7 +122,7 @@ const plugin = Plugin({
         const sourceGlobs = sourceFolders.map((at) => posix.join(escapeGlob(at), `**/*{.swift,${[...SwiftPackage.clang.extensions].join(',')}}`));
         const sourceFiles = new Map(Array.zip(sourceFolders, sourceGlobs.length > 0 ? yield* glob(sourceGlobs) : []));
         const [packages, unread] = yield* Effect.partition(available ? manifests : [], (file) => Effect.mapBoth(reader.read(file), { onFailure: (error) => ({ file, error }), onSuccess: ({ decoded, listings }) => ({ ...decoded, listings }) }), { concurrency: 'unbounded' });
-        const [newer, unreadable] = Array.partition(unread, ({ file, error }) => (Schema.is(NewerToolsError)(error) ? Result.succeed(error.message) : Result.fail({ file, error })));
+        const [newer, unreadable] = Array.partition(unread, ({ file, error }) => (Schema.is(NxError)(error) && error.reason._tag === 'Unsupported' ? Result.succeed(error.message) : Result.fail({ file, error })));
         const locals = packages.map((held): LocalPackage => {
             const builder = containers.findLast((container) => container.packages.has(resolve(workspaceRoot, held.folder)));
             const { name, root } = builder ?? { name: held.name, root: held.folder };
