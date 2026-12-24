@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { escapeGlob, formatFiles, globAsync, normalizePath, type Tree, writeJson } from '@nx/devkit';
+import { escapeGlob, formatFiles, globAsync, type Tree, writeJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
@@ -22,13 +22,8 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));
             const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(Manifest.Marketplace, marketplace));
             const manifests = yield* Effect.tryPromise({ try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]), catch: NxError.from({ _tag: 'Unavailable' }, pluginsDir) });
-            const archived = new Map(
-                held.plugins
-                    .filter(({ source }) => !Predicate.isString(source))
-                    .map((plugin) => [plugin.name, plugin] as const)
-                    .toReversed(),
-            );
-            const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.map(normalizePath).toSorted(Order.String), Manifest.root)), ([folder, [file]]) =>
+            const archived = new Map(held.plugins.filter(({ source }) => !Predicate.isString(source)).map((plugin) => [plugin.name, plugin] as const));
+            const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.toSorted(Order.String), Manifest.root)), ([folder, [file]]) =>
                 read(file).pipe(
                     Effect.flatMap(NxWorkspace.decode(Manifest.Json, file)),
                     Effect.map(({ name }) => ({ folder, row: archived.get(name) ?? { name, source: folder === '.' ? folder : `./${folder}` } })),
@@ -37,8 +32,15 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
             yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) => (Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name))));
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
-            yield* changed ? Effect.sync(() => writeJson(tree, marketplace, document)) : Effect.void;
-            yield* Array.isReadonlyArrayNonEmpty(tree.listChanges()) ? Effect.tryPromise({ try: () => formatFiles(tree), catch: NxError.from({ _tag: 'Refused', detail: 'Could not format marketplace edits' }, marketplace) }) : Effect.void;
+            yield* changed
+                ? Effect.tryPromise({
+                      try: () => {
+                          writeJson(tree, marketplace, document);
+                          return formatFiles(tree);
+                      },
+                      catch: NxError.from({ _tag: 'Refused', detail: 'Could not format marketplace edits' }, marketplace),
+                  })
+                : Effect.void;
             return { outOfSyncMessage: `The marketplace lists other plugins than the plugin folders under ${pluginsDir}/`, outOfSyncDetails: changed ? [marketplace] : [] } satisfies SyncGeneratorResult;
         }),
     );
