@@ -74,7 +74,6 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
         bool native = type is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension or DetailView or ClippingPlaneSurface;
         return geometry switch {
             _ when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, type, index, Error.New(log)),
-            _ when pair.Attributes.Exists(static held => !held.IsValid) => Fault.Of(RhinoReason.Invalid, (type, nameof(pair.Attributes)), index),
             _ when existing is CustomCurveObject or CustomMeshObject or CustomBrepObject or CustomPointObject && existing.ObjectType != type =>
                 Fault.Of(RhinoReason.Unsupported, (existing.ObjectType, type), index),
             _ when native && Native.Available =>
