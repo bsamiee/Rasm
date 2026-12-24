@@ -1,3 +1,5 @@
+#include "rhino/interactive/scene/evaluations.hpp"
+
 #include <boost/scope/scope_fail.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -526,6 +528,38 @@ auto aperture_hit(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer
 
 auto aperture_admitted(List& list, const CRhinoViewport& viewport, std::uint32_t part) -> bool {
     return sample_apertures(list, viewport, std::nullopt, {.parts = rhino_range{.first = part, .count = 1U}, .responsive = true}).has_value();
+}
+
+auto Scale::warped(double value, bool inverse) const -> double {
+    switch (curve.kind) {
+    case rhino_scale_curve_kind_linear:
+    case rhino_scale_curve_kind_periodic:
+        return value;
+    case rhino_scale_curve_kind_logarithmic:
+        return inverse ? std::exp(value) : std::log(value);
+    case rhino_scale_curve_kind_symmetric_logarithmic:
+        return std::copysign(inverse ? curve.parameter * std::expm1(std::fabs(value)) : std::log1p(std::fabs(value) / curve.parameter), value);
+    case rhino_scale_curve_kind_power:
+        return std::copysign(std::pow(std::fabs(value), inverse ? 1.0 / curve.parameter : curve.parameter), value);
+    }
+    __builtin_verbose_trap("scene", "scale curve outside rhino_scale_curve_kind");
+}
+
+auto Evaluation::accepted_choices() const -> std::optional<decltype(chosen)> {
+    const auto accepted = [&] {
+        decltype(chosen) options;
+        std::ranges::for_each(candidates | std::views::filter([](const Candidate& candidate) static { return candidate.verdict == Verdict::accepted; }),
+            [&](const Candidate& candidate) { std::ranges::for_each(candidate.chosen, [&](std::uint32_t option) { options.insert_or_assign(candidate_key_of(candidate), option); }); });
+        return options;
+    };
+    return candidates.empty() ? std::nullopt : std::optional{accepted()};
+}
+
+auto Evaluation::choices() const -> decltype(chosen) { return accepted_choices().value_or(chosen); }
+
+auto Evaluation::remember() -> void {
+    std::ranges::for_each(accepted_choices(), [this](decltype(chosen)& options) { chosen = std::move(options); });
+    candidates.clear();
 }
 
 }

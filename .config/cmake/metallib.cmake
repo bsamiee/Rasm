@@ -16,7 +16,7 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/metal-version" CONTENT "${sdk}\n${com
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "" "SOURCES;INCLUDE_TARGETS;OPTIONS")
+    cmake_parse_arguments(PARSE_ARGN library "" "" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
 
     # --- [INPUTS]
 
@@ -65,5 +65,9 @@ function(target_metallib target)
 
     set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
     add_custom_command(OUTPUT "${output}" COMMAND ${metal} ${air_files} -o "${output}" DEPENDS ${air_files} "${CMAKE_BINARY_DIR}/metal-version" COMMAND_EXPAND_LISTS VERBATIM)
-    target_sources(${target} PRIVATE "${output}")
+    if(library_EMBEDDED_IN)
+        set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY OBJECT_DEPENDS "${output}")
+    else()
+        add_custom_target(${target}_metallib ALL DEPENDS "${output}")
+    endif()
 endfunction()
