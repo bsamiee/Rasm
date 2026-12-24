@@ -316,15 +316,22 @@ const plugin = Plugin({
                         Record.collect(Array.groupBy(files, Struct.get('dependency')), (tool, entries) => {
                             const packageName = posix.join(source.package, 'replacements', tool);
                             const name = `npm:${packageName}` as const;
-                            const installed = entries.map(Struct.get('file'));
-                            const hash = hashArray(Array.sort(Array.flatMapNullishOr(installed, Plugin.installedFileHash), Order.String));
+                            const hash = hashArray(
+                                Array.sort(
+                                    Array.flatMapNullishOr(entries, ({ file, release, published }) => {
+                                        const bytes = Plugin.installedFileHash(file);
+                                        return published.some((at) => Plugin.installedFileHash(at) === bytes) ? hashArray([source.package, version, ...release]) : bytes;
+                                    }),
+                                    Order.String,
+                                ),
+                            );
                             return {
                                 node: { type: 'npm', name, data: { packageName, version, hash } } as const,
                                 edges: [
                                     { source: name, target: `npm:${source.package}` },
                                     { source: `npm:${tool}`, target: name },
                                 ].map((edge) => ({ ...edge, type: DependencyType.static }) as const),
-                                installed,
+                                installed: entries.map(Struct.get('file')),
                             };
                         }),
                     ),

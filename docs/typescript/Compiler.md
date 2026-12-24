@@ -21,7 +21,8 @@ Coupling and configuration constraints:
 - `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs` on the packages every checkout shares
 - `.config/patches/pnpm/@effect__tsgo@*.patch` puts each replacement in place by one rename, as checkouts patch and read one file at once
-- `npm:@effect/tsgo/replacements` holds a digest of the installed files that patch replaces, and tasks naming a patched tool hash it
+- `npm:@effect/tsgo/replacements/<tool>` keys each replaced file by provider and tool release where it equals the provider's copy, by digest otherwise
+- Tasks naming a patched tool hash that node, so systems installing equal releases share their keys
 - `.config/typescript/base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
 
