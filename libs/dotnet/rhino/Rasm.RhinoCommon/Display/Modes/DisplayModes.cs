@@ -456,7 +456,7 @@ public static class DisplayModes {
 
     private static HostEvent<DisplayModeChangedEventArgs> ModeChanged
         => HostEvent.Of<DisplayModeChangedEventArgs>(
-            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler);
+            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler, mainThread: true);
 
     public static HostEvent<Guid> Changed { get; } = HostEvent.Of(s_raised).Choose(identity)
         + ModeChanged.Choose(static args => Conversions.Present(!Switched(args), args.ChangedDisplayModeId));

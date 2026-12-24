@@ -170,7 +170,7 @@ public closed record VideoSource {
         => use(() => new Frames(staged, settings, drawn.Sampling)).Bind(frames =>
             (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
                        static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
-                       static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
+                       static handler => DisplayPipeline.PostProcessFrameBuffer -= handler, mainThread: true)
                    .Choose(args => Conversions.Present(args.Viewport?.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
              from redrawn in IO.lift(row.View.Redraw).OnMainThread
              from ran in drawn.During(frames.Progress)

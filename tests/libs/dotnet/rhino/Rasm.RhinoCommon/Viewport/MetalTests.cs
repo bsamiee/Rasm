@@ -29,7 +29,7 @@ public sealed class MetalTests(Fixtures fixtures) {
             from near in use(static () => Colored(new Interval(0, 4), 2, Color.Red))
             from far in use(static () => Colored(new Interval(-4, 4), 0, Color.Blue))
             from zoomed in Calls.Accepted(() => view.MainViewport.ZoomBoundingBox(bounds))
-            from included in HostEvent.Of<CalculateBoundingBoxEventArgs>(h => DisplayPipeline.CalculateBoundingBox += h, h => DisplayPipeline.CalculateBoundingBox -= h)
+            from included in HostEvent.Of<CalculateBoundingBoxEventArgs>(h => DisplayPipeline.CalculateBoundingBox += h, h => DisplayPipeline.CalculateBoundingBox -= h, mainThread: true)
                 .Choose(args => Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args))
                 .Subscribe(args => args.IncludeBoundingBox(bounds))
             from first in Capture(view, near, far, initial, 1)
@@ -54,7 +54,7 @@ public sealed class MetalTests(Fixtures fixtures) {
                 }));
             return (
                 from samples in atomIO(Seq<(Point2d Pixel, bool Front)>())
-                from drawing in HostEvent.Of<DrawEventArgs>(h => DisplayPipeline.PostDrawObjects += h, h => DisplayPipeline.PostDrawObjects -= h)
+                from drawing in HostEvent.Of<DrawEventArgs>(h => DisplayPipeline.PostDrawObjects += h, h => DisplayPipeline.PostDrawObjects -= h, mainThread: true)
                     .Choose(args => Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && args.Display.FrameSize == pixels, args))
                     .Subscribe(args => {
                         draw(args.Display);

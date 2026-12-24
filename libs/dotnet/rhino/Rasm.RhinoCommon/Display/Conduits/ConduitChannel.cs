@@ -198,12 +198,12 @@ public closed record ConduitChannel {
                        Run(plan.Start, frame, nameof(FrameStart));
                })
                from transparent in plan.Transparent is null ? unitIO
-                   : HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
+                   : HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h, mainThread: true)
                        .Choose(args => Conversions.Present(Shows(args), args))
                        .Subscribe(args => Run(plan.Transparent, args, nameof(DisplayPipeline.PreDrawTransparentObjects)))
                from after in plan.After is null ? unitIO
                    : IO.lift(conduit.Scope.Compile).Bind(matches =>
-                       HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
+                       HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h, mainThread: true)
                            .Choose(args => Conversions.Present(Shows(args) && args.RhinoObject is { } obj && matches(obj), args))
                            .Subscribe(args => Run(plan.After, args, nameof(DisplayPipeline.PostDrawObject))))
                select (plan.Conduits(conduit.Binding is ConduitBinding.Bound { Exclusive: true }), plan.Lists);
@@ -215,7 +215,7 @@ public closed record ConduitChannel {
         => !liveOnly && Native.Available
             ? Native.Register(nameof(FrameStart), start, static (session, context, handle) =>
                 HostNative.rhino_frame_start_add(session, new() { @on = &Begin, released = &Native.Released, context = context }, handle)).Map(unit)
-            : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
+            : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, mainThread: true)
                 .Subscribe(args => {
                     DisplayPipeline pipeline = Native.Pipeline(ManagedPipeline(args));
                     if ((liveOnly && FrameStage.Completes(pipeline)) || pipeline.Viewport is not { } viewport) return;
