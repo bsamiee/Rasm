@@ -397,7 +397,8 @@ Release projects state `Version` in their project file and are packable or publi
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
 - `Rasm.Metal` packs the ClangSharp targets, resolver, digest script, and `metal.cfg` its build files read
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
-- `NuGet.config` `defaultPushSource` is the push destination, and `NUGET_API_KEY` authenticates it
+- `defaultPushSource` selects `nuget.org` in `NuGet.config`. NuGet reads `NUGET_API_KEY` from [Trusted Publishing](Workflows.md#021-publishers)
+- Consumers of patched LanguageExt or daily Rhino packages need the Forge feed in `NUGET_LOCAL_SOURCE` alongside nuget.org
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:

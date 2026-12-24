@@ -447,7 +447,9 @@
           "blender-ext"
           "dotnet"
           "cpp"
-        ];
+          "rust-build"
+        ]
+        ++ lib.optional isDarwin "apple";
 
         # --- [DEBUGGING]
 

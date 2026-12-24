@@ -18,7 +18,7 @@ const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'C
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ ...Struct.Record(['benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
+const Options = Schema.Struct(Struct.Record(['benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -335,12 +335,7 @@ const plugin = Plugin({
                                                   ...(node.released
                                                       ? [
                                                             {
-                                                                ...context.publish({
-                                                                    dependsOn: [packName],
-                                                                    files: ['**/[!.]*.nupkg'],
-                                                                    options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
-                                                                    description: `Publishes ${node.name} NuGet packages`,
-                                                                }),
+                                                                ...context.publish({ dependsOn: [packName], files: ['**/[!.]*.nupkg'], options: { commands: [['dotnet', 'nuget', 'push', '{args.file}', '--skip-duplicate']], credentials: ['NUGET_API_KEY'] }, description: `Publishes ${node.name} NuGet packages` }),
                                                                 platforms: node.nativeRuntimes,
                                                             },
                                                         ]

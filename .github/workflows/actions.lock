@@ -10,6 +10,7 @@ workflows:
         - 'mic92/niks3-action@v1.12.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
+        - 'apple-actions/import-codesign-certs@v7.2.0'
         - 'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79'
         - 'google-github-actions/auth@v3.1.0'
         - 'nuget/login@v1.2.0'
@@ -25,6 +26,11 @@ dependencies:
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
+    'apple-actions/import-codesign-certs@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
+        owner_id: 60242489
+        repo_id: 235022350
     'bsamiee/parametric_forge@d6ad1c2f0c7bf43299732ee75989790ddac1bb79':
         ref: 'main'
         commit: 'sha1-d6ad1c2f0c7bf43299732ee75989790ddac1bb79'

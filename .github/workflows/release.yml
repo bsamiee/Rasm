@@ -1,25 +1,9 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Release
-description: Versions projects tagged release and delivers them from Linux
-run-name: ${{ format('{0}{1}{2}{3}', case(inputs.dry-run, 'Dry run · Release', 'Release'), case(inputs.projects != '', format(' {0}', inputs.projects), ' all projects'), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.preid != '', format(' · {0}', inputs.preid), '')) }}
+description: Version changed projects, attach release archives and publish to their channels
 
-on:
-    workflow_dispatch:
-        inputs:
-            specifier:
-                description: Version or bump (patch, minor, major, prerelease), empty to follow conventional commits
-                type: string
-            preid:
-                description: Prerelease label (alpha, beta, rc)
-                type: string
-            projects:
-                description: Projects or patterns separated by commas, empty for every project Linux delivers
-                type: string
-            dry-run:
-                description: Preview versions and notes without tagging or publishing
-                type: boolean
-                default: true
+on: workflow_dispatch
 
 concurrency:
     group: ${{ github.workflow }}
@@ -40,15 +24,15 @@ jobs:
     # --- [VERSION]
 
     version:
-        name: ${{ case(inputs.dry-run, 'Preview versions', 'Version') }}
-        if: ${{ inputs.dry-run || github.ref == 'refs/heads/main' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
-        timeout-minutes: 30
+        name: Version
+        if: ${{ github.ref == 'refs/heads/main' }}
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
+        timeout-minutes: 60
         permissions:
             contents: write # Release commit, tags and GitHub releases
         outputs:
             commit: ${{ steps.released.outputs.commit }}
-            projects: ${{ steps.released.outputs.projects }}
+            deliveries: ${{ steps.released.outputs.deliveries }}
         steps:
             - id: checkout
               name: Check out main with its history
@@ -56,43 +40,59 @@ jobs:
               with:
                   fetch-depth: 0
                   ref: ${{ github.ref }}
-            - name: Set up Nix
-              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@d6ad1c2f0c7bf43299732ee75989790ddac1bb79 # main
+            - &nix
+              name: Set up Nix
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@d6ad1c2f0c7bf43299732ee75989790ddac1bb79 # main
               with:
                   dev-shell: release
             - &install
               name: Install workspace dependencies
               run: dev-setup pnpm
-            - name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag and create releases') }}
+            - &workloads
+              name: Install .NET workloads for macOS
+              if: ${{ runner.os == 'macOS' }}
+              run: dev-setup workloads
+            - name: Version, tag and create releases
               env:
-                  DRY_RUN: ${{ case(inputs.dry-run, 'true', '') }}
                   GH_TOKEN: ${{ github.token }}
                   GIT_AUTHOR_EMAIL: &bot-email 41898282+github-actions[bot]@users.noreply.github.com
                   GIT_AUTHOR_NAME: &bot-name github-actions[bot]
                   GIT_COMMITTER_EMAIL: *bot-email
                   GIT_COMMITTER_NAME: *bot-name
-                  PREID: ${{ inputs.preid }}
-                  PROJECTS: ${{ inputs.projects }}
-                  SPECIFIER: ${{ inputs.specifier }}
-              run: nx release ${SPECIFIER:+"${SPECIFIER}"} --skip-publish ${PROJECTS:+--projects="${PROJECTS}"} ${PREID:+--preid="${PREID}"} ${DRY_RUN:+--dry-run}
+              run: nx release --skip-publish
             - id: released
-              name: Read the released projects
-              if: ${{ !inputs.dry-run }}
+              name: Select deliveries from the new tags
               env:
                   BEFORE: ${{ steps.checkout.outputs.commit }}
               run: |-
                   commit="$(git rev-parse HEAD)"
                   [[ "${commit}" != "${BEFORE}" ]] || exit 0
-                  projects="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//' | paste -sd,)"
-                  printf '%s\n' "commit=${commit}" "projects=${projects}" >> "${GITHUB_OUTPUT}"
+                  printf 'commit=%s\n' "${commit}" >> "${GITHUB_OUTPUT}"
+                  tags="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//')"
+                  nx graph --print | jq -r --arg tags "${tags}" '
+                      def channel: .targets["nx-release-publish"].metadata.technologies[0];
+                      def linux: (.metadata.platforms // ["linux"]) | index("linux") != null;
+                      def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
+                      .graph.nodes as $nodes
+                      | [$tags | split("\n")[] | $nodes[.].data | select(.targets.attach or .targets["nx-release-publish"])]
+                      | group_by(channel // .name)
+                      | map(all(.[]; linux) as $portable | .[]
+                          | ((select($portable) | "x86_64-linux"), (select(($portable | not) or native) | "aarch64-darwin")) as $system
+                          | {system: $system, channel: (channel // "archives"), project: .name})
+                      | group_by(.system, .channel) | map(.[0] + {projects: (map(.project) | join(","))} | del(.project))
+                      | "deliveries=\(tojson)"' >> "${GITHUB_OUTPUT}"
 
     # --- [DELIVER]
 
     deliver:
-        name: Attach and publish
+        name: Deliver ${{ matrix.channel }} on ${{ matrix.system }}
         needs: version
-        if: ${{ needs.version.outputs.projects != '' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        if: ${{ needs.version.outputs.deliveries != '' && needs.version.outputs.deliveries != '[]' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.version.outputs.deliveries) }}
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: 120
         environment:
             name: release
@@ -101,7 +101,7 @@ jobs:
             contents: write # Release assets
             id-token: write # npm, NuGet, crates.io, PyPI and Chrome Web Store trusted publishing
         env:
-            PROJECTS: ${{ needs.version.outputs.projects }}
+            PROJECTS: ${{ matrix.projects }}
         steps:
 
             # --- [SETUP]
@@ -109,23 +109,23 @@ jobs:
             - name: Check out the release commit and its tags
               uses: actions/checkout@v7.0.1
               with:
-                  fetch-tags: true
+                  fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
                   ref: ${{ needs.version.outputs.commit }}
-            - name: Set up Nix
-              uses: *nix-env
-              with:
-                  dev-shell: release
+            - *nix
             - *install
+            - *workloads
             - id: delivery
               name: Read the tools and credentials the projects need
+              env:
+                  CHANNEL: ${{ matrix.channel }}
               run: |-
-                  publishers="$(nx show projects --with-target nx-release-publish -p "${PROJECTS}" --json | jq -r 'join(",")')"
-                  printf 'publishers=%s\n' "${publishers}" >> "${GITHUB_OUTPUT}"
+                  archives="$(nx show projects --with-target attach -p "${PROJECTS}" --json | jq -r 'join(",")')"
+                  printf 'archives=%s\n' "${archives}" >> "${GITHUB_OUTPUT}"
                   {
-                      nx run-many -t attach -c release -p "${PROJECTS}" --graph=stdout
-                      [[ -z "${publishers}" ]] || NX_RELEASE_INTERNAL_SUPPRESS_FILTER_LOG=true nx release publish -c release --projects="${publishers}" --graph=stdout
+                      [[ -z "${archives}" ]] || nx run-many -t attach -c release -p "${archives}" --graph=stdout
+                      [[ "${CHANNEL}" == archives ]] || NX_RELEASE_INTERNAL_SUPPRESS_FILTER_LOG=true nx release publish -c release --projects="${PROJECTS}" --graph=stdout
                   } | jq -sr '[.[] | .graph.nodes as $nodes | .tasks.tasks[].target | $nodes[.project].data.targets[.target].metadata | (.credentials, .technologies)[]?] | unique | "needs=\(join(" "))"' >> "${GITHUB_OUTPUT}"
             - name: Install native dependencies
               if: ${{ contains(steps.delivery.outputs.needs, 'cpp') }}
@@ -136,10 +136,30 @@ jobs:
             - name: Install Chromium for extension media
               if: ${{ contains(steps.delivery.outputs.needs, 'playwright') }}
               run: playwright install --with-deps --no-shell chromium
+            - id: development
+              name: Import Apple Development certificate
+              if: &sign ${{ contains(steps.delivery.outputs.needs, 'xcode') }}
+              uses: &certificates apple-actions/import-codesign-certs@v7.2.0
+              with:
+                  p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
+                  p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
+            - name: Import Developer ID certificate
+              if: *sign
+              uses: *certificates
+              with:
+                  create-keychain: false
+                  keychain-password: ${{ steps.development.outputs.keychain-password }}
+                  p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
+                  p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
             - name: Attach archives
+              if: ${{ steps.delivery.outputs.archives != '' }}
               env:
+                  ARCHIVES: ${{ steps.delivery.outputs.archives }}
                   GH_TOKEN: ${{ github.token }}
-              run: nx run-many -t attach -c release -p "${PROJECTS}"
+                  ASC_API_ISSUER_ID: &issuer ${{ secrets.ASC_API_ISSUER_ID }}
+                  ASC_API_KEY_ID: &key-id ${{ secrets.ASC_API_KEY_ID }}
+                  ASC_API_KEY_P8: &key ${{ secrets.ASC_API_KEY_P8 }}
+              run: nx run-many -t attach -c release -p "${ARCHIVES}"
 
             # --- [PACKAGES]
 
@@ -155,7 +175,7 @@ jobs:
                   token_format: access_token
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
             - id: nuget
-              name: Get NuGet API key
+              name: Exchange GitHub identity for a NuGet publishing key
               if: ${{ contains(steps.delivery.outputs.needs, 'NUGET_API_KEY') }}
               uses: NuGet/login@v1.2.0
               with:
@@ -165,13 +185,21 @@ jobs:
               if: ${{ contains(steps.delivery.outputs.needs, 'CARGO_REGISTRY_TOKEN') }}
               uses: rust-lang/crates-io-auth-action@v1.0.6
             - name: Publish packages and extensions
-              if: ${{ steps.delivery.outputs.publishers != '' }}
+              if: ${{ matrix.channel != 'archives' }}
               env:
-                  PUBLISHERS: ${{ steps.delivery.outputs.publishers }}
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
                   CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+                  ASC_API_ISSUER_ID: *issuer
+                  ASC_API_KEY_ID: *key-id
+                  ASC_API_KEY_P8: *key
+                  RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
+                  RCLONE_S3_ENDPOINT: ${{ secrets.RCLONE_S3_ENDPOINT }}
+                  RCLONE_S3_PROVIDER: ${{ secrets.RCLONE_S3_PROVIDER }}
+                  RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
+                  SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+                  SPARKLE_REMOTE: ${{ secrets.SPARKLE_REMOTE }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
-              run: nx release publish -c release --projects="${PUBLISHERS}"
+              run: nx release publish -c release --projects="${PROJECTS}"
