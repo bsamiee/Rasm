@@ -16,6 +16,7 @@ const properties = (stated: Record.ReadonlyRecord<string, string>) => `<Property
 const reference = (id: string) => `<ItemGroup><PackageReference Include="${id}" Version="1.0.0" /></ItemGroup>`;
 const documented = (directory: string, options = '') => project(properties({ OpenApiDocumentsDirectory: directory, OpenApiGenerateDocumentsOptions: options }));
 const documents = (...listed: readonly string[]) => ({ evaluated: { documents: listed }, declared: [{ configuration: 'Release', documents: listed }] });
+const configs = (...folders: readonly string[]) => ['', ...folders.map((folder) => `${folder}/`)].flatMap((folder) => [`${folder}.editorconfig`, `${folder}.globalconfig`]);
 const locked = (direct: string, id: string, version: string, dependencies: Record.ReadonlyRecord<string, string> = {}) => ({ [id]: { type: direct, resolved: version, contentHash: `sha512-${id.toLowerCase()}`, dependencies, ...(direct === 'Direct' && { requested: `[${version}, )` }) } });
 
 const SUPPORT = {
@@ -26,9 +27,6 @@ const SUPPORT = {
     ...Struct.Record(['shared/config/stylecop.json', 'shared/schema/api;v2.json', 'shared/schema/options.json', 'shared/licenses/tool.lic', 'nearest/global.json', 'nearest/apps/global.json'], '{}'),
     ...Struct.Record(['nearest/Directory.Build.props', 'nearest/apps/Lib/Directory.Build.props'], '<Project />'),
     ...Struct.Record(['cascading/NuGet.Config', 'cascading/apps/Lib/nuget.config'], '<configuration />'),
-    'cascading/.editorconfig': 'root = true',
-    'cascading/.globalconfig': 'is_global = true',
-    'cascading/apps/.editorconfig': '',
     'cascading/apps/Lib/Lib.cs': 'class Lib;',
     'redirected/Directory.Build.props': String.raw`<Project><PropertyGroup><BaseOutputPath>..\..\out\$(MSBuildProjectName)\bin\</BaseOutputPath></PropertyGroup></Project>`,
     'redirected/out/Lib/bin/Generated.cs': 'class Generated;',
@@ -69,12 +67,15 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     ],
     'docs/Plain/Plain.csproj': [project(), documents()],
     'shared/apps/Lib/Lib.csproj': [
-        project('<Import Project="build/Local.props" />', '<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/stylecop.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>'),
-        { inputs: ['shared/Directory.Build.props', 'shared/build/Common.props', 'shared/config/stylecop.json', 'shared/licenses/tool.lic', 'shared/schema/api;v2.json', 'shared/schema/options.json', 'shared/src/Shared.cs'], testInputs: ['shared/Directory.Build.props', 'shared/build/Common.props'] },
+        project('<Import Project="build/Local.props" />', '<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/**/*.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>'),
+        {
+            inputs: ['shared/Directory.Build.props', 'shared/build/Common.props', 'shared/config/**/*.json', 'shared/licenses/tool.lic', 'shared/schema/api;v2.json', 'shared/schema/options.json', 'shared/src/Shared.cs', ...configs('shared', 'shared/src')].toSorted(),
+            testInputs: ['shared/Directory.Build.props', 'shared/build/Common.props'],
+        },
     ],
     'nearest/apps/Lib/Lib.csproj': [project(), { inputs: ['nearest/apps/global.json'] }],
-    'cascading/apps/Lib/Lib.csproj': [project(), { inputs: ['cascading/.editorconfig', 'cascading/.globalconfig', 'cascading/NuGet.Config', 'cascading/apps/.editorconfig', 'cascading/apps/Lib/nuget.config'], testInputs: ['cascading/NuGet.Config', 'cascading/apps/Lib/nuget.config'] }],
-    'redirected/apps/Lib/Lib.csproj': [project('<ItemGroup><Compile Include="$(BaseOutputPath)Generated.cs" /></ItemGroup>'), { inputs: ['redirected/Directory.Build.props'] }],
+    'cascading/apps/Lib/Lib.csproj': [project(), { inputs: ['cascading/NuGet.Config', ...configs('cascading', 'cascading/apps')].toSorted(), testInputs: ['cascading/NuGet.Config'], imports: ['cascading/NuGet.Config', 'cascading/apps/Lib/nuget.config'] }],
+    'redirected/apps/Lib/Lib.csproj': [project('<ItemGroup><Compile Include="$(BaseOutputPath)Generated.cs" /></ItemGroup>'), { inputs: ['redirected/Directory.Build.props', ...configs('redirected', 'redirected/out', 'redirected/out/Lib')].toSorted() }],
     'central/apps/Lib/Lib.csproj': [project(), Struct.Record(['inputs', 'testInputs'], ['central/Directory.Build.props'])],
     'apps/Lib/Lib.csproj': [project(), { restored: ['apps/Lib/obj/Lib.csproj.nuget.g.props', 'apps/Lib/obj/Lib.csproj.nuget.g.targets'] }],
     'apps/Multi/Multi.csproj': [

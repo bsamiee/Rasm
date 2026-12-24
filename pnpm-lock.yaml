@@ -1022,6 +1022,7 @@ overrides:
 patchedDependencies:
   '@cloudflare/vite-plugin@2.2.3': ea4cf41976478059a85e0015b013b54b5f083a6d3a9dcd83ca4b85daabad4154
   '@effect/platform-node-shared@4.2.1': 130d0f3ab22280a9f20109e97961101fcc2ac5e06ef8749cc150a30125c11c91
+  '@effect/tsgo@0.79.0': 15ddae1a5ed2c8fc22a326fabb036dd33023530644a20bfdd4b2a7a7dca1865e
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@grpc/proto-loader@0.8.1': 23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c
   '@libpdf/core@0.5.4': e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c
@@ -1075,7 +1076,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/tsgo':
         specifier: 'catalog:'
-        version: 0.79.0
+        version: 0.79.0(patch_hash=15ddae1a5ed2c8fc22a326fabb036dd33023530644a20bfdd4b2a7a7dca1865e)
       '@modelcontextprotocol/conformance':
         specifier: 'catalog:'
         version: 0.2.0(supports-color@10.2.2)
@@ -4620,6 +4621,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rasm/testing-nx':
+        specifier: workspace:*
+        version: link:../../../support/typescript/nx
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -6432,18 +6436,30 @@ importers:
 
   tests/products/developer/nx/graph:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/tsgo':
+        specifier: 'catalog:'
+        version: 0.79.0(patch_hash=15ddae1a5ed2c8fc22a326fabb036dd33023530644a20bfdd4b2a7a7dca1865e)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.1(nx@24.2.1(patch_hash=6ae92a565b20fe2fd322942ac49342650124554e9a1a48b1e2ce48d9e62307f2)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
       '@rasm/testing-nx':
         specifier: workspace:*
         version: link:../../../../support/typescript/nx
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@typescript/native':
+        specifier: 'catalog:'
+        version: typescript@7.2.0-dev.20261217.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -6980,6 +6996,9 @@ importers:
         specifier: 'catalog:'
         version: typescript@7.2.0-dev.20261217.1
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.1(nx@24.2.1(patch_hash=6ae92a565b20fe2fd322942ac49342650124554e9a1a48b1e2ce48d9e62307f2)(@typescript/typescript6@6.0.2))
@@ -17634,7 +17653,7 @@ snapshots:
   '@effect/tsgo-win32-x64@0.79.0':
     optional: true
 
-  '@effect/tsgo@0.79.0':
+  '@effect/tsgo@0.79.0(patch_hash=15ddae1a5ed2c8fc22a326fabb036dd33023530644a20bfdd4b2a7a7dca1865e)':
     optionalDependencies:
       '@effect/tsgo-darwin-arm64': 0.79.0
       '@effect/tsgo-darwin-x64': 0.79.0

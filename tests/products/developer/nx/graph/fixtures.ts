@@ -29,10 +29,11 @@ const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
     ],
     solutions: {},
     failures: [],
-    probed: [],
+    missing: [],
+    present: [],
     variables: [],
 }).split('"@headers@"');
-const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nls native/*.h | sed 's/.*/"&"/' | paste -sd, - | tr -d '\\n'\nprintf '%s' '${AFTER_HEADERS}'`;
+const dotnet = `case "$1" in --version) echo 10.0.100; exit ;; esac\ncd "$2" || exit\nprintf '%s' '${BEFORE_HEADERS}'\nfind native -name '*.h' | grep -q . && printf '"native/**/*.h"'\nprintf '%s' '${AFTER_HEADERS}'`;
 
 const uvMember = (name: string, dependencies = '') => `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${dependencies}`;
 const uvLock = (root: string, ...members: readonly (readonly [name: string, source: string, dependency?: string])[]) =>

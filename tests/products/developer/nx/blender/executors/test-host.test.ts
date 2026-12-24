@@ -39,7 +39,7 @@ const test = Workspace.it.extend('suites', async ({ workspace }) => {
     workspace
         .install(import.meta.resolve('@rasm/nx-blender/package.json'))
         .write({
-            '.gitignore': 'node_modules\n.bin\n.artifacts\n.cache\nreceived.json\n',
+            '.gitignore': 'node_modules\n.artifacts\n.cache\nreceived.json\n',
             'environment/pyproject.toml': `[tool.uv.workspace]\nmembers = ["../apps/*", "../${SUPPORT}", "../tests/apps/*"]\n`,
             'apps/marker/blender_manifest.toml': manifest('1.2.3'),
             'apps/marker/pyproject.toml': pyproject('marker-tools'),

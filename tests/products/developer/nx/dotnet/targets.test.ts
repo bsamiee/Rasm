@@ -5,13 +5,14 @@ import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { format as formatter } from '@rasm/nx-dotnet/executors/format/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -27,7 +28,7 @@ const project = (properties: string, items: string) => `<Project Sdk="Microsoft.
 const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0]) => {
     const graph = await workspace.write(files).graph(plugin);
     const task = { graph, project: 'a' };
-    await Promise.all(Record.keys(graph.nodes).map((name) => workspace.execute(runCommands, { graph, project: name, target: 'restore' })));
+    vi.stubEnv(NxWorkspace.invocation, workspace.root);
     return {
         graph,
         compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
@@ -173,9 +174,9 @@ describe('test host, benchmark, and affected discovery', () => {
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {
-        const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, target: data.targets['bench'] }]));
+        const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, cached: data.targets['bench'].cache === true, target: data.targets['bench'] }]));
 
-        expect(benchmarks).toMatchObject([{ name: 'Run', target: { cache: false, parallelism: false, options: { project: 'bench/run/Run.csproj', configuration: 'Release' } } }]);
+        expect(benchmarks).toMatchObject([{ name: 'Run', cached: false, target: { parallelism: false, options: { project: 'bench/run/Run.csproj', configuration: 'Release' } } }]);
     });
 
     it('selects tests after changes to project references or linked runtime inputs and hashes linked runtime inputs', async ({ workspace }) => {

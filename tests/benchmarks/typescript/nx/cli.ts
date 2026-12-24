@@ -36,7 +36,7 @@ const modes = ['profile'] as const;
                             },
                             catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace),
                         }),
-                    }).pipe(Effect.mapError((error: Effect.Error<ReturnType<typeof measure>>) => (Schema.isSchemaError(error) ? NxError.of({ _tag: 'Undecodable' }, `${workspace} ${suite}`, error) : error))),
+                    }).pipe(Effect.mapError((error: Effect.Error<ReturnType<typeof measure>>) => (Schema.isSchemaError(error) ? NxError.undecodable(`${workspace} ${suite}`)(error) : error))),
         ),
     }).pipe(Effect.provide(layer)),
 );

@@ -207,9 +207,9 @@ Catalog rules (`Directory.Packages.props`):
 - Group suites and benchmarks under their subjects. Full folder paths imply their ancestors
 - `Rhino Tests` and `Rhino Benchmarks` inherit C# defaults and map `Release` to `Interface` and `Headless` respectively
 - Set `RestoreUseStaticGraphEvaluation` in `Directory.Solution.props` for the solution wrapper and `Directory.Build.props` for individual projects
-- `Workspace.slnx` becomes Nx project `rasm`, which owns `restore` for its members and `upgrade`
-- Builds, packs, formatters, tests and benchmarks request restore when they run. Cache hits skip it
-- Workers in one Nx invocation share a successful restore for the same owner, configuration and options
+- `Workspace.slnx` becomes Nx project `rasm`, which owns `upgrade` and a `restore` of every member
+- Builds, packs, formatters, tests and benchmarks restore the projects of their run and what those reference. Cache hits skip it
+- Workers in one Nx invocation restore each project and configuration once
 
 ## [04]-[SETTINGS]
 
@@ -275,7 +275,7 @@ Facts the files cannot show:
 |  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | MSBuild `Pack` to a `.nupkg`, or a Yak archive                |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
-|  [10]   | `restore`            | Each solution, or a project in none        | Uncached `dotnet restore` per configuration, locked in CI     |
+|  [10]   | `restore`            | Each solution and project                  | Uncached `dotnet restore`, one run per batch, locked in CI    |
 |  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then a restore re-resolving ranges         |
 
 Graph evaluation:
@@ -287,13 +287,17 @@ Graph evaluation:
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for that build and the evaluation
 - `NxExternalPath` selects installed paths per project. Nx hashes file contents, directory entry names and missing paths
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
+- Inputs from other folders keep the glob their item states, so a file added, renamed or removed there changes keys with no evaluation
+- Globs count without the `Exclude` of their item. State the folders an item reads in `Include` where an excluded file would move its key
+- Keys name every `.editorconfig` and `.globalconfig` the compiler looks for above a source, whether it exists or not
+- Evaluations read a solution only when the solution, a member or a file its restore reads changed
 
 Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
-- Nx looks a dependent up once the references it hashes are built, so an edit inside a method body builds its own project alone
+- Nx looks up a dependent whose references on disk give a cached key first, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
 - Libraries the SDK calls RID-agnostic leave the platform out of `build` and `check` keys, so Linux and macOS share them
@@ -301,13 +305,13 @@ Inference rules:
 - Set `IsRidAgnostic` to `false` for any other library with output that differs by OS
 - Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
 - Environment variables evaluation reads across the reference closure join task hashes
-- Nx runs one uncached restore for each selected solution configuration. A project outside every solution's graph restores with `--no-dependencies`
+- Restores of projects write one solution of them in the workspace data of Nx, whose `Directory.Solution.props` selects static-graph evaluation
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
-- `build` runs one project directly, and in one MSBuild run the projects of one command that wait for no other task of their batch
-- Nx runs the rest of the batch in the same way once their dependencies are built, and skips dependents of a failed project
+- `build` runs one project directly, and the projects of one command in one MSBuild run, each after the projects it depends on
+- Batches of several commands take one run per command, more where commands depend on each other. Dependents of a failed project are skipped
 - Logger `Outcomes` in the assembly of `MsbuildAnalyzer` reports each project of a shared run as it ends, with its own diagnostics
 - Each project is locked while it builds, so another run in the same checkout waits in place of writing the same `obj` folder
 - `nx build <project> -- -bl:<path>` keeps a log to read with `dotnet msbuild <path>`
@@ -338,7 +342,7 @@ Commands:
 - `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares references and applies repairs even when the project fails analysis. Only `check` gives full diagnostics
 - `nx bench <project>` -> compares benchmarks with the merge base
-- `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
+- `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI. `nx restore <project>` restores what one project references
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
 - `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino
 
@@ -421,7 +425,7 @@ Taraz.CSharp:
 
 ## [08]-[CHANGES]
 
-Each sequence leaves the tree correct. Restores outside CI rewrite every lock they change, so builds keep locks current and CI restores only what the committed locks hold:
+Each sequence leaves the tree correct. Outside CI a restore rewrites the locks of the projects it covers, a build those of what it reads. CI restores only what the committed locks hold:
 
 Add a library:
 1. Create `libs/dotnet/<category>/Rasm.<Name>/Rasm.<Name>.csproj` from the template in `[03]-[MANIFESTS]`

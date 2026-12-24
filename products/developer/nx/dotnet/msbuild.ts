@@ -1,6 +1,6 @@
 import { posix, relative, resolve } from 'node:path';
 import { type CreateNodesContext, escapeGlob, normalizePath } from '@nx/devkit';
-import { globWithWorkspaceContext, isCI } from '@nx/devkit/internal';
+import { isCI } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -35,7 +35,7 @@ const Report = Schema.fromJsonString(
         ),
         solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade', 'configurations'], Schema.Array(Schema.String)))),
         failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
-        ...Struct.Record(['probed', 'variables'], Schema.Array(Schema.String)),
+        ...Struct.Record(['missing', 'present', 'variables'], Schema.Array(Schema.String)),
     }),
 );
 
@@ -52,11 +52,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, files: reado
         Effect.timeoutOrElse({ duration: limit, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, 'MSBuild') }),
     );
     const decoded = yield* NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, analyzer.binary))(stdout);
-    const probed = Array.dedupe(decoded.probed.map((at) => NxWorkspace.relativize(workspaceRoot, at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
-    const candidates = Array.dedupe([...probed, ...decoded.nodes.flatMap(({ inputs, testInputs, supplied }) => [...inputs, ...testInputs, ...supplied]), ...Record.values(decoded.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
-    const tracked = new Set(yield* Array.match(candidates, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs.map(escapeGlob))) }));
-    const track = (listed: readonly string[]) => listed.filter((at) => tracked.has(at));
-    return { ...decoded, nodes: decoded.nodes.map(Struct.evolve({ inputs: track, testInputs: track, supplied: track })), solutions: Record.map(decoded.solutions, Struct.evolve({ inputs: track, upgrade: track })), probed: probed.filter((at) => !tracked.has(at)), analyzer };
+    return { ...decoded, analyzer };
 });
 
 const decodeVersion = ({ text, file }: { readonly text: string; readonly file: string }) =>
@@ -95,21 +91,19 @@ const MSBuild = {
         }).pipe(Effect.cached);
         const parts = yield* Effect.all(Array.dedupe(Array.map(keys, ({ key }) => held.getOrInsert(key, own))), { concurrency: 'unbounded' });
         const { analyzer } = Array.headNonEmpty(parts);
-        const probed = Array.dedupe(parts.flatMap(Struct.get('probed')));
-        const variables = Array.dedupe(parts.flatMap(Struct.get('variables')).map(String.toUpperCase));
+        const missing = Array.dedupe(parts.flatMap(Struct.get('missing')));
+        const present = Array.dedupe(parts.flatMap(Struct.get('present')));
+        const environment = ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...Array.dedupe(parts.flatMap(Struct.get('variables')).map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))];
         const failures = new Map(parts.flatMap(Struct.get('failures')).map(({ file, message }) => [file, message] as const));
         return {
             nodes: Array.dedupeWith(parts.flatMap(Struct.get('nodes')), (left, right) => left.file === right.file),
             solutions: Record.fromEntries(parts.flatMap(({ solutions }) => Record.toEntries(solutions))),
             refuse: (file: string) => UndefinedOr.match(failures.get(file), { onUndefined: () => NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild'), onDefined: (message) => new Cause.UnknownError(file, message) }),
-            stamp: (root: string, { files, installed = [] }: { readonly files: readonly string[]; readonly installed?: readonly string[] }) => {
+            stamp: (root: string, { files, listings = [], installed = [] }: { readonly files: readonly string[]; readonly listings?: readonly string[]; readonly installed?: readonly string[] }) => {
                 const ancestors = new Set(NxWorkspace.ancestorsOrSelf(root));
-                return {
-                    sources: Array.dedupe([...MsbuildAnalyzer.settings(root), ...[...files, ...probed.filter((at) => NxWorkspace.isContained(posix.relative(root, at)) || ancestors.has(posix.dirname(at)))].map(escapeGlob), ...analyzer.sources]),
-                    installed: Array.dedupe([...analyzer.installed, ...installed]),
-                    executables: ['dotnet'],
-                    environment: ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...variables.map((ignoreCase) => ({ ignoreCase }))],
-                };
+                const read = new Set(files);
+                const near = (probes: readonly string[]) => probes.filter((at) => !read.has(at) && (NxWorkspace.isContained(posix.relative(root, at)) || ancestors.has(posix.dirname(at))));
+                return { sources: [...MsbuildAnalyzer.settings(root), ...[...files, ...near(missing)].map(escapeGlob), ...analyzer.sources], listings: [...listings, ...near(present)].map(escapeGlob), installed: [...analyzer.installed, ...installed], executables: ['dotnet'], environment };
             },
             upgrade: (root: string, solution: string, workloads?: string) => {
                 const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer.binary)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;

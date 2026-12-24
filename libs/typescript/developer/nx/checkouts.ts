@@ -4,10 +4,10 @@ import { detectPackageManager, type ExecutorContext, getPackageManagerCommand } 
 import { createTaskId } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
+import { UserDirectories } from 'effect/persistence';
 import { cacheDirectoryForWorkspace, resolveSharedDataLocation } from 'nx/src/utils/cache-directory';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { Runtime } from '#/runtime';
-import { NxWorkspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const checkouts = Object.assign(
         { base = getBaseRef(nxJsonConfiguration) }: { readonly base?: string | undefined } = {},
     ) {
         const location = resolveSharedDataLocation(root);
-        const tree = location.share === 'user' ? join(yield* NxWorkspace.userCache, 'merge-base', location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
+        const tree = location.share === 'user' ? join(yield* UserDirectories.make().cache('merge-base'), location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
         const environment = Record.filterMap(process.env, (value = '') => {
             const mapped = value
                 .split(delimiter)

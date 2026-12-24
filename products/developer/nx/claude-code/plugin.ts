@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -49,9 +49,9 @@ const plugin = Plugin({
                                 ],
                             },
                         },
-                        listings: [escapeGlob(marketplace), posix.join(escapeGlob(root), 'vite.config.{ts,mts,cts,js,mjs,cjs}')],
+                        listings: [escapeGlob(marketplace), Plugin.configFile('vite', escapeGlob(root))],
                     }),
-                    sources: Array.cartesianWith([escapeGlob(root)], ['package.json', 'project.json'], posix.join),
+                    folders: [root],
                 };
             }),
 });

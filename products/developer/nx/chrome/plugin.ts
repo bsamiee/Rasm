@@ -1,5 +1,5 @@
 import { basename, join, posix } from 'node:path';
-import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Listing } from '@rasm/web-extension/listing';
@@ -9,14 +9,13 @@ import { Array, Effect, Option, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MANIFESTS = ['package.json', 'project.json'];
 const VISIBLE = { dependentTasksOutputFiles: '**/[!.]*' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Inspected = Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
 const isManifest = Schema.is(Manifest);
-const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...NxWorkspace.dependencyFields });
+const Named = Schema.Struct({ name: Schema.NonEmptyString });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -27,15 +26,12 @@ const plugin = Plugin({
     technology: 'chrome',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { workspaceRoot, options, isProject, readJson, readProjectName, targetName } = context;
+        const { workspaceRoot, options, isProject, readJson, readProjectName, settings, targetName } = context;
         const mediaSuites = yield* context.glob([options.mediaGlob]).pipe(
             Effect.map(([files = []]) => {
                 const folders = files.map((file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)));
                 const roots = Array.dedupe(folders.flatMap((held) => Option.toArray(Array.findFirst(held, isProject))));
-                return {
-                    suites: roots.map((root) => ({ root, names: Option.match(readJson(posix.join(root, 'package.json'), PackageSummary), { onNone: Array.empty<string>, onSome: NxWorkspace.dependencyNames }) })),
-                    sources: [...NxWorkspace.MANIFESTS, ...Array.cartesianWith(Array.dedupe(folders.flat()).map(escapeGlob), MANIFESTS, posix.join)],
-                };
+                return { suites: roots.map((root) => ({ root, names: NxWorkspace.dependencyNames(settings(root)) })), folders: Array.dedupe(folders.flat()) };
             }),
             Effect.cached,
         );
@@ -44,19 +40,17 @@ const plugin = Plugin({
                 Effect.flatMap((manifest) => {
                     const root = posix.dirname(file);
                     const owners = isProject(root) ? [] : Array.takeWhile(NxWorkspace.ancestors(root), (at) => at !== '.');
-                    const manifests = Array.cartesianWith(owners.map(escapeGlob), MANIFESTS, posix.join);
                     return isManifest(manifest) && !owners.some(isProject)
                         ? Effect.gen(function* () {
                               const listing = posix.join(root, Listing.file);
-                              const packageFile = posix.join(root, 'package.json');
-                              const packageName = readJson(packageFile, PackageSummary).pipe(Option.flatMapNullishOr(Struct.get('name')));
-                              const media = Option.isSome(packageName) ? yield* mediaSuites : { suites: [], sources: [] };
-                              const matched = media.suites.filter(({ names }) => Option.exists(packageName, (name) => names.includes(name)));
+                              const packageName = Option.map(readJson(posix.join(root, 'package.json'), Named), Struct.get('name'));
+                              const { suites, folders } = Option.isSome(packageName) ? yield* mediaSuites : { suites: [], folders: [] };
+                              const matched = suites.filter(({ names }) => Option.exists(packageName, (name) => names.includes(name)));
                               const folderName = basename(join(workspaceRoot, root));
                               const build = targetName('build');
                               const pack = targetName('pack');
                               const deploy = targetName('deploy');
-                              const packs = matched.map(({ root: at }) => ({ projects: [readProjectName(at)], target: pack }));
+                              const media = matched.map(({ root: at }) => ({ projects: [readProjectName(at)], target: pack }));
                               const versionActionsOptions = Struct.pick(options, ['credential', 'publisher']);
                               return {
                                   projects: {
@@ -65,13 +59,13 @@ const plugin = Plugin({
                                           release: { version: { versionActionsOptions } },
                                           targets: [
                                               context.pack(root, { name: `${folderName}.zip`, outputPath: options.outputPath, dependsOn: [build], metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' } }),
-                                              { verb: 'attach', target: { dependsOn: ['...', ...packs], inputs: [VISIBLE] } satisfies TargetConfiguration },
+                                              { verb: 'attach', technology: null, target: { dependsOn: ['...', ...media], inputs: [VISIBLE] } satisfies TargetConfiguration },
                                               context.install({ dependsOn: [build], metadata: { description: 'Loads the unpacked Chrome extension build into the running Chrome via chrome-devtools', help: Plugin.help('chrome-devtools --help') } }),
                                               {
                                                   verb: 'deploy',
                                                   target: {
                                                       executor: context.executor('deploy'),
-                                                      dependsOn: [pack, ...packs],
+                                                      dependsOn: [pack, ...media],
                                                       inputs: [NxWorkspace.fileset(listing), NxWorkspace.fileset(root, 'PRIVACY.md'), VISIBLE],
                                                       parallelism: false,
                                                       metadata: { description: 'Updates the Chrome Web Store Developer Dashboard item from store.json, PRIVACY.md, and store images, then submits for review' },
@@ -98,11 +92,11 @@ const plugin = Plugin({
                                           ],
                                       },
                                   },
-                                  sources: [...media.sources, ...manifests],
+                                  folders: [...owners, ...folders],
                                   listings: Option.isSome(packageName) ? [options.mediaGlob] : [],
                               };
                           })
-                        : Effect.succeed({ sources: manifests });
+                        : Effect.succeed({ folders: owners });
                 }),
             );
     }),
