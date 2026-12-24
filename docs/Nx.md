@@ -91,7 +91,10 @@ Workspace configuration and operations for Nx plugins.
 - Batches cache each member when it ends, so a crash or an interrupt keeps what finished. Dependents outside the batch start once it ends
 - Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
-- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
+- Plugin and executor contexts hold `parallel`, the count of processes or workers their code starts at once
+- `parallel` reads `NX_PARALLEL`, then the host's thread count, and `--parallel` changes one run's slots alone
+- CMake builds receive `parallel` as `CMAKE_BUILD_PARALLEL_LEVEL`, which a build preset's `jobs` overrides
+- Batched Vitest suites share `parallel` workers, each suite running on as many as its weight
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine

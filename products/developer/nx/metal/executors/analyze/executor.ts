@@ -1,4 +1,3 @@
-import { availableParallelism } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { stderr } from 'node:process';
 import { NxError } from '@rasm/nx/errors';
@@ -30,8 +29,7 @@ const analyze = executor(
     Schema.Struct({ config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }), groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }) }).annotate({
         description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader groups',
     }),
-    function* ({ config, groups }, { root, project }) {
-        const concurrency = availableParallelism();
+    function* ({ config, groups }, { root, project, parallel }) {
         const packageOptions = Effect.fnUntraced(function* (name: string) {
             const { stdout } = yield* run(['pkg-config', '--cflags', name], { cwd: root });
             const flags = (yield* Effect.fromResult(CommandLine.template(Object.assign([stdout], { raw: [stdout] })))).filter(Predicate.isString);
@@ -41,7 +39,7 @@ const analyze = executor(
             });
             return [name, options] as const;
         });
-        const packages = new Map(yield* Effect.forEach(Array.dedupe(groups.flatMap(Struct.get('pkgConfig'))), packageOptions, { concurrency }));
+        const packages = new Map(yield* Effect.forEach(Array.dedupe(groups.flatMap(Struct.get('pkgConfig'))), packageOptions, { concurrency: parallel }));
         const tasks = groups.flatMap(({ units, includes, pkgConfig }) => {
             const search = Array.dedupe([...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])]);
             const compile = (...args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...search, '-x', 'metal', ...args], { cwd: root });
@@ -67,7 +65,7 @@ const analyze = executor(
         const reports = yield* Effect.forEach(
             tasks,
             Effect.catchTag('ExitError', (error) => Effect.succeed({ diagnostics: error.stderr || `${error.message}\n`, passed: false })),
-            { concurrency },
+            { concurrency: parallel },
         );
         const blocks = new Map(reports.flatMap(({ diagnostics }) => diagnostics.split(DIAGNOSTIC_SPLIT).map((block) => [block.replace(/^(?:In file included from [^\n]*\n)+/v, ''), block] as const)));
         const written = [...blocks.values()].join('');

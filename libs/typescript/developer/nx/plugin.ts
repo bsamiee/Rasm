@@ -392,7 +392,7 @@ const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEff
 const makePluginContext = <Options>(
     options: Options,
     { context, files, pluginName, targetName, isProject }: { readonly context: CreateNodesContext; readonly files: readonly string[]; readonly pluginName: string; readonly targetName: ReturnType<typeof targetNames>; readonly isProject: (root: string) => boolean },
-    host: { readonly cores: number; readonly cacheRoot: string },
+    host: { readonly cores: number; readonly parallel: number; readonly cacheRoot: string },
 ) => {
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
@@ -608,7 +608,7 @@ const Plugin = Object.assign(
             const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, NxWorkspace.slug(pluginName));
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
-            const host = { cores: memory().cores, cacheRoot: NxWorkspace.cacheRoot(workspaceRoot) };
+            const host = { cores: memory().cores, parallel: NxWorkspace.parallel(), cacheRoot: NxWorkspace.cacheRoot(workspaceRoot) };
             const readCache = () =>
                 new PluginCache<{ readonly workspaceRoot?: string; readonly code: string; readonly workspaces: WorkspacePatterns; readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[] }>(cachePath);
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);

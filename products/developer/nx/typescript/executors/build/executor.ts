@@ -1,4 +1,3 @@
-import { availableParallelism } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
@@ -29,10 +28,10 @@ const build = executor.batch(
         outDir: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder the output of the project replaces once no diagnostic is left' }),
         emitDeclarationOnly: executor.defaulted(Schema.Boolean, false, 'Writes the declarations dependents are hashed by, and no JavaScript'),
     }).annotate({ description: 'Checks the files of each batched project under every runtime whose config lists them, sharing a compiler process per solution and compiler and reading dependencies through their declarations' }),
-    (batch, { root, projectGraph, taskGraph }) => {
+    (batch, { root, projectGraph, taskGraph, parallel }) => {
         const requested = new Map(batch.map((task) => [task.project.name, task.options]));
         const pending = new Map(batch.map(({ id }) => [id, Deferred.makeUnsafe<boolean>()]));
-        const slots = Semaphore.makeUnsafe(availableParallelism());
+        const slots = Semaphore.makeUnsafe(parallel);
         const groups = Map.groupBy(batch, ({ options }) => Formatter.formatJson(Struct.pick(options, ['compiler', 'solution'])));
         return Stream.fromIterable(groups.values()).pipe(
             Stream.flatMap(

@@ -5,6 +5,7 @@ import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, P
 import { ChildProcessSpawner } from 'effect/process';
 import type { Launch } from '#/launch';
 import { Runtime } from '#/runtime';
+import { NxWorkspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,6 +56,7 @@ const executor = Object.assign(
             stated: S['Type'] & RunState,
             context: ExecutorContext & {
                 readonly launch: Launched;
+                readonly parallel: number;
                 readonly project: ProjectGraphProjectNode;
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly sources: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
@@ -92,7 +94,7 @@ const executor = Object.assign(
                             return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                         }),
                     );
-                    yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
+                    yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
                     return { success: true };
                 },
                 (effect) => Runtime(effect),
@@ -105,7 +107,7 @@ const executor = Object.assign(
             options: S,
             body: (
                 tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & RunState; readonly project: ProjectGraphProjectNode; readonly launch: Launched }[],
-                context: ExecutorContext,
+                context: ExecutorContext & { readonly parallel: number },
             ) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
         ) => {
             const decode = decodeOptions(options);
@@ -118,7 +120,7 @@ const executor = Object.assign(
                     return Effect.forEach(stated, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
                         .pipe(
                             Effect.map((tasks) => {
-                                const results = body(tasks, context);
+                                const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() });
                                 return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
                             }),
                             Stream.unwrap,

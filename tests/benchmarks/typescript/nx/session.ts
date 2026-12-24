@@ -1,6 +1,5 @@
 import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import process, { execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -146,7 +145,7 @@ const openNxSession = Effect.fnUntraced(function* (daemon: 'true' | 'false', { w
                         });
                         const edges: TaskGraph['dependencies'] = Record.map(tasks, () => []);
                         const taskGraph: TaskGraph = { roots: completed.map(Struct.get('name')), tasks, dependencies: edges, continuousDependencies: edges };
-                        return Option.fromNullishOr(new PerformanceAnalysis(timings, statuses, taskGraph, batchSiblings, availableParallelism(), { ...(nxJson !== undefined && { nxJson }) }).summary());
+                        return Option.fromNullishOr(new PerformanceAnalysis(timings, statuses, taskGraph, batchSiblings, NxWorkspace.parallel(), { ...(nxJson !== undefined && { nxJson }) }).summary());
                     }),
                 ),
             );

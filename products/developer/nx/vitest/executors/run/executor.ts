@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { writeFile } from 'node:fs';
 import { createRequire } from 'node:module';
-import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import process, { arch, platform, versions } from 'node:process';
 import { Writable } from 'node:stream';
@@ -188,11 +187,10 @@ const run = Object.assign(
         const require: { (specifier: '@rasm/nx/executor'): { readonly executor: typeof executor }; (specifier: 'effect/process'): { readonly ChildProcessSpawner: typeof ChildProcessSpawner } } = createRequire(import.meta.url);
         const executorModule = require('@rasm/nx/executor');
         const processModule = require('effect/process');
-        return executorModule.executor.batch(Options, (tasks, { root, taskGraph }) => {
-            const cores = availableParallelism();
-            const workers = Semaphore.makeUnsafe(cores);
+        return executorModule.executor.batch(Options, (tasks, { root, taskGraph, parallel }) => {
+            const workers = Semaphore.makeUnsafe(parallel);
             const weighted = Array.sortWith(
-                tasks.map((task) => ({ ...task, maxWorkers: Number.min(cores, taskGraph?.tasks[task.id]?.weight ?? 1) })),
+                tasks.map((task) => ({ ...task, maxWorkers: Number.min(parallel, taskGraph?.tasks[task.id]?.weight ?? 1) })),
                 Struct.get('maxWorkers'),
                 Order.flip(Order.Number),
             );
