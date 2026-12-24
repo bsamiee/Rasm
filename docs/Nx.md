@@ -145,7 +145,7 @@ export default {
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
-- Every machine reads and writes every cached result, debug and release builds alike
+- Every machine can read debug and release results. Nx uploads results only when the machine supplies the cache token
 - Runs outside CI end once results are in the local cache. A process they start uploads the results beside and after them, pinned against eviction
 - Each upload is tried once. Outside CI the first failure ends the run's uploads, and the next run that writes results reports it
 - CI jobs wait for their uploads, as a runner stops every process its job leaves behind
