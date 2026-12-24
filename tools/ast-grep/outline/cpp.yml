@@ -46,4 +46,7 @@ rule:
         - { kind: alias_declaration, has: { field: name, pattern: $NAME } }
         - { kind: type_definition, has: { field: declarator, pattern: $NAME } }
         - { kind: union_specifier, has: { field: name, pattern: $NAME }, all: [{ has: { field: body, pattern: $_ } }] }
+    pattern: $DECLARATION
+transform: { SIGNATURE: { replace: { source: $DECLARATION, replace: '\s+', by: ' ' } } }
 name: $NAME
+signature: $SIGNATURE

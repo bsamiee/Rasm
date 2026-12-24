@@ -29,7 +29,7 @@ id: csharp-variable
 language: csharp
 role: item
 symbolType: variable
-rule: { kind: local_declaration_statement, has: { stopBy: { kind: lambda_expression }, kind: variable_declarator, has: { field: name, pattern: $NAME } }, inside: { kind: global_statement } }
+rule: { kind: variable_declarator, has: { field: name, pattern: $NAME }, inside: { stopBy: end, kind: global_statement }, not: { inside: { stopBy: end, kind: 'local_function_statement, lambda_expression' } } }
 name: $NAME
 isExported: false
 ---

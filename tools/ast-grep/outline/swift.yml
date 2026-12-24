@@ -30,7 +30,7 @@ symbolType: constant
 rule:
     kind: property_declaration
     any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }]
-    all: [{ has: { kind: value_binding_pattern, has: { field: mutability, regex: '^let$' } } }, { inside: { kind: source_file } }]
+    all: [{ has: { kind: value_binding_pattern, has: { field: mutability, regex: '^let$' } } }, { not: { inside: { stopBy: end, kind: 'function_body, computed_property, lambda_literal, statements' } } }]
 name: $NAME
 isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
@@ -38,7 +38,7 @@ id: swift-variable
 language: swift
 role: item
 symbolType: variable
-rule: { kind: property_declaration, any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }], inside: { kind: source_file } }
+rule: { kind: property_declaration, any: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { field: name, pattern: $NAME } }], not: { inside: { stopBy: end, kind: 'function_body, computed_property, lambda_literal, statements' } } }
 name: $NAME
 isExported: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } } }
 ---
