@@ -670,6 +670,10 @@ const Plugin = Object.assign(
                 { concurrency: 'unbounded' },
             );
             const { closures } = memory();
+            const pluginSettings = Array.fromNullishOr(context.nxJsonConfiguration.extends)
+                .map((base) => NxWorkspace.relativize(realpathMemo(workspaceRoot), createRequire(join(workspaceRoot, sep)).resolve(base)))
+                .filter(NxWorkspace.isWorkspacePath)
+                .map((at) => ({ json: NxWorkspace.fileset(at), fields: ['pluginsConfig'] }));
             const evaluated = readings.map(({ file, stated }) => {
                 const own = Record.toEntries(stated.projects ?? {}).map(([root, project]) => {
                     const { clean, metadata } = project;
@@ -726,16 +730,15 @@ const Plugin = Object.assign(
                         );
                         const quoted = row.executor === NX_RUN ? Struct.evolve(row, { options: quoteCommands, configurations: (held = {}) => Record.map(held, quoteCommands) }) : row;
                         const states = [quoted.options, ...Record.values<string, unknown>(quoted.configurations ?? {})];
-                        const targetClosures = Array.dedupe([...states.flatMap((options) => executors({ executor: quoted.executor, options })), ...(quoted.metadata?.['launch'] === undefined ? [] : [LAUNCH])]).map((specifier) =>
-                            closures.getOrInsertComputed(specifier, () => implementation({ workspaceRoot, specifier, isProject })),
-                        );
+                        const launched = quoted.metadata?.['launch'] !== undefined;
+                        const targetClosures = Array.dedupe([...states.flatMap((options) => executors({ executor: quoted.executor, options })), ...(launched ? [LAUNCH] : [])]).map((specifier) => closures.getOrInsertComputed(specifier, () => implementation({ workspaceRoot, specifier, isProject })));
                         const folders = Array.dedupe(targetClosures.flatMap(Struct.get('folders')));
                         const ownModules = [...folders.map((at) => posix.join(at, '**/*')), ...Array.dedupe(targetClosures.flatMap(Struct.get('files'))).filter((held) => !folders.some((at) => NxWorkspace.isContained(posix.relative(at, held))))];
                         const moduleInputs = ownModules.map((at) => posix.join('{workspaceRoot}', at));
                         const external = Array.dedupe(targetClosures.flatMap(Struct.get('packages')));
                         const runs = (quoted.executor ?? quoted.command) !== undefined;
                         const declaredInputs = quoted.inputs ?? (moduleInputs.length > 0 || external.length > 0 ? ['default', '^default'] : undefined);
-                        const inputs = declaredInputs === undefined || Array.isReadonlyArrayEmpty(declaredInputs) ? declaredInputs : joinInputs([...declaredInputs, ...(runs ? [{ externalDependencies: external }] : []), ...moduleInputs]);
+                        const inputs = declaredInputs === undefined || Array.isReadonlyArrayEmpty(declaredInputs) ? declaredInputs : joinInputs([...declaredInputs, ...(runs ? [{ externalDependencies: external }] : []), ...moduleInputs, ...(launched ? pluginSettings : [])]);
                         return { name, target: { ...quoted, ...(inputs !== undefined && { inputs }) } satisfies TargetConfiguration, ownModules };
                     });
                     const finalized = Record.fromEntries(finalizedRows.map(({ name, target }) => [name, target] as const));

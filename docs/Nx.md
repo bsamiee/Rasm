@@ -4,7 +4,7 @@ Workspace configuration and operations for Nx plugins.
 
 ## [01]-[PLUGINS]
 
-- Register a workspace plugin in `nx.json`. Its `createNodes` glob matches project markers, and its inferred targets read the tool’s own configuration
+- Register a workspace plugin in `.config/nx.json`. Its `createNodes` glob matches project markers, and its inferred targets read the tool’s own configuration
 - `@rasm/nx/plugin` assembles inferred targets. `@rasm/nx/workspace` provides paths and file operations for executors
 - Rows stating `merge: true` keep their own executor, inputs, weight and prerequisites under a target of their own, which the operation's target runs
 - Operation targets are uncached `nx:noop` joins. `nx check <project>` runs each changed row once
@@ -21,7 +21,7 @@ Workspace configuration and operations for Nx plugins.
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
-- Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `nx.json` selects by (`release`)
+- Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `.config/nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Rows only some systems can run state them in `platforms`, and other systems leave them out of the graph
 - Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers
@@ -35,7 +35,7 @@ Workspace configuration and operations for Nx plugins.
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling
 - `@rasm/nx-cpp` reads projects, targets and edges from CMake list files and presets. Its tasks configure the preset they need
-- Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
+- Plugin `include` and `exclude` rows in `.config/nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
@@ -49,6 +49,8 @@ Workspace configuration and operations for Nx plugins.
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
+- Root `nx.json` holds `extends` alone, and `.config/nx.json` holds every setting, so an edit there changes the keys of tasks it configures
+- Targets with a launch policy hash `pluginsConfig` of that file, which `@rasm/nx/launch` reads for host channels
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
@@ -73,7 +75,7 @@ Workspace configuration and operations for Nx plugins.
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
 - `pnpm-lock.yaml` alone decides what an edited override moved. Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
-- Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
+- Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs. `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match

@@ -39,7 +39,7 @@ Rasm/
 ├── flake.nix                 # Generator packages and delivery toolchains
 ├── flake.lock                # Forge and toolchain inputs
 ├── Package.swift             # Swift workspace and central package catalog
-├── nx.json                   # Nx plugins, release, and conformance
+├── nx.json                   # Extends .config/nx.json, which holds Nx plugins, release, and conformance
 ├── package.json              # TypeScript
 ├── pnpm-workspace.yaml       # TypeScript workspace and central package catalog
 ├── tsconfig.*                # TypeScript
