@@ -129,7 +129,7 @@ Files cross by Git's rules:
 | :-----: | :------------------------------------------------------ | :----------------------------------------------- |
 |  [01]   | State a boot loses (Nix daemon socket, kernel settings) | `[[setup]]` step with a `check`                  |
 |  [02]   | Content keyed by files (toolchain, tools, dependencies) | `[[ensure]]` step with `key_files` and a `check` |
-|  [03]   | Process commands need running beside them (collector)   | `[[service]]` with `autostart` and a `check`     |
+|  [03]   | Process commands need running beside them               | `[[service]]` with `autostart` and a `check`     |
 |  [04]   | Variables of every command                              | `[run.env]`                                      |
 |  [05]   | History `nx affected` and release tags compare against  | `[sync] history = "full"`                        |
 |  [06]   | Build outputs and tool caches                           | `[build] output_dirs`                            |
@@ -255,19 +255,21 @@ Boat offers fixed sizes and no custom image, so capacity has one rule per settin
 
 Forge panels read each measure for every machine from one source:
 
-| [INDEX] | [MEASURE]                                                         | [SOURCE]                            |
-| :-----: | :---------------------------------------------------------------- | :---------------------------------- |
-|  [01]   | Load per logical CPU, CPU pressure                                | Machine collector                   |
-|  [02]   | Busy CPU time, and its share in agent and tool processes          | Machine collector, by control group |
-|  [03]   | Nx run wall time, lookups that had to run                         | Nx run records                      |
-|  [04]   | Compiler store misses                                             | Nx run records, by sccache counters |
-|  [05]   | Sandbox preparation, restore wait, kind of start                  | `runs.jsonl` of `boatparty`         |
-|  [06]   | Running sandboxes, machine time, account limits, lifecycle events | Boat's OpenTelemetry export         |
-|  [07]   | Duration and exit status of each agent command                    | Atuin, by each harness's hook       |
+| [INDEX] | [MEASURE]                                                       | [SOURCE]                            |
+| :-----: | :-------------------------------------------------------------- | :---------------------------------- |
+|  [01]   | Load per logical CPU, CPU pressure                              | Machine collector                   |
+|  [02]   | Busy CPU time, and its share in agent and tool processes        | Machine collector, by control group |
+|  [03]   | Nx run wall time, lookups that had to run                       | Nx run records                      |
+|  [04]   | Compiler store misses, errors and results another machine wrote | Nx run records, by sccache counters |
+|  [05]   | Sandbox preparation by phase, kind of start, spare use, repeats | `runs.jsonl` of `boatparty`         |
+|  [06]   | CPU other machines took from a run, bytes sent before a command | `runs.jsonl` of `boatparty`         |
+|  [07]   | Running sandboxes, their memory and disk, machine time, events  | Boat's OpenTelemetry export         |
+|  [08]   | Duration and exit status of each agent command                  | Atuin, by each harness's hook       |
 
 - Nx run records state where each run executed, so work that left a machine stays in its measure
 - Boat pushes account and sandbox metrics every 60 seconds, and lifecycle events as log records, to the public route of Forge's collector
-- Nx run records from sandboxes use the same route
+- Nx in a sandbox sends its run records to the same route itself, as `[run.env]` names the route, a 2 s export timeout and the sandbox
+- Collectors count each line of `runs.jsonl` into metrics, and every panel over them shows the records that held no value
 - Figures Boat's export states are read there, and `runs.jsonl` supplies what `boatparty` alone knows
 - Webhooks send the same lifecycle events, and take a place once something acts on one
 - Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
