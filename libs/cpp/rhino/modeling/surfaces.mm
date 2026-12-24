@@ -197,7 +197,11 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
     };
     return values::build_from(
         [&](double tolerance, double angle, rhino_loft_kind kind, rhino_loft_simplification method, std::optional<int> rebuild, std::optional<double> refit) {
-            std::ranges::for_each(refit, std::bind_front(&CArgsRhinoLoftEx::SetRefitTolerance, std::ref(arguments)));
+            std::ranges::for_each(refit, [&](double accuracy) {
+                CArgsRhinoLoft stated;
+                stated.m_refit_tolerance = accuracy;
+                arguments = stated;
+            });
             arguments.SetTolerance(tolerance);
             arguments.SetAngleToleranceRadians(angle);
             arguments.SetLoftType(static_cast<enum CArgsRhinoLoftEx::LoftType>(kind));
