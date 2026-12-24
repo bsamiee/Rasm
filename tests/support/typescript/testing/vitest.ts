@@ -59,7 +59,7 @@ const vitestConfig = (
                       const { root } = member;
                       const globalSetup = join(root, 'global-setup.ts');
                       const setupFiles = join(root, 'setup.ts');
-                      const test = { name: member.name, dir: root, isolate: false, ...(existsSync(globalSetup) && { globalSetup }), ...(existsSync(setupFiles) && { setupFiles: [setupFiles] }) };
+                      const test = { name: member.name, dir: root, ...(existsSync(globalSetup) && { globalSetup }), ...(existsSync(setupFiles) && { setupFiles: [setupFiles] }) };
                       return (benchmarks?.(member) ?? [{ test }]).map((declared) => browserOutputs(join(artifacts, member.name), declared));
                   })
             : Record.collect(parts, (label, declared) => browserOutputs(output, mergeConfig(declared, { test: { name: `${suite.name} ${label}`, ...(declared.test?.include === undefined && { exclude: owned }) } })));
