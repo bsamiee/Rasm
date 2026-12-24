@@ -27,7 +27,7 @@ const format = executor.batch(
                     const directory = yield* fs.makeTempDirectoryScoped();
                     const solution = yield* restore.writeSolution(
                         directory,
-                        group.map(({ options }) => resolve(root, options.project)),
+                        group.map(({ options }) => ({ path: resolve(root, options.project) })),
                     );
                     const stated = yield* UndefinedOr.match(configuration, {
                         onUndefined: () => Effect.succeed({}),

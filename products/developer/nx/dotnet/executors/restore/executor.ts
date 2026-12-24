@@ -6,7 +6,8 @@ import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import type { Xml } from 'effect/encoding';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,10 +26,31 @@ const Options = Schema.Struct({ project: Schema.NonEmptyString.annotate({ descri
 const decodeSubject = Schema.decodeUnknownOption(Options);
 const decodeRestored = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 
-const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly string[], configuration?: string) {
+const writeSolution = Effect.fnUntraced(function* (directory: string, projects: readonly { readonly path: string; readonly requires?: readonly string[]; readonly mode?: { readonly configuration: string; readonly platform?: string } | undefined; readonly built?: boolean }[]) {
     const file = join(directory, 'batch.slnx');
-    const declared = Array.fromNullishOr(configuration).map((name) => ({ name: 'Configurations', attributes: {}, children: [{ name: 'BuildType', attributes: { Name: name }, children: [] }] }));
-    const text = yield* MsbuildAnalyzer.encode({ name: 'Solution', attributes: {}, children: [...declared, ...projects.map((path) => ({ name: 'Project', attributes: { Path: path }, children: [] }))] });
+    const element = (name: string, attributes: Record.ReadonlyRecord<string, string>, children: readonly Xml.Element[] = []): Xml.Element => ({ name, attributes, children });
+    const rule = (name: string, Project: string) => element(name, { Solution: '*|*', Project });
+    const text = yield* MsbuildAnalyzer.encode(
+        element('Solution', {}, [
+            ...Array.match(Array.dedupe(projects.flatMap(({ mode }) => Array.fromNullishOr(mode?.configuration))), {
+                onEmpty: Array.empty<Xml.Element>,
+                onNonEmpty: (names) => [
+                    element(
+                        'Configurations',
+                        {},
+                        names.map((Name) => element('BuildType', { Name })),
+                    ),
+                ],
+            }),
+            ...projects.map(({ path, requires = [], mode, built = true }) =>
+                element('Project', { Path: path }, [
+                    ...requires.map((Project) => element('BuildDependency', { Project })),
+                    ...Array.fromNullishOr(mode).flatMap(({ configuration, platform }) => [rule('BuildType', configuration), ...Array.fromNullishOr(platform).map((name) => rule('Platform', name))]),
+                    ...(built ? [] : [rule('Build', 'false')]),
+                ]),
+            ),
+        ]),
+    );
     yield* FileSystem.FileSystem.use((fs) => fs.writeFileString(file, text));
     return file;
 });
@@ -38,7 +60,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     const directory = NxWorkspace.dataDirectory(root, 'msbuild');
     const record = join(directory, 'restored.json');
     yield* Runtime.hold(`${record}.lock`);
-    const { stdout } = yield* run(['dotnet', '--version'], { cwd: root, env: MsbuildAnalyzer.environment });
+    const sdk = yield* MsbuildAnalyzer.sdkVersion(root);
     const restored = Option.getOrElse(Option.flatMap(yield* NxWorkspace.read(record), decodeRestored), Record.empty<string, string>);
     const planned = Record.values(taskGraph?.tasks ?? {}).map(Struct.get('target'));
     const own = projectName === undefined ? planned : [{ project: projectName, configuration: configurationName }];
@@ -55,7 +77,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         return Record.map(rows, ({ inputs }) => {
             const files = inputs.filter(Predicate.isString).map((input) => [input, hashes.getOrInsertComputed(input, () => hashFile(resolve(root, input.replace('{workspaceRoot}/', '').replaceAll('\\', ''))))]);
             const environment = inputs.flatMap((input) => (!Predicate.isString(input) && 'env' in input ? [[input.env, process.env[input.env]]] : []));
-            return hashObject([stdout, files, environment]);
+            return hashObject([sdk, files, environment]);
         });
     };
     const pending = (rows: ReturnType<typeof find>) => {
@@ -69,7 +91,15 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         Effect.fnUntraced(function* (group) {
             const [{ project, configuration }] = group;
             const files = Array.map(group, (subject) => resolve(root, subject.project));
-            const subject = files.length === 1 ? files[0] : yield* Effect.flatMap(fs.makeTempDirectoryScoped({ directory }), (folder) => writeSolution(folder, files, configuration));
+            const subject =
+                files.length === 1
+                    ? files[0]
+                    : yield* Effect.flatMap(fs.makeTempDirectoryScoped({ directory }), (folder) =>
+                          writeSolution(
+                              folder,
+                              files.map((path) => ({ path, mode: UndefinedOr.map(configuration, (name) => ({ configuration: name })) })),
+                          ),
+                      );
             yield* run(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], { cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'), env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
         }, Effect.scoped),
         { discard: true },
