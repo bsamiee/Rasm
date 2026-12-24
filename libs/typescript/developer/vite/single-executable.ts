@@ -24,7 +24,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
         name: '@rasm/vite/single-executable',
         apply: 'build',
         sharedDuringBuild: true,
-        api: { nx: { inputs: [{ runtime: 'node --version' }] } },
+        api: { nx: { inputs: [{ runtime: 'node -p process.version+process.platform+process.arch' }, { env: 'NODE_SEA_EXECUTABLE' }] } },
         config: () => ({
             define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename' },
             build: { ssr: entry, emitAssets: true, sourcemap: true, rolldownOptions: { experimental: { resolveNewUrlToAsset: true }, output: { entryFileNames: files.bundle, codeSplitting: false, minify: { mangle: false } } } },

@@ -63,6 +63,7 @@ const claudeCodePlugin = Object.assign(
                 {
                     name,
                     sharedDuringBuild: true,
+                    api: { nx: { inputs: [{ runtime: 'claude --version' }] } },
                     config: ({ root = '.' }) =>
                         modules(resolve(root)).pipe(
                             Effect.map((entry): UserConfig => ({
