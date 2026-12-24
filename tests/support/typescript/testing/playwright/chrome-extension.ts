@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
-import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
+import { createProjectGraphAsync, getOutputsForTargetAndConfiguration, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { type BrowserContext, type CDPSession, type ConsoleMessage, chromium, expect, type Page, test, type WebError, type Worker } from '@playwright/test';
 import { Array, Cause, Deferred, Effect, Formatter, Function, Option, Predicate, Record, Result, Schema, UndefinedOr } from 'effect';
 
@@ -227,7 +227,7 @@ class ChromeExtension {
             ({}, use, { config: { configFile } }) =>
                 Effect.gen(function* () {
                     const { name } = yield* Effect.flatMap(Effect.fromNullishOr(configFile), (file) => decodeNamed(readJsonFile(join(dirname(file), 'package.json'))));
-                    const graph = readCachedProjectGraph();
+                    const graph = yield* Effect.promise(() => createProjectGraphAsync());
                     const nodes = Array.filterMap(graph.dependencies[name] ?? [], ({ target }) => Result.fromOption(Option.fromNullishOr(graph.nodes[target]), Function.constVoid));
                     const outputs = nodes.flatMap((node) =>
                         Record.keys(Record.filter(node.data.targets ?? {}, (target) => target.outputs !== undefined)).flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node).map((at) => ({ folder: join(workspaceRoot, at), root: join(workspaceRoot, node.data.root) }))),

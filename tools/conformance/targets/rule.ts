@@ -1,4 +1,3 @@
-import { platform } from 'node:process';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { type ExecutorContext, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
@@ -70,10 +69,7 @@ const rule = createConformanceRule({
                 .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !Record.has(configuration.configurations ?? {}, configuration.defaultConfiguration))
                 .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(configuration.defaultConfiguration)} is not defined in configurations` })),
             ...dependsOnEntries
-                .filter(({ name, stated, resolved }) => {
-                    const platforms: unknown = projectGraph.nodes[name]?.data.metadata?.['platforms'];
-                    return stated.projects !== undefined && resolved.length === 0 && (!Array.isArray(platforms) || platforms.includes(platform));
-                })
+                .filter(({ stated, resolved }) => stated.projects !== undefined && resolved.length === 0)
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets
                 .filter(({ configuration }) => configuration.executor === 'nx:noop' && [configuration, configuration.options, ...Record.values<string, unknown>(configuration.configurations ?? {})].some(Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))))

@@ -36,7 +36,6 @@ import { matchError } from '#/match-error';
 const REPORTING = Duration.seconds(5);
 const FILE_HOOK_TIMEOUT = Duration.minutes(2);
 const TEMP_ROOT = realpathSync(tmpdir());
-const NUGET_PACKAGES = join(workspaceRoot, '.cache', '.build', 'nuget', 'packages');
 const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJsonProjectsPlugin].map((plugin) => new LoadedNxPlugin(plugin, plugin.name));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,7 +53,17 @@ class Workspace {
         using held = new DisposableStack();
         this.root = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path;
         const temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-temporary-'))).path;
-        this.#environment = { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, SCCACHE_BASEDIRS: [this.root, temporary].join(delimiter), BASH_ENV: undefined, XDG_CONFIG_HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
+        this.#environment = {
+            NX_DAEMON: 'false',
+            ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')),
+            NUGET_PACKAGES: join(temporary, 'nuget', 'packages'),
+            SCCACHE_BASEDIRS: [this.root, temporary].join(delimiter),
+            BASH_ENV: undefined,
+            XDG_CONFIG_HOME: temporary,
+            TMPDIR: temporary,
+            TMP: temporary,
+            TEMP: temporary,
+        };
         held.use(this.#enter());
         this.#held = held.move();
     }

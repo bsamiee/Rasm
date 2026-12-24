@@ -148,9 +148,9 @@ const rule = createConformanceRule({
             const { allWorkspaceFiles, projectFiles, ignoredIndex } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false)).pipe(Effect.flatMap(({ externalReferences }) => Effect.fromNullishOr(externalReferences)));
             const planner = new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
             const inspector = new HashPlanInspector(allWorkspaceFiles, projectFiles, ignoredIndex, root);
-            const plans = inspector.inspectInputs(planner.getPlansReference(Record.values(unconfigured.tasks).filter(isCacheableTask).map(Struct.get('id')), taskGraphReference(unconfigured)));
-            const planned = new Map(Record.toEntries(plans).flatMap(([id, plan]) => Array.fromNullishOr(unconfigured.tasks[id]).map(({ target }) => [ownerOf(target), plan] as const)));
-            const inspected = cacheable.flatMap((task) => Array.fromNullishOr(planned.get(ownerOf(task.target))).map((plan) => ({ ...plan, task, owner: ownerOf(task.target) })));
+            const planned = new Map(variants.flatMap((graph) => Record.toEntries(inspector.inspectInputs(planner.getPlansReference(Record.values(graph.tasks).filter(isCacheableTask).map(Struct.get('id')), taskGraphReference(graph))))));
+            const defaults = new Map(Record.values(unconfigured.tasks).map(({ id, target }) => [ownerOf(target), id]));
+            const inspected = cacheable.flatMap((task) => Array.fromNullishOr(planned.get(task.id)).map((plan) => ({ ...plan, task, owner: ownerOf(task.target) })));
             const owners = new Map(new Set(planned.values().flatMap(Struct.get('files'))).values().map((file) => [file, findProjectForPath(file, roots)] as const));
             const overlaps = Array.dedupeWith(
                 outputFolders
@@ -244,7 +244,7 @@ const rule = createConformanceRule({
                 ...cached.flatMap(({ node, id, read }) =>
                     Array.difference(
                         read.filter(({ fileset, ignored }) => !GLOB_SYNTAX.test(fileset) && !outside(fileset) && tree.isFile(unescaped(fileset)) && (ignored || !isGitIgnored(unescaped(fileset)))).map(({ fileset }) => posix.normalize(unescaped(fileset))),
-                        planned.get(id)?.files ?? [],
+                        planned.get(defaults.get(id) ?? id)?.files ?? [],
                     ).map((fileset) => ({ sourceProject: node.name, message: `${id} states ${fileset} and an exclusion among its inputs drops it, scope that exclusion to the files it belongs to` })),
                 ),
                 ...configStrings.filter(({ text }) => matchesMachinePath(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
@@ -258,7 +258,7 @@ const rule = createConformanceRule({
                 ...cwds.filter(({ cwd }) => outside(cwd)).map(({ project, label, cwd }) => ({ sourceProject: project, message: `${label} runs in ${cwd} outside the workspace, run it inside` })),
                 ...cached.flatMap(({ node, id, read, excluded }) =>
                     (labelsByTask[id] ?? []).flatMap(({ label, outputs }) => {
-                        const files = planned.get(id)?.files ?? [];
+                        const files = planned.get(label)?.files ?? planned.get(defaults.get(id) ?? id)?.files ?? [];
                         const captured = matchOutputPaths(outputs, files);
                         const own = files.filter((file, index) => captured[index] === true && isGitIgnored(file));
                         return Array.dedupeWith(writersByLabel[label] ?? [], (first, next) => first.base === next.base)

@@ -1,11 +1,10 @@
-import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { detectPackageManager, type ExecutorContext, getPackageManagerCommand } from '@nx/devkit';
 import { createTaskId } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
-import { cacheDirectoryForWorkspace, resolveSharedDataLocation } from 'nx/src/utils/cache-directory';
+import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { Runtime } from '#/runtime';
 
@@ -19,8 +18,7 @@ const checkouts = Object.assign(
         { root, nxJsonConfiguration, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'nxJsonConfiguration'> & Partial<Record<'projectName' | 'targetName' | 'configurationName', string | undefined>>,
         { base = getBaseRef(nxJsonConfiguration) }: { readonly base?: string | undefined } = {},
     ) {
-        const location = resolveSharedDataLocation(root);
-        const tree = location.share === 'user' ? join(process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'), 'merge-base', location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
+        const tree = join(dirname(sharedDataDirectory(root, 'cache')), 'merge-base');
         const environment = Record.filterMap(process.env, (value = '') => (!value.includes(delimiter) && `${value}${sep}`.startsWith(`${root}${sep}`) ? Result.succeed(join(tree, relative(root, value))) : Result.failVoid));
         const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined } };
         yield* Runtime.hold(`${tree}.lock`);
