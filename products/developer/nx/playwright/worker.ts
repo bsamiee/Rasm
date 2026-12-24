@@ -11,7 +11,6 @@ import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Sche
 
 const REPORTS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
 const OWN = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((at) => fileURLToPath(at)));
-const MANAGED_CHANNELS = new Set(['chromium', 'chromium-headless-shell']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,16 +18,8 @@ const Server = Schema.Struct({ command: Schema.optional(Schema.String), reuseExi
 const Project = Schema.Struct({
     default: Schema.Boolean,
     fullyParallel: Schema.optional(Schema.Boolean),
-    project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), workers: Schema.optional(Schema.Int), testMatch: Schema.optionalKey(Schema.Unknown), use: Schema.optional(Schema.Unknown), webServer: Schema.Array(Server) }),
+    project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), workers: Schema.optional(Schema.Int), testMatch: Schema.optionalKey(Schema.Unknown), webServer: Schema.Array(Server) }),
 }).pipe(Schema.is, Schema.declare);
-const decodeUse = Schema.decodeUnknownOption(
-    Schema.Struct({
-        channel: Schema.optional(Schema.String),
-        headless: Schema.optional(Schema.Boolean),
-        launchOptions: Schema.optional(Schema.Struct({ channel: Schema.optional(Schema.String), executablePath: Schema.optional(Schema.String), headless: Schema.optional(Schema.Boolean) })),
-        connectOptions: Schema.optional(Schema.Unknown),
-    }),
-);
 const decodeLoader = Schema.decodeUnknownEffect(
     Schema.Struct({
         config: Schema.Struct({ defaultReporter: Schema.String }),
@@ -135,13 +126,9 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, 
             .map(([project, files]) => {
                 const matchers = project.project.testMatch === undefined ? [] : Array.ensure(project.project.testMatch);
                 const { workers = config.workers } = project.project;
-                const use = Option.getOrUndefined(decodeUse(project.project.use));
-                const channel = use?.launchOptions?.channel ?? use?.channel;
-                const headless = (use?.launchOptions?.headless ?? use?.headless) !== false && (channel === undefined || MANAGED_CHANNELS.has(channel)) && use?.launchOptions?.executablePath === undefined && use?.connectOptions === undefined;
                 return {
                     ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']),
                     default: project.default,
-                    headless,
                     closure: projectUtils
                         .buildProjectsClosure([project])
                         .keys()

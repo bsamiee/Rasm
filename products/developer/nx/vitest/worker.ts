@@ -7,18 +7,11 @@ import { Array, Cause, Effect, Formatter, Option, Predicate, Record, Schema, Str
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const MANAGED_CHANNELS = new Set(['chromium', 'chromium-headless-shell']);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeProjectDir = Schema.decodeOption(Schema.Struct({ dir: Schema.NonEmptyString }));
 const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir'], Schema.optionalKey(Schema.String))));
 const decodeStrings = Schema.decodeUnknownOption(Schema.Array(Schema.String));
-const decodeLaunch = Schema.decodeUnknownOption(
-    Schema.Struct({ launchOptions: Schema.optionalKey(Schema.Struct({ channel: Schema.optionalKey(Schema.NonEmptyString), executablePath: Schema.optionalKey(Schema.NonEmptyString), headless: Schema.optionalKey(Schema.Boolean) })), connectOptions: Schema.optionalKey(Schema.Unknown) }),
-);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,11 +54,6 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                     listed: Predicate.isNotNullish(projects),
                     projects: declared.flatMap(({ hidden, viteConfig, projectConfig }) => {
                         const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
-                        const launch = Option.getOrUndefined(decodeLaunch(browser.provider?.options));
-                        const channel = launch?.launchOptions?.channel;
-                        const headless =
-                            !browser.enabled ||
-                            (browser.provider !== undefined && browser.provider.name !== 'preview' && (launch?.launchOptions?.headless ?? browser.headless) && (channel === undefined || MANAGED_CHANNELS.has(channel)) && launch?.launchOptions?.executablePath === undefined && launch?.connectOptions === undefined);
                         return hidden === true || benchmark.enabled
                             ? []
                             : [
@@ -77,7 +65,6 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                                       setup: [...setupFiles, ...Array.ensure(globalSetup)],
                                       written: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],
                                       providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
-                                      headless,
                                       benchmark: { include: [...strings(benchmark.include), ...strings(benchmark.includeSource)], exclude: strings(benchmark.exclude), ...(benchmark.provider !== undefined && { provider: benchmark.provider }) },
                                       test: { include: [...strings(projectConfig.include), ...strings(projectConfig.includeSource)], exclude: strings(projectConfig.exclude) },
                                   },
