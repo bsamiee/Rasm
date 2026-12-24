@@ -117,11 +117,12 @@ struct Configured final : ON_SpaceMorph {
         const auto initial = std::optional{std::pair{at, ON_Xform::IdentityTransformation}};
         const auto result = std::ranges::fold_left(steps, initial, [](const auto& previous, const Step& step) static {
             return previous.and_then([&](const auto& frame) {
-                ON_3dPoint image;
+                ON_3dPoint sampled;
                 ON_3dVector du;
                 ON_3dVector dv;
                 ON_3dVector dw;
-                return step.source->Ev1Der(frame.first, image, du, dv, dw) && image.IsValid() && du.IsValid() && dv.IsValid() && dw.IsValid()
+                const ON_3dPoint image = step.source->MorphPoint(frame.first);
+                return step.source->Ev1Der(frame.first, sampled, du, dv, dw) && image.IsValid() && du.IsValid() && dv.IsValid() && dw.IsValid()
                            ? std::optional{std::pair{image, ON_Xform{ON_3dPoint::Origin, du, dv, dw} * frame.second}}
                            : std::nullopt;
             });
@@ -317,15 +318,14 @@ auto orthonormal_plane(const ON_3dPoint& origin, const ON_3dVector& dx, const ON
 }
 
 auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source) -> std::expected<ON_Plane, values::Rhino_error> {
-    ON_3dPoint evaluated = ON_3dPoint::UnsetPoint;
+    ON_3dPoint sampled;
     ON_3dVector dr;
     ON_3dVector ds;
     ON_3dVector dt;
-    const bool differentiated = morph.Ev1Der(source.origin, evaluated, dr, ds, dt);
-    const ON_3dPoint origin = differentiated && evaluated.IsValid() ? evaluated : morph.MorphPoint(source.origin);
+    const bool differentiated = morph.Ev1Der(source.origin, sampled, dr, ds, dt);
     const double step = std::max(morph.Tolerance(), ON_SQRT_EPSILON * std::max(1.0, source.origin.MaximumCoordinate()));
     const auto tangent = [&](const ON_3dVector& axis) { return differentiated ? axis.x * dr + axis.y * ds + axis.z * dt : morph.MorphVector(source.origin, step * axis) / step; };
-    return values::present(orthonormal_plane(origin, tangent(source.xaxis), tangent(source.yaxis)), values::Rhino_error::declined);
+    return values::present(orthonormal_plane(morph.MorphPoint(source.origin), tangent(source.xaxis), tangent(source.yaxis)), values::Rhino_error::declined);
 }
 
 auto refusal_at(std::optional<std::size_t&> refused) {
