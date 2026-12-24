@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { chmod, constants, cp, lstat, readdir } from 'node:fs/promises';
-import process, { pid, platform } from 'node:process';
+import { platform } from 'node:os';
+import process, { pid } from 'node:process';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Result, Struct } from 'effect';
 import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
@@ -54,7 +55,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* io<unknown>('cp', origin, () => (platform === 'darwin' ? Promise.try(() => execFileSync('/bin/cp', ['-cpR', origin, artifact], { stdio: 'pipe' })) : cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
+                    yield* io<unknown>('cp', origin, () => (platform() === 'darwin' ? Promise.try(() => execFileSync('/bin/cp', ['-cpR', origin, artifact], { stdio: 'pipe' })) : cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
                     yield* own(folder);
                     yield* prepare(artifact, destination);
                     return yield* io('lstat', artifact, () => lstat(artifact));
