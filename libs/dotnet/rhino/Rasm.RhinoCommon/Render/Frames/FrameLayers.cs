@@ -126,7 +126,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         Seq<(ushort Id, Option<string> Name, Vector3 Color)> owners, Option<Camera> view, Option<Camera> registration) {
         RenderWindow.StandardChannels channel = standard.Channel;
         Option<GuideRole> role = toSeq(GuideRole.Items).Find(guide => guide.Channel == standard);
-        PixelPass plane = role.Fold(PixelPass.Of(frame), (input, guide) => guide.Measured(input, frame.Size, Some(meters)));
+        PixelPass plane = role.Fold(PixelPass.Of(frame.Rebased()), (input, guide) => guide.Measured(input, frame.Size, Some(meters)));
         ExrLayer<PixelPass> layer = role.Map(guide => Naming.Guide(guide, plane, view))
             .IfNone(() => new ExrLayer<PixelPass>(channel.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
         Seq<FramePlane<PixelPass>> named = new FramePlane<PixelPass>(FramePlaneKind.Sample, layer).Cons(channel is RenderWindow.StandardChannels.DistanceFromCamera
@@ -137,8 +137,8 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     }
 
     private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, PixelFrame registered)
-        => (layer.Pixels is PixelPass.Image { Source: ImageSource.Frame held }
-                ? IO.pure(held.Data)
+        => (layer.Pixels is PixelPass.Image
+                ? IO.pure(registered)
                 : PassEncoder.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
                     rendered.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear())), block => rendered.Block.CopyTo(block))))
             .Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels));
