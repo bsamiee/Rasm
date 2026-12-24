@@ -34,7 +34,7 @@ Generated paths, which Git ignores:
 |  [01]   | `.venv`, `libs/python/blender/.venv`           | Synced environment of each uv root, `.nix` interpreter GC root         |
 |  [02]   | `$XDG_CACHE_HOME/uv-abi/<abi>`                 | `uv` cache per hash of interpreters, compiler, SDK, native prefix      |
 |  [03]   | `.cache/.build/{ruff,mypy,pytest}`             | Checker caches, under `nx/` per uv root for mypy, per suite for pytest |
-|  [04]   | `.cache/.build/blender/wheels/<project>`       | Registry wheels `pack` downloads, named by SHA-256                     |
+|  [04]   | `$XDG_CACHE_HOME/blender/wheels`               | Registry wheels every `pack` shares, named by SHA-256                  |
 |  [05]   | `.cache/editor-tools`                          | Nix `ruff` and `ty` the editor runs                                    |
 |  [06]   | `.cache/.build/uv/envs/<packages>/<toolchain>` | Nx environments per uv root and set of packages                        |
 |  [07]   | `.cache/.build/blender/environments/<project>` | Environments of `test-host` and hosted `bench` per dependency group    |
@@ -280,7 +280,7 @@ Inference rules:
 - `build` hashes sources and manifests, and of members with a build hook or a compiling backend the interpreter, platform and compiler too
 - `clean -c cache` removes the selected member’s environments, bytecode and tool caches, and on root `rasm` every environment, mypy and pytest cache
 - `pack` reads local wheels from the `build` target of each package the extension reaches
-- `clean -c cache` empties an extension's wheel store and removes environments of a hosted suite
+- `clean` removes archives of every version of an extension, and `-c cache` adds environments of its hosted suite
 - Use `docs/Nx.md` for hashing and selection rules every plugin shares
 
 Diagnostic coverage:
@@ -325,12 +325,14 @@ Release rules:
 
 Extension archives of `pack`:
 - `pack` exports the owning lock to a pylock, omitting packages in the lock's `constraint-dependencies`, which Blender bundles
-- `vendored.py` selects wheels of that pylock through `Pylock.select` per platform of the lock's `required-markers`, keeping each wheel once
+- `vendored.py` selects wheels of that pylock through `Pylock.select` per platform `pack` builds, keeping each wheel once
 - `requires-python`, `minimum-libc-version` and `platform_release` in `required-environments` set the oldest supported system for wheel selection
 - Packages without a fitting wheel stop `pack`, as Blender builds no sdist
 - `vendored.py` stages first-party wheel portions under the extension's private package, out of site-packages, and rewrites `import` statements
 - `pack` keeps member `pyproject.toml` and `uv.lock` out of the stage and writes `platforms` and `wheels` into the staged manifest
-- `pack` builds with `--split-platforms`, one archive per platform the staged manifest lists
+- `pack` builds for the running system's platform, or every platform where the lock lacks it, and `-c release` for every platform
+- `--split-platforms` writes one archive per platform of an extension bundling wheels, and other extensions get one archive
+- Outputs of `pack` name archives of its version and platforms, as a cache hit leaves other files. State `outputs` beside another `platforms`
 - `vendored.py` rewrites archives with fixed member order, times, and modes, so equal inputs give equal bytes
 
 ## [08]-[CHANGES]

@@ -34,6 +34,7 @@ const pack = executor(
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
         platforms: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Blender platforms to package, defaulting to every platform the lock or manifest requires' })),
+        outputs: executor.outputs,
         hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock' })),
         wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory holding downloaded third-party wheels by SHA-256, defaulting to XDG_CACHE_HOME/blender/wheels' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),

@@ -95,6 +95,7 @@ const plugin = Plugin({
             const splitPack = supported.length > 1 && hostPlatforms.length < supported.length;
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
+            const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => located(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (at) => resolveOutput(at, root, projectName));
             const environments = (dir: string, name: string) => resolveOutput(posix.join(context.cacheRoot, 'blender', 'environments', '{projectName}'), dir, name);
             const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
@@ -120,7 +121,7 @@ const plugin = Plugin({
                     [root]: {
                         name: projectName,
                         ...hosted(ownSuites),
-                        clean: { cachePatterns: Array.isReadonlyArrayNonEmpty(ownSuites) ? [escapeGlob(environments(root, projectName))] : [] },
+                        clean: { patterns: [located(outputPath, `${escapeGlob(declared.id)}-*.zip`)], cachePatterns: Array.isReadonlyArrayNonEmpty(ownSuites) ? [escapeGlob(environments(root, projectName))] : [] },
                         ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supported) && { platforms: supported }) } } } }),
                         targets: [
                             {
@@ -131,9 +132,8 @@ const plugin = Plugin({
                                     cache: true,
                                     ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectAt), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
-                                    outputs: [NxWorkspace.fileset(outputPath, '*.zip')],
-                                    options: { outputPath, ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: hostPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    ...(!isProbe && splitPack && { configurations: { release: { platforms: supported } } }),
+                                    options: { outputPath, outputs: archives(hostPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: hostPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
+                                    ...(!isProbe && splitPack && { configurations: { release: { platforms: supported, outputs: archives(supported) } } }),
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
                             },

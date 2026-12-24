@@ -119,11 +119,11 @@ describe('session', () => {
 });
 
 describe('archive', () => {
-    test('is refused as missing beside an earlier version and an unfinished file', async ({ workspace, suites }) => {
+    test('is refused as unwritten by its pack beside an earlier version and an unfinished file', async ({ workspace, suites }) => {
         workspace.write({ [ARCHIVE]: null, 'apps/marker/.marker_tools-1.2.3.zip': 'unfinished' });
         await workspace.zip('apps/marker/marker_tools-1.2.2.zip', { 'blender_manifest.toml': manifest('1.2.2') });
 
-        await expect(suites.run('test-host')).rejects.toThrow('marker-suite:test-host: missing (built platform archive)');
+        await expect(suites.run('test-host')).rejects.toThrow(/of marker-suite:test-host from marker-tools:pack$/v);
         expect(existsSync(join(workspace.root, 'received.json'))).toBe(false);
     });
 

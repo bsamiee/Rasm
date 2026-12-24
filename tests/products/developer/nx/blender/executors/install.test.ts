@@ -15,22 +15,20 @@ vi.mock(import('node:process'), async (actual) => {
     return Object.defineProperties({ ...process }, { platform: { enumerable: true, get: () => machine.platform }, arch: { enumerable: true, get: () => machine.arch } });
 });
 
+const ARCHIVE = 'marker/marker_tools-1.2.3.zip';
 const INSTALLED = 'STATUS Installed "marker_tools"';
 
 const manifest = (platforms: readonly string[], { version = '1.2.3', id = 'marker_tools' } = {}) => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\nplatforms = ${Formatter.formatJson(platforms)}\n`;
 
-const test = Workspace.it.extend('installer', async ({ workspace }) => {
-    const graph = await workspace
-        .install(import.meta.resolve('@rasm/nx-blender/package.json'))
-        .write({ '.gitignore': 'node_modules\n*.zip\n', 'marker/blender_manifest.toml': manifest(['linux-x64', 'macos-arm64']) })
-        .graph(blender);
+const test = Workspace.it.extend('installer', ({ workspace }) => {
+    workspace.install(import.meta.resolve('@rasm/nx-blender/package.json')).write({ '.gitignore': 'node_modules\n*.zip\n', 'marker/blender_manifest.toml': manifest(['linux-x64', 'macos-arm64']) });
     return {
         reporting: (lines: readonly string[] = [INSTALLED], binary = 'blender') => workspace.commands({ [binary]: [`printf '%s\\n' "$@" > '${join(workspace.root, `${binary}.arguments`)}'`, ...lines.map((line) => `printf '%s\\n' '${line}'`)].join('\n') }),
         received: (binary = 'blender') =>
             readFileSync(join(workspace.root, `${binary}.arguments`), 'utf-8')
                 .trim()
                 .split('\n'),
-        run: (overrides?: object) => workspace.execute(install, { graph, project: 'marker_tools', target: 'install' }, overrides),
+        run: async (overrides?: object) => workspace.execute(install, { graph: await workspace.graph(blender), project: 'marker_tools', target: 'install' }, overrides),
     };
 });
 
@@ -38,11 +36,11 @@ const test = Workspace.it.extend('installer', async ({ workspace }) => {
 
 describe('archive choice', () => {
     test.for([
-        { platform: 'linux', arch: 'x64', status: 'Installed', archive: 'marker/marker_tools-linux_x64.zip' },
-        { platform: 'darwin', arch: 'arm64', status: 'Reinstalled', archive: 'marker/marker_tools-macos_arm64.zip' },
+        { platform: 'linux', arch: 'x64', status: 'Installed', archive: 'marker/marker_tools-1.2.3-linux_x64.zip' },
+        { platform: 'darwin', arch: 'arm64', status: 'Reinstalled', archive: 'marker/marker_tools-1.2.3-macos_arm64.zip' },
     ] as const)('installs and enables the archive built for $platform $arch', async ({ platform, arch, status, archive }, { workspace, installer }) => {
         Object.assign(machine, { platform, arch });
-        await Promise.all(Object.entries({ linux_x64: 'linux-x64', macos_arm64: 'macos-arm64' }).map(([suffix, supported]) => workspace.zip(`marker/marker_tools-${suffix}.zip`, { 'blender_manifest.toml': manifest([supported]) })));
+        await Promise.all(Object.entries({ linux_x64: 'linux-x64', macos_arm64: 'macos-arm64' }).map(([suffix, supported]) => workspace.zip(`marker/marker_tools-1.2.3-${suffix}.zip`, { 'blender_manifest.toml': manifest([supported]) })));
         installer.reporting([`STATUS ${status} "marker_tools"`]);
 
         await installer.run();
@@ -56,7 +54,7 @@ describe('archive choice', () => {
         { case: 'another extension', archive: manifest(['linux-x64'], { id: 'other_tools' }) },
     ])('refuses to install when the one archive holds $case', async ({ archive }, { workspace, installer }) => {
         Object.assign(machine, { platform: 'linux', arch: 'x64' });
-        await workspace.zip('marker/marker_tools.zip', { 'blender_manifest.toml': archive });
+        await workspace.zip(ARCHIVE, { 'blender_manifest.toml': archive });
         installer.reporting();
 
         await expect(installer.run()).rejects.toThrow('marker_tools:install: missing (built platform archive)');
@@ -67,7 +65,7 @@ describe('archive choice', () => {
 describe('Blender run', () => {
     test.beforeEach(async ({ workspace }) => {
         Object.assign(machine, { platform: 'linux', arch: 'x64' });
-        await workspace.zip('marker/marker_tools.zip', { 'blender_manifest.toml': manifest(['linux-x64']) });
+        await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest(['linux-x64']) });
     });
 
     test.for([
@@ -78,7 +76,7 @@ describe('Blender run', () => {
     ])('fails with the output of a Blender that exits 0 and $case', async ({ lines }, { installer }) => {
         installer.reporting(lines);
 
-        await expect(installer.run()).rejects.toThrow(`marker_tools.zip: refused (${lines.join('\n')})`);
+        await expect(installer.run()).rejects.toThrow(`marker_tools-1.2.3.zip: refused (${lines.join('\n')})`);
     });
 
     test('takes the binary option over BLENDER_BIN', async ({ workspace, installer }) => {
@@ -90,7 +88,7 @@ describe('Blender run', () => {
 
         const option = installer.received('option-blender');
 
-        expect(option.slice(-2)).toStrictEqual(['-e', join(workspace.root, 'marker/marker_tools.zip')]);
+        expect(option.slice(-2)).toStrictEqual(['-e', join(workspace.root, ARCHIVE)]);
         expect(existsSync(join(workspace.root, 'environment-blender.arguments'))).toBe(false);
 
         await installer.run();

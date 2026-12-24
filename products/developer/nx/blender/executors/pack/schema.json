@@ -6,6 +6,7 @@
         "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative folder where completed archives replace earlier versions of the extension" },
         "workspace": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the owning uv.lock workspace root" },
         "platforms": { "type": "array", "minItems": 1, "description": "Blender platforms to package, defaulting to every platform the lock or manifest requires", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } },
+        "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "hostDistributions": {
             "anyOf": [
                 { "type": "string", "enum": ["constraints"] },
