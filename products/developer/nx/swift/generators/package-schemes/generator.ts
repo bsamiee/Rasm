@@ -22,7 +22,6 @@ const decodeTestPlanReference = Schema.decodeUnknownResult(Schema.Struct({ attri
 const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) }));
 const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
-const decodeFileRefs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ location: Schema.String }) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -128,8 +127,7 @@ const link = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, proj
         onSome: (text) =>
             decodeEvents(text).pipe(
                 Effect.flatMap((events) => selectEvents(events, 'Workspace', 'FileRef')),
-                Effect.flatMap(decodeFileRefs),
-                Effect.map(Array.map(({ attributes }) => attributes.location)),
+                Effect.map(Array.map(({ attributes }) => attributes['location'] ?? '')),
             ),
     });
     const document: Xml.Element = { name: 'Workspace', attributes: { version: '1.0' }, children: [...locations.flatMap((location) => ['\n    ', { name: 'FileRef', attributes: { location }, children: [] }]), '\n'] };

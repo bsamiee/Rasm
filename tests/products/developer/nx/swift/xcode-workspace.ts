@@ -1,21 +1,11 @@
 import { basename, join } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, Formatter, Match, Predicate, Record, Stream } from 'effect';
+import { Effect, Formatter, Predicate, Record, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const plistNode = (value: unknown): Xml.Element =>
-    Match.value(value).pipe(
-        Match.when(Predicate.isBoolean, (flag) => ({ name: flag ? 'true' : 'false', attributes: {}, children: [] })),
-        Match.when(Predicate.isNumber, (num) => ({ name: Number.isInteger(num) ? 'integer' : 'real', attributes: {}, children: [`${num}`] })),
-        Match.when(
-            (input: unknown): input is readonly unknown[] => Array.isArray(input),
-            (items) => ({ name: 'array', attributes: {}, children: items.map(plistNode) }),
-        ),
-        Match.when(Predicate.isReadonlyObject, (record) => ({ name: 'dict', attributes: {}, children: Record.toEntries(record).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) })),
-        Match.orElse((text) => ({ name: 'string', attributes: {}, children: [globalThis.String(text)] })),
-    );
+const plistNode = (value: unknown): Xml.Element => (Predicate.isReadonlyObject(value) ? { name: 'dict', attributes: {}, children: Record.toEntries(value).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) } : { name: 'string', attributes: {}, children: [`${value}`] });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

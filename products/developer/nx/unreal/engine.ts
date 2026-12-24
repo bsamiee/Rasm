@@ -23,9 +23,6 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
     get digest() {
         return hash('sha256', this.identity);
     }
-    get binaries() {
-        return join(this.root, 'Engine', 'Binaries', this.host);
-    }
     get scripts() {
         return buildFile(this.root, 'BatchFiles');
     }
