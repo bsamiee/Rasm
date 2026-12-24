@@ -35,6 +35,8 @@ internal static unsafe class ComponentContent {
             (SectionStyle left, SectionStyle right) => SectionStyleSame(left, right),
             (GeometryBase left, GeometryBase right) => left.GetType() == right.GetType()
                 && GeometryBase.GeometryEquals(left, right)
+                && ((left, right) is not (ClippingPlaneSurface clip, ClippingPlaneSurface other) || (ClipParticipation.Of(clip) == ClipParticipation.Of(other)
+                    && clip.Depth == other.Depth && toHashSet(clip.ViewportIds()) == toHashSet(other.ViewportIds())))
                 && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
                 && UserDataSame(left, right),
             (PageViewGroup left, PageViewGroup right) => PageViewGroupSame(left, right),
