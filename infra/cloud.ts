@@ -96,10 +96,9 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [OUTPUTS]
 
-    const createLoginItem = ({ accessKeyId, secretAccessKey, endpoint }: Pick<ReturnType<typeof createR2Credentials>, 'accessKeyId' | 'secretAccessKey' | 'endpoint'>) => ({ category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin });
     const items = {
         PREVIEW_CA: { category: 'secure_note', noteValue: root.certPem },
-        NIX_CACHE_R2_ACCESS_KEY: createLoginItem(nixCache),
+        NIX_CACHE_R2_ACCESS_KEY: { category: 'login', username: nixCache.accessKeyId, password: nixCache.secretAccessKey, url: nixCache.endpoint.origin },
         CLOUDFLARE_DNS_TOKEN: { category: 'password', password: dnsToken.value },
         NIKS3_TOKEN: { category: 'password', passwordRecipes: [{ length: 64, digits: true, symbols: false }] },
     } satisfies Partial<Record<keyof Inventory['secretReferences'], Omit<ItemArgs, 'vault' | 'title'>>>;
