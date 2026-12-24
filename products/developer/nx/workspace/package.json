@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Nx plugin inferring the workspace root project with artifact cleanup, upgrades, and task execution metrics and CI summaries",
+    "description": "Nx plugin inferring the workspace root project with artifact cleanup, upgrades, and telemetry of task runs",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -13,7 +13,6 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./record": "./record.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
