@@ -11,7 +11,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Bytes, Cache, Cause, Data, Effect, Exit, FileSystem, Filter, Function, identity, Match, Option, type PlatformError, Predicate, Record, Ref, Schema, Sink, String, Struct } from 'effect';
+import { Array, Bytes, Cache, Cause, Console, Data, Effect, Exit, FileSystem, Filter, Function, identity, Match, Option, pipe, type PlatformError, Predicate, Record, Ref, Schema, Sink, String, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -123,7 +123,6 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         const { workspaceRoot, tree } = this;
         const cwd = join(workspaceRoot, tree);
         const shell = { cwd, env: { NINJA_STATUS: '[%f/%t] ', ...this.environment } };
-        const live = { ...shell, stdout: tee('stdout'), stderr: tee('stderr') };
         return Effect.gen({ self: this }, function* () {
             const presets = yield* this.presets;
             const fs = yield* FileSystem.FileSystem;
@@ -140,20 +139,20 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             yield* kept ? Effect.void : fs.remove(join(folder, markers), { recursive: true, force: true });
             yield* Effect.forEach([...presets.caches(preset), join(folder, markers), queries], (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queries, kind), ''), { ...UNBOUNDED, discard: true });
-            yield* run(current ? ['cmake', '--build', folder, '--target', 'build.ninja'] : ['cmake', '--preset', preset, ...(kept ? [] : ['--fresh']), ...(presets.tidy(preset).length > 0 ? ['-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'] : []), ...args], live);
+            yield* run(current ? ['cmake', '--build', folder, '--target', 'build.ninja'] : ['cmake', '--preset', preset, ...(kept ? [] : ['--fresh']), ...(presets.tidy(preset).length > 0 ? ['-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'] : []), ...args], shell).pipe(Effect.tap(({ stdout, stderr }) => say(`${stdout}${stderr}`)));
             yield* presets.generator(preset) === 'Ninja' ? run(['ninja', '-C', folder, '-t', 'cleandead'], shell) : Effect.void;
             yield* fs.writeFileString(join(folder, markers, preset), settings);
             const parent = dirname(folder);
             const retired = (yield* fs.glob(posix.join('*', markers, '*'), { root: parent })).filter((at) => !presets.declared.has(basename(at))).map((at) => resolve(parent, at.slice(0, at.indexOf(owned))));
             yield* Effect.forEach(retired, (at) => Effect.andThen(Runtime.hold(join(at, owned, 'build.lock')), fs.remove(at, { recursive: true, force: true })), { discard: true });
-            return { cwd, live, shell, presets, folder };
+            return { cwd, shell, presets, folder };
         });
     }
 
     open(preset: string, build: readonly string[] = []) {
         const { workspaceRoot } = this;
         return Effect.gen({ self: this }, function* () {
-            const { cwd, live, shell, presets, folder } = yield* this.configure(preset);
+            const { cwd, shell, presets, folder } = yield* this.configure(preset);
             const { ninja, rules, projects, targets, fixes, ...configured } = yield* loadReply(workspaceRoot, cwd, folder, presets.configuration(build));
             const located = (at: string) => NxWorkspace.relativize(folder, resolve(folder, at));
             const analyzing = presets.tidy(preset).length > 0;
@@ -170,10 +169,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 const observe = Effect.fnUntraced(function* (chunk: string) {
                     const held = yield* Ref.get(progress);
                     const parts = `${held.tail}${chunk}`.split(STEP);
-                    const finished = parts
-                        .slice(0, -1)
-                        .flatMap(stepsOf)
-                        .filter(({ failed }) => failed.length === 0);
+                    const finished = parts.slice(0, -1).flatMap(stepsOf).filter(isFinished);
+                    yield* say(finished.map(Struct.get('text')).join(''));
                     const done = Record.union(held.done, tally(finished.map(Struct.get('name'))), (a, b) => a + b);
                     const [complete, rest] = Array.partition(
                         held.waiting,
@@ -182,7 +179,32 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     yield* Ref.set(progress, { tail: parts.at(-1) ?? '', done, waiting: rest });
                     yield* Effect.forEach(complete, ({ member }) => report(member, Exit.succeed('')), { discard: true });
                 });
-                const built = yield* run(command, { ...live, stdout: tee('stdout', observe) }).pipe(Effect.as(''), Effect.exit);
+                const decoder = new TextDecoder();
+                const observed = Sink.foldArray(
+                    () => new Uint8Array(),
+                    Function.constFalse,
+                    (_, chunks: Array.NonEmptyReadonlyArray<Uint8Array>) => pipe(Bytes.concat(chunks), (bytes) => Effect.as(observe(decoder.decode(bytes, { stream: true })), bytes)),
+                );
+                const built = yield* run(command, { ...shell, stdout: observed }).pipe(
+                    Effect.tap(({ stderr }) => say(stderr)),
+                    Effect.catchTag('ExitError', (error) =>
+                        ExitError.of({
+                            ...error,
+                            stdout: error.stdout
+                                .split(STEP)
+                                .filter((text) => !stepsOf(text).some(isFinished))
+                                .join(''),
+                        }),
+                    ),
+                    Effect.as(''),
+                    Effect.exit,
+                );
+                yield* say(
+                    stepsOf((yield* Ref.get(progress)).tail)
+                        .filter(isFinished)
+                        .map(Struct.get('text'))
+                        .join(''),
+                );
                 const failures = Exit.match(built, { onFailure: (cause) => cause.reasons.filter(Cause.isFailReason).map(Struct.get('error')).filter(Schema.is(ExitError)), onSuccess: () => [] }).flatMap((error) =>
                     stepsOf(error.stdout).flatMap(({ text, failed }) => Array.fromNullishOr(failed[0]).map((output) => ({ error, text, failed, root: artifacts.get(located(output)) ?? findProjectForPath(located(output), folders) }))),
                 );
@@ -207,7 +229,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 );
             });
             return {
-                live,
+                shell,
                 ...configured,
                 member: ({ name, data: { root } }: ProjectGraphProjectNode) =>
                     Effect.map(
@@ -229,7 +251,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     const command = ['cmake', '--build', ...args, '--target', ...Array.dedupe(members.flatMap(Struct.get('units'))), ...forwarded] as const;
                     return ninja && members.length > 1
                         ? buildTogether([...command, ...(forwarded.includes('--') ? [] : ['--']), '-k', '0'], members, report)
-                        : run(command, live).pipe(
+                        : run(command, shell).pipe(
                               Effect.map(({ stdout, stderr }) => stdout + stderr),
                               Effect.exit,
                               Effect.map((exit) => members.map((member) => ({ member, exit }))),
@@ -243,15 +265,15 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         return Effect.gen({ self: this }, function* () {
             const fs = yield* FileSystem.FileSystem;
             const { values } = parseArgs({ args: [...flags], strict: false, options: { prefix: { type: 'string' } } });
-            const { live, configuration, installPrefix, ...configured } = yield* this.open(configure, build);
+            const { shell, configuration, installPrefix, ...configured } = yield* this.open(configure, build);
             const member = yield* configured.member(project);
             const selected = String.isNonEmpty(configuration) ? ['--config', configuration] : [];
-            yield* Effect.forEach(build === undefined || member.units.length === 0 ? [] : yield* configured.build([...build, ...selected], [member]), Struct.get('exit'), { discard: true });
-            const prefix = resolve(live.cwd, typeof values.prefix === 'string' ? values.prefix : yield* Effect.fromOption(installPrefix, () => NxError.of({ _tag: 'Missing', expected: 'CMAKE_INSTALL_PREFIX or --prefix' }, project.name)));
+            yield* Effect.forEach(build === undefined || member.units.length === 0 ? [] : yield* configured.build([...build, ...selected], [member]), ({ exit }) => Effect.flatMap(exit, say), { discard: true });
+            const prefix = resolve(shell.cwd, typeof values.prefix === 'string' ? values.prefix : yield* Effect.fromOption(installPrefix, () => NxError.of({ _tag: 'Missing', expected: 'CMAKE_INSTALL_PREFIX or --prefix' }, project.name)));
             const stage = yield* fs.makeTempDirectoryScoped();
             const windows = process.platform === 'win32';
             const staged = join(stage, windows ? 'payload' : prefix);
-            yield* run(['cmake', '--install', member.directory, ...selected, ...flags, ...(windows ? ['--prefix', staged] : [])], { ...live, env: { ...live.env, DESTDIR: windows ? '' : stage } });
+            yield* run(['cmake', '--install', member.directory, ...selected, ...flags, ...(windows ? ['--prefix', staged] : [])], { ...shell, env: { ...shell.env, DESTDIR: windows ? '' : stage } }).pipe(Effect.tap(({ stdout, stderr }) => say(`${stdout}${stderr}`)));
             return { prefix, staged };
         });
     }
@@ -262,18 +284,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
 const tally = (names: readonly string[]): Record.ReadonlyRecord<string, number> => Record.map(Array.groupBy(names, identity), Array.length);
 const stepsOf = (output: string) => output.split(STEP).flatMap((text) => Array.fromNullishOr(/^\[\d+\/\d+\] (?<name>.*)/v.exec(text)?.groups?.['name']).map((name) => ({ name, text, failed: /^FAILED: (?:\[code=\d+\] )?(?<outputs>.*)$/mv.exec(text)?.groups?.['outputs']?.trim().split(' ') ?? [] })));
 
-const tee = (channel: 'stdout' | 'stderr', observe: (text: string) => Effect.Effect<void> = () => Effect.void) => {
-    const decoder = new TextDecoder();
-    return Sink.foldArray(
-        () => new Uint8Array(),
-        Function.constFalse,
-        (_, chunks: Array.NonEmptyReadonlyArray<Uint8Array>) => {
-            const bytes = Bytes.concat(chunks);
-            process[channel].write(bytes);
-            return Effect.as(observe(decoder.decode(bytes, { stream: true })), bytes);
-        },
-    );
-};
+const isFinished = ({ failed }: ReturnType<typeof stepsOf>[number]) => failed.length === 0;
+const say = (text: string) => (String.isEmpty(text.trim()) ? Effect.void : Console.log(text.trimEnd()));
 
 // --- [PRESETS]
 
