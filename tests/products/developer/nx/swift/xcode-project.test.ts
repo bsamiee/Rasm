@@ -40,15 +40,15 @@ describe(XcodeProject.analyze, () => {
         } = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
 
         expect({ failures, inputs: viewer?.inputs, projects: viewer?.projects, products: viewer?.products, buildFiles: viewer?.buildFiles, archive: viewer?.schemes[0]?.archive, plans: viewer?.schemes[0]?.plans, members: apps?.projects }).toStrictEqual({
-            failures: {},
+            failures: [],
             inputs: ['Configs/Base.xcconfig', 'Configs/Shared.xcconfig', 'Debug.entitlements', 'Info.plist', 'Performance.xctestplan', 'Signing/Release.entitlements', 'Viewer.xctestplan'],
             projects: ['Core', 'Unlinked'],
             products: { Core: ['CoreKit'], Unlinked: [] },
             buildFiles: ['Sources'],
             archive: { configuration: 'Release', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             plans: [
-                { name: 'Viewer', default: true, entries: [{ container: 'Viewer.xcodeproj', target: 'ViewerTests' }] },
-                { name: 'Performance', default: false, entries: [] },
+                { file: 'Viewer.xctestplan', name: 'Viewer', default: true, entries: [{ container: 'Viewer.xcodeproj', target: 'ViewerTests' }] },
+                { file: 'Performance.xctestplan', name: 'Performance', default: false, entries: [] },
             ],
             members: ['Viewer.xcodeproj'],
         });
@@ -72,7 +72,7 @@ describe(XcodeProject.analyze, () => {
         const { failures, containers } = await Runtime(XcodeProject.analyze(workspace.root, [`${container}/project.xcproj`]));
 
         expect(containers).toStrictEqual([]);
-        expect(failures[container]).toMatch(failure);
+        expect(failures.map(({ error }) => error.message)).toStrictEqual([expect.stringMatching(failure)]);
     });
 
     test.for([

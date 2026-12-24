@@ -4,7 +4,7 @@ import { join, matchesGlob, relative, resolve } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { Array, Formatter, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Predicate, Record, Result, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
@@ -95,16 +95,14 @@ describe('hashes before and after an edit', () => {
         { case: 'a Markdown file in an Xcode project folder', written: { 'apps/Viewer/README.md': '# Viewer\n' }, edited: { 'apps/Viewer/README.md': '# Viewer, edited\n' }, changed: [], kept: [{ project: 'Viewer', target: 'build', configuration: 'debug' }] },
         {
             case: 'the Info.plist an executable excludes from compilation',
-            written: {},
             edited: { 'apps/Tool/Info.plist': '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.0.1</string></dict></plist>\n' },
             changed: [{ project: 'Tool', target: 'pack' }],
             kept: [{ project: 'Fixture-Package', target: 'build' }],
         },
-        { case: 'a file of a folder an executable excludes', written: {}, edited: { 'apps/Tool/server/main.ts': 'console.log("edited");\n' }, changed: [], kept: [{ project: 'Fixture-Package', target: 'build' }] },
-        { case: 'a test target source', written: {}, edited: { 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' }, changed: [{ project: 'Fixture-Package', target: 'test' }], kept: [{ project: 'Fixture-Package', target: 'build' }] },
+        { case: 'a file of a folder an executable excludes', edited: { 'apps/Tool/server/main.ts': 'console.log("edited");\n' }, changed: [], kept: [{ project: 'Fixture-Package', target: 'build' }] },
+        { case: 'a test target source', edited: { 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' }, changed: [{ project: 'Fixture-Package', target: 'test' }], kept: [{ project: 'Fixture-Package', target: 'build' }] },
         {
             case: 'a module no product links',
-            written: {},
             edited: { 'libs/Loose/Loose.swift': 'public let loose = 1\n' },
             changed: [{ project: 'Fixture-Package', target: 'build' }],
             kept: [
@@ -114,7 +112,6 @@ describe('hashes before and after an edit', () => {
         },
         {
             case: 'a module each product links',
-            written: {},
             edited: { 'libs/Core/Core.swift': 'public func one() -> Int { 2 }\n' },
             changed: [
                 { project: 'Tool', target: 'pack' },
@@ -122,50 +119,33 @@ describe('hashes before and after an edit', () => {
             ],
             kept: [],
         },
-    ])('rehashes only the tasks reading $case on its edit', async ({ written, edited, changed, kept }, { workspace, xcode }) => {
+        {
+            case: 'the default test plan of a workspace scheme',
+            plans: ['Fixture'],
+            written: { 'Fixture.xctestplan': '{ "testTargets": [{ "target": { "containerPath": "container:", "identifier": "CoreTests" } }] }' },
+            edited: { 'Fixture.xctestplan': '{ "testTargets": [{ "target": { "containerPath": "container:", "identifier": "CoreTests" } }], "version": 1 }' },
+            changed: [{ project: 'Fixture-Package', target: 'test' }],
+            kept: [{ project: 'Fixture-Package', target: 'build' }],
+        },
+        {
+            case: 'a test target of a standalone package',
+            manifests: { 'standalone/Package.swift': 'let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n' },
+            written: { 'standalone/Sources/cli/main.swift': 'print("cli")\n', 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n' },
+            edited: { 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' },
+            changed: [{ project: 'Standalone', target: 'test' }],
+            kept: [{ project: 'Standalone', target: 'build' }],
+        },
+    ])('rehashes only the tasks reading $case on its edit', async ({ manifests = {}, plans = [], written, edited, changed, kept }, { workspace, xcode, swiftpm, scheme }) => {
         const hashes = async () => {
             const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
             return Promise.all([...changed, ...kept].map((task) => workspace.hashed({ graph, ...task })));
         };
-        workspace.write({ ...xcode, ...written });
+        workspace.write({ ...xcode, ...swiftpm(manifests), ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], tests: ['CoreTests'], plans, projects: ['apps/Viewer/Viewer.xcodeproj'] }), ...written });
         const before = await hashes();
         workspace.write(edited);
         const after = await hashes();
 
         expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([...changed.map(() => true), ...kept.map(() => false)]);
-    });
-
-    it('rehashes the test task of a workspace scheme and keeps its build on an edit to its default test plan', async ({ workspace, xcode, scheme }) => {
-        const plan = (name: string) => Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name, options: {} }], defaultOptions: {}, testTargets: [{ target: { containerPath: 'container:', identifier: 'CoreTests', name: 'CoreTests' } }], version: 1 });
-        const hashes = async () => {
-            const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-            return Promise.all(['build', 'test'].map((target) => workspace.hashed({ graph, project: 'Fixture-Package', target })));
-        };
-        workspace.write({ ...xcode, ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], plans: ['Fixture'], projects: ['apps/Viewer/Viewer.xcodeproj'] }), 'Fixture.xctestplan': plan('Test Scheme Action') });
-        const before = await hashes();
-        workspace.write({ 'Fixture.xctestplan': plan('Edited') });
-
-        const after = await hashes();
-
-        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([false, true]);
-    });
-
-    it('rehashes the test of a standalone package and keeps its build on an edit to a test target source', async ({ workspace, swiftpm }) => {
-        const hashes = async () => {
-            const graph = await workspace.graph(swiftPlugin);
-            return Promise.all(['build', 'test'].map((target) => workspace.hashed({ graph, project: 'Standalone', target })));
-        };
-        workspace.write({
-            ...swiftpm({ 'standalone/Package.swift': 'let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n' }),
-            'standalone/Sources/cli/main.swift': 'print("cli")\n',
-            'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',
-        });
-        const before = await hashes();
-        workspace.write({ 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' });
-
-        const after = await hashes();
-
-        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([false, true]);
     });
 
     it('rehashes the release pack of an application on an edit to the ExportOptions plist the plugin names, handing that plist to the pack', async ({ workspace, xcode, plist }) => {

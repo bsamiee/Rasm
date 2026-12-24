@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
@@ -70,12 +71,12 @@ printf '<rss />' > "$last/appcast.xml"
         await expect(released()).resolves.toMatchObject({ success: true });
     });
 
-    it.for(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'])('skips publishing without reading the feed where %s is unset', async (credential, { workspace, released }) => {
+    it.for(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'])('refuses publishing without reading the feed where %s is unset', async (credential, { workspace, released }) => {
         const fetched = vi.spyOn(globalThis, 'fetch');
         vi.stubEnv(credential, undefined);
         workspace.commands({ rclone: 'exit 1', generate_appcast: 'exit 1' });
 
-        await expect(released()).resolves.toMatchObject({ success: true });
+        await expect(released()).rejects.toSatisfy(matchError(new RegExp(`${credential} not set`, 'v')));
         expect(fetched).not.toHaveBeenCalled();
     });
 });

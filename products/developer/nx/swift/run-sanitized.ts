@@ -10,8 +10,6 @@ import type { ChildProcess, CommandLine } from 'effect/process';
 
 const CALLER_SETTINGS = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
 const LOCKED_FLAGS = ['-derivedDataPath', '-clonedSourcePackagesDirPath', '-testProductsPath'] as const;
-const XCODE_BUILD_ACTIONS = new Set(['build', 'analyze', 'archive', 'install', 'build-for-testing']);
-const WHITESPACE = /\s/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,16 +30,8 @@ const runSanitized = Object.assign(
         const locks = Array.dedupe(LOCKED_FLAGS.flatMap(named)).toSorted();
         yield* Effect.forEach(locks, (at) => Runtime.hold(`${at}.lock`), { discard: true });
         const staged = products === undefined ? undefined : join(yield* fs.makeDirectory(dirname(products), { recursive: true }).pipe(Effect.andThen(fs.makeTempDirectoryScoped({ directory: dirname(products) }))), basename(products));
-        const destination = argv.lastIndexOf('-testProductsPath');
-        const prefixMapping =
-            options?.cwd !== undefined && basename(argv[0]) === 'xcodebuild' && argv.some((word) => Predicate.isString(word) && XCODE_BUILD_ACTIONS.has(word)) && !argv.some((word) => Predicate.isString(word) && word.startsWith('SWIFT_OTHER_PREFIX_MAPPINGS='))
-                ? yield* fs.realPath(options.cwd).pipe(
-                      Effect.orElseSucceed(() => resolve(options.cwd ?? '.')),
-                      Effect.map((realRoot) => (WHITESPACE.test(realRoot) ? Array.empty<string>() : [`SWIFT_OTHER_PREFIX_MAPPINGS=${realRoot}=/^checkout`])),
-                  )
-                : Array.empty<string>();
-        const args = staged === undefined ? argv.slice(1) : argv.slice(1).with(destination, staged);
-        const result = yield* run([argv[0], ...args, ...prefixMapping], { ...options, env: yield* sanitizedEnv(options?.env) });
+        const args = staged === undefined ? argv.slice(1) : argv.slice(1).with(argv.lastIndexOf('-testProductsPath'), staged);
+        const result = yield* run([argv[0], ...args], { ...options, env: yield* sanitizedEnv(options?.env) });
         yield* products !== undefined && staged !== undefined ? install([[staged, products]]) : Effect.void;
         return result;
     }, Effect.scoped),
