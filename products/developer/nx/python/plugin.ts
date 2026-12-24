@@ -153,7 +153,7 @@ const plugin = Plugin({
             const configPaths = Array.cartesianWith(Array.dedupe([...candidateRoots, ...localRoots].flatMap(NxWorkspace.ancestorsOrSelf)), [...CONFIGS], posix.join);
             const metaPaths = Array.cartesianWith(candidateRoots, ['project.json', 'package.json', '__init__.py', ...context.options.hostedManifests], posix.join);
             const hostedGlobs = Array.cartesianWith([...localRoots], context.options.hostedManifests, (at, m) => posix.join(escapeGlob(at), '**', escapeGlob(m)));
-            const sources = [escapeGlob(lock), escapeGlob(posix.join(root, 'uv.toml')), ...[...configPaths, ...metaPaths].map(escapeGlob), ...hostedGlobs];
+            const sources = [escapeGlob(posix.join(root, 'uv.toml')), ...[...configPaths, ...metaPaths].map(escapeGlob), ...hostedGlobs];
             const files = new Set((yield* context.glob(sources)).flat());
             const toParse = [...files].filter((at) => CONFIGS.has(posix.basename(at)) && at !== rootManifest);
             const tables = new Map<string, unknown>([...rootEntries, ...(yield* parseManyWith(fs, context.workspaceRoot, toParse, lock))]);

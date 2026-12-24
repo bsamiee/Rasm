@@ -770,11 +770,12 @@ const plugin = Plugin({
         const tracked = {
             sources: [CONTAINERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [CONTAINERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
-            installed: [...reader.installed, ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
+            installed: [...(missing ? ['/var/db/xcode_select_link', '/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : reader.installed), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
             environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
+            executables: missing ? ['swift'] : [],
         };
         const lead = configFiles.find((file) => !failures.has(file));
-        return (file: string) => UndefinedOr.match(failures.get(file), { onDefined: Effect.fail, onUndefined: () => Effect.succeed({ ...(!missing && tracked), ...(file === lead && stated) }) });
+        return (file: string) => UndefinedOr.match(failures.get(file), { onDefined: Effect.fail, onUndefined: () => Effect.succeed({ ...tracked, ...(file === lead && stated) }) });
     }),
 });
 

@@ -41,7 +41,7 @@ const plugin = Plugin({
     technology: 'vite',
     options: Options,
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, unregistered, glob, generatorAt, codegen } = context;
+        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, glob, generatorAt, codegen } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         const packages = yield* Cache.make({
             capacity: Infinity,
@@ -136,7 +136,7 @@ const plugin = Plugin({
                           environment: ['NODE_ENV', ...environments.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
                       };
                   })
-                : unregistered(root);
+                : {};
         };
     }),
 });

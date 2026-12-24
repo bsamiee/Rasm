@@ -33,7 +33,7 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
+        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -54,7 +54,6 @@ const plugin = Plugin({
                           task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput, variables: { PLAYWRIGHT_OUTPUT_DIR: join(workspaceRoot, resolvedOutput) } }) },
                           specifiers: ['@playwright/test', ...declaredPackages],
                           codegen: targetName('codegen'),
-                          extraSources: [posix.join(home, 'package.json')],
                       });
                       const resolved = config.evaluated;
                       const hasWebServer = resolved.webServerCount > 0;
@@ -154,7 +153,7 @@ const plugin = Plugin({
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),
                       };
                   })
-                : unregistered(home);
+                : {};
         };
     },
 });

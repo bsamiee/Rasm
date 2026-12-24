@@ -1,5 +1,4 @@
 import { join, posix } from 'node:path';
-import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
@@ -19,12 +18,12 @@ const plugin = Plugin({
     technology: 'uxp',
     versionActions: true,
     nodes:
-        (_missed, { workspaceRoot, options, isProject, readProjectName, targetName, executor, pack, install, unregistered }) =>
+        (_missed, { workspaceRoot, options, readProjectName, targetName, executor, pack, install }) =>
         (file) =>
             FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))).pipe(
                 Effect.flatMap((text) =>
                     Option.match(Marker(text), {
-                        onNone: () => Effect.succeed<ReturnType<typeof unregistered>>({ sources: [escapeGlob(file)] }),
+                        onNone: () => Effect.succeed({}),
                         onSome: ({ addon }) =>
                             NxWorkspace.decode(
                                 UxpManifest.Package,
@@ -57,7 +56,6 @@ const plugin = Plugin({
                                                 ],
                                             },
                                         },
-                                        ...(isProject(root) ? { sources: [escapeGlob(file)] } : unregistered(root, [escapeGlob(file)])),
                                     };
                                 }),
                             ),

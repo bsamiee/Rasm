@@ -13,7 +13,7 @@ const plugin = Plugin({
     options: Schema.Struct({ outputPath: Plugin.outputPath, marketplace: Manifest.MarketplaceFile }),
     technology: 'claude-code',
     versionActions: true,
-    nodes: (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, unregistered, pack, install }) =>
+    nodes: (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, pack, install }) =>
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = Manifest.root(file);
@@ -51,7 +51,7 @@ const plugin = Plugin({
                         },
                     }),
                 },
-                ...(registered ? { sources: [escapeGlob(file)] } : unregistered(root, [escapeGlob(file)])),
+                sources: [escapeGlob(posix.join(root, 'package.json'))],
                 listings: [escapeGlob(marketplace), posix.join(escapeGlob(root), 'vite.config.{ts,mts,cts,js,mjs,cjs}')],
             };
         }),

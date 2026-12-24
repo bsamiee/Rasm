@@ -84,19 +84,16 @@ const plugin = Plugin({
                       return {
                           projects,
                           warnings,
-                          sources: [
-                              escapeGlob(configFile),
-                              ...Array.dedupe([...manifests, ...groups.flatMap(Struct.get('manifests'))])
-                                  .filter(NxWorkspace.isWorkspacePath)
-                                  .flatMap(sources),
-                          ],
+                          sources: Array.dedupe([...manifests, ...groups.flatMap(Struct.get('manifests'))])
+                              .filter(NxWorkspace.isWorkspacePath)
+                              .flatMap(sources),
                           listings: Array.dedupe([...options.checks, ...packages.flatMap(Struct.get('listings')), ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
                           installed: reader.installed,
                           environment: Array.dedupe([...Metal.variables, ...SwiftPackage.environment]),
                       };
                   };
               })
-            : (configFile: string) => ({ sources: [escapeGlob(configFile)] }),
+            : () => ({}),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

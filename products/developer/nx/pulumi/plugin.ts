@@ -32,7 +32,7 @@ const plugin = Plugin({
     technology: 'pulumi',
     options: Schema.Struct({}),
     nodes: (_missed, context) => {
-        const { workspaceRoot, isProject, input, targetName, readProjectName, glob, unregistered } = context;
+        const { workspaceRoot, isProject, input, targetName, readProjectName, glob } = context;
         const jsonCache: NonNullable<Parameters<typeof Plugin.configInputs>[0]['jsonCache']> = new Map();
         const build = targetName('build');
         const codegen = targetName('codegen');
@@ -72,7 +72,7 @@ const plugin = Plugin({
             return yield* Option.match(
                 Option.flatMapNullishOr(manifest, (stated) => UndefinedOr.map(stated.main, (main) => ({ stated, main }))),
                 {
-                    onNone: () => Effect.succeed({ sources: [file, manifestFile].map(escapeGlob) }),
+                    onNone: () => Effect.succeed<Plugin['NodeResult']>({}),
                     onSome: Effect.fnUntraced(function* ({ stated: { nx, ...pkg }, main }) {
                         const entry = posix.join(root, main);
                         const { appConfig, assets } = nx.metadata.pulumi;
@@ -142,7 +142,7 @@ const plugin = Plugin({
                         ]);
                         return {
                             projects: { [root]: programProject, ...hostedProjects },
-                            sources: Array.dedupe([file, manifestFile, posix.join(root, 'project.json'), entry, ...inspected.loaded, ...inspected.config.tsconfigs, ...hosted.flatMap((host) => [host.file, host.configFile, ...host.loaded, ...host.config.tsconfigs])].map(escapeGlob)),
+                            sources: Array.dedupe([entry, ...inspected.loaded, ...inspected.config.tsconfigs, ...hosted.flatMap((host) => [host.file, host.configFile, ...host.loaded, ...host.config.tsconfigs])].map(escapeGlob)),
                             listings: appConfig === undefined ? [] : [`**/${escapeGlob(appConfig)}`],
                             installed: Array.dedupe([...inspected.installed, ...compiler.pipe(Option.map(Struct.get('installed')), Option.toArray), ...hosted.flatMap(Struct.get('installed'))]),
                         };
@@ -152,7 +152,7 @@ const plugin = Plugin({
         });
         return (file: string) => {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
-            return isProject(root) ? buildNode(file, root) : unregistered(root, [escapeGlob(file)]);
+            return isProject(root) ? buildNode(file, root) : {};
         };
     },
 });

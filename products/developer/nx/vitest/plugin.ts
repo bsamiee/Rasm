@@ -50,14 +50,12 @@ const plugin = Plugin({
         return (file: string) => {
             const folder = posix.dirname(file);
             const isVitestFile = posix.parse(file).name === 'vitest.config';
-            const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');
             return !isVitestFile && configFiles.some((other) => posix.dirname(other) === folder && posix.parse(other).name === 'vitest.config')
-                ? { sources: [escapeGlob(file)], listings: [siblingVitest] }
+                ? {}
                 : Effect.gen(function* () {
                       const config = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, task: { pluginName }, specifiers: isVitestFile ? ['vitest'] : ['vitest', 'vite'] });
-                      const siblingListings = isVitestFile ? [] : [siblingVitest];
                       return yield* Option.match(config.evaluated.suite, {
-                          onNone: () => Effect.succeed({ sources: config.sources, listings: siblingListings, installed: config.installed, environment: ['NODE_ENV'] }),
+                          onNone: () => Effect.succeed({ sources: config.sources, installed: config.installed, environment: ['NODE_ENV'] }),
                           onSome: Effect.fnUntraced(function* (suite) {
                               const scope = (home: string, pattern: string) => {
                                   const [ups, down] = Array.span(posix.normalize(normalizePath(pattern)).split('/'), (part) => part === '..');
@@ -195,7 +193,6 @@ const plugin = Plugin({
                                   installed: Array.dedupe([...config.installed, ...evaluatedSuites.flatMap(Struct.get('installed'))]),
                                   sources: Array.dedupe([...config.sources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob), ...NxWorkspace.MANIFESTS]),
                                   listings: Array.dedupe([
-                                      ...siblingListings,
                                       ...patternListings,
                                       ...prepared.map(({ root }) => posix.join(escapeGlob(root), 'playwright.config.{js,mjs,ts,cjs,mts,cts}')),
                                       ...[...NxWorkspace.ancestors(file), ...projects.flatMap(({ folders, root }) => folders.filter((at) => at !== root))].flatMap((at) => ['package.json', 'project.json'].map((name) => escapeGlob(posix.join(at, name)))),
