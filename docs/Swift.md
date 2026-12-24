@@ -235,7 +235,7 @@ Inference rules:
 - `archive` writes each scheme's `.xcarchive` for `pack` to consume
 - Executors hold a lock on the DerivedData and test products an `xcodebuild` run names, so one run at a time writes each
 - Xcode and benchmark `build` run uncached, as their products stay in the incremental state of `xcodebuild` and SwiftPM
-- `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each source for SwiftLint
+- `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each module for SwiftLint
 - Xcode prints compiler calls only during compilation. `-showBuildSettingsForIndex` omits package modules
 - `Rasm-Package:check` joins that analysis with SwiftLint for each module, including app libraries. Edits reach every dependent module
 - Analyze only sources the app target compiles itself (`RelayMain.swift`). Xcode copies and signs all embedded files for this analysis
@@ -278,7 +278,7 @@ Commands:
 - `nx bench <benchmark target>` -> compares one suite with the merge base of HEAD. Use `docs/benchmarks/swift.md` for benchmark configurations
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock and resolves through `xcodebuild`
-- `nx clean Rasm-Package` -> runs `swift package clean` and one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
+- `nx clean Rasm-Package` -> removes the SwiftPM build folder except its checkouts, and runs one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
 - `nx clean <project> -c cache` -> also resets each SwiftPM scratch, and on `Rasm-Package` deletes the Xcode cache folders
 
 ## [06]-[TESTING]
