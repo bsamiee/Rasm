@@ -5,21 +5,23 @@ cmake_policy(VERSION 4.5)
 
 # --- [COMPILER_TOOLS]
 
-function(find_compiler variable driver name)
+function(find_tool variable driver name)
     if(${variable})
         return()
     endif()
     execute_process(COMMAND "${driver}" "-print-prog-name=${name}${CMAKE_HOST_EXECUTABLE_SUFFIX}" OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     file(REAL_PATH "${path}" resolved)
     cmake_path(GET resolved PARENT_PATH directory)
-    find_program(compiler NAMES "${name}" HINTS "${directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
-    set(${variable} "${compiler}" PARENT_SCOPE)
+    find_program(tool NAMES "${name}" HINTS "${directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
+    set(${variable} "${tool}" PARENT_SCOPE)
 endfunction()
 if(NOT CMAKE_CXX_COMPILER)
     find_program(toolchain_driver NAMES clang++ NO_CACHE REQUIRED)
 endif()
-find_compiler(CMAKE_CXX_COMPILER "${toolchain_driver}" clang++)
-find_compiler(CMAKE_C_COMPILER "${CMAKE_CXX_COMPILER}" clang)
+find_tool(CMAKE_CXX_COMPILER "${toolchain_driver}" clang++)
+find_tool(CMAKE_C_COMPILER "${CMAKE_CXX_COMPILER}" clang)
+find_tool(CMAKE_AR "${CMAKE_CXX_COMPILER}" llvm-ar)
+find_tool(CMAKE_RANLIB "${CMAKE_CXX_COMPILER}" llvm-ranlib)
 
 # --- [RUNTIME_SELECTION]
 
