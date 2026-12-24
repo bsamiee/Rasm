@@ -1,8 +1,8 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Deploy
-description: Previews or applies cloud stacks from main
-run-name: ${{ case(github.event_name == 'push', 'Apply stacks changed since the last deploy', format('{0} {1}', case(inputs.preview == true, 'Preview', 'Apply'), inputs.projects || 'all stacks')) }}
+description: Applies cloud stacks from main
+run-name: ${{ case(github.event_name == 'push', 'Apply stacks changed since the last deploy', 'Apply all stacks') }}
 
 on:
     push:
@@ -11,16 +11,8 @@ on:
     schedule:
         - cron: '23 9 * * *'
     workflow_dispatch:
-        inputs:
-            preview:
-                description: Preview changes without applying them
-                type: boolean
-                default: true
-            projects:
-                description: Projects or patterns, empty for every stack
-                type: string
 
-concurrency: ${{ case(inputs.preview == true, 'preview-infra', github.ref == 'refs/heads/main', 'deploy-infra', github.run_id) }}
+concurrency: ${{ case(github.ref == 'refs/heads/main', github.workflow, github.run_id) }}
 
 permissions: {}
 cache-mode: none
@@ -33,7 +25,7 @@ defaults:
 
 jobs:
     deploy:
-        name: ${{ case(inputs.preview == true, 'Preview stacks', 'Apply stacks') }}
+        name: Apply stacks
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
@@ -49,7 +41,6 @@ jobs:
             NX_ENABLED_PLUGINS: docker,pulumi,typescript,vite # Tools of shell deploy
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
-            OPERATION: ${{ case(inputs.preview == true, 'dry-run', 'deploy') }}
         steps:
 
             # --- [SETUP]
@@ -72,19 +63,17 @@ jobs:
             # --- [STACKS]
 
             - id: stacks
-              name: ${{ case(github.event_name == 'push', 'Select changed stacks', 'Select requested stacks') }}
+              name: Select stacks
               env:
                   GH_TOKEN: ${{ github.token }}
-                  REQUESTED: ${{ inputs.projects }}
               run: |-
-                  selection=(--projects="${REQUESTED:-*}")
+                  selection=()
                   if [[ "${GITHUB_EVENT_NAME}" == push ]] &&
-                      base="$(gh run list --workflow deploy.yml --branch main --limit 100 --json conclusion,event,headSha --jq 'map(select(.event != "workflow_dispatch" and (.conclusion | IN("success", "failure"))))[0] | select(.conclusion == "success").headSha')" &&
-                      git merge-base --is-ancestor "${base}" HEAD; then
+                      base="$(gh run list --workflow deploy.yml --branch main --status success --limit 100 --json event,headSha --jq 'first(.[] | select(.event | IN("push", "schedule"))).headSha // empty')" &&
+                      [[ -n "${base}" ]] && git merge-base --is-ancestor "${base}" HEAD; then
                       selection=(--affected --base="${base}" --head=HEAD)
                   fi
                   projects="$(nx show projects -t deploy --json "${selection[@]}" | jq -r 'join(",")')"
-                  [[ -n "${projects}" || -z "${REQUESTED}" ]] || { printf '::error::No stack matches %s\n' "${REQUESTED}"; exit 1; }
                   printf 'projects=%s\n' "${projects}" | tee -a "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: ${{ contains(steps.stacks.outputs.projects, '@rasm/infra') }}
@@ -92,14 +81,14 @@ jobs:
               with:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - name: ${{ case(inputs.preview == true, 'Preview infrastructure', 'Apply infrastructure') }}
+            - name: Apply infrastructure
               if: ${{ contains(steps.stacks.outputs.projects, '@rasm/infra') }}
-              run: nx run "@rasm/infra:${OPERATION}"
-            - name: ${{ case(inputs.preview == true, 'Preview apps', 'Deploy apps') }}
+              run: nx deploy @rasm/infra
+            - name: Deploy apps
               if: ${{ steps.stacks.outputs.projects != '' && steps.stacks.outputs.projects != '@rasm/infra' }}
               env:
                   PROJECTS: ${{ steps.stacks.outputs.projects }}
-              run: nx run-many -t "${OPERATION}" -p "${PROJECTS}" --exclude=@rasm/infra
+              run: nx run-many -t deploy -p "${PROJECTS}" --exclude=@rasm/infra
 
             # --- [CACHE]
 

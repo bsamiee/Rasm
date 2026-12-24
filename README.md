@@ -204,14 +204,13 @@ Run `nx install <project>` to install a local build or start local services.
 - Installers use the host's package manager where supported. File-based reinstalls replace owned copies and remove obsolete files
 - App installs on macOS start bundled LaunchAgents from the installed app and report running apps that need to be reopened
 
-Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
+Run `nx deploy <project>` to apply [cloud infrastructure](docs/Infrastructure.md) or update a [Chrome Web Store listing](docs/ChromeExtensions.md).
 
-Tagged distribution takes two commands on any system, which the [Release workflow](docs/Workflows.md#02-release) runs for everything Linux packs. Mac apps, packages holding native Apple code and Unreal plugins release from [a machine with their toolchain](docs/Workflows.md#022-other_systems).
+Run `gh workflow run release.yml` to [release changed projects](docs/Workflows.md#02-release) from `main`. GitHub Actions builds and publishes each project on its runner.
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
-- First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand
-- `attach` uploads built files to GitHub Releases. `nx-release-publish` publishes tagged packages, extensions, and Sparkle updates
-- `doppler run --config release --command 'nx pack <app> -c release'` exports a Developer ID `.dmg` and notarizes it with `ASC_API_*` credentials
+- Each version gets a `<project>@<version>` tag and GitHub release. Projects with archives attach them to that release
+- Projects with a publisher also send packages, extensions or Sparkle updates to their configured channel
 
 ### [07.1]-[DEVELOPER_TOOLS]
 

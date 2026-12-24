@@ -310,7 +310,7 @@ Apps are release projects:
 - `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` in `app.xcconfig` fill `SUFeedURL` and `SUPublicEDKey`, and `infra` reads the feed URL there
 - `nx-release-publish` syncs the rclone remote `SPARKLE_REMOTE` and writes the appcast with `generate_appcast` and `SPARKLE_ED_PRIVATE_KEY`
 - `infra` writes `SPARKLE_REMOTE` and the `RCLONE_S3_*` values of the feed bucket to Doppler config `release`
-- Apps release from a Mac. Use `docs/Workflows.md` for the commands
+- [Release](Workflows.md#02-release) signs and notarizes apps on a GitHub macOS runner
 - `install` copies the app to its `INSTALL_PATH`, keeps its dSYM in `.artifacts/swift/<App>/dSYMs`, and opens it in the background
 - `install` restarts each LaunchAgent the app registers through `SMAppService`, and names each app LaunchServices still runs from the replaced bundle
 
