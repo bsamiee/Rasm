@@ -5,6 +5,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import Pointer
 internal import Synchronization
 internal import Testing
 internal import Trackpad

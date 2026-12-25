@@ -8,6 +8,7 @@ internal import IdentifiedCollections
 public import Interface
 public import Keyboard
 internal import OrderedCollections
+internal import Pointer
 internal import Processes
 public import Tagged
 internal import WindowServer

@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import Pointer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -14,6 +14,7 @@ internal import Interface
 public import Keyboard
 public import Logging
 internal import OrderedCollections
+internal import Pointer
 public import Privacy
 internal import Processes
 public import ServiceLifecycle
