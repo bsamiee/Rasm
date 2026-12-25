@@ -32,6 +32,12 @@
     "Cancel Move": {
       "comment": "Accessibility action cancelling an in-progress canvas drag."
     },
+    "Collapse Group": {
+      "comment": "Accessibility hint and undo step drawing a graph group as one card."
+    },
+    "Collapsed": {
+      "comment": "Accessibility value of a group of graph nodes drawn as one card."
+    },
     "Connect Ports": {
       "comment": "Name of an undo step after two ports of a graph were connected."
     },
@@ -58,6 +64,12 @@
     },
     "Detach Connections": {
       "comment": "Accessibility action and undo step removing every connection of a graph port."
+    },
+    "Expand Group": {
+      "comment": "Accessibility hint and undo step showing the nodes of a graph group."
+    },
+    "Expanded": {
+      "comment": "Accessibility value of a group of graph nodes that shows its nodes."
     },
     "Graph Overview": {
       "comment": "Accessibility label for the small map of a whole graph."

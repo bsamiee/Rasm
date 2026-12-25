@@ -99,4 +99,41 @@ struct DiagramTests {
         #expect(viewport.revealing(node, within: nil).visibleWorldBounds().contains(node))
         expectNoDifference(viewport.revealing(CGRect(x: 10, y: 10, width: 100, height: 50), within: nil), viewport)
     }
+
+    @Test func aCollapsedGroupHidesItsNodesAndKeepsItsOuterConnectionAtItsCard() throws {
+        let open = Self.chain()
+        let group = GraphGroup(title: "Pair", memberNodeIDs: ["a", "b"], padding: 0, collapsedSize: CGSize(width: 120, height: 40))
+        var graph = GraphModel(nodes: open.nodes, edges: open.edges, groups: [group])
+        graph.setSelection(["a", "c"])
+        #expect(graph.setCollapsed(true, for: group.id))
+        let viewport = try #require(CanvasViewport(viewportSize: CGSize(width: 800, height: 400)))
+        expectNoDifference(graph.visibleNodeIDs(in: viewport), ["c"])
+        expectNoDifference(graph.selection, ["c"])
+        let requests = graph.edges.map { edge in graph.routeRequest(for: edge) }
+        expectNoDifference(requests.map { $0?.start }, [nil, CGPoint(x: 120, y: 20)])
+        #expect(graph.undo())
+        expectNoDifference(graph.visibleNodeIDs(in: viewport), ["a", "b", "c"])
+    }
+
+    @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async {
+        func request(to x: CGFloat) -> GraphRouteRequest { GraphRouteRequest(start: .zero, end: CGPoint(x: x, y: 90), style: .obstacleAware()) }
+        let cancelled = Task {
+            try? await Task.sleep(for: .seconds(60))
+            var cache = GraphRouteCache<Int>()
+            _ = cache.resolve(edgeID: 0, request: GraphRouteRequest(start: .zero, end: CGPoint(x: 200, y: 90), style: .obstacleAware()))
+            return cache.count
+        }
+        cancelled.cancel()
+        let stored = await cancelled.value
+        expectNoDifference(stored, 0)
+
+        var early = GraphRouteCache<Int>()
+        _ = early.resolve(edgeID: 0, request: request(to: 200))
+        _ = early.resolve(edgeID: 1, request: request(to: 200))
+        var late = GraphRouteCache<Int>()
+        _ = late.resolve(edgeID: 1, request: request(to: 300))
+        let merged = late.adding(early, since: GraphRouteCache())
+        #expect(merged.cachedOutcome(for: 0, request: request(to: 200)) != nil)
+        #expect(merged.cachedOutcome(for: 1, request: request(to: 300)) != nil)
+    }
 }

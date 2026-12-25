@@ -299,7 +299,7 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
         case let outcome?: return outcome
         case nil:
             let outcome = GraphEdgeRouter.route(request, previous: cachedRoute(for: edgeID))
-            entries[edgeID] = Entry(request: request, outcome: outcome)
+            entries[edgeID] = Task.isCancelled ? entries[edgeID] : Entry(request: request, outcome: outcome)
             return outcome
         }
     }
@@ -307,8 +307,13 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
     @concurrent func resolving(_ requests: [EdgeID: GraphRouteRequest]) async -> Self {
         var updated = self
         updated.prune(keeping: Set(requests.keys))
-        requests.prefix { _ in !Task.isCancelled }.forEach { id, request in _ = updated.resolve(edgeID: id, request: request) }
-        return updated
+        return requests.lazy.prefix { _ in !Task.isCancelled }.reduce(into: updated) { cache, entry in _ = cache.resolve(edgeID: entry.key, request: entry.value) }
+    }
+
+    func adding(_ found: Self, since started: Self) -> Self {
+        var merged = self
+        merged.entries.merge(found.entries.filter { id, _ in entries[id] == started.entries[id] }) { _, resolved in resolved }
+        return merged
     }
 
     public mutating func invalidate(_ edgeIDs: some Sequence<EdgeID>) { edgeIDs.forEach { entries.removeValue(forKey: $0) } }

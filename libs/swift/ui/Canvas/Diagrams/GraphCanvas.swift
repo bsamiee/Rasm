@@ -2,6 +2,7 @@ internal import Accessibility
 internal import AppKit
 internal import Color
 public import CoreGraphics
+internal import Desktop
 public import Foundation
 public import Interface
 public import SwiftUI
@@ -137,9 +138,9 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                     ForEach(model.groups) { group in
                         switch model.groupBounds(for: group) {
                         case let rect? where !activeWorld.isNull && rect.intersects(activeWorld):
-                            RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).fill(theme.colors.panel.opacity(0.35)).overlay {
+                            RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).fill(theme.colors.panel.opacity(group.isCollapsed ? 1 : 0.35)).overlay {
                                 RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).strokeBorder(theme.colors.border, lineWidth: 1)
-                            }.overlay(alignment: .topLeading) { Text(group.title).font(theme.typography.caption2).padding(theme.spacing.xs) }.allowsHitTesting(false).canvasPlacement(.bounds(rect))
+                            }.allowsHitTesting(false).overlay(alignment: group.isCollapsed ? .leading : .topLeading) { disclosure(of: group) }.canvasPlacement(.bounds(rect))
                         default: EmptyView()
                         }
                     }
@@ -177,7 +178,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                             }
                         nodeContent(spec, nodeState, isReadable).graphConnections(for: PortID.self) { measured in
                             let offsets = measured.mapValues { placement in
-                                GraphPortPlacement(center: CGPoint(x: placement.center.x / activeViewport.scale, y: placement.center.y / activeViewport.scale), edge: placement.edge)
+                                GraphPortPlacement(
+                                    center: CGPoint(x: placement.center.x / activeViewport.scale, y: placement.center.y / activeViewport.scale).pixelAligned(scale: 100), edge: placement.edge)
                             }
                             Color.clear.onChange(of: offsets, initial: true) { _, updated in model.applyMeasuredPorts(updated, in: spec.id) }.onChange(
                                 of: offsets.keys.contains { model.awaitsMeasurement(of: $0, in: spec.id) }
@@ -227,8 +229,9 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                 }.environment(\.canvasReservedKeys, model.selection.isEmpty ? [] : [.leftArrow, .rightArrow, .upArrow, .downArrow]).focusable(true, interactions: .edit).focused($canvasFocused)
                     .onKeyPress { handleKeyPress($0) }
             ).task(id: requests) {
-                let updated = await routeCache.resolving(requests)
-                (Task.isCancelled ? nil : updated).map { routeCache = $0 }
+                let started = routeCache
+                let updated = await started.resolving(requests)
+                routeCache = Task.isCancelled ? routeCache.adding(updated, since: started) : updated
             }
 
             showsOverview
@@ -238,12 +241,29 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     }
 
     private func commands(connected: Set<PortID>, on canvas: some View) -> some View {
+        let concealed = model.concealedNodeIDs
         let canDelete = !model.selection.isEmpty || !model.selectedEdges.isEmpty || model.focusedPortID.map(connected.contains) == true
         return canvas.onDeleteCommand(perform: canDelete ? { delete() } : nil).onCommand(#selector(NSResponder.selectAll(_:)), perform: model.nodes.isEmpty ? nil : { selectAll() }).accessibilityRotor(
             Text("Nodes", bundle: .module)
-        ) { ForEach(model.nodes) { node in AccessibilityRotorEntry(nodeLabel(node), id: node.id, in: rotor) { reveal([node.frame]) } } }.onDisappear {
+        ) { ForEach(model.nodes.filter { !concealed.contains($0.id) }) { node in AccessibilityRotorEntry(nodeLabel(node), id: node.id, in: rotor) { reveal([node.frame]) } } }.onDisappear {
             undoManager?.removeAllActions(withTarget: undoTarget)
         }
+    }
+
+    private func disclosure(of group: GraphGroup<NodeID>) -> some View {
+        let (symbol, state, action): (String, LocalizedStringResource, LocalizedStringResource) =
+            group.isCollapsed
+            ? ("chevron.forward", .init("Collapsed", bundle: .module), .init("Expand Group", bundle: .module))
+            : ("chevron.down", .init("Expanded", bundle: .module), .init("Collapse Group", bundle: .module))
+        return Button {
+            edit(action) { $0.setCollapsed(!group.isCollapsed, for: group.id) }
+        } label: {
+            Label {
+                Text(group.title)
+            } icon: {
+                Image(systemName: symbol)
+            }.font(theme.typography.caption2).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityValue(Text(state)).accessibilityHint(Text(action)).padding(theme.spacing.xs)
     }
 
     private func placedEdge(_ request: GraphRouteRequest, outcome: GraphRouteOutcome, viewport: CanvasViewport, isSelected: Bool, action: (() -> Void)? = nil) -> some View {
