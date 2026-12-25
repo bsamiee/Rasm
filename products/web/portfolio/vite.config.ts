@@ -47,6 +47,6 @@ export default defineConfig({
         ingestVite,
         nxTask({ readySignal: true }),
         siteIcons({ fill: colors['accent-text'], background: colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
-        hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', observability: { enabled: true, traces: { enabled: true } } } }),
+        hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27' } }),
     ],
 });

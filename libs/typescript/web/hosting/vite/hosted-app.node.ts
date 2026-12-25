@@ -67,6 +67,7 @@ const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, en
         yield* Array.match(refused, { onEmpty: () => Result.void, onNonEmpty: ([variable]) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)) });
         yield* Array.match(secondly, { onEmpty: () => Result.void, onNonEmpty: (fields) => Result.fail(HostingError.of({ _tag: 'Unsupported', fields }, 'schedules')) });
         return {
+            observability: { enabled: true, traces: { enabled: true } },
             ...(Record.some(Struct.pick(app.cache, ['document', 'api']), ({ isShared }) => isShared) && { cache: { enabled: true } }),
             ...worker,
             ...(Record.some(app.env, isClustered) && { exports: { ...Record.fromIterableWith(Record.values(ReservedNames.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),

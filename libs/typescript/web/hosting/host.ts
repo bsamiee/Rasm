@@ -16,6 +16,8 @@ import { HostingError } from '#/errors';
 import type { HtmlRenderer } from '#/html/renderer';
 import { ReservedNames } from '#/reserved-names';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const probePaths: ReadonlySet<string> = new Set(Record.values(App.probes));
 
 // --- [TYPES] ---------------------------------------------------------------------------

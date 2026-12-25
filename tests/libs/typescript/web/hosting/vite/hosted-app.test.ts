@@ -57,6 +57,7 @@ it.layer(layer, { excludeTestServices: true })('hostedApp', (methods) => {
             assert.deepInclude(config, {
                 name: 'drawing',
                 domains: ['drawing.example'],
+                observability: { enabled: true, traces: { enabled: true } },
                 assets: { runWorkerFirst: ['/'] },
                 env: {
                     DRAWING_TITLE: { type: 'text', value: 'Library' },
