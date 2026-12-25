@@ -349,9 +349,9 @@ public struct FindReplacePanel: View {
         switch (result?.matches.count, result?.error, query.activeIndex) {
         case (nil, _, _): nil
         case (_, let error?, _): error.localizedDescription
-        case (0, nil, _): String(localized: "No matches", bundle: .module, locale: locale)
-        case (let count?, nil, let index?): String(localized: "\(index + 1) of \(count) matches", bundle: .module, locale: locale)
-        case (let count?, nil, nil): String(localized: "\(count) matches", bundle: .module, locale: locale)
+        case (0, nil, _): LocalizedStringResource("No matches", bundle: .module).resolved(in: locale)
+        case (let count?, nil, let index?): LocalizedStringResource("\(index + 1) of \(count) matches", bundle: .module).resolved(in: locale)
+        case (let count?, nil, nil): LocalizedStringResource("\(count) matches", bundle: .module).resolved(in: locale)
         }
     }
 

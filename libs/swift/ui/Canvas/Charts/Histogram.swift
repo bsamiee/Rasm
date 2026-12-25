@@ -106,13 +106,14 @@ struct HistogramModel: Equatable, Sendable {
     func bin(matching range: ClosedRange<Double>) -> HistogramBin? { binIndex(containing: range.lowerBound).flatMap { index in bins[index].range == range ? bins[index] : nil } }
 
     func accessibilityProjection(locale: Locale, layoutDirection: LayoutDirection) -> ChartAccessibilityProjection {
-        let countTitle = String(localized: "Count", bundle: .module, locale: locale)
+        let countTitle = LocalizedStringResource("Count", bundle: .module).resolved(in: locale)
         return ChartAccessibilityProjection(
-            title: String(localized: "Histogram", bundle: .module, locale: locale), yAxisTitle: countTitle, yRange: 0...Double(max(1, maximumCount)), locale: locale, layoutDirection: layoutDirection
+            title: LocalizedStringResource("Histogram", bundle: .module).resolved(in: locale), yAxisTitle: countTitle, yRange: 0...Double(max(1, maximumCount)), locale: locale,
+            layoutDirection: layoutDirection
         ) {
             let categories = bins.map { rangeLabel(for: $0, locale: locale) }
             let points = zip(bins, categories).map { bin, label in ChartAccessibilityProjection.Point(x: .category(label), y: Double(bin.count), label: label) }
-            return (.categorical(title: String(localized: "Value", bundle: .module, locale: locale), categories: categories), [.init(name: countTitle, isContinuous: false, points: points)])
+            return (.categorical(title: LocalizedStringResource("Value", bundle: .module).resolved(in: locale), categories: categories), [.init(name: countTitle, isContinuous: false, points: points)])
         }
     }
 }

@@ -135,7 +135,7 @@ struct ActivityHeatmapModel: Equatable, Sendable {
     func valueLabel(for outcome: ChartProbeOutcome<Date, ActivityDay>, locale: Locale) -> String {
         switch outcome {
         case .hit(_, let entry): return entry.level.formatted(.number.locale(locale))
-        case .missing: return String(localized: "No Activity", bundle: .module, locale: locale)
+        case .missing: return LocalizedStringResource("No Activity", bundle: .module).resolved(in: locale)
         case .outOfRange: return ""
         }
     }
@@ -165,16 +165,16 @@ struct ActivityHeatmapModel: Equatable, Sendable {
     }
 
     func accessibilityProjection(locale: Locale, layoutDirection: LayoutDirection) -> ChartAccessibilityProjection {
-        let levelTitle = String(localized: "Activity Level", bundle: .module, locale: locale)
+        let levelTitle = LocalizedStringResource("Activity Level", bundle: .module).resolved(in: locale)
         return ChartAccessibilityProjection(
-            title: String(localized: "Activity Heatmap", bundle: .module, locale: locale), yAxisTitle: levelTitle, yRange: 0...Double(max(1, maxLevel)), locale: locale,
+            title: LocalizedStringResource("Activity Heatmap", bundle: .module).resolved(in: locale), yAxisTitle: levelTitle, yRange: 0...Double(max(1, maxLevel)), locale: locale,
             layoutDirection: layoutDirection
         ) {
             let points = dates.allDates().map { date in
                 let title = label(for: date, locale: locale)
                 return ChartAccessibilityProjection.Point(x: .category(title), y: daysByDate[date].map { Double($0.level) }, label: title)
             }
-            let axisTitle = String(localized: "Date", bundle: .module, locale: locale)
+            let axisTitle = LocalizedStringResource("Date", bundle: .module).resolved(in: locale)
             return (.categorical(title: axisTitle, categories: points.compactMap(\.label)), [.init(name: levelTitle, isContinuous: false, points: points)])
         }
     }
