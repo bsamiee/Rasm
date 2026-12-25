@@ -27,6 +27,7 @@
         "./sound": "./sound.ts",
         "./sparkline": "./sparkline.ts",
         "./theme": "./theme.ts",
+        "./waveform": "./waveform.ts",
         "./with-dots": "./with-dots.ts",
         "./package.json": "./package.json"
     },
