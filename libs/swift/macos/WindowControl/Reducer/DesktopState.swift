@@ -310,7 +310,8 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         windowReadinessTimeout = max(.zero, windowReadinessTimeout)
         stash.hoverRevealDebounce = max(.zero, stash.hoverRevealDebounce)
         stash.hoverThrottle = max(.zero, stash.hoverThrottle)
-        hoverFocus?.delay = max(.zero, hoverFocus?.delay ?? .zero)
+        let hoverDelay = hoverFocus?.delay ?? .zero
+        hoverFocus?.delay = max(.zero, hoverDelay)
     }
 }
 
