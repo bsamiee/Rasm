@@ -78,7 +78,10 @@ const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) 
     const tool = engine.plugin.tools['run'] ?? '';
     const last = Array.findLast(messages, ({ toolUses }) => Array.findLast(toolUses, (use) => use.tool === tool));
     const isDue = index === 0 || Option.exists(last, ({ text, isError }) => text === undefined || (isError === true && Option.isSome(child)));
-    const asked = Effect.flatMap(Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')), ({ text }) => decodeInput(text));
+    const asked = Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(
+        Effect.flatMap(({ text }) => decodeInput(text)),
+        Effect.map(({ limit, ...input }) => ({ ...(limit !== undefined && { timeout: limit }), ...input })),
+    );
     const verdict = Option.getOrElse(
         Option.flatMapNullishOr(last, ({ text }) => text),
         () => 'run gave no verdict',

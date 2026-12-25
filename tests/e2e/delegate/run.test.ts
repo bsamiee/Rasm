@@ -33,7 +33,7 @@ const open = Effect.fnUntraced(function* (programs: Record.ReadonlyRecord<string
     const heard = Stream.map(Stream.fromQueue(requests), ({ unanswered }) => unanswered);
     return {
         folder: home,
-        start: (...commands: readonly { readonly command: string; readonly limit?: string; readonly quiet?: string }[]) => session.prompt(`run ${encodeInputs(commands.map((input) => ({ description: input.command, limit: '1 minute', ...input })))}`),
+        start: (...commands: readonly { readonly command: string; readonly timeout?: string; readonly quiet?: string }[]) => session.prompt(`run ${encodeInputs(commands.map((input) => ({ description: input.command, timeout: '1 minute', ...input })))}`),
         answers: (count: number) =>
             heard.pipe(
                 Stream.flatMap((text) => Stream.fromIterable(text.matchAll(/^(?:started|.* failed:) .*$/gmv))),
@@ -78,7 +78,7 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
                 { command: "./codex -c key=value exec --sandbox read-only -m gold 'look at it'" },
                 { command: './stalls', quiet: '2 seconds' },
                 { command: 'git commit -m fix' },
-                { command: './waits', limit: '3 seconds' },
+                { command: './waits', timeout: '3 seconds' },
             );
 
             expect(yield* session.reports(6)).toStrictEqual([
@@ -86,8 +86,8 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
                 'breaks on blue exited 3 after T\nlast stderr line: boom at the end',
                 'codex exec on gold exited 0 after T',
                 'git commit exited 128 after T\nlast stderr line: fatal: not a git repository (or any of the parent directories): .git',
-                'stalls ended quiet after T\n1 process held unchanged at T of cpu time over 2s\nlast write to stdout at T',
-                'waits ended at its limit after T',
+                'stalls ended idle after T\n1 process held unchanged at T of cpu time over 2s\nlast write to stdout at T',
+                'waits ended at its timeout after T',
             ]);
             expect(yield* commands('sleep 450')).toStrictEqual([]);
         }),
@@ -99,7 +99,7 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const session = yield* open({ builds: 'until [ -e go ]; do sleep 0.2; done; echo built >"$1"' });
-            yield* session.start({ command: './builds out', limit: '20 seconds' });
+            yield* session.start({ command: './builds out', timeout: '20 seconds' });
             const watching = yield* commands('[ ! -p "$1/exit" ]').pipe(Effect.repeat({ until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('50 millis') }));
             yield* runProcess(['pkill', '-KILL', '-g', watching.map(({ pid }) => `${pid}`).join(',')]);
             yield* fs.writeFileString(join(session.folder, 'go'), '');
