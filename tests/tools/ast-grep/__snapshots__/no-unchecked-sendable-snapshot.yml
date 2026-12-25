@@ -1,0 +1,42 @@
+id: no-unchecked-sendable
+snapshots:
+  "final class Cache: @unchecked Sendable { var held = 0 }":
+    labels:
+    - source: "@unchecked"
+      style: primary
+      start: 19
+      end: 29
+    - source: Cache
+      style: secondary
+      start: 12
+      end: 17
+    - source: "final class Cache: @unchecked Sendable { var held = 0 }"
+      style: secondary
+      start: 0
+      end: 55
+    - source: Sendable
+      style: secondary
+      start: 30
+      end: 38
+  "final class CountingHost: ProcessInfo, @unchecked Sendable {\n    var reads = 0\n    override var hostName: String { \"example\" }\n}\n":
+    labels:
+    - source: "@unchecked"
+      style: primary
+      start: 39
+      end: 49
+    - source: CountingHost
+      style: secondary
+      start: 12
+      end: 24
+    - source: |-
+        final class CountingHost: ProcessInfo, @unchecked Sendable {
+            var reads = 0
+            override var hostName: String { "example" }
+        }
+      style: secondary
+      start: 0
+      end: 128
+    - source: Sendable
+      style: secondary
+      start: 50
+      end: 58

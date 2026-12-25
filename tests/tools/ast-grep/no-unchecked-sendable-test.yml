@@ -1,0 +1,14 @@
+id: no-unchecked-sendable
+valid:
+    - 'final class Cache: Sendable { private let held = Mutex(0) }'
+    - |
+        final class UnresolvedHost: ProcessInfo, @unchecked Sendable {
+            override var hostName: String { "example" }
+        }
+invalid:
+    - 'final class Cache: @unchecked Sendable { var held = 0 }'
+    - |
+        final class CountingHost: ProcessInfo, @unchecked Sendable {
+            var reads = 0
+            override var hostName: String { "example" }
+        }
