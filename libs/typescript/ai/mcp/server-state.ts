@@ -132,7 +132,7 @@ const openServerState = Effect.fnUntraced(function* ({
         attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
         cardinalityLimits: { target: targets },
         onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-        onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
+        onFailure: Function.flow(Cause.squash, (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined)),
     });
     yield* Layer.build(McpServer.middleware((effect, { method, target, payload }) => (payload === undefined ? effect : calls.measure(effect, { [ATTR_RPC_METHOD]: method, target })), { global: true }));
     const argument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(Duration.fromInputUnsafe(retention))} idle)` })) });

@@ -11,22 +11,22 @@ const observableMetrics = <const Name extends string, R = never>(instruments: In
     Layer.effectDiscard(
         Effect.gen(function* () {
             const context = yield* Effect.context<R>();
-            const unread = MutableHashMap.empty<readonly [metric: Name, attributes: Metric.Metric.AttributeSet], number>();
+            const pendingReadings = MutableHashMap.empty<readonly [metric: Name, attributes: Metric.Metric.AttributeSet], number>();
             const series = MutableHashMap.empty<readonly [metric: Name, attributes: Metric.Metric.AttributeSet], Metric.Registration>();
             const sample = () => {
-                MutableHashMap.clear(unread);
+                MutableHashMap.clear(pendingReadings);
                 Effect.runSyncWith(context)(read).forEach(([name, value, attributes = {}]) => {
-                    Array.fromNullishOr(value).forEach((held) => {
-                        MutableHashMap.set(unread, [name, attributes], held);
+                    Array.fromNullishOr(value).forEach((reading) => {
+                        MutableHashMap.set(pendingReadings, [name, attributes], reading);
                     });
                 });
                 Array.fromIterable(series)
-                    .filter(([key]) => !MutableHashMap.has(unread, key))
+                    .filter(([key]) => !MutableHashMap.has(pendingReadings, key))
                     .forEach(([key, { remove }]) => {
                         remove();
                         MutableHashMap.remove(series, key);
                     });
-                Array.fromIterable(unread)
+                Array.fromIterable(pendingReadings)
                     .filter(([key]) => !MutableHashMap.has(series, key))
                     .forEach(([key, initial]) => {
                         const [name, attributes] = key;
@@ -34,27 +34,25 @@ const observableMetrics = <const Name extends string, R = never>(instruments: In
                         const options = { description, attributes: { unit, ...attributes } };
                         const latest = MutableRef.make(initial);
                         const next = () =>
-                            MutableRef.updateAndGet(latest, (last) => {
-                                const fresh = MutableHashMap.has(unread, key) || !MutableHashMap.has(series, key) ? unread : sample();
-                                const value = Option.getOrElse(MutableHashMap.get(fresh, key), Function.constant(last));
-                                MutableHashMap.remove(fresh, key);
+                            MutableRef.updateAndGet(latest, (lastValue) => {
+                                const currentReadings = MutableHashMap.has(pendingReadings, key) || !MutableHashMap.has(series, key) ? pendingReadings : sample();
+                                const value = Option.getOrElse(MutableHashMap.get(currentReadings, key), Function.constant(lastValue));
+                                MutableHashMap.remove(currentReadings, key);
                                 return value;
                             });
-                        const ignored = { update: Function.constVoid, modify: Function.constVoid };
+                        const noopHooks = { update: Function.constVoid, modify: Function.constVoid };
                         MutableHashMap.set(
                             series,
                             key,
                             kind === 'gauge'
-                                ? Metric.registerUnsafe(Metric.gauge(name, options), context, { ...ignored, get: () => ({ value: next() }) })
-                                : Metric.registerUnsafe(Metric.counter(name, { ...options, incremental: kind === 'counter' }), context, { ...ignored, get: () => ({ count: next(), incremental: kind === 'counter' }) }),
+                                ? Metric.registerUnsafe(Metric.gauge(name, options), context, { ...noopHooks, get: () => ({ value: next() }) })
+                                : Metric.registerUnsafe(Metric.counter(name, { ...options, incremental: kind === 'counter' }), context, { ...noopHooks, get: () => ({ count: next(), incremental: kind === 'counter' }) }),
                         );
+                        MutableHashMap.remove(pendingReadings, key);
                     });
-                return unread;
+                return pendingReadings;
             };
-            yield* Effect.acquireRelease(
-                Effect.sync(() => MutableHashMap.clear(sample())),
-                () => Effect.sync(() => MutableHashMap.forEach(series, ({ remove }) => remove())),
-            );
+            yield* Effect.acquireRelease(Effect.sync(sample), () => Effect.sync(() => MutableHashMap.forEach(series, ({ remove }) => remove())));
         }),
     );
 

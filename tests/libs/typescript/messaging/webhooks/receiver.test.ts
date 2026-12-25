@@ -11,8 +11,6 @@ import { Shopify } from '@rasm/webhooks/providers/shopify';
 import { Stripe } from '@rasm/webhooks/providers/stripe';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Twilio } from '@rasm/webhooks/providers/twilio';
-import { Receiver } from '@rasm/webhooks/receiver';
-import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Array, Effect, Function, Layer, Metric, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -214,10 +212,13 @@ it.effect(
             const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: ({ event }) => Effect.as(TestClock.adjust('1 second'), HttpServerResponse.empty({ status: event })) }));
             const sender = yield* endpoint.sender({ secrets: [first], egress: EgressPolicy.permissive });
             yield* Effect.forEach([204, 204, 500], (event) => Effect.result(sender.deliver({ url: new URL('/in', base) }, { event })), { discard: true });
-            const named = (name: string, attributes = {}) => Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': name, ...attributes });
-            const { count: handled, sum } = yield* Receiver.metrics.duration.pipe(named('process'), Metric.value);
-            const counts = yield* Effect.all([Receiver.metrics.count.pipe(named('process'), Metric.value), Sender.metrics.count.pipe(named('send'), Metric.value), Sender.metrics.count.pipe(named('send', { 'error.type': 'StatusCodeError' }), Metric.value)]);
-            assert.deepStrictEqual([counts.map(({ count }) => count), handled, sum], [[3, 2, 1], 3, 3]);
+            const series = (yield* Metric.snapshot).flatMap(({ id, attributes, state }) => ('count' in state && id.startsWith('messaging.') ? [[id, attributes?.['messaging.operation.name'], attributes?.['error.type'], state.count, 'sum' in state ? state.sum : undefined]] : []));
+            assert.includeDeepMembers(series, [
+                ['messaging.process.duration', 'process', undefined, 3, 3],
+                ['messaging.client.consumed.messages', 'process', undefined, 3, undefined],
+                ['messaging.client.sent.messages', 'send', undefined, 2, undefined],
+                ['messaging.client.sent.messages', 'send', 'StatusCodeError', 1, undefined],
+            ]);
         },
         Effect.provide(services),
         Effect.provideService(Metric.MetricRegistry, new Map()),

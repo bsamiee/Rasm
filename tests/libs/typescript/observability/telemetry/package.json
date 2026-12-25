@@ -3,11 +3,16 @@
     "private": true,
     "description": "@rasm/telemetry suites covering log records, rotation, OTLP export, and Node and browser programs",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@opentelemetry/api": "catalog:",
         "@opentelemetry/browser-api": "catalog:",
+        "@opentelemetry/browser-instrumentation": "catalog:",
+        "@opentelemetry/browser-sdk": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-trace": "catalog:",
         "@rasm/telemetry": "workspace:*",

@@ -2,7 +2,7 @@ import { ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGIN
 import { HttpError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Brand, Effect, Metric, Number, Option, Record, Schema, String } from 'effect';
+import { Brand, Effect, Number, Option, Record, Schema, String } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { JoseError } from 'effect/jose';
@@ -41,7 +41,7 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
     static readonly metrics = new OperationMetrics({
         name: METRIC_MESSAGING_PROCESS_DURATION,
         boundaries: { min: '5 millis', max: '10 seconds' },
-        count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
+        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, unit: '{message}' },
         attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS },
     });
 

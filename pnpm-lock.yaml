@@ -6083,6 +6083,12 @@ importers:
       '@opentelemetry/browser-api':
         specifier: 'catalog:'
         version: 0.4.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/browser-instrumentation':
+        specifier: 'catalog:'
+        version: 0.15.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/browser-sdk':
+        specifier: 'catalog:'
+        version: 0.11.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-logs':
         specifier: 'catalog:'
         version: 3.2.0(@opentelemetry/api@1.10.0)

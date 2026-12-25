@@ -1,19 +1,24 @@
 import { assert, it } from '@effect/vitest';
 import { context, DiagLogLevel, diag, logs, propagation, type TextMapPropagator, trace } from '@opentelemetry/api';
 import type { Instrumentation } from '@opentelemetry/browser-api';
+import { ErrorsInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/errors';
+import { startLogsSdk } from '@opentelemetry/browser-sdk/logs';
 import { LoggerProvider, type LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NoopSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { BrowserTelemetry } from '@rasm/telemetry/telemetry.browser';
-import { Array, Context, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, Option, Queue, Record, References, Schedule, Schema, Scope, Struct, flow } from 'effect';
+import { Array, Context, Duration, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, Option, Queue, Record, References, Schedule, Schema, Scope, Struct, flow } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
+vi.mock(import('@opentelemetry/browser-sdk/logs'), { spy: true });
+vi.mock(import('@opentelemetry/browser-instrumentation/experimental/errors'), { spy: true });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Received = Schema.Array(Schema.Struct({ path: Schema.String, headers: Schema.Struct({ authorization: Schema.optionalKey(Schema.String), 'x-tenant': Schema.optionalKey(Schema.String) }), body: Schema.String }));
+const Received = Schema.Array(Schema.Struct({ path: Schema.String, headers: Schema.Struct({ authorization: Schema.optionalKey(Schema.String), 'x-tenant': Schema.optionalKey(Schema.String) }), body: Schema.String, counts: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Finite })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -91,11 +96,22 @@ it.effect(
     Effect.fnUntraced(function* () {
         const diagnostics = yield* diagnosed;
         const { calls, instrumentation, logs: own } = yield* recorded();
-        const refused = yield* Queue.unbounded<unknown>();
+        const refused = yield* Queue.unbounded<readonly unknown[]>();
         const collector = { baseUrl: 'file:///tmp/logs', logs: { url: 'mailto:collector@shop.test' } };
-        const options = { extraInstrumentations: [instrumentation], loggers: [Logger.make(({ fiber }) => Queue.offerUnsafe(refused, fiber.getRef(References.CurrentLogAnnotations)['url']))] };
+        const options = {
+            extraInstrumentations: [instrumentation],
+            loggers: [
+                Logger.make(({ fiber }) => {
+                    const { option, url } = fiber.getRef(References.CurrentLogAnnotations);
+                    return Queue.offerUnsafe(refused, [option, url]);
+                }),
+            ],
+        };
         yield* installed({ ...options, ...collector });
-        assert.sameMembers(yield* Queue.clear(refused), [collector.baseUrl, collector.logs.url]);
+        assert.sameDeepMembers(yield* Queue.clear(refused), [
+            ['baseUrl', collector.baseUrl],
+            ['logs.url', collector.logs.url],
+        ]);
         assert.deepStrictEqual([yield* Queue.clear(calls), yield* Queue.clear(diagnostics)], [[], []]);
         yield* installed({ ...options, logs: { ...own, ...collector.logs } });
         assert.deepStrictEqual([yield* Queue.clear(calls), yield* Queue.clear(diagnostics)], [['enable'], ['Export configuration URL is missing. Configured processors should handle LogRecord exports.']]);
@@ -109,7 +125,7 @@ it.effect(
         const telemetry = yield* installed({ consent: false, logs: own, extraInstrumentations: [instrumentation] }).pipe(Effect.map(Context.get(BrowserTelemetry)));
         yield* Effect.all([telemetry.enable, telemetry.enable, telemetry.enable], { concurrency: 'unbounded' });
         yield* Effect.all([telemetry.disable, telemetry.disable], { concurrency: 'unbounded' });
-        assert.deepStrictEqual(yield* Queue.clear(calls), ['enable', 'disable']);
+        assert.deepStrictEqual(yield* Queue.clear(calls), ['flush', 'enable', 'disable']);
     }),
 );
 
@@ -122,6 +138,30 @@ it.effect(
         yield* become('hidden');
         assert.strictEqual(yield* Queue.take(calls), 'flush');
         assert.deepStrictEqual(yield* Queue.clear(calls), []);
+    }),
+);
+
+it.effect(
+    'ends a flush at its limit where an exporter never answers',
+    Effect.fnUntraced(function* () {
+        const processor: LogRecordProcessor = { onEmit: Function.constVoid, forceFlush: () => Promise.withResolvers<void>().promise, shutdown: () => Promise.resolve() };
+        const flusher = Context.get(yield* installed({ logs: { url: '/otlp/closed/v1/logs', processors: [processor] }, flushTimeout: '2 seconds' }), OtlpExporter.Flusher);
+        const flushing = yield* Effect.forkChild(flusher.flush, { startImmediately: true });
+        yield* TestClock.adjust('1999 millis');
+        assert.isUndefined(flushing.pollUnsafe());
+        yield* TestClock.adjust('1 millis');
+        yield* Fiber.join(flushing);
+    }),
+);
+
+it.effect(
+    'says that a signal is off where its SDK holds another copy of the provider',
+    Effect.fnUntraced(function* () {
+        const { logs: own } = yield* recorded();
+        const logged = yield* Queue.unbounded<string>();
+        vi.mocked(startLogsSdk).mockReturnValueOnce({ shutdown: () => Promise.resolve(), loggerProvider: { getLogger: (name) => new LoggerProvider().getLogger(name) } });
+        yield* installed({ logs: own, loggers: [Logger.make(({ message }) => Queue.offerUnsafe(logged, Formatter.format(message)))] });
+        assert.deepStrictEqual(yield* Queue.clear(logged), ['["browser logs telemetry started no provider, its export is off"]']);
     }),
 );
 
@@ -140,22 +180,14 @@ it.effect(
 );
 
 it.live(
-    'sends the logs, spans and metrics of a page that becomes hidden to its collector, each with what a detector found',
+    'sends the logs, spans and metrics of a page that becomes hidden, each with what a detector found after the page had started',
     Effect.fnUntraced(
         function* () {
             const page = SecureRandom.uuidV7Unsafe();
             const detected = '26.3.1';
             const version = Promise.withResolvers<string>();
-            yield* Effect.sleep('50 millis').pipe(
-                Effect.andThen(
-                    Effect.sync(() => {
-                        version.resolve(detected);
-                    }),
-                ),
-                Effect.forkChild,
-            );
             const telemetry = configured({
-                baseUrl: `/otlp/${page}/`,
+                baseUrl: `${location.origin.replace('//', '//reader:password@')}/otlp/${page}/`,
                 headers: { Authorization: 'Bearer page', 'X-Tenant': 'north' },
                 logs: { headers: { authorization: 'Bearer logs' } },
                 traces: {},
@@ -174,16 +206,17 @@ it.live(
                 yield* Effect.withSpan(Effect.void, 'checkout');
                 yield* Metric.update(Metric.counter('browser.clicks'), 1);
                 yield* become('hidden');
+                yield* Effect.sync(() => version.resolve(detected));
                 return yield* arrived(page, 'v1/logs', 'v1/traces', 'v1/metrics');
             }).pipe(Effect.provide(telemetry));
             const requests = Array.groupBy(sent, Struct.get('path'));
             assert.deepStrictEqual(
-                Record.map(requests, (each) => ({
-                    headers: Array.dedupe(each.map(Struct.get('headers'))),
-                    texts: ['cart opened', 'checkout', 'browser.clicks'].filter((text) => each.some(({ body }) => body.includes(text))),
-                    detected: each.every(({ body }) => body.includes(detected)),
-                })),
-                { 'v1/logs': { headers: [{ authorization: 'Bearer logs', 'x-tenant': 'north' }], texts: ['cart opened'], detected: true }, 'v1/traces': { headers: [{ authorization: 'Bearer page', 'x-tenant': 'north' }], texts: ['checkout'], detected: true }, 'v1/metrics': { headers: [{ authorization: 'Bearer page', 'x-tenant': 'north' }], texts: ['browser.clicks'], detected: true } },
+                Record.map(requests, (each) => ({ headers: Array.dedupe(each.map(Struct.get('headers'))), texts: ['cart opened', 'checkout', 'browser.clicks'].filter((text) => each.some(({ body }) => body.includes(text))), detected: each.every(({ body }) => body.includes(detected)) })),
+                {
+                    'v1/logs': { headers: [{ authorization: 'Bearer logs', 'x-tenant': 'north' }], texts: ['cart opened'], detected: true },
+                    'v1/traces': { headers: [{ authorization: 'Bearer page', 'x-tenant': 'north' }], texts: ['checkout'], detected: true },
+                    'v1/metrics': { headers: [{ authorization: 'Bearer page', 'x-tenant': 'north' }], texts: ['browser.clicks'], detected: true },
+                },
             );
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
@@ -199,25 +232,121 @@ it.live(
                 yield* Effect.logInfo(`log ${moment}`);
                 yield* Effect.withSpan(Effect.void, `span ${moment}`);
                 yield* Metric.update(Metric.counter(`metric ${moment}`), 1);
-                yield* OtlpExporter.Flusher.use(({ flush }) => flush);
-                return yield* received(page);
             });
-            const [before, after] = yield* Effect.gen(function* () {
+            const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
+            const sent = yield* Effect.gen(function* () {
                 const telemetry = yield* BrowserTelemetry;
-                const unsent = yield* record('before');
+                yield* record('before');
                 yield* telemetry.enable;
                 yield* record('during');
+                yield* flush;
                 yield* telemetry.disable;
-                return [unsent, yield* record('after')] as const;
+                yield* record('after');
+                yield* flush;
+                return yield* received(page);
             }).pipe(Effect.provide(configured({ consent: false, baseUrl: `/otlp/${page}`, logs: {}, traces: {}, metrics: { fiberMetrics: false } })));
-            assert.deepStrictEqual(before, []);
             assert.deepStrictEqual(
-                Record.fromIterableWith(['before', 'during', 'after'], (moment) => [moment, ['log', 'span', 'metric'].filter((kind) => after.some(({ body }) => body.includes(`${kind} ${moment}`)))]),
-                { before: ['metric'], during: ['log', 'span', 'metric'], after: [] },
+                Record.fromIterableWith(['before', 'during', 'after'], (moment) => [moment, [...['log', 'span'].filter((kind) => sent.some(({ body }) => body.includes(`${kind} ${moment}`))), ...sent.flatMap(({ counts }) => counts).flatMap(({ name }) => (name === `metric ${moment}` ? ['metric'] : []))]]),
+                { before: [], during: ['log', 'span', 'metric'], after: [] },
             );
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
     ),
+);
+
+it.live(
+    'sends what a page counted last although the page goes at once',
+    Effect.fnUntraced(
+        function* () {
+            const page = SecureRandom.uuidV7Unsafe();
+            const frame = yield* Effect.acquireRelease(
+                Effect.sync(() => document.createElement('iframe')),
+                (element) => Effect.sync(() => element.remove()),
+            );
+            document.body.append(frame);
+            const view = yield* Effect.fromNullishOr(frame.contentWindow);
+            const telemetry = configured({ baseUrl: `/otlp/${page}`, logs: false, metrics: { fiberMetrics: false } }).pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, view.fetch.bind(view))));
+            yield* OtlpExporter.Flusher.use((flusher) => flusher.flush).pipe(
+                Effect.andThen(Metric.update(Metric.counter('page.orders'), 3)),
+                Effect.andThen(become('hidden')),
+                Effect.andThen(Effect.sync(() => frame.remove())),
+                Effect.andThen(Effect.repeat(received(page), { until: (requests) => requests.some(({ counts }) => counts.length > 0), schedule: Schedule.spaced('20 millis') })),
+                Effect.map((requests) => assert.deepStrictEqual(requests.flatMap(Struct.get('counts')), [{ name: 'page.orders', value: 3 }])),
+                Effect.provide(telemetry),
+            );
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);
+
+it.live.each([
+    { sanitizer: 'its default', sanitizeUrl: undefined, kept: ['/orders'], left: ['secret', 'fragment', 'reader:'] },
+    { sanitizer: 'the page’s own', sanitizeUrl: (url: string) => url.replace(/\/orders/v, '/<page>'), kept: ['/<page>', 'token=secret'], left: ['/orders'] },
+])(
+    'cleans each address of the page by $sanitizer before it leaves',
+    Effect.fnUntraced(function* ({ sanitizeUrl, kept, left }) {
+        const page = SecureRandom.uuidV7Unsafe();
+        const other = SecureRandom.uuidV7Unsafe();
+        const visit = (address: string) => Effect.sync(() => history.pushState(null, '', address));
+        yield* Effect.acquireRelease(
+            Effect.sync(() => location.href),
+            (address) => visit(address),
+        );
+        yield* visit('/orders?token=secret#fragment');
+        const instrumentations = { webVitals: false, errors: false, documentLoad: false } as const;
+        const sent = yield* Effect.gen(function* () {
+            yield* visit('/orders/1?token=secret#fragment');
+            yield* HttpClient.get(`/otlp/${other}/orders?token=secret`).pipe(Effect.provide(FetchHttpClient.layer));
+            yield* Effect.logInfo('order opened');
+            yield* OtlpExporter.Flusher.use((flusher) => flusher.flush);
+            return yield* arrived(page, 'v1/logs', 'v1/traces');
+        }).pipe(Effect.provide(configured({ baseUrl: `/otlp/${page}`, logs: {}, traces: {}, document: {}, instrumentations, ...(sanitizeUrl && { sanitizeUrl }) })));
+        const text = sent.map(Struct.get('body')).join('\n');
+        assert.deepStrictEqual({ kept: kept.filter((part) => text.includes(part)), left: left.filter((part) => text.includes(part)) }, { kept, left: [] });
+        assert.isAtLeast(text.split('browser.navigation').length + text.split('url.full').length, 4);
+    }),
+);
+
+it.effect(
+    'names an uncaught error of the page by the reason it holds',
+    Effect.fnUntraced(function* () {
+        const { logs: own } = yield* recorded();
+        yield* installed({ logs: own, instrumentations: { webVitals: false, navigation: false } });
+        const [config] = vi.mocked(ErrorsInstrumentation).mock.lastCall ?? [];
+        assert.deepStrictEqual(config?.applyCustomAttributes?.('refused', { _tag: 'CheckoutError', reason: { _tag: 'Declined' } }), { 'error.type': 'Declined' });
+    }),
+);
+
+it.live(
+    'tells when a session starts and ends, naming the one before it, past a limit below zero',
+    Effect.fnUntraced(function* () {
+        const events = yield* Queue.unbounded<readonly unknown[]>();
+        const ids = ['first', 'second'].values();
+        const processor: LogRecordProcessor = {
+            onEmit: ({ eventName, attributes }) => {
+                Queue.offerUnsafe(events, [eventName, attributes['session.id'], attributes['session.previous_id']]);
+            },
+            forceFlush: () => Promise.resolve(),
+            shutdown: () => Promise.resolve(),
+        };
+        const saved = yield* Queue.unbounded<number>();
+        const store = {
+            get: () => Promise.resolve(null),
+            save: ({ startTimestamp }: { readonly startTimestamp: number }) => {
+                Queue.offerUnsafe(saved, startTimestamp);
+                return Promise.resolve();
+            },
+        };
+        const session = { idGenerator: { generateSessionId: () => ids.next().value ?? 'later' }, store, maxDuration: Duration.seconds(-1), inactivityTimeout: '50 millis' } as const;
+        yield* installed({ logs: { url: '/otlp/closed/v1/logs', processors: [processor] }, session });
+        assert.deepStrictEqual(yield* Queue.takeN(events, 3), [
+            ['session.start', 'first', undefined],
+            ['session.end', 'first', undefined],
+            ['session.start', 'second', 'first'],
+        ]);
+        const [first, second] = yield* Effect.all([Queue.take(saved), Queue.take(saved)]);
+        assert.isAtLeast(second - first, 49);
+    }),
 );
 
 it.effect(

@@ -12,6 +12,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./logs/log-file": "./logs/log-file.ts",
         "./logs/system": "./logs/system.ts",
         "./metrics/observable": "./metrics/observable.ts",
         "./metrics/operation": "./metrics/operation.ts",

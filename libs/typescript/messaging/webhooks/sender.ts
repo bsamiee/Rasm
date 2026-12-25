@@ -2,7 +2,7 @@ import { ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGIN
 import { HttpError } from '@rasm/http/errors';
 import type { EgressPolicy } from '@rasm/http/policy/egress';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { type Array, Cause, Context, type Duration, Effect, Metric, type Result, Schema } from 'effect';
+import { type Array, Cause, Context, type Duration, Effect, type Result, Schema } from 'effect';
 import type { CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -52,7 +52,7 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
     static readonly metrics = new OperationMetrics({
         name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION,
         boundaries: { min: '5 millis', max: '10 seconds' },
-        count: Metric.counter(METRIC_MESSAGING_CLIENT_SENT_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
+        count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES, unit: '{message}' },
         attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_SEND },
     });
 

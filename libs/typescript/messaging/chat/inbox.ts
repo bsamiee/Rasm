@@ -1,6 +1,6 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_PROCESS, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Effect, Layer, Metric, Schedule, type Scope } from 'effect';
+import { Cause, Effect, Layer, Schedule, type Scope } from 'effect';
 import { ChatEvent, ChatHandler } from 'effect/chat';
 import { PersistedQueue } from 'effect/persistence';
 
@@ -28,12 +28,7 @@ const accept = <A, E, R>(event: ChatEvent.ChatEvent, work: Effect.Effect<A, E, R
     Effect.catchCause(work, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Chat event refused', cause).pipe(Effect.annotateLogs({ 'chat.event.key': ChatEvent.dedupeKey(event) }), Effect.andThen(ChatHandler.NotAccepted.make()))));
 
 const measured = <E, R>(handle: Handle<E, R>, { boundaries = { min: '5 millis', max: '10 minutes' } }: InboxOptions) => {
-    const metrics = new OperationMetrics({
-        name: METRIC_MESSAGING_PROCESS_DURATION,
-        boundaries,
-        count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
-        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS },
-    });
+    const metrics = new OperationMetrics({ name: METRIC_MESSAGING_PROCESS_DURATION, boundaries, count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, unit: '{message}' }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS } });
     return (event: ChatEvent.ChatEvent) => {
         const labels = { 'chat.platform': event.thread.platform, 'chat.event': event._tag };
         return Effect.annotateCurrentSpan({ ...metrics.attributes, ...labels }).pipe(Effect.andThen(accept(event, metrics.measure(Effect.asVoid(handle(event)), labels))));
