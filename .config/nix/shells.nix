@@ -13,10 +13,6 @@
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
       blenderRoot = config.devEnvs.blender.python.project;
-      profiles = withSystem "x86_64-linux" (
-        { config, ... }:
-        lib.mapAttrs (_: shell: builtins.unsafeDiscardStringContext shell.profile) config.devShells
-      );
       pythonBuild = {
         nativeLibs = [
           pkgs.hdf5_2
@@ -349,7 +345,7 @@
           };
           setup.browsers = {
             needs = [ "pnpm" ];
-            run = "playwright install chromium firefox";
+            run = "playwright install chromium firefox webkit";
           };
         };
 
@@ -459,40 +455,35 @@
       # --- [SANDBOX]
 
       devSandbox = {
-        drivers = isLinux;
         docker = true;
         programs = [
           "nx"
-          "npx"
+          "pytest"
           "tsc"
           "vitest"
-          "pytest"
-          pkgs.local.docker-client
         ]
-        ++ lib.optionals isLinux [
-          "oxlint"
-          pkgs.local.ty
-        ];
+        ++ lib.optional isLinux "oxlint";
+        sysctl = {
+          "kernel.perf_event_paranoid" = 1;
+          "kernel.yama.ptrace_scope" = 0;
+        };
+        warm = [ "nx show projects" ];
         definition = {
           project.name = "rasm";
-          sandbox = {
-            machine = "large";
-            environment = "rasm";
-          };
+          sandbox.environment = "rasm";
           sync.history = "full";
           build.output_dirs = [
             ".artifacts"
             ".cache/.build"
           ];
           run = {
-            script = "flakenv exec --";
-            github_token = true;
             pass_env = [
               "CI"
               "NX_BASE"
               "NX_HEAD"
               "NX_SKIP_NX_CACHE"
               "NX_VERBOSE_LOGGING"
+              "REMOTE_PLATFORMS"
               "BENCH_BATCHES"
               "DOPPLER_TOKEN"
               "GH_TOKEN"
@@ -500,20 +491,18 @@
               "GITHUB_SHA"
               "GOOGLE_CREDENTIALS"
             ];
+            shards = {
+              "nx affected" = [ "--shard=<index>/<count>" ];
+              "nx run-many" = [ "--shard=<index>/<count>" ];
+            };
             env = {
               BLENDER_BIN = withSystem "x86_64-linux" (
                 { pkgs, ... }: builtins.unsafeDiscardStringContext (lib.getExe pkgs.local.blender-daily-linux)
               );
               CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
               CARGO_INCREMENTAL = "1";
-              IMAGE_ROOTS = "$HOME/.local/share/pnpm /usr/local/cargo $HOME/.nuget/packages $PWD/.venv $PWD/${blenderRoot}/.venv";
               NODE_COMPILE_CACHE = "$HOME/.cache/node-compile-cache";
-              OTEL_EXPORTER_OTLP_TIMEOUT = "2000";
-              OTEL_RESOURCE_ATTRIBUTES = "host.name=boat,boat.sandbox.name=$BOATPARTY_MEMBER";
-              UV_LINK_MODE = "copy";
-              UV_NO_CACHE = "1";
               __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
-              pnpm_config_store_dir = "$HOME/.local/share/pnpm/store";
             };
           };
           setup = [
@@ -527,76 +516,21 @@
                 sudo mount --bind "$kept" /etc/machine-id
               '';
             }
-            {
-              name = "images";
-              check = ''find "$HOME/.local/images" -name '*.sqsh' 2>/dev/null | xargs -r -d '\n' -n1 basename -s .sqsh | xargs -r -d '\n' -n1 systemd-escape -u -p | xargs -r -d '\n' -n1 mountpoint -q'';
-              run = ''
-                set -eu
-                attach() {
-                    target="$(systemd-escape -u -p "$(basename -s .sqsh "$1")")"
-                    lower="/run/images$target"
-                    upper="/var/tmp/images$target"
-                    sudo mkdir -p "$lower" "$upper/upper" "$upper/work"
-                    mkdir -p "$target" 2>/dev/null || sudo mkdir -p "$target"
-                    mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro "$1" "$lower"
-                    sudo chown --reference="$lower" "$upper/upper"
-                    sudo chmod --reference="$lower" "$upper/upper"
-                    mountpoint -q "$target" || sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$target"
-                }
-                find "$HOME/.local/images" -name '*.sqsh' | while read -r image; do attach "$image"; done
-              '';
-            }
-            {
-              name = "sysctl";
-              run = "sudo sysctl -q --system";
-            }
           ];
           ensure = [
             {
-              name = "snapshot-scope";
-              check = ''test -f "$HOME/.boatignore"'';
-              run = ''
-                set -eu
-                printf '%s\n' $IMAGE_ROOTS | grep -v "^$HOME/" | while read -r root; do
-                    sudo install -d -o "$(id -u)" -g "$(id -g)" "$root"
-                done
-                {
-                    printf '%s\n' $IMAGE_ROOTS | grep "^$HOME/" | sed "s|^$HOME||; s|\$|/|"
-                    printf '/%s/.cache/.build/**/incremental/\n' "''${PWD#"$HOME"/}"
-                } > "$HOME/.boatignore"
-              '';
-            }
-            {
-              name = "workspace";
-              key_files = [
-                "pnpm-lock.yaml"
-                "uv.lock"
-              ];
-              timeout_seconds = 3600;
-              check = ''
-                test -x .venv/bin/python && test -d node_modules && git ls-files -z -- package.json '*/package.json' |
-                    perl -MFile::Basename -0ne 'chomp; s{package\.json$}{node_modules}; for (glob("$_/* $_/\@*/*")) { my $t = readlink // next; my $p = $t =~ m{^/} ? $t : dirname("$ENV{PWD}/$_") . "/$t"; 1 while $p =~ s{/[^/]+/\.\./}{/}; index($p, "$ENV{pnpm_config_store_dir}/") or -f "$p/package.json" or exit 1 }'
-              '';
-              run = ''
-                [ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || git ls-files -z -- package.json '*/package.json' | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules
-                : ${profiles.default}
-                flakenv exec -- dev-setup
-              '';
+              name = "browser-libraries";
+              check = "dpkg-query -W libgstreamer-plugins-bad1.0-0 >/dev/null 2>&1";
+              run = "flakenv exec -- playwright install-deps webkit";
             }
             {
               name = "codegen";
               key_files = [
-                "flake.lock"
                 "infra/Pulumi.json"
                 "pnpm-lock.yaml"
               ];
               timeout_seconds = 1800;
               run = "flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
-            }
-            {
-              name = "sysctl-file";
-              check = "test -f /etc/sysctl.d/90-sandbox.conf";
-              run = ''printf '%s\n' 'kernel.perf_event_paranoid = 1' 'kernel.yama.ptrace_scope = 0' | sudo tee /etc/sysctl.d/90-sandbox.conf >/dev/null && sudo sysctl -q --system'';
             }
             {
               name = "assets";
@@ -609,34 +543,26 @@
               '';
             }
             {
-              name = "blender";
-              key_files = [ "${blenderRoot}/uv.lock" ];
-              timeout_seconds = 1800;
-              check = "test -x ${blenderRoot}/.venv/bin/python";
+              name = "rhino";
+              timeout_seconds = 900;
+              check = "dpkg -s rhino3d rhino-compute aspnetcore-runtime-10.0 >/dev/null 2>&1";
               run = ''
-                : ${profiles.blender}
-                flakenv exec --dev-shell blender -- dev-setup ${baseNameOf blenderRoot}
+                set -eu
+                packages="$(mktemp -d)"
+                curl -fsSL --output-dir "$packages" --remote-name-all ${
+                  withSystem "x86_64-linux" (
+                    { pkgs, ... }:
+                    lib.concatMapStringsSep " " (package: lib.head package.src.urls) [
+                      pkgs.local.rhino-linux
+                      pkgs.local.rhino-compute
+                    ]
+                  )
+                }
+                sudo apt-get update
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "$packages"/*.deb aspnetcore-runtime-10.0
               '';
             }
           ];
-          base = {
-            max_age_hours = 24;
-            warm = ''
-              set -eu
-              flakenv exec -- nx show projects >/dev/null
-              flakenv exec -- cargo fetch --locked
-              flakenv exec -- pnpm store prune
-              mkdir -p "$HOME/.local/images"
-              pack() {
-                  image="$HOME/.local/images/$(systemd-escape -p "$1")"
-                  sudo mksquashfs "$1" "$image.new" -comp zstd -Xcompression-level 3 -b 1M -noappend -no-progress -quiet
-                  sudo chown "$(id -u):$(id -g)" "$image.new"
-                  mv "$image.new" "$image.sqsh"
-                  mountpoint -q "$1" || sudo find "$1" -mindepth 1 -delete
-              }
-              for root in $IMAGE_ROOTS; do pack "$root"; done
-            '';
-          };
         };
       };
 
