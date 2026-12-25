@@ -267,7 +267,7 @@ extension ParticleSystem.Emission {
         switch self {
         case .flow(let rate, let pulse, let total, let lead):
             rate.isFinite && rate >= 0 && (pulse.map { $0.on > 0 && $0.off >= 0 && $0.off.isFinite } ?? true) && (total ?? 0) >= 0 && (lead ?? 0).isFinite
-        case .bursts(let count, _, let overlap): count > 0 && overlap > 0
+        case .bursts(let count, _, let overlap): 1...ParticleSystem.mostParticles ~= count && overlap > 0
         }
     }
 
@@ -310,8 +310,8 @@ extension ParticleSystem.Emission {
 
 extension ParticleSystem {
     private var longest: (primary: Double, chain: Double) {
-        let primary = Double(flight.lifetime.upperBound)
-        return (primary, primary + Double(stages.map(\.flight.lifetime.upperBound).max() ?? 0))
+        let primary = max(0, Double(flight.lifetime.upperBound))
+        return (primary, primary + max(0, Double(stages.map(\.flight.lifetime.upperBound).max() ?? 0)))
     }
 
     private var flocks: ParticleSystem.Flocking? { flocking.flatMap { flock in flock.isActive ? flock : nil } }

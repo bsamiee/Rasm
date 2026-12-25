@@ -39,6 +39,11 @@ struct ParticleSystemTests {
         expectNoDifference(ParticleSystem.Emission.bursts(count: 1).windows(longest: 3), [])
     }
 
+    @Test func aLifeOfLessThanNothingLeavesABurstUndrawn() {
+        let system = ParticleSystem(emission: .bursts(count: 1, times: [0]), flight: .init(lifetime: -2 ... -1), stages: [.init(count: 1, flight: .init(lifetime: -4 ... -3))])
+        expectNoDifference(system.passes(context: .idle, budget: .full).count, 0)
+    }
+
     @Test func aStillSkyIsDrawnUnderReduceMotionAndABurstIsNot() {
         let still = EffectBudget.resolve(motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false)
         let sky = ParticleSystem.snow
