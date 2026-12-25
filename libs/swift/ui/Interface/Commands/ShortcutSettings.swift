@@ -2,15 +2,16 @@ internal import AppKit
 internal import Foundation
 internal import Keyboard
 public import SwiftUI
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ShortcutSettings: View {
     @Environment(\.theme) private var theme
-    @Binding private var shortcuts: [CommandID: [CommandShortcut]]
+    @Binding private var shortcuts: [Command.ID: [CommandShortcut]]
     private let catalog: [CommandSection]
 
-    public init(_ shortcuts: Binding<[CommandID: [CommandShortcut]]>, of catalog: [CommandSection]) { (_shortcuts, self.catalog) = (shortcuts, catalog) }
+    public init(_ shortcuts: Binding<[Command.ID: [CommandShortcut]]>, of catalog: [CommandSection]) { (_shortcuts, self.catalog) = (shortcuts, catalog) }
 
     public var body: some View {
         let inventory = CommandInventory(catalog.flatMap(\.commands), shortcuts: shortcuts)
@@ -51,7 +52,7 @@ public struct ShortcutSettings: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var commandShortcuts: [CommandID: [CommandShortcut]] = [:] }
+extension EnvironmentValues { @Entry public var commandShortcuts: [Command.ID: [CommandShortcut]] = [:] }
 
 extension CommandShortcut {
     fileprivate var keyChord: KeyChord? {

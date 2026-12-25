@@ -1,6 +1,7 @@
 public import AppIntents
 public import Foundation
 internal import Search
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,12 +9,12 @@ public struct CommandEntity: AppEntity {
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Command")
     public static let defaultQuery = CommandEntityQuery()
 
-    public let id: CommandID
+    public let id: String
     public let title: LocalizedStringResource
     public let subtitle: LocalizedStringResource?
     public let systemImage: String?
 
-    public init(_ command: Command) { (id, title, subtitle, systemImage) = (command.id, command.title, command.subtitle, command.systemImage) }
+    public init(_ command: Command) { (id, title, subtitle, systemImage) = (command.id.rawValue, command.title, command.subtitle, command.systemImage) }
 
     public var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: title, subtitle: subtitle, image: systemImage.map { symbol in DisplayRepresentation.Image(systemName: symbol) })
@@ -25,7 +26,7 @@ public struct CommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 
     public init() {}
 
-    public func entities(for identifiers: [CommandID]) async -> [CommandEntity] { await allEntities().filter { [wanted = Set(identifiers)] command in wanted.contains(command.id) } }
+    public func entities(for identifiers: [String]) async -> [CommandEntity] { await allEntities().filter { [wanted = Set(identifiers)] command in wanted.contains(command.id) } }
 
     public func entities(matching text: String) async -> [CommandEntity] {
         let offered = await CommandCenter.front
@@ -41,14 +42,8 @@ public struct InterfaceIntentsPackage: AppIntentsPackage, Sendable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CommandID: EntityIdentifierConvertible {
-    public var entityIdentifierString: String { rawValue }
-
-    public static func entityIdentifier(for text: String) -> Self? { Self(rawValue: text) }
-}
-
 extension CommandCenter {
-    fileprivate static func performInFront(_ id: CommandID) async throws(any Error) {
+    fileprivate static func performInFront(_ id: Command.ID) async throws(any Error) {
         switch try await front.first(where: { offered in offered.id == id })?.perform() {
         case true?: ()
         case false?, nil: throw InterfaceError.unavailableCommand(id)
@@ -72,7 +67,7 @@ public struct RunCommandIntent: AppIntent {
     public init(_ command: CommandEntity) { self.command = command }
 
     @MainActor public func perform() async throws(any Error) -> some IntentResult {
-        try await CommandCenter.performInFront(command.id)
+        try await CommandCenter.performInFront(Command.ID(rawValue: command.id))
         return .result()
     }
 }

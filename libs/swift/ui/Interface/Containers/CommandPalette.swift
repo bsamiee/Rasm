@@ -48,7 +48,7 @@ private struct WindowCommandPalette: ViewModifier {
         let recentStorage: String?
         let modal: Overlay.Presentation.ID?
         let hints: ShortcutHintPolicy
-        let shortcuts: [CommandID: [CommandShortcut]]
+        let shortcuts: [Command.ID: [CommandShortcut]]
     }
 
     let overlays: OverlayController
@@ -80,7 +80,7 @@ private struct WindowCommandPalette: ViewModifier {
         return content.commands(LocalizedStringResource.commands) {
             Command(.palette, LocalizedStringResource.commandPalette, systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak center, weak overlays, configuration] in
-                let chosen: CommandID? = await overlays?.present(palette) { choose in
+                let chosen: Command.ID? = await overlays?.present(palette) { choose in
                     center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
                 }
                 switch (chosen, center) {
@@ -104,7 +104,7 @@ private struct WindowCommandPalette: ViewModifier {
 struct CommandPaletteView: View {
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
-    let onSelect: @MainActor (CommandID) -> Void
+    let onSelect: @MainActor (Command.ID) -> Void
     let onDismiss: @MainActor () -> Void
 
     @Environment(\.locale) private var locale
@@ -123,11 +123,11 @@ private struct CommandPaletteResults: View {
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
     @Binding var query: String
-    let onSelect: @MainActor (CommandID) -> Void
+    let onSelect: @MainActor (Command.ID) -> Void
 
     @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
-    @State private var highlightedID: CommandID?
+    @State private var highlightedID: Command.ID?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -187,9 +187,9 @@ private struct CommandPaletteResults: View {
         }
     }
 
-    private func activeHighlight(in order: [CommandID], eligible: Set<CommandID>) -> CommandID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
+    private func activeHighlight(in order: [Command.ID], eligible: Set<Command.ID>) -> Command.ID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
 
-    private func searchField(eligible: [CommandID], active: CommandID?) -> some View {
+    private func searchField(eligible: [Command.ID], active: Command.ID?) -> some View {
         SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onListStep { offset in
             let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
             highlightedID = next ?? highlightedID

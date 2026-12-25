@@ -1,5 +1,6 @@
 internal import MemberwiseInit
 public import SwiftUI
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +39,7 @@ public struct ShortcutBadge: View {
 }
 
 private struct ShortcutHint: ViewModifier {
-    let id: CommandID
+    let id: Command.ID
     let alignment: Alignment
     @Environment(\.commandCenter) private var center
     @Environment(\.motionPolicy) private var motionPolicy
@@ -56,4 +57,4 @@ private struct ShortcutHint: ViewModifier {
 
 extension EnvironmentValues { @Entry public var shortcutHints = ShortcutHintPolicy() }
 
-extension View { public func shortcutHint(_ id: CommandID, alignment: Alignment = .center) -> some View { modifier(ShortcutHint(id: id, alignment: alignment)) } }
+extension View { public func shortcutHint(_ id: Command.ID, alignment: Alignment = .center) -> some View { modifier(ShortcutHint(id: id, alignment: alignment)) } }

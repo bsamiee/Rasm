@@ -4,6 +4,7 @@ internal import Foundation
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ struct ShortcutListing: Identifiable {
     let taken: [(shortcut: String, owner: LocalizedStringResource)]
     let candidate: SearchableCandidate
 
-    var id: CommandID { command.id }
+    var id: Command.ID { command.id }
 }
 
 public struct ShortcutReference: View {
@@ -41,9 +42,8 @@ public struct ShortcutReference: View {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
                 ScrollView {
-                    LazyVGrid(columns: [column], alignment: .leading, spacing: theme.spacing.lg) {
-                        ForEach(sections.keys, id: \.self) { offset in section(sections[offset] ?? [], matcher: matcher) }
-                    }.padding(theme.spacing.contentPadding)
+                    LazyVGrid(columns: [column], alignment: .leading, spacing: theme.spacing.lg) { ForEach(sections.keys, id: \.self) { offset in section(sections[offset] ?? [], matcher: matcher) } }
+                        .padding(theme.spacing.contentPadding)
                 }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).fittedScrollHeight(maxHeight: overlay == nil ? nil : theme.panels.commandPaletteSize.height).surface(
                     .panel, in: theme.surfaceShape(.panel))
             }
@@ -52,9 +52,7 @@ public struct ShortcutReference: View {
 
     private func section(_ listings: [ShortcutListing], matcher: SearchMatcher) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-            listings.first.map { first in
-                Text(first.section).textRole(.headline).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).accessibilityAddTraits(.isHeader)
-            }
+            listings.first.map { first in Text(first.section).textRole(.headline).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).accessibilityAddTraits(.isHeader) }
             ForEach(listings) { listing in row(listing, matcher: matcher) }
         }
     }
@@ -63,9 +61,7 @@ public struct ShortcutReference: View {
         let (title, subtitle) = matcher.emphasized(listing.candidate)
         return VStack(alignment: .leading, spacing: 0) {
             CollectionRow(title, subtitle: subtitle) {
-                listing.command.systemImage.map { symbol in
-                    Image(systemName: symbol).foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
-                }
+                listing.command.systemImage.map { symbol in Image(systemName: symbol).foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true) }
             } trailing: {
                 ForEach(listing.command.shortcuts, id: \.self) { shortcut in ShortcutBadge(shortcut) }
             }
@@ -78,7 +74,7 @@ public struct ShortcutReference: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CommandID { public static let shortcuts: Self = "interface.commands.shortcuts" }
+extension Tagged<Command, String> { public static var shortcuts: Self { "interface.commands.shortcuts" } }
 
 extension Command {
     func candidate(in locale: Locale, keywords added: [String] = []) -> SearchableCandidate {
@@ -100,7 +96,6 @@ extension CommandCenter {
             inventory[collision.command].map { owner in (shortcut: ShortcutDisplayFormatter.format(collision.shortcut), owner: owner.title) }
         }
         let printed = command.shortcuts.map { shortcut in ShortcutDisplayFormatter.format(shortcut) } + taken.map(\.shortcut)
-        return printed.isEmpty
-            ? nil : ShortcutListing(command: command, section: section, sectionOffset: offset, taken: taken, candidate: command.candidate(in: locale, keywords: printed))
+        return printed.isEmpty ? nil : ShortcutListing(command: command, section: section, sectionOffset: offset, taken: taken, candidate: command.candidate(in: locale, keywords: printed))
     }
 }

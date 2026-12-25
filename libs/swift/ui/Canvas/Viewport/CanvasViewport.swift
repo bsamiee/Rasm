@@ -17,7 +17,7 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
     case fit
     case resetRotation
 
-    var controls: (id: CommandID, title: LocalizedStringResource, symbol: String) {
+    var controls: (id: Command.ID, title: LocalizedStringResource, symbol: String) {
         switch self {
         case .zoomIn: ("canvas.zoom-in", .init("Zoom In", bundle: .module), "plus.magnifyingglass")
         case .zoomOut: ("canvas.zoom-out", .init("Zoom Out", bundle: .module), "minus.magnifyingglass")

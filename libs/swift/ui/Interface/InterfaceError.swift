@@ -5,6 +5,7 @@ public import Encoding
 public import Files
 public import Foundation
 internal import System
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ internal import System
     case audioEngine(NSError)
     case invalidPattern(String, NSError)
     case slowPattern(String, limit: Duration)
-    case unavailableCommand(CommandID)
+    case unavailableCommand(Command.ID)
     case cancelled
     case aggregate([Self])
 

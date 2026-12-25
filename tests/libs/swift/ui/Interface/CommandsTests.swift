@@ -117,7 +117,7 @@ struct CommandsTests {
 
     @Test(
         arguments: [("", [["close"], ["open", "save"], ["find", "format"]]), ("format", [["format"]]), ("cl", [["close"], ["find"]]), ("in", [["find"], ["open"]]), ("missing", [])]
-            as [(String, [[CommandID]])]) func theGroupOfTheBestMatchComesFirstAndRecentCommandsAtRest(query: String, expected: [[CommandID]])
+            as [(String, [[Command.ID]])]) func theGroupOfTheBestMatchComesFirstAndRecentCommandsAtRest(query: String, expected: [[Command.ID]])
     {
         let inventory = CommandInventory([
             Command("open", "Open in Tab") {}, Command("close", "Close") {}, Command("save", "Save") {}, Command("find", "Inspect", keywords: ["class"]) {}, Command("format", "Format") {}
@@ -131,7 +131,7 @@ struct CommandsTests {
         arguments: [
             ("", nil, [["open"]]), ("re", nil, [["report"]]), ("#re", nil, [["report"]]), ("@", "@", [["report", "recipe"]]), ("@ re", "@", [["report", "recipe"]]), ("@reci", "@", [["recipe"]]),
             ("@open", "@", [])
-        ] as [(String, Character?, [[CommandID]])]) func aPrefixListsAllOfItsGroupAndNothingElse(query: String, scope: Character?, expected: [[CommandID]])
+        ] as [(String, Character?, [[Command.ID]])]) func aPrefixListsAllOfItsGroupAndNothingElse(query: String, scope: Character?, expected: [[Command.ID]])
     {
         let inventory = CommandInventory([Command("open", "Open") {}, Command("report", "Report") {}, Command("recipe", "Recipe") {}])
         let files = CommandInventory.Section(title: "Files", ids: ["report", "recipe"], scope: CommandScope(prefix: "@", listsAtRest: false, limit: 1))
@@ -140,8 +140,8 @@ struct CommandsTests {
         expectNoDifference(results.groups.map { group in group.commands.map(\.id) }, expected)
     }
 
-    @Test(arguments: [("find", ["find", "close"]), ("open", ["open", "close"]), ("palette", ["close", "find"]), ("missing", ["close", "find"])] as [(CommandID, [CommandID])])
-    func aCommandThatRanLeadsTheRecentOnes(ran: CommandID, recent: [CommandID]) {
+    @Test(arguments: [("find", ["find", "close"]), ("open", ["open", "close"]), ("palette", ["close", "find"]), ("missing", ["close", "find"])] as [(Command.ID, [Command.ID])])
+    func aCommandThatRanLeadsTheRecentOnes(ran: Command.ID, recent: [Command.ID]) {
         let inventory = CommandInventory([Command("close", "Close") {}, Command("find", "Find") {}, Command("open", "Open") {}, Command("palette", "Commands", recordsRecent: false) {}])
         expectNoDifference(inventory.recording(ran, in: ["close", "find"], limit: 2), recent)
     }
@@ -178,8 +178,8 @@ struct CommandsTests {
     @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
         let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
         let space = PhysicalShortcut(SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command]))
-        let changed: [CommandID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
-        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([CommandID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
+        let changed: [Command.ID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
+        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
         expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
         expectNoDifference(inventory.collisions, [])
     }

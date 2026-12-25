@@ -105,7 +105,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private let panes: [Pane]
     private let content: @MainActor (Pane) -> Content
     private var canSplit: @MainActor (Pane, Edge) -> Bool = { _, _ in true }
-    private var standard: (tree: SplitTree<Pane>, visibilityID: (Pane) -> CommandID?)?
+    private var standard: (tree: SplitTree<Pane>, visibilityID: (Pane) -> Command.ID?)?
     private var steps: (undo: (@MainActor () -> Void)?, redo: (@MainActor () -> Void)?)?
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
@@ -134,7 +134,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             tree,
             { pane in
                 switch Result(catching: { try JSONEncoder(outputFormatting: .sortedKeys).encode([pane]) }) {
-                case .success(let identity): return CommandID(rawValue: "interface.workbench.visibility.\(identity.base64EncodedString())")
+                case .success(let identity): return Command.ID(rawValue: "interface.workbench.visibility.\(identity.base64EncodedString())")
                 case .failure(let error):
                     workbenchLogger.warning("Failed to encode workbench pane visibility identity", metadata: ["error": "\(error)"])
                     return nil
@@ -202,7 +202,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             tree.zoomedPane == nil
             ? (LocalizedStringResource.zoomPanel, "arrow.up.left.and.arrow.down.right", activePane) : (LocalizedStringResource.restorePanelLayout, "arrow.down.right.and.arrow.up.left", nil)
         let (left, right): (MoveCommandDirection, MoveCommandDirection) = layoutDirection == .rightToLeft ? (.right, .left) : (.left, .right)
-        let extensions: [(id: CommandID, title: LocalizedStringResource, key: KeyEquivalent, direction: MoveCommandDirection)] = [
+        let extensions: [(id: Command.ID, title: LocalizedStringResource, key: KeyEquivalent, direction: MoveCommandDirection)] = [
             ("interface.workbench.extend-left", LocalizedStringResource.extendPanelLeft, .leftArrow, left),
             ("interface.workbench.extend-right", LocalizedStringResource.extendPanelRight, .rightArrow, right), ("interface.workbench.extend-up", LocalizedStringResource.extendPanelUp, .upArrow, .up),
             ("interface.workbench.extend-down", LocalizedStringResource.extendPanelDown, .downArrow, .down)

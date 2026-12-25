@@ -3,6 +3,7 @@ internal import Foundation
 internal import Logging
 internal import OrderedCollections
 public import SwiftUI
+public import Tagged
 
 // --- [MENUS] ---------------------------------------------------------------------------
 
@@ -12,7 +13,7 @@ public struct CommandMenus: Commands {
         let center: CommandCenter?
         let shortcut: KeyboardShortcut?
 
-        var id: CommandID { command.id }
+        var id: Command.ID { command.id }
     }
 
     struct Menu {
@@ -40,16 +41,16 @@ public struct CommandMenus: Commands {
     }
 
     private let catalog: [CommandSection]
-    private let shortcuts: [CommandID: [CommandShortcut]]
+    private let shortcuts: [Command.ID: [CommandShortcut]]
 
-    public init(_ catalog: [CommandSection] = [], shortcuts: [CommandID: [CommandShortcut]] = [:]) { (self.catalog, self.shortcuts) = (catalog, shortcuts) }
+    public init(_ catalog: [CommandSection] = [], shortcuts: [Command.ID: [CommandShortcut]] = [:]) { (self.catalog, self.shortcuts) = (catalog, shortcuts) }
 
     public var body: some Commands {
         let menus = Self.menus(of: catalog, shortcuts: shortcuts, in: .shared)
         Menus(menus: menus[...])
     }
 
-    static func menus(of catalog: [CommandSection], shortcuts: [CommandID: [CommandShortcut]] = [:], in routing: KeyWindowCommands) -> [Menu] {
+    static func menus(of catalog: [CommandSection], shortcuts: [Command.ID: [CommandShortcut]] = [:], in routing: KeyWindowCommands) -> [Menu] {
         let offered = routing.centers.flatMap { center in
             center.groups.map { group in
                 let commands = group.ids.compactMap { id in routing.owner(of: id) === center ? center.inventory[id] : nil }
@@ -137,9 +138,9 @@ struct CommandLabel: View {
 public struct CommandButton: View {
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var scopeDepth
-    private let id: CommandID
+    private let id: Command.ID
 
-    public init(_ id: CommandID) { self.id = id }
+    public init(_ id: Command.ID) { self.id = id }
 
     public var body: some View {
         switch (center, center?.inventory[id]) {

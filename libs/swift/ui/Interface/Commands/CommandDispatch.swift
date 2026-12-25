@@ -8,6 +8,7 @@ internal import Logging
 public import Observation
 internal import OrderedCollections
 public import SwiftUI
+public import Tagged
 
 let commandLogger = Logger(label: "Interface.Commands")
 
@@ -46,12 +47,12 @@ enum WindowCommandAdmission: Equatable {
 
     private struct ExecutionKey: Hashable {
         let source: Namespace.ID
-        let id: CommandID
+        let id: Command.ID
     }
 
     private(set) var groups: [CommandInventory.Section] = []
     private(set) var inventory = CommandInventory([])
-    private(set) var recent: [CommandID] = []
+    private(set) var recent: [Command.ID] = []
     fileprivate private(set) var shortcutSuspensions: Set<ObjectIdentifier> = []
     fileprivate weak var windowCommands: WindowCommands?
     fileprivate var windowAdmission = WindowCommandAdmission.inactive
@@ -59,13 +60,13 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored weak var parent: CommandCenter?
     @ObservationIgnored private weak var parentContext: Overlay.Presentation?
     private var runners: [ExecutionKey: ActionRun] = [:]
-    private(set) var routes: [CommandID: Route] = [:]
+    private(set) var routes: [Command.ID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
     @ObservationIgnored private weak var overlays: OverlayController?
     @ObservationIgnored private var reportedCollisions: Set<ShortcutCollision> = []
     @ObservationIgnored private var recentLimit = 0
     @ObservationIgnored fileprivate var hints = ShortcutHintPolicy()
-    @ObservationIgnored private var shortcuts: [CommandID: [CommandShortcut]] = [:]
+    @ObservationIgnored private var shortcuts: [Command.ID: [CommandShortcut]] = [:]
     @ObservationIgnored private var storage: String?
     @ObservationIgnored var onFailure: (@MainActor (any Error) -> Void)?
 
@@ -126,7 +127,7 @@ enum WindowCommandAdmission: Equatable {
                 return (contribution: contribution, rank: (layer, depth))
             }
         }.sorted { first, second in first.rank > second.rank }
-        let candidates: [(CommandID, (route: Route, rank: (Int, Int)))] = ranked.flatMap { contribution, rank in
+        let candidates: [(Command.ID, (route: Route, rank: (Int, Int)))] = ranked.flatMap { contribution, rank in
             contribution.commands.map { command in
                 let route = Route(source: contribution.source, overlayID: contribution.overlayID, target: command.target, scopeDepth: rank.1)
                 return (command.id, (route, rank))
@@ -157,10 +158,10 @@ enum WindowCommandAdmission: Equatable {
         windowCommands?.reconcile()
     }
 
-    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?, hints: ShortcutHintPolicy, shortcuts: [CommandID: [CommandShortcut]]) {
+    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?, hints: ShortcutHintPolicy, shortcuts: [Command.ID: [CommandShortcut]]) {
         (self.overlays, self.hints, self.shortcuts) = (overlays, hints, shortcuts)
         self.recentLimit = max(0, recentLimit)
-        let recents = self.storage == storage ? recent : storage.flatMap { UserDefaults.standard.stringArray(forKey: $0) }?.map(CommandID.init(rawValue:)) ?? []
+        let recents = self.storage == storage ? recent : storage.flatMap { UserDefaults.standard.stringArray(forKey: $0) }?.map(Command.ID.init(rawValue:)) ?? []
         recent = Array(recents.prefix(self.recentLimit))
         self.storage = storage
     }
@@ -199,7 +200,7 @@ enum WindowCommandAdmission: Equatable {
 
     fileprivate func admitsChild(_ child: CommandCenter) -> Bool { allowsWindowRoute(overlay: overlays?.parent(child.parentContext)) }
 
-    func allowsWindowRoute(_ id: CommandID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
+    func allowsWindowRoute(_ id: Command.ID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
 
     func allowsWindowRoute(overlay id: Overlay.Presentation.ID?) -> Bool { overlays?.isBlocked(id) != true }
 
@@ -216,7 +217,7 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    func hint(for id: CommandID) -> CommandShortcut? {
+    func hint(for id: Command.ID) -> CommandShortcut? {
         switch windowCommands?.revealedModifiers {
         case let held? where !held.isEmpty && canSubmit(id) && allowsWindowRoute(id):
             inventory[id].flatMap { command in KeyWindowCommands.shared.shortcut(for: command, in: self) }.flatMap { shortcut in shortcut.modifiers.isSuperset(of: held) ? .keyboard(shortcut) : nil }
@@ -226,16 +227,16 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [EXECUTION]
 
-    func canSubmit(_ id: CommandID) -> Bool {
+    func canSubmit(_ id: Command.ID) -> Bool {
         let enabled = windowCommands != nil && inventory[id]?.canPerform == true
         return enabled && runner(for: id)?.isRunning != true
     }
 
-    func execution(for id: CommandID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
+    func execution(for id: Command.ID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
 
-    @discardableResult public func run(_ id: CommandID) -> Bool { allowsWindowRoute(id) && submit(id) }
+    @discardableResult public func run(_ id: Command.ID) -> Bool { allowsWindowRoute(id) && submit(id) }
 
-    private func perform(_ id: CommandID) async throws(any Error) -> Bool {
+    private func perform(_ id: Command.ID) async throws(any Error) -> Bool {
         let ended = Deferred<Bool, any Error>()
         return switch allowsWindowRoute(id) && submit(id, onEnd: { outcome in ended.resolve(with: outcome) }) {
         case true: try await (ended.outcome() ?? .failure(CancellationError())).get()
@@ -243,7 +244,7 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    @discardableResult func submit(_ id: CommandID, onEnd: (@MainActor (Result<Bool, any Error>) -> Void)? = nil) -> Bool {
+    @discardableResult func submit(_ id: Command.ID, onEnd: (@MainActor (Result<Bool, any Error>) -> Void)? = nil) -> Bool {
         switch (canSubmit(id), routes[id]) {
         case (true, let route?):
             let key = ExecutionKey(source: route.source, id: id)
@@ -266,11 +267,11 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    private func activeCommand(_ id: CommandID, route: Route) -> Command? {
+    private func activeCommand(_ id: Command.ID, route: Route) -> Command? {
         windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? inventory[id].flatMap { $0.canPerform ? $0 : nil } : nil
     }
 
-    private func runner(for id: CommandID) -> ActionRun? { routes[id].flatMap { runners[ExecutionKey(source: $0.source, id: id)] } }
+    private func runner(for id: Command.ID) -> ActionRun? { routes[id].flatMap { runners[ExecutionKey(source: $0.source, id: id)] } }
 
     private func complete(_ key: ExecutionKey, outcome: Result<Void, any Error>?, reportsFailure: Bool) {
         runners[key] = nil
@@ -301,7 +302,7 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    func owner(of id: CommandID) -> CommandCenter? { centers.first { $0.routes[id] != nil } }
+    func owner(of id: Command.ID) -> CommandCenter? { centers.first { $0.routes[id] != nil } }
 
     func isTaken(_ shortcut: KeyboardShortcut) -> Bool { centers.contains { center in center.inventory.command(matching: shortcut.key, modifiers: shortcut.modifiers) != nil } }
 
@@ -593,19 +594,20 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> CommandID?) -> Bool {
-        let match = centers.firstNonNil { center -> (CommandCenter, CommandID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil } }
+    private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> Command.ID?) -> Bool {
+        let match = centers.firstNonNil { center -> (CommandCenter, Command.ID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil }
+        }
         return switch match {
         case let matched?: matched.0.run(matched.1)
         case nil: false
         }
     }
 
-    private func physicalCommand(in inventory: CommandInventory, gained side: NSEvent.ModifierFlags? = nil) -> CommandID? {
+    private func physicalCommand(in inventory: CommandInventory, gained side: NSEvent.ModifierFlags? = nil) -> Command.ID? {
         PhysicalShortcut(keyCodes: keys.keyCodes, modifiers: keys.modifiers).flatMap { inventory.command(matching: $0, requiringSideGain: side) }?.id
     }
 
-    private func logicalCommand(matching event: NSEvent, in inventory: CommandInventory, firstResponder: NSResponder?) -> CommandID? {
+    private func logicalCommand(matching event: NSEvent, in inventory: CommandInventory, firstResponder: NSResponder?) -> Command.ID? {
         let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
         let isEditing = (firstResponder as? NSTextView)?.isEditable == true
         let acceptsTextInput = isEditing && modifiers.isDisjoint(with: [.command, .control])
@@ -684,7 +686,7 @@ enum WindowCommandAdmission: Equatable {
 }
 
 @MainActor private final class CommandSectionActions {
-    private var actions: [CommandID: @MainActor @Sendable () async throws(any Error) -> Bool] = [:]
+    private var actions: [Command.ID: @MainActor @Sendable () async throws(any Error) -> Bool] = [:]
     private(set) var reportFailure: (@MainActor (any Error) -> Void)?
 
     func update(_ commands: [Command], reportFailure: (@MainActor (any Error) -> Void)?) {
@@ -692,7 +694,7 @@ enum WindowCommandAdmission: Equatable {
         self.reportFailure = reportFailure
     }
 
-    func perform(_ id: CommandID) async throws(any Error) -> Bool {
+    func perform(_ id: Command.ID) async throws(any Error) -> Bool {
         switch actions[id] {
         case let action?: try await action()
         case nil: throw CancellationError()
