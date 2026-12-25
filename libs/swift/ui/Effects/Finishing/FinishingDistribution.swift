@@ -2,6 +2,7 @@ internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
+internal import os
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -136,9 +137,9 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))
         let mostRounds = max(1, (1 << 27) / max(1, pixels))
         try RenderingError.require(Int(rounds) <= mostRounds, .capacity(Int(rounds), limit: mostRounds))
-        let storage = try session.resources(of: Self.self, for: (width, height, dotCount), in: graph) { allocator throws(RenderingError) in
+        let storage = try session.resources(of: Self.self, for: (width, height, dotCount, seed, jitter), in: graph) { allocator throws(RenderingError) in
             (
-                positions: try allocator.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
+                hasDots: OSAllocatedUnfairLock(initialState: false), positions: try allocator.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
                 cells: try allocator.buffer(of: UInt32.self, count: pixels, label: "Finishing.StippleIndex"),
                 sums: try allocator.buffer(of: UInt32.self, count: dotCount * 6, label: "Finishing.StippleSums")
             )
@@ -164,8 +165,16 @@ public struct FinishingStipple: ComputeEffect, Equatable {
             EffectLibrary.pass("stipple_measure", textures: [source, field], buffers: [cells, sums, record], grid: .threads(MTLSize(width: width, height: height, depth: 1))),
             EffectLibrary.pass("stipple_centroid", buffers: [positions, sums, cells, record], grid: dots)
         ]
-        let initialize = EffectLibrary.pass("stipple_initialize", buffers: [positions, record], grid: dots)
+        let round = flood + gather
+        switch storage.hasDots.withLock({ $0 }) {
+        case true: ()
+        case false:
+            try graph.prepare(storage.positions, onSubmission: { storage.hasDots.withLock { $0 = true } }) { graph throws(RenderingError) in
+                let initialize = EffectLibrary.pass("stipple_initialize", buffers: [positions, record], grid: dots)
+                try EffectLibrary.encode([initialize] + repeatElement(round, count: max(0, Int(rounds) - 1)).joined(), into: &graph)
+            }
+        }
         let paint = EffectLibrary.pass("stipple_dots", textures: [destination, source, field], buffers: [cells, positions, record])
-        try EffectLibrary.encode([initialize] + repeatElement(flood + gather, count: Int(rounds)).joined() + flood + [paint], into: &graph)
+        try EffectLibrary.encode((rounds > 0 ? round : []) + flood + [paint], into: &graph)
     }
 }
