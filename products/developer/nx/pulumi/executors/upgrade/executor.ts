@@ -14,6 +14,7 @@ const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
 });
 
 const Manifest = Schema.fromJsonString(PulumiProject.Package);
+const Pins = Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) }));
 const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
@@ -29,9 +30,10 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
     const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
+    const assets = yield* NxWorkspace.decode<typeof Pins, unknown>(Pins, files.manifest)(nx.metadata.pulumi.assets);
     const github = [
         ...Record.collect(packages, (name, { source, version }) => ({ file: files.project, path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
-        ...Record.collect(nx.metadata.pulumi.assets, (key, { url: [, subject, , from, , name] }) => ({
+        ...Record.collect(assets, (key, { url: [, subject, , from, , name] }) => ({
             file: files.manifest,
             path: ['nx', 'metadata', 'pulumi', 'assets', key],
             from,
