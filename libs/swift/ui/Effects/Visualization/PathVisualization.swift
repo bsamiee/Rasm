@@ -14,9 +14,8 @@ public struct PlotStroke: Sendable {
         public let radius: Float
 
         public init(_ location: SIMD2<Float>, radius: Float) {
-            precondition(location.x.isFinite && location.y.isFinite && radius.isFinite && radius >= 0)
             self.location = location
-            self.radius = radius
+            self.radius = max(radius, 0)
         }
     }
 
@@ -51,7 +50,11 @@ public struct PlotStroke: Sendable {
         self.init(nodes, location: \.self) { _, fraction in max(0, startRadius + (endRadius - startRadius) * fraction) }
     }
 
-    private init<Sample>(_ samples: [Sample], location: KeyPath<Sample, SIMD2<Float>>, radius: (Sample, Float) -> Float) {
+    private init<Sample>(_ given: [Sample], location: KeyPath<Sample, SIMD2<Float>>, radius: (Sample, Float) -> Float) {
+        let samples = given.filter { sample in
+            let position = sample[keyPath: location]
+            return position.x.isFinite && position.y.isFinite && radius(sample, 0).isFinite
+        }
         let distances = samples.adjacentPairs().lazy.map { first, second in simd_distance(first[keyPath: location], second[keyPath: location]) }
         let arc: [Float] = distances.reductions(Float.zero, +)
         let total = max(arc.last ?? 0, Float.leastNormalMagnitude)

@@ -31,10 +31,7 @@ private let antsDistances: KeyValuePairs<String, SelectionAnts.Distance> = ["sig
 
 private let spectrogramBins = 512
 
-private let terrainLights = [
-    RasterVisualization.TerrainLight(toward: SIMD3(0.6, 0.5, 0.9), weight: 0.6), RasterVisualization.TerrainLight(toward: SIMD3(-0.5, 0.4, 0.8), weight: 0.25),
-    RasterVisualization.TerrainLight(toward: SIMD3(0.1, -0.7, 0.7), weight: 0.15)
-]
+private let terrainLights: [(toward: SIMD3<Float>, weight: Float)] = [(SIMD3(0.6, 0.5, 0.9), 0.6), (SIMD3(-0.5, 0.4, 0.8), 0.25), (SIMD3(0.1, -0.7, 0.7), 0.15)]
 
 private func sampleGlyphOutlines(_ count: Int) -> [GlyphOutline] {
     (0..<count).map { index in
@@ -52,17 +49,17 @@ private func sampleGlyphOutlines(_ count: Int) -> [GlyphOutline] {
     }
 }
 
-private func sampleTreemapNodes(_ leaves: Int) -> [ChartVisualization.TreemapNode] {
+private func sampleTreemapNodes(_ leaves: Int) throws(RenderingError) -> [ChartVisualization.TreemapNode] {
     let side = max(1, Int(Double(leaves).squareRoot().rounded(.up)))
     let step = 1 / Float(side)
-    let children = (0..<leaves).map { index -> ChartVisualization.TreemapNode in
+    let children = try (0..<leaves).map { index throws(RenderingError) -> ChartVisualization.TreemapNode in
         let col = Float(index % side)
         let row = Float(index / side)
         let hue = Float(index % 17) / 17
         return ChartVisualization.TreemapNode(
-            normalizedRegion: PlotRegion(minimum: SIMD2(col * step, row * step), extent: SIMD2(step, step)), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
+            normalizedRegion: try PlotRegion(minimum: SIMD2(col * step, row * step), extent: SIMD2(step, step)), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
     }
-    return [ChartVisualization.TreemapNode(normalizedRegion: PlotRegion(minimum: .zero, extent: SIMD2(1, 1)), color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
+    return [ChartVisualization.TreemapNode(normalizedRegion: try PlotRegion(minimum: .zero, extent: SIMD2(1, 1)), color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
 }
 
 private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) -> [PathVisualization.Track] {
@@ -113,12 +110,11 @@ private func readsImage(_ effect: InterfaceEffect) -> Bool {
 
 internal enum VisualizationSuite {
     internal static func register() {
-        let ramp = defaultVisualizationRamp()
-
         Resolution.hdOnly.forEach { resolution in
             [16_384, 131_072].forEach { sampleCount in
                 registerMetalWorkload("ChartVisualization.line", tags: ["samples": "\(sampleCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
+                    let ramp = try defaultVisualizationRamp()
                     let valuesA = (0..<sampleCount).map { index in sin(Float(index) * 0.01) * 0.7 + cos(Float(index) * 0.037) * 0.3 }
                     let valuesB = (0..<sampleCount).map { index in cos(Float(index) * 0.012) * 0.7 + sin(Float(index) * 0.041) * 0.3 }
                     let seriesA = try SeriesSamples(valuesA, on: surfaces.device)
@@ -154,6 +150,7 @@ internal enum VisualizationSuite {
             [4_096, 32_768].forEach { count in
                 registerMetalWorkload("FlowTrails.advance", tags: ["particles": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let device = try Renderer.shared.device
+                    let ramp = try defaultVisualizationRamp()
                     let velocityA = try velocity2DTexture(device: device, width: 256, height: 256, frame: 0)
                     let velocityB = try velocity2DTexture(device: device, width: 256, height: 256, frame: 1)
                     let started = try FlowTrails.start(device: device, size: SIMD2(UInt16(resolution.width), UInt16(resolution.height)), count: count, lifetime: 0.5...2.5, seed: 11)
@@ -183,12 +180,13 @@ internal enum VisualizationSuite {
             [16_384, 131_072].forEach { pointCount in
                 registerMetalWorkload("ChartVisualization.density", tags: ["points": "\(pointCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
+                    let ramp = try defaultVisualizationRamp()
                     let points = try (0x9100...0x9101).map { salt throws(RenderingError) in
                         var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
                         return try makeBuffer((0..<pointCount).map { _ in SIMD2<Float>(random.nextUnit(), random.nextUnit()) }, device: surfaces.device)
                     }
-                    let grid = ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(128, 128), cellSize: 1 / 128)
-                    let viewport = PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
+                    let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(128, 128), cellSize: 1 / 128)
+                    let viewport = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
                     return WorkloadDescriptor(label: "Viz.density", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + points) { frame, graph throws(RenderingError) in
                         let passes = try ChartVisualization.density(
                             points[frame], count: pointCount, into: surfaces.output, grid: grid, viewport: viewport, ramp: ramp, referenceCount: 16, scale: .logarithmic)
@@ -200,12 +198,13 @@ internal enum VisualizationSuite {
             [1_024, 16_384].forEach { markCount in
                 registerMetalWorkload("ChartVisualization.scatter", tags: ["marks": "\(markCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
+                    let ramp = try defaultVisualizationRamp()
                     var lcgA = DeterministicLCG(seed: workloadSeed ^ 0x9200)
                     var lcgB = DeterministicLCG(seed: workloadSeed ^ 0x9201)
                     let marksA = (0..<markCount).map { index in ChartVisualization.ScatterMark(at: SIMD2(lcgA.nextUnit(), lcgA.nextUnit()), radius: 4, category: UInt32(index % 4)) }
                     let marksB = (0..<markCount).map { index in ChartVisualization.ScatterMark(at: SIMD2(lcgB.nextUnit(), lcgB.nextUnit()), radius: 4, category: UInt32(index % 4)) }
-                    let grid = ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-                    let viewport = PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
+                    let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
+                    let viewport = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
                     return WorkloadDescriptor(label: "Viz.scatter", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                         let passes = try ChartVisualization.scatter(frame == 0 ? marksA : marksB, into: surfaces.output, grid: grid, viewport: viewport, palette: ramp, load: .clear)
                         try graph.encode(passes)
@@ -216,7 +215,7 @@ internal enum VisualizationSuite {
             [64, 1_024].forEach { leaves in
                 registerMetalWorkload("ChartVisualization.treemap", tags: ["nodes": "\(leaves)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
-                    let roots = sampleTreemapNodes(leaves)
+                    let roots = try sampleTreemapNodes(leaves)
                     return WorkloadDescriptor(label: "Viz.treemap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                         let light = frame == 0 ? SIMD3<Float>(0.5, 0.6, 1) : SIMD3<Float>(-0.5, 0.4, 1)
                         try graph.encode(try ChartVisualization.treemap(roots, into: surfaces.output, height: 0.6, attenuation: 0.75, light: light, inset: 2, load: .clear))
@@ -254,7 +253,7 @@ internal enum VisualizationSuite {
                 registerMetalWorkload("PathVisualization.draw", tags: ["tracks": "\(trackCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let paper = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0)
-                    let substrate = DryMedium.Substrate(height: paper, heightRange: 0...1)
+                    let substrate = try DryMedium.Substrate(height: paper, heightRange: 0...1)
                     let tracksA = samplePlotTracks(trackCount, resolution: resolution, frame: 0)
                     let tracksB = samplePlotTracks(trackCount, resolution: resolution, frame: 1)
                     return WorkloadDescriptor(label: "Viz.paths", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [paper]) { frame, graph throws(RenderingError) in
@@ -299,7 +298,7 @@ internal enum VisualizationSuite {
                 let surfaces = try sharedSurfaces(resolution)
                 let paper = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0)
                 let medium = DryMedium(color: SIMD4(0.16, 0.14, 0.12, 0.92), grainSize: 3, pressureCurve: 1.15, tiltResponse: 0.35, opacity: 0.9, seed: 3)
-                let substrate = DryMedium.Substrate(height: paper, heightRange: 0...1)
+                let substrate = try DryMedium.Substrate(height: paper, heightRange: 0...1)
                 return WorkloadDescriptor(label: "Viz.dryMedia", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [paper]) { frame, graph throws(RenderingError) in
                     try graph.encode(GlyphVisualization.dryMedia(frame == 0 ? surfaces.naturalA : surfaces.naturalB, into: surfaces.output, medium: medium, substrate: substrate))
                 }
@@ -308,6 +307,7 @@ internal enum VisualizationSuite {
             comparisons.forEach { name, mode in
                 registerMetalWorkload("RasterVisualization.compare", tags: ["mode": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
+                    let ramp = try defaultVisualizationRamp()
                     let candidate = try naturalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 2)
                     return WorkloadDescriptor(label: "Viz.compare", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [candidate]) { frame, graph throws(RenderingError) in
                         try graph.encode(RasterVisualization.compare(surfaces.naturalA, with: frame == 0 ? surfaces.naturalB : candidate, into: surfaces.output, mode: mode, ramp: ramp))
@@ -317,6 +317,7 @@ internal enum VisualizationSuite {
 
             registerMetalWorkload("RasterVisualization.heatCells", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
+                let ramp = try defaultVisualizationRamp()
                 let fieldA = try scalarR16Texture(device: surfaces.device, width: 128, height: 128, frame: 0)
                 let fieldB = try scalarR16Texture(device: surfaces.device, width: 128, height: 128, frame: 1)
                 return WorkloadDescriptor(label: "Viz.heatCells", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [fieldA, fieldB]) { frame, graph throws(RenderingError) in
@@ -326,17 +327,19 @@ internal enum VisualizationSuite {
 
             registerMetalWorkload("RasterVisualization.hillshade", tags: ["lights": "\(terrainLights.count)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
+                let ramp = try defaultVisualizationRamp()
+                let lights = try terrainLights.map { light throws(RenderingError) in try RasterVisualization.TerrainLight(toward: light.toward, weight: light.weight) }
                 let terrainA = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let terrainB = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                 return WorkloadDescriptor(label: "Viz.hillshade", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [terrainA, terrainB]) {
                     frame, graph throws(RenderingError) in
-                    try graph.encode(
-                        RasterVisualization.hillshade(frame == 0 ? terrainA : terrainB, into: surfaces.output, cellSize: SIMD2(1, 1), exaggeration: 2.5, lights: terrainLights, ramp: ramp))
+                    try graph.encode(RasterVisualization.hillshade(frame == 0 ? terrainA : terrainB, into: surfaces.output, cellSize: SIMD2(1, 1), exaggeration: 2.5, lights: lights, ramp: ramp))
                 }
             }
 
             registerMetalWorkload("SpectrogramRing.appendAndResolve", tags: ["bins": "\(spectrogramBins)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
+                let ramp = try defaultVisualizationRamp()
                 let ring = try SpectrogramRing(device: surfaces.device, timeColumns: 256, frequencyBins: spectrogramBins)
                 let columnA = try makeBuffer((0..<spectrogramBins).map { index in -60 + 55 * abs(sin(Float(index) * 0.05)) }, device: surfaces.device)
                 let columnB = try makeBuffer((0..<spectrogramBins).map { index in -60 + 55 * abs(cos(Float(index) * 0.07)) }, device: surfaces.device)
@@ -350,6 +353,7 @@ internal enum VisualizationSuite {
             [UInt8(8), UInt8(32)].forEach { steps in
                 registerMetalWorkload("RasterVisualization.lineConvolution", tags: ["steps": "\(steps)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
+                    let ramp = try defaultVisualizationRamp()
                     let vectorsA = try velocity2DTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                     let vectorsB = try velocity2DTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                     return WorkloadDescriptor(label: "Viz.lic", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [vectorsA, vectorsB]) {

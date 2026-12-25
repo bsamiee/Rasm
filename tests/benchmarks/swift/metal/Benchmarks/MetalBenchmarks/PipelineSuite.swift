@@ -22,10 +22,10 @@ private struct PassTimingScene: Sendable {
         let device = renderer.device
         let density = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
         let hillshade = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
-        let grid = ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-        let region = PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-        let ramp = defaultVisualizationRamp()
-        let lights = [RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
+        let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
+        let region = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
+        let ramp = try defaultVisualizationRamp()
+        let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
         self.density = density
         self.hillshade = hillshade
         let built = try [UInt32(0), 1].map { frame throws(RenderingError) -> (passes: [Pass], bytes: Int) in

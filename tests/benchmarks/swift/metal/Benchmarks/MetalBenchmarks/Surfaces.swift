@@ -402,7 +402,9 @@ internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(Ren
     return texture
 }
 
-internal func defaultVisualizationRamp() -> VisualizationRamp { VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]) }
+internal func defaultVisualizationRamp() throws(RenderingError) -> VisualizationRamp {
+    try VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)])
+}
 
 // --- [VECTOR_PATHS]
 

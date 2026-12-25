@@ -200,9 +200,8 @@ public enum GlyphFieldStyle: Sendable {
         public let radius: Float
 
         public init(normalizedCenter: SIMD2<Float>, radius: Float) {
-            precondition(normalizedCenter.x.isFinite && normalizedCenter.y.isFinite && radius.isFinite && radius >= 0)
             center = normalizedCenter
-            self.radius = radius
+            self.radius = max(radius, 0)
         }
     }
 
@@ -220,7 +219,8 @@ public enum GlyphFieldStyle: Sendable {
 
     fileprivate var cuts: [SIMD4<Float>] {
         switch self {
-        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _, _): breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }
+        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _, _):
+            breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }.filter { gap in gap.indices.allSatisfy { gap[$0].isFinite } }
         case .finish, .extrude, .ink: []
         }
     }
@@ -280,18 +280,20 @@ public struct DryMedium: Sendable {
         public let pageBounds: CGRect
         public let heightRange: ClosedRange<Float>
 
-        public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) {
+        internal let bounds: Pass.Argument
+        internal let scale: Pass.Argument
+
+        public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) throws(RenderingError) {
             let bounds = pageBounds ?? CGRect(x: 0, y: 0, width: height.width, height: height.height)
-            let range = heightRange.upperBound - heightRange.lowerBound
-            precondition([bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy { Float($0).isFinite } && bounds.width > 0 && bounds.height > 0)
-            precondition(heightRange.lowerBound.isFinite && range.isFinite && range > 0 && !height.pixelFormat.appliesSRGBTransfer)
+            let page = try PlotRegion(minimum: SIMD2(Float(bounds.minX), Float(bounds.minY)), extent: SIMD2(Float(bounds.width), Float(bounds.height)))
+            try RenderingError.require(!page.isEmpty, .parameters)
+            try RenderingError.require(!height.pixelFormat.appliesSRGBTransfer, .pixelFormat(height.pixelFormat))
             self.height = height
             self.heightRange = heightRange
             self.pageBounds = bounds
+            self.bounds = .value(page.packed)
+            scale = .value(try heightRange.axis())
         }
-
-        internal var bounds: Pass.Argument { .value(SIMD4(Float(pageBounds.minX), Float(pageBounds.minY), Float(pageBounds.width), Float(pageBounds.height))) }
-        internal var scale: Pass.Argument { .value(SIMD2(heightRange.lowerBound, heightRange.upperBound - heightRange.lowerBound)) }
     }
 
     public let color: SIMD4<Float>

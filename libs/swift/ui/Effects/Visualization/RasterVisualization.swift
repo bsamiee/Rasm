@@ -6,17 +6,6 @@ public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct VisualizationRamp: Sendable {
-    public let stops: [SIMD4<Float>]
-
-    public init(_ stops: [SIMD4<Float>]) {
-        precondition(!stops.isEmpty && stops.count <= Int(UInt32.max) && stops.allSatisfy { color in color.indices.allSatisfy { color[$0].isFinite } && 0...1 ~= color.w })
-        self.stops = stops
-    }
-
-    internal var count: UInt32 { UInt32(stops.count) }
-}
-
 public struct SpectrogramRing: Sendable {
     public enum Input: UInt32, Sendable {
         case amplitude
@@ -59,7 +48,7 @@ public struct SpectrogramRing: Sendable {
 
     public func resolve(into target: any MTLTexture, decibels domain: ClosedRange<Float>, frequencies: FrequencyAxis, ramp: VisualizationRamp) throws(RenderingError) -> Pass {
         try target.validateWrite(inputs: [texture], matchingSize: false)
-        let scale = try RasterVisualization.scale(domain)
+        let scale = try domain.axis()
         let (low, high, logarithmic): (Float, Float, UInt32) =
             switch frequencies {
             case .linear(let bins): (max(0, bins.lowerBound), max(0, bins.upperBound), 0)
@@ -96,18 +85,6 @@ public enum RasterVisualization: Sendable {
         }
     }
 
-    public struct TerrainLight: Sendable {
-        public let toward: SIMD3<Float>
-        public let weight: Float
-
-        public init(toward: SIMD3<Float>, weight: Float = 1) {
-            let peak = simd_reduce_max(simd_abs(toward))
-            precondition(toward.indices.allSatisfy { toward[$0].isFinite } && peak > 0 && weight.isFinite && weight >= 0)
-            self.toward = simd_precise_normalize(toward / peak)
-            self.weight = weight
-        }
-    }
-
     public enum Direction: Sendable {
         case vectors
         case axes
@@ -131,7 +108,7 @@ public enum RasterVisualization: Sendable {
         missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
     ) throws(RenderingError) -> Pass {
         try target.validateWrite(inputs: [values], matchingSize: false)
-        let scale = try Self.scale(domain)
+        let scale = try domain.axis()
         let diagonal = Float.pi / 4
         let config = HeatCellsRecord(
             missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), cornerRadius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatchPitch: max(1, hatchPitch),
@@ -148,12 +125,12 @@ public enum RasterVisualization: Sendable {
         let slopeScale = exaggeration / cellSize
         try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
         let peak = lights.lazy.map(\.weight).max() ?? 0
-        let sources = peak > 0 ? lights.map { light in SIMD4(light.toward, light.weight / peak) } : [.zero]
+        let (sources, count) = peak > 0 ? (lights.map { light in SIMD4(light.toward, light.weight / peak) }, UInt32(clamping: lights.count)) : ([.zero], 0)
         return EffectLibrary.pass(
             "hillshade", textures: [target, terrain],
             buffers: [
                 .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))), .array(ramp.stops, accesses: []), .array(sources, accesses: []),
-                .value(SIMD2(ramp.count, peak > 0 ? UInt32(clamping: lights.count) : 0))
+                .value(SIMD2(ramp.count, count))
             ])
     }
 
@@ -162,7 +139,7 @@ public enum RasterVisualization: Sendable {
         phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, seed: UInt32 = 0
     ) throws(RenderingError) -> Pass {
         try target.validateWrite(inputs: [vectors], matchingSize: false)
-        let scale = try RasterVisualization.scale(magnitude)
+        let scale = try magnitude.axis()
         let settings = LineConvolutionRecord(
             config: SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
             range: SIMD4(scale.x, scale.y, RasterVisualization.unit(tintVariation), 0))
@@ -178,12 +155,6 @@ extension RasterVisualization {
     static func extent(_ texture: any MTLTexture) -> SIMD2<Float> { SIMD2(Float(texture.width), Float(texture.height)) }
 
     static func unit(_ value: Float) -> Float { value.isFinite ? min(max(value, 0), 1) : 0 }
-
-    static func scale(_ domain: ClosedRange<Float>) throws(RenderingError) -> SIMD2<Float> {
-        let width = domain.upperBound - domain.lowerBound
-        try RenderingError.require(width.isFinite && width > 0, .parameters)
-        return SIMD2(domain.lowerBound, width)
-    }
 
     static func spans<Element>(_ rows: [[Element]], limit: Int = Int(UInt32.max)) throws(RenderingError) -> [SIMD2<UInt32>] {
         let offsets = rows.reductions(0) { offset, row in offset + row.count }
