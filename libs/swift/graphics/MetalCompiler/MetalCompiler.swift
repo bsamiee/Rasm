@@ -82,11 +82,8 @@ private struct Library: Codable, Equatable, Sendable {
     private func build() async throws(CompilerError) -> Bool {
         let manager = FileManager.default
         try CompilerError.catching { try manager.createDirectory(at: cache, withIntermediateDirectories: true) }
-        let lock = try CompilerError.catching {
-            try FileDescriptor.open(FilePath(cache.appending(component: "Library.lock").path(percentEncoded: false)), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)
-        }
+        let lock = try await lock(cache.appending(component: "Library.lock"))
         defer { _ = try? lock.close() }
-        do throws(Errno) { try await lock.lock(.exclusive) } catch { throw .underlying(error) }
 
         let manifest = cache.appending(component: "Library.plist")
         let previous = try? PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest))
@@ -206,6 +203,8 @@ private struct Library: Codable, Equatable, Sendable {
             let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
             return ["metal"] + compile + ["-c", source, "-o", file.path(percentEncoded: false), "-MD", "-MF", "-"] + dependencyOptions
         }
+        let turn = try await commands.isEmpty ? nil : lock(manager.temporaryDirectory.appending(component: "metal-compiler.lock"))
+        defer { _ = try? turn?.close() }
         let rebuilt = zip(ids, try await outputs(of: commands, environment: environment)).compactMap { id, report in
             report.map { Library.Object(id: id, headers: dependencies($0[...], excluding: resources)) }
         }
@@ -307,6 +306,17 @@ private struct Library: Codable, Equatable, Sendable {
     }
 
     private func digest(_ url: URL) throws(CompilerError) -> Data { try CompilerError.catching { Data(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))) } }
+
+    private func lock(_ file: URL) async throws(CompilerError) -> FileDescriptor {
+        let descriptor = try CompilerError.catching { try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite) }
+        do throws(Errno) {
+            try await descriptor.lock(.exclusive)
+            return descriptor
+        } catch {
+            _ = try? descriptor.close()
+            throw .underlying(error)
+        }
+    }
 
     private func outputs(of commands: [[String]], environment: Environment) async throws(CompilerError) -> [String?] {
         try await commands.concurrentMap(maxConcurrent: 1) { arguments async throws(CompilerError) in

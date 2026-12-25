@@ -180,7 +180,8 @@ extension URL {
             let buildConfiguration = [directory.appending(path: ".config/xcode/xcode.xcconfig")] + modules.filter(\.isNative).map(\.cmakeManifest)
             let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.standardizedFileURL).uniqued(on: \.filePath)
             let includeOptions = includes.map { "-I\($0.filePath)" }
-            let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions)
+            let definitions = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
+            let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions) + definitions
             let options = metalConfiguration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
             let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
             let nativeHeaders = nativeFiles.filter(\.isHeaderSource)
