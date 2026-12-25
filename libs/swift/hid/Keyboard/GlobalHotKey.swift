@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AsyncAlgorithms
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,6 +47,17 @@ internal import Synchronization
         isolated deinit { HotKeyDispatcher.shared.suspensions -= 1 }
     }
 
+    @MainActor final class EventQueue {
+        private var waiting: [Event] = []
+
+        func add(_ event: Event) {
+            let last = waiting.last { other in other.shortcut == event.shortcut }
+            waiting += [event].filter { event in event != last }
+        }
+
+        func drain() -> [Event] { exchange(&waiting, with: []) }
+    }
+
     private let listener: HotKeyDispatcher.Listener
 
     public init(
@@ -66,16 +78,19 @@ internal import Synchronization
     public var availability: Availability { listener.availability }
 
     public static func events(
-        for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress,
-        bufferingPolicy: AsyncStream<Event>.Continuation.BufferingPolicy = .unbounded
-    ) throws(KeyboardError) -> AsyncStream<Event> {
-        let (events, continuation) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: bufferingPolicy)
+        for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress
+    ) throws(KeyboardError) -> some AsyncSequence<Event, Never> & Sendable {
+        let (arrivals, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let queue = EventQueue()
         let hotKeys = try shortcuts.uniqued().map { shortcut throws(KeyboardError) in
-            try GlobalHotKey(shortcut, sharing: sharing, menu: menu, repeats: repeats) { phase in continuation.yield(Event(shortcut: shortcut, phase: phase)) }
+            try GlobalHotKey(shortcut, sharing: sharing, menu: menu, repeats: repeats) { phase in
+                queue.add(Event(shortcut: shortcut, phase: phase))
+                continuation.yield()
+            }
         }
         continuation.onTermination = { _ in withExtendedLifetime(hotKeys) {} }
         (hotKeys.isEmpty ? continuation : nil)?.finish()
-        return events
+        return arrivals.flatMap { _ in await queue.drain().async }
     }
 
     public static func retryUnavailable() { HotKeyDispatcher.shared.update() }

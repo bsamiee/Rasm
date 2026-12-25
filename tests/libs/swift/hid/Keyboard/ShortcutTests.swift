@@ -43,12 +43,25 @@ struct ShortcutTests {
 
     @Test func listsTheShortcutsTheSystemHasEnabled() throws {
         let entry = { (enabled: Bool, code: Int?, modifiers: Int?) -> [String: Any] in
-            [kHISymbolicHotKeyEnabled: enabled, kHISymbolicHotKeyCode: code, kHISymbolicHotKeyModifiers: modifiers].compactMapValues(\.self)
+            let fields: [String: Any?] = [kHISymbolicHotKeyEnabled: enabled, kHISymbolicHotKeyCode: code, kHISymbolicHotKeyModifiers: modifiers]
+            return fields.compactMapValues { field in field }
         }
         let readable = [entry(true, kVK_Tab, cmdKey), entry(false, nil, nil)]
         expectNoDifference(try SystemShortcut.reserved(in: readable as CFArray), [SystemShortcut(keyCode: CGKeyCode(kVK_Tab), modifiers: [.command])])
         #expect(throws: KeyboardError.self) { try SystemShortcut.reserved(in: (readable + [entry(true, nil, shiftKey)]) as CFArray) }
         #expect(throws: KeyboardError.self) { try SystemShortcut.reserved(in: ["unreadable"] as CFArray) }
+    }
+
+    @Test @MainActor func aReaderThatFellBehindFindsEveryPressAndOneRepeat() {
+        let (queue, first, second) = (GlobalHotKey.EventQueue(), SystemShortcut(keyCode: 4), SystemShortcut(keyCode: 5))
+        let event = { (shortcut: SystemShortcut, phase: GlobalHotKey.Phase) in GlobalHotKey.Event(shortcut: shortcut, phase: phase) }
+        queue.add(event(first, .pressed))
+        queue.add(event(second, .pressed))
+        (0..<1_000).forEach { _ in [first, second].forEach { shortcut in queue.add(event(shortcut, .repeated)) } }
+        queue.add(event(first, .released))
+        expectNoDifference(
+            queue.drain(), [event(first, .pressed), event(second, .pressed), event(first, .repeated), event(second, .repeated), event(first, .released)])
+        expectNoDifference(queue.drain(), [])
     }
 
     @Test @MainActor func hotKeysStaySuspendedUntilEverySuspensionEnds() {
