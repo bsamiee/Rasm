@@ -419,8 +419,8 @@ package struct WindowCaptureSource: Sendable {
     }
 
     public static func stream<Value: Sendable>(
-        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil, prepare: (SCStream) throws -> Void = { _ in },
-        consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
+        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
+        prepare: (SCStream) throws(any Error) -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         switch try await Shot.shareable().windows.first(where: { window in window.windowID == windowID }) {
         case let window?: try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, sound: sound, prepare: prepare, consume: consume)
@@ -430,7 +430,7 @@ package struct WindowCaptureSource: Sendable {
 
     public static func stream<Value: Sendable>(
         _ filter: SCContentFilter, configuration configured: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
-        prepare: (SCStream) throws -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
+        prepare: (SCStream) throws(any Error) -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         let scope: StreamedWindowFrame.Scope =
             switch filter.style == .window ? filter.includedWindows.first : nil {

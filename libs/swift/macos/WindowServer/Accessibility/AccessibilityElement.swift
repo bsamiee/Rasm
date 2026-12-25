@@ -628,11 +628,12 @@ extension AXUIElement {
             case (true, nil) where isWindow: drawingWindow
             case (true, nil), (false, _): (.success, nil)
             }
-        let element = AccessibilityElement(
-            id: AccessibilityElement.ID(rawValue: 0), values: values, actions: actions, window: window,
-            descriptions: isAsked(.actions) ? known?.descriptions ?? actionDescriptions(for: actions.filter { action in action.description == action.rawValue }) : [:],
-            settable: isAsked(.settableValue) && isEditable ? (try? isSettable(.value)) : nil,
-            rows: isAsked(.rowCount) && role.map(Self.collectionRoles.contains) == true ? (try? count(of: .rows)) : nil)
+        let undescribed: [NSAccessibility.Action] = actions.filter { action in action.description == action.rawValue }
+        let descriptions = isAsked(.actions) ? known?.descriptions ?? actionDescriptions(for: undescribed) : [:]
+        let settable: Bool? = isAsked(.settableValue) && isEditable ? try? isSettable(.value) : nil
+        let isCollection = role.map(Self.collectionRoles.contains) == true
+        let rows: Int? = isAsked(.rowCount) && isCollection ? try? count(of: .rows) : nil
+        let element = AccessibilityElement(id: AccessibilityElement.ID(rawValue: 0), values: values, actions: actions, window: window, descriptions: descriptions, settable: settable, rows: rows)
         let placed = request.details.contains(.window) || (role != nil && !isWindow)
         let isSettled = isAsked(.actions) && placed && [offered, drawn].allSatisfy { answer in answer == .success || answer.isAbsent }
         return (
