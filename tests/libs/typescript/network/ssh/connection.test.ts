@@ -8,7 +8,8 @@ import { ProcessError } from '@rasm/process/errors';
 import { runProcess } from '@rasm/process/run';
 import { SshConnection } from '@rasm/ssh/connection';
 import { Forward } from '@rasm/ssh/forward';
-import { Array, Bytes, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Logger, Option, Path, PlatformError, Predicate, Queue, Redacted, Ref, Result, Schema, Scope, Sink, Stream, Struct } from 'effect';
+import { Array, Bytes, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Logger, Option, Path, PlatformError, Predicate, Queue, Redacted, Ref, Result, Schema, Scope, Sink, Stream, Struct, Tracer } from 'effect';
+import { HttpTraceContext } from 'effect/http';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -81,6 +82,17 @@ Sshd.describe('SshConnection', (it) => {
             const session = yield* connection.session(undefined, { env: { SENT: 'sent' }, stdin: Stream.make(new TextEncoder().encode('echo "$SENT"\n')) });
             const refused = yield* Effect.flip(connection.session(undefined, { env: { UNLISTED: 'plain' } }));
             assert.deepStrictEqual([yield* session.stdout.pipe(Stream.decodeText, Stream.mkString), refused._tag === 'SshError' && refused.reason], ['sent\n', { _tag: 'Refused', detail: 'env UNLISTED' }]);
+        }),
+    );
+
+    it.effect.each(['expose', 'fail'] as const)(
+        'hands a command the trace of its caller as far as the server takes it, where a variable the server refuses is to %s',
+        Effect.fnUntraced(function* (refusedEnv) {
+            const sshd = yield* Sshd;
+            const { run } = yield* sshd.client('traced', { refusedEnv });
+            const span = Tracer.externalSpan({ traceId: '0af7651916cd43dd8448eb211c80319c', spanId: 'b7ad6b7169203331', sampled: true });
+            const printed = yield* run(['sh', '-c', 'echo "$TRACEPARENT|$BAGGAGE"']).pipe(Effect.withParentSpan(span), Effect.provideService(HttpTraceContext.CurrentBaggage, new Map([['tenant', { value: 'private' }]])));
+            assert.match(printed, /^00-0af7651916cd43dd8448eb211c80319c-[\da-f]{16}-01\|\n$/v);
         }),
     );
 

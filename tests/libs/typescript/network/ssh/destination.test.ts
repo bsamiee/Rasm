@@ -5,7 +5,7 @@ import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshKey } from '@rasm/ssh/key';
 import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
-import { Array, Effect, FileSystem, Order, Path, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, FileSystem, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -55,23 +55,32 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         }),
     );
 
-    methods.effect(
-        'leaves what a host omits to the OpenSSH defaults, and what a named configuration states to that file',
-        Effect.fnUntraced(function* () {
+    methods.effect.each([
+        {
+            label: 'states every option otherwise',
+            text: 'Host prod\n  HostName 192.0.2.9\n  User deploy\n  Port 2200\n  IdentityFile /keys/own\n  IdentitiesOnly yes\n  UserKnownHostsFile /keys/known\n  StrictHostKeyChecking accept-new\n  ConnectTimeout 15s\n  ControlPersist 2m30s\n  ServerAliveInterval 60\n  ServerAliveCountMax 7\n  Compression yes\n  KexAlgorithms curve25519-sha256\n  BatchMode no\n  ControlMaster no\n  ControlPath /run/own\n  ExitOnForwardFailure no\n  RemoteCommand hostname\n  SessionType none\n  StreamLocalBindUnlink no\n',
+            needed: { sessiontype: ['default'], remotecommand: undefined },
+        },
+        { label: 'states nothing', text: '', needed: { controlpersist: ['300'] } },
+    ])(
+        'reads a file of the user that $label as the OpenSSH client does, but for what one shared connection needs',
+        Effect.fnUntraced(function* ({ text, needed }) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const config = path.join(yield* fs.makeTempDirectoryScoped(), 'config');
-            yield* fs.writeFileString(config, 'Host prod\n  HostName 192.0.2.9\n  User deploy\n  Port 2200\n  ConnectTimeout 15s\n  KexAlgorithms curve25519-sha256\n  BatchMode no\n', { mode: 0o600 });
+            yield* fs.writeFileString(config, text, { mode: 0o600 });
             const ssh = yield* SshClient.make(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }));
-            const read = (fields: typeof Destination.Encoded) => Effect.flatMap(ssh.connect(fields), ({ configuration }) => configuration);
-            const [plain, named] = yield* Effect.all([read({ name: 'prod' }), read({ name: 'prod', user: 'root', config: [config] })]);
-            const fields = ['hostname', 'user', 'port', 'connecttimeout', 'kexalgorithms', 'batchmode'] as const;
-            assert.deepStrictEqual(
-                [Struct.pick(plain, ['hostname', 'port', 'connecttimeout', 'batchmode']), Struct.pick(named, fields)],
-                [
-                    { hostname: ['prod'], port: ['22'], connecttimeout: ['none'], batchmode: ['yes'] },
-                    { hostname: ['192.0.2.9'], user: ['root'], port: ['2200'], connecttimeout: ['15'], kexalgorithms: ['curve25519-sha256'], batchmode: ['yes'] },
-                ],
+            const { control, configuration } = yield* ssh.connect({ name: 'prod', config: [config] });
+            const { lines } = yield* runProcess(['ssh', '-F', config, '-G', 'prod']);
+            const ours = yield* configuration;
+            const theirs = Array.groupBy(lines, (line) => line.split(' ', 1).join(''));
+            const differing = Array.union(Record.keys(ours), Record.keys(theirs)).filter(
+                (name) =>
+                    !Equal.equals(
+                        ours[name]?.map((value) => `${name} ${value}`),
+                        theirs[name],
+                    ),
             );
+            assert.deepStrictEqual<unknown>(Object.fromEntries(differing.map((name) => [name, ours[name]])), { controlmaster: ['auto'], controlpath: [control], batchmode: ['yes'], exitonforwardfailure: ['yes'], streamlocalbindunlink: ['yes'], ...needed });
         }),
     );
 
@@ -131,7 +140,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const { connection, resolved } = yield* connected({ route: { _tag: 'Jump', hops } });
             const read = (name: string) => Effect.map(runProcess(['ssh', ...connection.args, '-G', name]), ({ stdout }) => stdout.split('\n'));
             const missing = [Array.difference(['hostname 198.51.100.4', 'port 2201', 'user hopper', 'identityfile /keys/first'], yield* read(hops[0].name)), Array.difference(['hostname 203.0.113.9', 'port 22', 'user skipper', 'identityagent /run/second.sock'], yield* read(hops[1].name))];
-            assert.deepStrictEqual([resolved['proxyjump'], missing], [['first.hop,second.hop'], [[], []]]);
+            assert.deepStrictEqual([Struct.pick(resolved, ['proxyjump']), missing], [{ proxyjump: ['first.hop,second.hop'] }, [[], []]]);
         }),
     );
 

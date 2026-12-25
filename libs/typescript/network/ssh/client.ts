@@ -14,6 +14,7 @@ import type { SshKey } from '#/key';
 
 const MAX_CONTROL_PATH = (process.platform === 'linux' ? 108 : 104) - 18;
 const SHUTDOWN = Duration.seconds(5);
+const PERSIST = '300';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,7 +70,9 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 (route._tag === 'Direct' ? route.preferred : []).map(({ host, port, timeout }) => ({ timeout, args: ['-o', `HostName=${Host.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`] })),
                 { timeout: Option.getOrUndefined(destination.timeout), args: Array.empty<string>() },
             );
-            const establish = Effect.firstSuccessOf(candidates.map(({ timeout, args }) => runProcess(['ssh', '-F', config, ...args, '--', name, 'exit'], { timeout, env: { SHELL: undefined }, detached: false }))).pipe(
+            const dial = (...options: readonly string[]) => Effect.firstSuccessOf(candidates.map(({ timeout, args }) => runProcess(['ssh', '-F', config, ...args, ...options, '--', name, 'exit'], { timeout, env: { SHELL: undefined }, detached: false })));
+            const establish = Effect.andThen(dial(), SshConnection.attach(control, { name, timeout: SHUTDOWN }).check).pipe(
+                Effect.flatMap(Option.match({ onNone: () => dial('-o', `ControlPersist=${PERSIST}`), onSome: () => Effect.void })),
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                 Effect.catchTags({ ProcessError: (ended) => SshError.of({ _tag: 'Unreachable', output: ended.stderr.trim() }, name, ended), PlatformError: SshError.from({ _tag: 'Unreachable' }, name) }),
                 Effect.asVoid,
@@ -148,7 +151,7 @@ const render = (destination: Destination, state: string, home: string) => {
         ProxyCommand: ({ command }) => ({ ProxyCommand: Result.match(CommandLine.join(command), { onFailure: () => '', onSuccess: (line) => (line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%')) }) }),
     });
     const text = [
-        { ...main, ...through, ControlMaster: 'auto', ControlPath: [control], ControlPersist: `${Duration.toSeconds(persist)}` },
+        { ...main, ...through, ControlMaster: 'auto', ControlPath: [control], ...Record.getSomes({ ControlPersist: Option.map(persist, (kept) => `${Duration.toSeconds(kept)}`) }) },
         ...repeated,
         ...hops.flat(),
         {
@@ -161,6 +164,7 @@ const render = (destination: Destination, state: string, home: string) => {
             ...(compression && { Compression: 'yes' }),
             ...Record.getSomes({ ConnectTimeout: Option.map(timeout, (limit) => `${Duration.toSeconds(limit)}`), ServerAliveInterval: Option.map(keepalive, ({ interval }) => `${Duration.toSeconds(interval)}`), ServerAliveCountMax: Option.map(keepalive, ({ count }) => `${count}`) }),
             ...(included.length > 0 && { Include: [...included] }),
+            ControlPersist: PERSIST,
         },
     ]
         .reduce((document, block) => document.append(block), new SSHConfig())

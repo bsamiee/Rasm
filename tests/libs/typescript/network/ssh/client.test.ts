@@ -161,12 +161,12 @@ Sshd.describe('SshClient', (it) => {
             const connection = yield* ssh.connect({ name: 'prod', config: [files.config], persist: 30_000 });
             yield* Effect.addFinalizer(() => Effect.ignore(connection.terminate));
             const resolved = yield* connection.configuration;
-            assert.deepStrictEqual([yield* sshd.over(connection)(listener), resolved['hostname'], resolved['user'], resolved['proxyjump']], [`${inside}\n`, [sshd.name], ['root'], ['bastion']]);
+            assert.deepStrictEqual([yield* sshd.over(connection)(listener), Struct.pick(resolved, ['hostname', 'user', 'proxyjump'])], [`${inside}\n`, { hostname: [sshd.name], user: ['root'], proxyjump: ['bastion'] }]);
         }),
     );
 
     it.effect(
-        'logs in to an alias by the included host, the holding Match conditions, and the second key its wildcard block adds under a %h path',
+        'shares the connection of an alias whose file persists none, logged in by the included host, the holding Match conditions, and the second key its wildcard block adds under a %h path',
         Effect.fnUntraced(function* () {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const { host, port } = sshd.served.dial;
@@ -174,11 +174,11 @@ Sshd.describe('SshClient', (it) => {
             const files = { config: path.join(folder, 'config'), hosts: path.join(folder, 'hosts'), known: path.join(folder, 'known_hosts') };
             yield* fs.makeDirectory(path.join(folder, host));
             yield* fs.copyFile(sshd.files.client, path.join(folder, host, 'accepted'));
-            yield* fs.writeFileString(files.config, `Include ${files.hosts}\nMatch exec "false"\n  User nobody\nMatch host ${host} exec "test %p = ${port}"\n  User root\nHost *.example\n  IdentityFile ${folder}/%h/accepted\n`, { mode: 0o600 });
+            yield* fs.writeFileString(files.config, `Include ${files.hosts}\nMatch exec "false"\n  User nobody\nMatch host ${host} exec "test %p = ${port}"\n  User root\nHost *.example\n  IdentityFile ${folder}/%h/accepted\n  ControlPersist no\n`, { mode: 0o600 });
             yield* fs.writeFileString(files.hosts, `Host web web.example\n  HostName ${host}\n  Port ${port}\n  UserKnownHostsFile ${files.known}\n  IdentityFile ${sshd.files.authority}\n`, { mode: 0o600 });
             yield* fs.writeFileString(files.known, `[${host}]:${port} ${sshd.trusted}\n`);
             const { ssh } = yield* sshd.client('unused');
-            const opened = (name: string) => Effect.acquireRelease(ssh.connect({ name, config: [files.config], persist: 30_000 }), ({ terminate }) => Effect.ignore(terminate));
+            const opened = (name: string) => Effect.acquireRelease(ssh.connect({ name, config: [files.config] }), ({ terminate }) => Effect.ignore(terminate));
             const [connection, outside] = yield* Effect.all([opened('web.example'), opened('web')]);
             const { hostname, user, identityfile } = yield* connection.configuration;
             const whoami = yield* sshd.over(connection)(['whoami']);
@@ -311,7 +311,7 @@ Sshd.describe('SshClient', (it) => {
             const carry = (from: Socket.Socket, to: Socket.Socket) => Effect.flatMap(to.writer, (writer) => Stream.runForEach(Socket.toStream(from), writer.write));
             const answer = (inbound: Socket.Socket) => Effect.flatMap(makeNet(sshd.served.dial), (host) => Effect.raceFirst(carry(inbound, host), carry(host, inbound)));
             yield* server.run((inbound) => Effect.flatMap(Ref.getAndSet(hangs, false), (first) => (first ? Effect.never : answer(inbound))).pipe(Effect.scoped, Effect.ignore)).pipe(Effect.forkScoped);
-            const keys = yield* SshKey.scan('127.0.0.1', { port, types: ['rsa', 'ed25519'], timeout: '1 second' });
+            const keys = yield* SshKey.scan('127.0.0.1', { port, types: ['rsa', 'ed25519'], timeout: handshake });
             assert.deepStrictEqual(keys.map(String), [sshd.trusted]);
         }),
     );

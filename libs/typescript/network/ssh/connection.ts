@@ -7,6 +7,7 @@ import { make } from '@effect/platform-node/NodeSocketServer';
 import { fromReadable } from '@effect/platform-node/NodeStream';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import type { SshReader } from '@peculiar/ssh';
+import { ProcessInheritance } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
 import { Signal } from '@rasm/process/signal';
 import { Array, Cause, Context, Data, Deferred, type Duration, Effect, Exit, FileSystem, flow, Layer, Match, Option, PlatformError, Predicate, Record, Redacted, Result, Schema, Scope, Semaphore, Sink, Stream } from 'effect';
@@ -198,7 +199,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
             const variables = stages === undefined ? [env] : stages.commands.map(({ options }) => ({ ...options.env, ...env }));
             const present = Record.filter(Record.fromEntries(variables.flatMap((stated) => Record.toEntries(stated))), Predicate.isNotUndefined);
             const asked = Record.filter(present, (value, name) => Redacted.isRedacted(value) || variables.every((stated) => stated[name] === value));
-            const line = (granted: ReadonlySet<string>) => (ChildProcess.isCommand(target) ? Effect.fromResult(remoteLine(target, this.shell, env, granted)) : Effect.succeed(''));
+            const line = (granted: ReadonlySet<string>) => (ChildProcess.isCommand(target) ? Effect.fromResult(remoteLine(target, this.shell, env, granted.union(inherited))) : Effect.succeed(''));
             yield* line(new Set());
             yield* this.start;
             const channel = yield* this.#channel(
@@ -207,7 +208,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
                 Effect.fnUntraced({ self: this }, function* (this: SshConnection, opened: Channel) {
                     const answers = yield* opened.ask(Record.collect(asked, (name, value) => ['env', name, Predicate.isString(value) ? value : Redacted.value(value)] as const));
                     const granted = new Set(Record.keys(asked).filter((_, index) => answers[index]));
-                    const withheld = Array.findFirst(Record.toEntries(present), ([name, value]) => !granted.has(name) && (!ChildProcess.isCommand(target) || this.refusedEnv === 'fail' || Redacted.isRedacted(value)));
+                    const withheld = Array.findFirst(Record.toEntries(present), ([name, value]) => !granted.has(name) && !inherited.has(name) && (!ChildProcess.isCommand(target) || this.refusedEnv === 'fail' || Redacted.isRedacted(value)));
                     yield* Option.isSome(withheld) ? SshError.of({ _tag: 'Refused', detail: `env ${withheld.value[0]}` }, this.name) : Effect.void;
                     yield* pty === undefined ? Effect.void : this.#grant(opened, 'pty-req', 'pty-req', pty.term ?? 'xterm-256color', ...dimensions(pty), pty.modes ?? Uint8Array.of(0));
                     yield* Match.value(target).pipe(
@@ -381,6 +382,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 
 const encoder = new TextEncoder();
 const encodeSignal = Schema.encodeSync(Signal);
+const inherited: ReadonlySet<string> = new Set(ProcessInheritance.variables);
 const isSshError = Schema.is(SshError);
 const toBytes = (chunk: Uint8Array | string) => (Predicate.isString(chunk) ? encoder.encode(chunk) : chunk);
 const endpoint = (address: Host.HostPort | NetAddress.UnixPathAddress): Fields => (Host.isHostPort(address) ? [Host.formatHost(address.host), address.port] : [address.path, STREAMLOCAL]);

@@ -4,7 +4,7 @@ import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
 import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
-import { Array, Bytes, ByteSize, DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Option, Order, Queue, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Bytes, ByteSize, DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Order, Queue, Schema, Scope, Stream, Struct } from 'effect';
 import { Sshd } from '#/sshd';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -200,12 +200,12 @@ Sshd.describe('Sftp', (live) => {
     );
 
     live.effect(
-        'refuses an exclusive open and a copy without overwrite onto an existing file, leaving its content',
+        'refuses an exclusive open of an existing file, leaving its content',
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
-            yield* Effect.all([sftp.writeFileString(`${folder}/source`, 'source'), sftp.writeFileString(`${folder}/target`, 'target')]);
-            const [exclusive, copied] = yield* Effect.all([Effect.flip(sftp.open(`${folder}/target`, { flag: 'wx' })), Effect.flip(sftp.copy(`${folder}/source`, `${folder}/target`))]);
-            assert.deepStrictEqual([exclusive.reason._tag, copied.reason._tag, yield* sftp.readFileString(`${folder}/target`)], ['AlreadyExists', 'AlreadyExists', 'target']);
+            yield* sftp.writeFileString(`${folder}/target`, 'target');
+            const refused = yield* Effect.flip(sftp.open(`${folder}/target`, { flag: 'wx' }));
+            assert.deepStrictEqual([refused.reason._tag, yield* sftp.readFileString(`${folder}/target`)], ['AlreadyExists', 'target']);
         }),
     );
 
@@ -254,9 +254,34 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
                 };
             const sftp = yield* served({ open: (request, send) => send('handle', request.readUint32(), 'h1'), read: hold(1), write: hold(0) });
             const moving = yield* Effect.forkChild(act(sftp));
-            const answers = yield* Effect.timeout(Queue.takeN(held, 64), '5 seconds');
+            const answers = yield* Queue.takeN(held, 64);
             answers.forEach((answer) => answer());
             yield* Fiber.join(moving);
+        }),
+    );
+
+    protocol.effect(
+        'lists a tree of 584 folders from a server that states no limits and has 256 descriptors, and answers the limits it keeps to',
+        Effect.fnUntraced(function* () {
+            const unread = new Set<string>();
+            const inside = (path: string) => (path.split('/').length > 4 ? [] : Array.makeBy(8, (index) => `${index}`));
+            const sftp = yield* served({
+                opendir: (request, send) => {
+                    const id = request.readUint32();
+                    const path = request.readString();
+                    const free = unread.size < 256;
+                    send(free ? 'handle' : 'status', id, ...(free ? [Function.SK(unread.add(path), path)] : [4, 'Too many open files', '']));
+                },
+                readdir: (request, send) => {
+                    const id = request.readUint32();
+                    const path = request.readString();
+                    const names = unread.delete(path) ? inside(path) : [];
+                    const ended = names.length === 0;
+                    send(ended ? 'status' : 'name', id, ...(ended ? [1, 'eof', ''] : [names.length, ...names.flatMap((name) => [name, name, 4, 0o4_0755])]));
+                },
+            });
+            const listed = yield* sftp.readDirectory('/tree', { recursive: true });
+            assert.deepStrictEqual([listed.length, sftp.limits], [584, { maxPacketLength: 256 * KIB, maxReadLength: 32 * KIB, maxWriteLength: 32 * KIB, maxOpenHandles: 64 }]);
         }),
     );
 

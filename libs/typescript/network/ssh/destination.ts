@@ -36,7 +36,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
     ...endpoint,
     config: Schema.Array(Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cs}\0\n\r"$%'\\]+$/v))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     route: Route.pipe(Schema.withDecodingDefaultKey(Effect.succeed<typeof Route.Encoded>({ _tag: 'Direct', preferred: [] }))),
-    persist: Seconds.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Duration.minutes(5)))),
+    persist: Schema.OptionFromOptionalKey(Seconds),
     keepalive: Schema.OptionFromOptionalKey(Schema.Struct({ interval: Seconds, count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_INT32 })) })),
     timeout: Schema.OptionFromOptionalKey(Seconds),
     compression: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),

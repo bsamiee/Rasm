@@ -12,7 +12,6 @@ import { Wire } from '#/wire';
 
 const PROTOCOL_VERSION = 3;
 const MAX_PACKET_LENGTH = 4 * 1024 * 1024;
-const IN_FLIGHT = 2 * 1024 * 1024;
 const PACKET = { init: 1, open: 3, close: 4, read: 5, write: 6, lstat: 7, fstat: 8, setstat: 9, fsetstat: 10, opendir: 11, readdir: 12, remove: 13, mkdir: 14, rmdir: 15, realpath: 16, stat: 17, rename: 18, readlink: 19, symlink: 20, extended: 200 } as const;
 const ANSWER = { version: 2, status: 101, handle: 102, data: 103, name: 104, attrs: 105, extended: 201 } as const;
 const STATUS = { ok: 0, eof: 1, failure: 4, unsupported: 8 } as const;
@@ -46,7 +45,7 @@ type Fields = Parameters<typeof Wire.pack>[0];
 type Answer<A> = readonly [type: number, read: (reader: SshReader) => A];
 
 class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
-    make: Effect.fnUntraced(function* (channel: Pick<Effect.Success<ReturnType<typeof openChannel>>, 'stdout' | 'stderr' | 'send'>, { name, timeout }: { readonly name: string; readonly timeout: Duration.Input }) {
+    make: Effect.fnUntraced(function* (channel: Pick<Effect.Success<ReturnType<typeof openChannel>>, 'stdout' | 'stderr' | 'send' | 'window'>, { name, timeout }: { readonly name: string; readonly timeout: Duration.Input }) {
         yield* Stream.runDrain(channel.stderr).pipe(Effect.ignore, Effect.forkScoped);
         const lost = SshError.from({ _tag: 'Disconnected', detail: 'sftp session closed' }, name);
         const wire = new Wire({ subject: name, maximum: MAX_PACKET_LENGTH, pull: Effect.mapError(yield* Stream.toPull(channel.stdout), (error) => (Cause.isDone(error) ? lost() : error)) });
@@ -56,23 +55,29 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
         const pending = new Map<number, Deferred.Deferred<Uint8Array, SshError>>();
         const closed = Deferred.makeUnsafe<never, SshError>();
         const ids = yield* Ref.make(0);
+        const requests = channel.window.size / channel.window.packet;
+        const turn = Semaphore.makeUnsafe(requests);
         const end = (error: SshError) =>
             Effect.andThen(
                 Deferred.fail(closed, error),
                 Effect.suspend(() => Effect.forEach([...pending.values()], Deferred.fail(error), { discard: true })),
             );
-        const request = Effect.fnUntraced(function* (type: number, fields: Fields, data?: Uint8Array) {
-            const id = yield* Ref.getAndUpdate(ids, (last) => (last + 1) >>> 0);
-            const reply = Deferred.makeUnsafe<Uint8Array, SshError>();
-            yield* Effect.acquireRelease(
-                Effect.sync(() => pending.set(id, reply)),
-                () => Effect.sync(() => pending.delete(id)),
-            );
-            yield* Deferred.isDoneUnsafe(closed) ? Deferred.await(closed) : Effect.void;
-            const body = Wire.pack([{ raw: Uint8Array.of(type) }, id, ...fields, ...(data === undefined ? [] : [data.length])]);
-            yield* channel.send(data === undefined ? [Wire.pack([body])] : [Wire.pack([body.length + data.length, { raw: body }]), data]).pipe(Effect.catch(end), Effect.forkDetach);
-            return yield* Deferred.await(reply);
-        }, Effect.scoped);
+        const request = Effect.fnUntraced(
+            function* (type: number, fields: Fields, data?: Uint8Array) {
+                const id = yield* Ref.getAndUpdate(ids, (last) => (last + 1) >>> 0);
+                const reply = Deferred.makeUnsafe<Uint8Array, SshError>();
+                yield* Effect.acquireRelease(
+                    Effect.sync(() => pending.set(id, reply)),
+                    () => Effect.sync(() => pending.delete(id)),
+                );
+                yield* Deferred.isDoneUnsafe(closed) ? Deferred.await(closed) : Effect.void;
+                const body = Wire.pack([{ raw: Uint8Array.of(type) }, id, ...fields, ...(data === undefined ? [] : [data.length])]);
+                yield* channel.send(data === undefined ? [Wire.pack([body])] : [Wire.pack([body.length + data.length, { raw: body }]), data]).pipe(Effect.catch(end), Effect.forkDetach);
+                return yield* Deferred.await(reply);
+            },
+            Effect.scoped,
+            turn.withPermit,
+        );
         const answered = <A>(frame: Uint8Array, [expected, read]: Answer<A>) =>
             wire
                 .read(frame, (reader) => {
@@ -141,9 +146,10 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
         };
 
         const stated = extensions['limits@openssh.com'] === '1' ? yield* answered(yield* request(PACKET.extended, ['limits@openssh.com']), answers.limits) : { maxPacketLength: 0, maxReadLength: 0, maxWriteLength: 0, maxOpenHandles: 0 };
-        const payload = (limit: number) => Math.min(limit > 0 ? limit : 32 * 1024, MAX_PACKET_LENGTH - 1024);
-        const limits = { ...stated, maxReadLength: payload(stated.maxReadLength), maxWriteLength: payload(stated.maxWriteLength) };
-        const handles = Semaphore.makeUnsafe(limits.maxOpenHandles > 0 ? limits.maxOpenHandles : Infinity);
+        const limit = (value: number, unstated: number) => (value > 0 ? value : unstated);
+        const payload = (value: number) => Math.min(limit(value, channel.window.packet), MAX_PACKET_LENGTH - 1024);
+        const limits = { maxPacketLength: limit(stated.maxPacketLength, 256 * 1024), maxReadLength: payload(stated.maxReadLength), maxWriteLength: payload(stated.maxWriteLength), maxOpenHandles: limit(stated.maxOpenHandles, requests) };
+        const handles = Semaphore.makeUnsafe(limits.maxOpenHandles);
 
         // --- [HANDLES]
 
@@ -160,7 +166,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 Option.match({ onNone: () => Effect.succeed(new Uint8Array()), onSome: (bytes) => (bytes.length >= length ? Effect.succeed(bytes) : Effect.map(fill(path, handle, position + BigInt(bytes.length), length - bytes.length), (more) => (more.length === 0 ? bytes : Bytes.concat([bytes, more])))) }),
             );
         const writeAt = (path: string, handle: Uint8Array, position: bigint, bytes: Uint8Array) => at('write', path).ask(PACKET.write, [handle, position], answers.status, bytes);
-        const inFlight = (size: number) => Math.max(1, Math.ceil(IN_FLIGHT / size));
+        const inFlight = (size: number) => Math.max(1, Math.ceil(channel.window.size / size));
         const appends = (flag: FileSystem.OpenFlag) => (openFlags[flag] & PFLAG.append) !== 0;
         const lengthOf = (path: string, handle: Uint8Array) => Effect.map(at('stat', path).ask(PACKET.fstat, [handle], answers.attributes), ({ size }) => ByteSize.toBigInt(size));
         const write = (path: string, handle: Uint8Array, position: bigint, bytes: Uint8Array, concurrency = inFlight(limits.maxWriteLength)) => Effect.forEach(pieces(position, bytes), ([from, piece]) => writeAt(path, handle, from, piece), { concurrency, discard: true });
@@ -272,7 +278,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                             const children = recursive && kind === 'Directory' ? yield* names(inside, true) : [];
                             return [entry, ...children.map((child) => posix.join(entry, child))];
                         }),
-                        { concurrency: 8 },
+                        { concurrency: requests },
                     ),
                 ),
                 Effect.map(Array.flatten),
@@ -292,7 +298,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             const { ask, when } = at('remove', path);
             const children = Effect.flatMap(
                 entries('remove', path),
-                Effect.forEach(({ name: entry }) => remove(posix.join(path, entry), { recursive, force: true }), { concurrency: 8, discard: true }),
+                Effect.forEach(({ name: entry }) => remove(posix.join(path, entry), { recursive, force: true }), { concurrency: requests, discard: true }),
             );
             const folder = Effect.andThen(recursive ? children : Effect.void, ask(PACKET.rmdir, [path], answers.status).pipe(when('DirectoryNotEmpty', entries('remove', path).pipe(Effect.map(Array.isReadonlyArrayNonEmpty), Effect.orElseSucceed(Function.constFalse)))));
             const removed = Effect.flatMap(lstat(path), ({ type: kind }) => (kind === 'Directory' ? folder : ask(PACKET.remove, [path], answers.status)));
@@ -327,7 +333,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 access,
                 chmod: (path, mode) => change('chmod', path, { mode }),
                 chown: (path, uid, gid) => change('chown', path, { uid, gid }),
-                copy: (from, to, options) => transfer({ fs: files, path: from }, { fs: files, path: to }, { followSymlinks: false, overwrite: false, ...options }),
+                copy: (from, to, { overwrite = false, preserveTimestamps } = {}) => transfer({ fs: files, path: from }, { fs: files, path: to }, { followSymlinks: false, preserveTimestamps, existing: overwrite ? 'replace' : 'keep' }),
                 copyFile,
                 link: (from, to) =>
                     at('link', from)
