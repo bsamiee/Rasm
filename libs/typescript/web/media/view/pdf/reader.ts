@@ -3,6 +3,7 @@ import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
+import { ActionToolbar } from '@rasm/web-ui/actions/toolbar';
 import { decorate } from '@rasm/web-ui/decorate';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FindBar } from '@rasm/web-ui/input/find-bar';
@@ -11,9 +12,10 @@ import { InputText } from '@rasm/web-ui/input/text';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Array, Effect, Function, flow, Match, Number, Option, Predicate, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles, HtmlKeyboard } from 'effect/ui/html';
-import { Button, Input, Toggle, ToggleGroup, Toolbar } from 'effect/ui/kit';
+import { Input } from 'effect/ui/kit';
 import { Download, Hand, Highlighter, type IconNode, Minus, PenLine, Plus, RotateCw, Search, Type } from 'lucide';
 import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ScrollMode, SpreadMode } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
@@ -158,8 +160,6 @@ const Message = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isFit = Schema.is(Schema.Literals(fits));
-const isTool = Schema.is(Schema.Literals(Struct.keys(tools)));
 
 const collator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' }));
 
@@ -294,7 +294,6 @@ const PdfReader = Object.assign(
             const full = Mode.guards.Full(mode);
             const locked = State.matchOrElse(model.state, { Locked: ({ failure, draft }) => Option.some({ rejected: WebMediaError.fields.reason.guards.PasswordRejected(failure.reason), draft }), Unlocking: () => Option.some({ rejected: false, draft: Redacted.make('') }) }, () => Option.none());
             const missing = Option.exists(model.pageText, (typed) => typed.missing);
-            const saving = h.isRunning(Save);
             const refused = [...(model.saveFailed ? [text.saveFailed] : []), ...(missing ? [text.missingPage] : [])];
             return h.div.attrs({ part: 'PdfReader-root', 'data-mode': Mode.match(mode, { Preview: () => 'preview', Full: () => 'full' }), inert: full ? undefined : '' }).children(
                 full
@@ -309,72 +308,33 @@ const PdfReader = Object.assign(
                                           const shown = text.label(Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`));
                                           const typed = Option.match(model.pageText, { onNone: () => shown, onSome: (entry) => entry.text });
                                           const go = (target: number) => request(Pdfjs.Action.cases.GoToPage.make({ page: Number.clamp(target, { minimum: 1, maximum: count }) }));
-                                          const editing = snapshot.annotationEditorMode !== 'Disabled';
-                                          return Toolbar(h, {
+                                          const square = <const Id extends string>(id: Id, icon: IconNode, name: string) => ({ id, label: name, leading: Icon(h, icon), shape: 'square' as const });
+                                          return ActionToolbar(h, {
                                               key: 'toolbar',
-                                              props: { items: ['zoom-out', ...fits, 'zoom-in', 'rotate', 'pan', ...(editing ? Struct.keys(tools) : []), 'find', 'download', 'page'].map((value) => ({ value })) },
-                                              view: (toolbar) => {
-                                                  const pressing = ({ value, name, icon, message, busy = false }: { readonly value: string; readonly name: string; readonly icon: IconNode; readonly message: typeof Message.Type; readonly busy?: boolean }) =>
-                                                      Button(h, { element: toolbar.button({ element: h.button.key(value), value }), props: { disabled: busy, focusableWhenDisabled: true }, onPress: message })
-                                                          .attrs({ 'aria-label': name, title: name, 'aria-busy': busy ? 'true' : undefined })
-                                                          .children(Icon(h, icon));
-                                                  return toolbar
-                                                      .root(h.div)
-                                                      .attrs({ 'aria-label': text.tools, part: 'PdfReader-toolbar' })
-                                                      .children(
-                                                          pressing({ value: 'zoom-out', name: text.zoomOut, icon: Minus, message: request(Pdfjs.Action.cases.StepScale.make({ delta: -1 })) }),
-                                                          ToggleGroup(h, {
-                                                              key: 'fit',
-                                                              props: { value: fits.filter((fit) => fit === snapshot.currentScaleValue), items: fits.map((value) => ({ value })) },
-                                                              onEmit: ({ value }) =>
-                                                                  Array.head(value).pipe(
-                                                                      Option.filter(isFit),
-                                                                      Option.map((fit) => request(Pdfjs.Action.cases.SetScale.make({ value: fit }))),
-                                                                      Option.getOrUndefined,
-                                                                  ),
-                                                              view: (group) => group.root(h.div.attr('aria-label', text.fit)).children(fits.map((fit) => toolbar.button({ element: group.item({ element: h.button.key(fit), value: fit }), value: fit }).children(text[fit]))),
-                                                          }),
-                                                          pressing({ value: 'zoom-in', name: text.zoomIn, icon: Plus, message: request(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) }),
-                                                          pressing({ value: 'rotate', name: text.rotate, icon: RotateCw, message: request(Pdfjs.Action.cases.Rotate.make({})) }),
-                                                          Toggle(h, { element: toolbar.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => Message.Panned({ pan: pressed }) })
-                                                              .attrs({ 'aria-label': text.pan, title: text.pan })
-                                                              .children(Icon(h, Hand)),
-                                                          editing
-                                                              ? ToggleGroup(h, {
-                                                                    key: 'annotate',
-                                                                    props: { value: Struct.keys(tools).filter((tool) => tool === snapshot.annotationEditorMode), items: Struct.keys(tools).map((value) => ({ value })) },
-                                                                    onEmit: ({ value }) =>
-                                                                        request(
-                                                                            Pdfjs.Action.cases.SetEditor.make({
-                                                                                editor: Array.head(value).pipe(
-                                                                                    Option.filter(isTool),
-                                                                                    Option.getOrElse(() => 'None' as const),
-                                                                                ),
-                                                                            }),
-                                                                        ),
-                                                                    view: (group) =>
-                                                                        group.root(h.div.attr('aria-label', text.annotate)).children(
-                                                                            Struct.keys(tools).map((tool) =>
-                                                                                toolbar
-                                                                                    .button({ element: group.item({ element: h.button.key(tool), value: tool }), value: tool })
-                                                                                    .attrs({ 'aria-label': text[tool], title: text[tool] })
-                                                                                    .children(Icon(h, tools[tool])),
-                                                                            ),
-                                                                        ),
-                                                                })
-                                                              : undefined,
-                                                          Toggle(h, { element: toolbar.button({ element: h.button.key('find'), value: 'find' }), props: { pressed: Option.isSome(model.find) }, onToggle: ({ pressed }) => Message.FindToggled({ open: pressed }) })
-                                                              .attrs({ 'aria-label': text.find, title: text.find, 'aria-keyshortcuts': 'Control+F Meta+F' })
-                                                              .children(Icon(h, Search)),
-                                                          pressing({ value: 'download', name: text.download, icon: Download, message: Message.DownloadPressed(), busy: saving }),
-                                                          h.label.attr('part', 'PdfReader-page').children(
-                                                              h.span(text.page),
-                                                              Input(h, {
-                                                                  element: toolbar.input({
-                                                                      element: decorate(h.input, 'inputGroup', { size: 's' })
-                                                                          .key('page')
-                                                                          .ref(PageRef)
-                                                                          .attrs({
+                                              label: text.tools,
+                                              actions: [
+                                                  { ...square('zoom-out', Minus, text.zoomOut), message: request(Pdfjs.Action.cases.StepScale.make({ delta: -1 })) },
+                                                  ...fits.map((fit) => ({ id: fit, label: text[fit], group: { label: text.fit, choice: 'one' as const }, checked: fit === snapshot.currentScaleValue, message: request(Pdfjs.Action.cases.SetScale.make({ value: fit })) })),
+                                                  { ...square('zoom-in', Plus, text.zoomIn), message: request(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) },
+                                                  { ...square('rotate', RotateCw, text.rotate), collapse: 'menu' as const, message: request(Pdfjs.Action.cases.Rotate.make({})) },
+                                                  { ...square('pan', Hand, text.pan), collapse: 'menu' as const, checked: model.pan, message: Message.Panned({ pan: !model.pan }) },
+                                                  ...(snapshot.annotationEditorMode === 'Disabled'
+                                                      ? []
+                                                      : Struct.keys(tools).map((tool) => ({
+                                                            ...square(tool, tools[tool], text[tool]),
+                                                            collapse: 'menu' as const,
+                                                            group: { label: text.annotate, choice: 'none-or-one' as const },
+                                                            checked: tool === snapshot.annotationEditorMode,
+                                                            message: request(Pdfjs.Action.cases.SetEditor.make({ editor: tool === snapshot.annotationEditorMode ? 'None' : tool })),
+                                                        }))),
+                                                  { ...square('find', Search, text.find), shortcut: 'Mod+F' as const, checked: Option.isSome(model.find), message: Message.FindToggled({ open: Option.isNone(model.find) }) },
+                                                  { ...square('download', Download, text.download), collapse: 'menu' as const, result: h.isRunning(Save) ? AsyncResult.initial(true) : undefined, message: Message.DownloadPressed() },
+                                              ],
+                                              trailing: (field) =>
+                                                  h.label.attr('part', 'PdfReader-page').children(
+                                                      h.span(text.page),
+                                                       Input(h, {
+                                                          element: decorate(field, 'inputGroup', { size: 's' }).ref(PageRef).attrs({
                                                                               role: 'spinbutton',
                                                                               'aria-valuenow': `${current}`,
                                                                               'aria-valuemin': '1',
@@ -384,10 +344,8 @@ const PdfReader = Object.assign(
                                                                               size: `${Array.max(Array.map(pageLabels, String.length), Number.Order)}`,
                                                                               autocomplete: 'off',
                                                                               enterkeyhint: 'go',
-                                                                          }),
-                                                                      value: 'page',
-                                                                  }),
-                                                                  props: { value: typed },
+}),
+props: { value: typed },
                                                                   onUpdate: ({ value }) => Message.PageTyped({ text: value }),
                                                               })
                                                                   .on('focus', Message.PageEntered())
@@ -405,10 +363,8 @@ const PdfReader = Object.assign(
                                                                       { preventDefault: true },
                                                                   ),
                                                               h.span(text.pages(count)),
-                                                          ),
-                                                      );
-                                              },
-                                          });
+),
+});
                                       },
                                   },
                                   () => undefined,

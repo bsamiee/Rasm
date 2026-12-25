@@ -195,6 +195,20 @@ it.live(
 );
 
 it.live(
+    'folds what a narrow place has no room for into a menu, which turns the page and holds what is on',
+    Effect.fnUntraced(function* () {
+        yield* openCase(PdfReaderCases.open, { style: 'display: flex; inline-size: 420px; block-size: 600px;' });
+        yield* act(() => expect.element(button('Rotate')).not.toBeInTheDocument());
+        yield* act(() => button('Actions').click());
+        yield* act(() => page.getByRole('menuitemcheckbox', { name: 'Pan' }).click());
+        yield* act(() => button('Actions').click());
+
+        yield* act(() => expect.element(page.getByRole('menuitemcheckbox', { name: 'Pan' })).toHaveAttribute('aria-checked', 'true'));
+        yield* act(() => expect.element(button('Zoom in')).toBeInTheDocument());
+    }),
+);
+
+it.live(
     'shows another document when it is given one',
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');

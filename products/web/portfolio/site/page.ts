@@ -4,6 +4,7 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
+import { OverlayTooltip } from '@rasm/web-ui/overlays/tooltip';
 import { Array, Effect, Match, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Command, Component, Head, Renderer, Router, Subscription, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
@@ -238,6 +239,7 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
             .ref(RootRef)
             .attr('data-scroll', 'false')
             .children(
+                OverlayTooltip(h, {}),
                 AppShell(h, {
                     header: h.div
                         .class('site-header')

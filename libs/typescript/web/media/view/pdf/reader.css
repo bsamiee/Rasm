@@ -24,32 +24,10 @@
 
     [part~='PdfReader-header'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }
 
-    [part~='PdfReader-toolbar'] {
-        flex-wrap: wrap;
+    [part~='PdfReader-header'] > [part~='Toolbar-root'] {
         max-inline-size: 100%;
 
-        > [role='group'] { display: inline-flex; gap: var(--space-3xs); }
-
-        button {
-            display: inline-flex;
-            gap: var(--space-3xs);
-            align-items: center;
-            justify-content: center;
-            padding: var(--space-2xs);
-            color: inherit;
-            background: transparent;
-            border: 1px solid transparent;
-            border-radius: var(--radius-control);
-
-            &[aria-pressed='true'] {
-                color: var(--color-neutral-on-fill);
-                background: var(--color-neutral-fill);
-
-                @media (forced-colors: active) { color: HighlightText; background: Highlight; }
-            }
-
-            @media (hover: hover) { &:hover:not([aria-pressed='true']) { background: var(--color-accent-tint); } }
-        }
+        [part~='separator'] { display: none; }
     }
 
     [part~='PdfReader-page'] {
