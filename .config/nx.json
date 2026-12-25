@@ -82,7 +82,7 @@
         "projectsRelationship": "independent",
         "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
-        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true },
+        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true, "preserveMatchingDependencyRanges": false },
         "changelog": { "automaticFromRef": true, "projectChangelogs": { "createRelease": "github", "file": false, "renderOptions": { "authors": false } } },
         "git": { "commitMessage": "chore: publish" }
     },
