@@ -5,10 +5,12 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
@@ -283,6 +285,27 @@ file sealed class UnicolourJson : JsonConverter<Unicolour> {
             : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
 }
 
+file sealed class GeoCoordinateJson : JsonConverter<GeoCoordinate> {
+    private static string Key(JsonSerializerOptions options, string name) => options.PropertyNamingPolicy?.ConvertName(name) ?? name;
+
+    public override GeoCoordinate Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        JsonObject? stored = JsonNode.Parse(ref reader) as JsonObject;
+        UnitsNet.Angle Field(string name)
+            => stored?[Key(options, name)] is { } field ? field.Deserialize<UnitsNet.Angle>(options) : throw new JsonException($"{nameof(GeoCoordinate)} holds no {name}");
+        return GeoCoordinate.Validated(Field(nameof(GeoCoordinate.Latitude)), Field(nameof(GeoCoordinate.Longitude)))
+            .IfFail(static error => throw new JsonException(error.Message));
+    }
+
+    public override void Write(Utf8JsonWriter writer, GeoCoordinate value, JsonSerializerOptions options) {
+        writer.WriteStartObject();
+        writer.WritePropertyName(Key(options, nameof(GeoCoordinate.Latitude)));
+        JsonSerializer.Serialize(writer, value.Latitude, options);
+        writer.WritePropertyName(Key(options, nameof(GeoCoordinate.Longitude)));
+        JsonSerializer.Serialize(writer, value.Longitude, options);
+        writer.WriteEndObject();
+    }
+}
+
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
     private const string NameProperty = "Name";
     private const string MetersPerUnitProperty = "MetersPerUnit";
@@ -368,7 +391,7 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
 
 public static class DictionaryCodec {
     public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
-        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson() },
+        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson(), new GeoCoordinateJson() },
     };
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
