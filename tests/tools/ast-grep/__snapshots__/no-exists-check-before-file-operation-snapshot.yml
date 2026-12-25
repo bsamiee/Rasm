@@ -1,0 +1,304 @@
+id: no-exists-check-before-file-operation
+snapshots:
+    ? 'func move(_ file: URL) throws { let there = FileManager.default.fileExists(atPath: file.path); log(there); try FileManager.default.moveItem(at: file, to: kept) }'
+    :   labels:
+            - source: 'FileManager.default.fileExists(atPath: file.path)'
+              style: primary
+              start: 44
+              end: 93
+            - source: file.path
+              style: secondary
+              start: 83
+              end: 92
+            - source: 'atPath: file.path'
+              style: secondary
+              start: 75
+              end: 92
+            - source: '(atPath: file.path)'
+              style: secondary
+              start: 74
+              end: 93
+            - source: '(atPath: file.path)'
+              style: secondary
+              start: 74
+              end: 93
+            - source: FileManager.default.fileExists
+              style: secondary
+              start: 44
+              end: 74
+            - source: FileManager.default.moveItem
+              style: secondary
+              start: 111
+              end: 139
+            - source: file
+              style: secondary
+              start: 144
+              end: 148
+            - source: 'at: file'
+              style: secondary
+              start: 140
+              end: 148
+            - source: '(at: file, to: kept)'
+              style: secondary
+              start: 139
+              end: 159
+            - source: '(at: file, to: kept)'
+              style: secondary
+              start: 139
+              end: 159
+            - source: '(at: file, to: kept)'
+              style: secondary
+              start: 139
+              end: 159
+            - source: 'FileManager.default.moveItem(at: file, to: kept)'
+              style: secondary
+              start: 111
+              end: 159
+            - source: 'try FileManager.default.moveItem(at: file, to: kept)'
+              style: secondary
+              start: 107
+              end: 159
+            - source: 'let there = FileManager.default.fileExists(atPath: file.path)'
+              style: secondary
+              start: 32
+              end: 93
+    'func read(_ file: URL) throws -> Data? { FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil }':
+        labels:
+            - source: 'FileManager.default.fileExists(atPath: file.path)'
+              style: primary
+              start: 41
+              end: 90
+            - source: file.path
+              style: secondary
+              start: 80
+              end: 89
+            - source: 'atPath: file.path'
+              style: secondary
+              start: 72
+              end: 89
+            - source: '(atPath: file.path)'
+              style: secondary
+              start: 71
+              end: 90
+            - source: '(atPath: file.path)'
+              style: secondary
+              start: 71
+              end: 90
+            - source: FileManager.default.fileExists
+              style: secondary
+              start: 41
+              end: 71
+            - source: Data
+              style: secondary
+              start: 97
+              end: 101
+            - source: file
+              style: secondary
+              start: 114
+              end: 118
+            - source: 'contentsOf: file'
+              style: secondary
+              start: 102
+              end: 118
+            - source: '(contentsOf: file)'
+              style: secondary
+              start: 101
+              end: 119
+            - source: '(contentsOf: file)'
+              style: secondary
+              start: 101
+              end: 119
+            - source: '(contentsOf: file)'
+              style: secondary
+              start: 101
+              end: 119
+            - source: 'Data(contentsOf: file)'
+              style: secondary
+              start: 97
+              end: 119
+            - source: 'try Data(contentsOf: file)'
+              style: secondary
+              start: 93
+              end: 119
+    ? 'func read(_ file: URL) throws { switch FileManager.default.fileExists(atPath: file.path()) { case true: try FileManager.default.removeItem(at: file); case false: throw Missing() } }'
+    :   labels:
+            - source: 'FileManager.default.fileExists(atPath: file.path())'
+              style: primary
+              start: 39
+              end: 90
+            - source: file.path()
+              style: secondary
+              start: 78
+              end: 89
+            - source: 'atPath: file.path()'
+              style: secondary
+              start: 70
+              end: 89
+            - source: '(atPath: file.path())'
+              style: secondary
+              start: 69
+              end: 90
+            - source: '(atPath: file.path())'
+              style: secondary
+              start: 69
+              end: 90
+            - source: FileManager.default.fileExists
+              style: secondary
+              start: 39
+              end: 69
+            - source: FileManager.default.removeItem
+              style: secondary
+              start: 108
+              end: 138
+            - source: file
+              style: secondary
+              start: 143
+              end: 147
+            - source: 'at: file'
+              style: secondary
+              start: 139
+              end: 147
+            - source: '(at: file)'
+              style: secondary
+              start: 138
+              end: 148
+            - source: '(at: file)'
+              style: secondary
+              start: 138
+              end: 148
+            - source: '(at: file)'
+              style: secondary
+              start: 138
+              end: 148
+            - source: 'FileManager.default.removeItem(at: file)'
+              style: secondary
+              start: 108
+              end: 148
+            - source: 'case true: try FileManager.default.removeItem(at: file);'
+              style: secondary
+              start: 93
+              end: 149
+    ? 'func read(_ file: URL?) throws -> Data? { switch file { case let file? where FileManager.default.fileExists(atPath: file.path(percentEncoded: false)): return try Data(contentsOf: file); default: return nil } }'
+    :   labels:
+            - source: 'FileManager.default.fileExists(atPath: file.path(percentEncoded: false))'
+              style: primary
+              start: 77
+              end: 149
+            - source: 'file.path(percentEncoded: false)'
+              style: secondary
+              start: 116
+              end: 148
+            - source: 'atPath: file.path(percentEncoded: false)'
+              style: secondary
+              start: 108
+              end: 148
+            - source: '(atPath: file.path(percentEncoded: false))'
+              style: secondary
+              start: 107
+              end: 149
+            - source: '(atPath: file.path(percentEncoded: false))'
+              style: secondary
+              start: 107
+              end: 149
+            - source: FileManager.default.fileExists
+              style: secondary
+              start: 77
+              end: 107
+            - source: Data
+              style: secondary
+              start: 162
+              end: 166
+            - source: file
+              style: secondary
+              start: 179
+              end: 183
+            - source: 'contentsOf: file'
+              style: secondary
+              start: 167
+              end: 183
+            - source: '(contentsOf: file)'
+              style: secondary
+              start: 166
+              end: 184
+            - source: '(contentsOf: file)'
+              style: secondary
+              start: 166
+              end: 184
+            - source: '(contentsOf: file)'
+              style: secondary
+              start: 166
+              end: 184
+            - source: 'Data(contentsOf: file)'
+              style: secondary
+              start: 162
+              end: 184
+            - source: 'return try Data(contentsOf: file);'
+              style: secondary
+              start: 151
+              end: 185
+    ? 'func start(_ path: String) async throws { _ = FileManager.default.isExecutableFile(atPath: path) ? try await run(.path(FilePath(path)), output: .discarded) : nil }'
+    :   labels:
+            - source: 'FileManager.default.isExecutableFile(atPath: path)'
+              style: primary
+              start: 46
+              end: 96
+            - source: path
+              style: secondary
+              start: 91
+              end: 95
+            - source: 'atPath: path'
+              style: secondary
+              start: 83
+              end: 95
+            - source: '(atPath: path)'
+              style: secondary
+              start: 82
+              end: 96
+            - source: '(atPath: path)'
+              style: secondary
+              start: 82
+              end: 96
+            - source: FileManager.default.isExecutableFile
+              style: secondary
+              start: 46
+              end: 82
+            - source: run
+              style: secondary
+              start: 109
+              end: 112
+            - source: .path
+              style: secondary
+              start: 113
+              end: 118
+            - source: path
+              style: secondary
+              start: 128
+              end: 132
+            - source: path
+              style: secondary
+              start: 128
+              end: 132
+            - source: .path(FilePath(path))
+              style: secondary
+              start: 113
+              end: 134
+            - source: .path(FilePath(path))
+              style: secondary
+              start: 113
+              end: 134
+            - source: '(.path(FilePath(path)), output: .discarded)'
+              style: secondary
+              start: 112
+              end: 155
+            - source: '(.path(FilePath(path)), output: .discarded)'
+              style: secondary
+              start: 112
+              end: 155
+            - source: 'run(.path(FilePath(path)), output: .discarded)'
+              style: secondary
+              start: 109
+              end: 155
+            - source: 'try await run(.path(FilePath(path)), output: .discarded)'
+              style: secondary
+              start: 99
+              end: 155

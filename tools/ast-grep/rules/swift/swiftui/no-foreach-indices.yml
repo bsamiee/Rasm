@@ -4,7 +4,7 @@ rule:
     kind: call_expression
     all:
         - has: { nthChild: 1, regex: '^(SwiftUI(\.|::))?ForEach(\.init)?$' }
-        - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, kind: navigation_expression, regex: '\.indices$', not: { has: { field: target, kind: key_path_expression } } } } } }
+        - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, any: [{ kind: navigation_expression, regex: '\.indices$', not: { has: { field: target, kind: key_path_expression } } }, { kind: range_expression, regex: '^0[\t-\r ]*\.\.<.*\.count$' }] } } } }
         - any:
               - not: { has: { kind: call_suffix, has: { stopBy: end, kind: lambda_literal } } }
               - has:
@@ -17,4 +17,4 @@ rule:
                                   - has: { kind: lambda_function_type, has: { stopBy: end, kind: lambda_parameter, pattern: $INDEX } }
                                   - has: { stopBy: end, kind: value_arguments, regex: '^\[', has: { kind: value_argument, has: { field: value, pattern: $INDEX } } }
                             - has: { stopBy: end, kind: value_arguments, regex: '^\[', has: { kind: value_argument, has: { field: value, regex: '^\$0$' } } }
-message: '`ForEach(_.indices, ...)` whose rows read elements by position binds SwiftUI row identity to array positions and breaks animations or crashes on mutation, iterate stable `Identifiable` elements or explicit `id:` keys instead'
+message: '`ForEach` over `indices` or `0..<count` whose rows read elements by position binds SwiftUI row identity to array positions and breaks animations or crashes on mutation, iterate stable `Identifiable` elements or explicit `id:` keys instead'

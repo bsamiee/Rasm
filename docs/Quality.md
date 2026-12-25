@@ -177,7 +177,9 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, review. Checkers divide by w
 ### [04.6]-[SWIFT]
 
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
+- Compiler errors own blocking waits in async code (`noasync`), deprecated SDK members, and throwing tasks nothing reads
 - `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
+- `swift-format` prints a file default without its space (`defaultnonisolated`), so isolation sits on each type
 - `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler invocations
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 

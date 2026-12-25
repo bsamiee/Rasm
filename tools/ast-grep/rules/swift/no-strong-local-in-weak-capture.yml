@@ -22,9 +22,11 @@ utils:
                       any:
                           - { kind: property_declaration, has: { kind: pattern, has: { field: bound_identifier, pattern: $MEMBER } } }
                           - { kind: function_declaration, has: { field: name, pattern: $MEMBER } }
+    self-read: { any: [{ kind: self_expression }, { matches: member-read }] }
     self-reader:
-        kind: function_declaration
-        has: { field: body, has: { stopBy: end, any: [{ kind: self_expression }, { matches: member-read }] } }
+        any:
+            - { kind: function_declaration, all: [{ has: { field: name, pattern: $FUNCTION } }, { has: { field: body, has: { stopBy: end, matches: self-read } } }] }
+            - { kind: property_declaration, all: [{ has: { kind: pattern, has: { field: bound_identifier, pattern: $FUNCTION } } }, { has: { field: value, kind: lambda_literal, not: { matches: weak-closure }, all: [{ has: { stopBy: end, matches: self-read } }] } }] }
     shadow:
         any:
             - kind: simple_identifier
@@ -34,7 +36,6 @@ utils:
               has: { field: name, pattern: $FUNCTION }
 rule:
     matches: weak-self
-    pattern: $CAPTURE
     inside:
         kind: capture_list
         inside:
@@ -49,9 +50,6 @@ rule:
                           stopBy: end
                           kind: statements
                           not: { inside: { stopBy: end, matches: weak-closure } }
-                          has: { matches: self-reader, has: { field: name, pattern: $FUNCTION } }
+                          has: { matches: self-reader }
                 - not: { has: { stopBy: end, matches: shadow } }
-labels:
-    CAPTURE: { style: primary }
-    FUNCTION: { style: secondary, message: Captures `self` strongly }
-message: '`[weak self]` closure holds `self` strongly through local function `$FUNCTION`, inline `$FUNCTION` into the closure body and read `self` through the weak capture'
+message: '`[weak self]` closure holds `self` strongly through local `$FUNCTION`, inline `$FUNCTION` into the closure body and read `self` through the weak capture'

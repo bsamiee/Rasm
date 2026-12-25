@@ -1,0 +1,8 @@
+language: swift
+severity: error
+rule:
+    any:
+        - { kind: navigation_expression, all: [{ has: { field: target, regex: '^(SwiftUI(\.|::))?ShaderLibrary$' } }, { has: { field: suffix, not: { regex: '^\.[\t-\r ]*(bundle|init|self)$' } } }] }
+        - { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.makeDefaultLibrary$' }, all: [{ has: { kind: call_suffix, has: { kind: value_arguments, regex: '^\([\t-\r ]*\)$' } } }] }
+    pattern: $LOAD
+message: '`$LOAD` reads the metallib of the main bundle and finds no function of a package module, load the metallib of the target with `ShaderLibrary.bundle(.module)` or `makeDefaultLibrary(bundle: .module)`'

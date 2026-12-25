@@ -64,7 +64,6 @@ disabled_rules:
     - private_over_fileprivate # FileScopedDeclarationPrivacy
     - redundant_void_return # NoVoidReturnOnFunctionSignature
     - sorted_imports # OrderedImports
-    - strict_fileprivate # FileScopedDeclarationPrivacy
     - syntactic_sugar # UseShorthandTypeNames
     - trailing_comma # multilineTrailingCommaBehavior
     - trailing_semicolon # DoNotUseSemicolons
@@ -74,6 +73,8 @@ disabled_rules:
     - vertical_whitespace_closing_braces # Preserve section spacing
     - vertical_whitespace_opening_braces # Preserve section spacing
     - void_return # ReturnVoidInsteadOfEmptyTuple
+    # Belong to the compiler
+    - unhandled_throwing_task # NoUseUnstructuredThrowingTask
     # Prose conventions and file names chosen for the file's subject
     - comment_spacing
     - expiring_todo
@@ -120,15 +121,15 @@ disabled_rules:
     - discouraged_optional_collection # Collection absent apart from empty
     - file_types_order # Sections follow docs/FileOrganization.md
     - incompatible_concurrency_annotation # Swift 6 public API needs no `@preconcurrency`
-    - no_empty_block # Defaulted closures `= {}` and empty initializers
+    - no_empty_block # Defaulted closures `= {}`, empty initializers, and a `catch where` answering an expected failure
     - no_grouping_extension # Same-file extensions holding conformances
     - one_declaration_per_file # Types sharing one concept in one file
     - optional_data_string_conversion # `String(decoding:as:)` repairs invalid UTF-8 where the caller wants it
     - optional_enum_case_matching # Optional tuple patterns, which match only with `?`
     - prefer_self_in_static_references # Result builder attributes, which `@Self` cannot name
     - sorted_enum_cases # Case order carries meaning
+    - strict_fileprivate # Members a sibling type of the file reads, where deleting the keyword widens them to `internal`
     - type_contents_order # Sections follow docs/FileOrganization.md
-    - unhandled_throwing_task # Stored tasks whose cancellation ends a timer
     - unneeded_throws_rethrows # Typed-throws closures that throw through `try`
     - variable_shadowing # A local can refine an outer value, such as compacting optional elements
     - void_function_in_ternary # Result builders consume values from multiple expressions in a block
@@ -138,7 +139,23 @@ disabled_rules:
 deployment_target:
     macOS_deployment_target: '${MACOSX_DEPLOYMENT_TARGET}'
 discouraged_direct_init:
-    types: [Bundle, DateFormatter, ISO8601DateFormatter, NSError]
+    types:
+        - Bundle
+        - ByteCountFormatter
+        - DateComponentsFormatter
+        - DateFormatter
+        - DateIntervalFormatter
+        - EnergyFormatter
+        - ISO8601DateFormatter
+        - LengthFormatter
+        - ListFormatter
+        - MassFormatter
+        - MeasurementFormatter
+        - NSError
+        - NSRegularExpression
+        - NumberFormatter
+        - PersonNameComponentsFormatter
+        - RelativeDateTimeFormatter
 legacy_objc_type:
     allowed_types: [NSNumber, NSString, NSURL]
 modifier_order:

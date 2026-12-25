@@ -237,7 +237,7 @@ enum Channel: UInt8, CaseIterable, Codable, Sendable {
 |  [15]   | Error case holding a `String` message or subject                | Case holding the source error or domain value, text from a `switch`    |
 |  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes`           |
 |  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
-|  [18]   | One attribute repeated on each declaration of a file            | `default @MainActor`, `default @available(...)` at file scope          |
+|  [18]   | `@MainActor` on a `View` or an `NSView` subclass                | Isolation the protocol or superclass gives                             |
 |  [19]   | `switch` over an optional or flag with an empty arm             | Field set at construction, effects from a transition, `compactMap`     |
 |  [20]   | One value repeated in every case (`now:`)                       | Parameter of the reading function, or a struct beside the enum         |
 |  [21]   | Arm listing cases its function refuses                          | Enum per domain nested in the parent, each function taking its own     |

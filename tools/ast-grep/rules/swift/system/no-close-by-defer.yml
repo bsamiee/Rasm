@@ -15,10 +15,6 @@ rule:
               has:
                   kind: lambda_literal
                   has:
-                      stopBy: { kind: 'lambda_literal, if_statement, guard_statement, switch_statement' }
+                      stopBy: { kind: 'lambda_literal, do_statement, if_statement, guard_statement, switch_statement' }
                       matches: descriptor-close
-        - inside:
-              kind: 'function_declaration, init_declaration, lambda_literal'
-              stopBy: { kind: 'function_declaration, init_declaration, lambda_literal' }
-              not: { has: { stopBy: { kind: 'function_declaration, init_declaration, lambda_literal' }, kind: await_expression } }
-message: '`defer` closes `$DESCRIPTOR` around a synchronous body, run the body inside `$DESCRIPTOR.closeAfter { }`, a `defer` closing on a failed construction alone stays'
+message: '`defer` closes `$DESCRIPTOR` and drops the failure of `close()`, own the descriptor in a `~Copyable` value that releases it in `deinit` and reports the failure from a consuming `close()`. A `defer` closing on a failed construction alone stays'

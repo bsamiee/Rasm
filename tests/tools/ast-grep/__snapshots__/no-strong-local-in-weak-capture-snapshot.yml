@@ -1,0 +1,130 @@
+id: no-strong-local-in-weak-capture
+snapshots:
+    ? final class Model { var count = 0; func run() { func step() { self.count = 1 }; start { [weak self] in step(); self?.count = 2 } } }
+    :   labels:
+            - source: weak self
+              style: primary
+              start: 89
+              end: 98
+            - source: weak
+              style: secondary
+              start: 89
+              end: 93
+            - source: self
+              style: secondary
+              start: 94
+              end: 98
+            - source: step
+              style: secondary
+              start: 53
+              end: 57
+            - source: self
+              style: secondary
+              start: 62
+              end: 66
+            - source: self
+              style: secondary
+              start: 62
+              end: 66
+            - source: func step() { self.count = 1 }
+              style: secondary
+              start: 48
+              end: 78
+            - source: func step() { self.count = 1 }; start { [weak self] in step(); self?.count = 2 }
+              style: secondary
+              start: 48
+              end: 128
+            - source: step
+              style: secondary
+              start: 103
+              end: 107
+            - source: weak
+              style: secondary
+              start: 89
+              end: 93
+            - source: self
+              style: secondary
+              start: 94
+              end: 98
+            - source: weak self
+              style: secondary
+              start: 89
+              end: 98
+            - source: weak self
+              style: secondary
+              start: 89
+              end: 98
+            - source: '{ [weak self] in step(); self?.count = 2 }'
+              style: secondary
+              start: 86
+              end: 128
+            - source: '[weak self]'
+              style: secondary
+              start: 88
+              end: 99
+    ? final class Model { var count = 0; func run() { let step = { self.count = 1 }; start { [weak self] in step(); self?.count = 2 } } }
+    :   labels:
+            - source: weak self
+              style: primary
+              start: 88
+              end: 97
+            - source: weak
+              style: secondary
+              start: 88
+              end: 92
+            - source: self
+              style: secondary
+              start: 93
+              end: 97
+            - source: step
+              style: secondary
+              start: 52
+              end: 56
+            - source: step
+              style: secondary
+              start: 52
+              end: 56
+            - source: self
+              style: secondary
+              start: 61
+              end: 65
+            - source: '{ self.count = 1 }'
+              style: secondary
+              start: 59
+              end: 77
+            - source: let step = { self.count = 1 }
+              style: secondary
+              start: 48
+              end: 77
+            - source: let step = { self.count = 1 }; start { [weak self] in step(); self?.count = 2 }
+              style: secondary
+              start: 48
+              end: 127
+            - source: step
+              style: secondary
+              start: 102
+              end: 106
+            - source: weak
+              style: secondary
+              start: 88
+              end: 92
+            - source: self
+              style: secondary
+              start: 93
+              end: 97
+            - source: weak self
+              style: secondary
+              start: 88
+              end: 97
+            - source: weak self
+              style: secondary
+              start: 88
+              end: 97
+            - source: '{ [weak self] in step(); self?.count = 2 }'
+              style: secondary
+              start: 85
+              end: 127
+            - source: '[weak self]'
+              style: secondary
+              start: 87
+              end: 98

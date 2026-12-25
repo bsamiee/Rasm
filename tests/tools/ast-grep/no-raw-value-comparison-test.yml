@@ -1,0 +1,9 @@
+id: no-raw-value-comparison
+valid:
+    - 'switch code.rawValue { case 0: first(); default: rest() }'
+    - 'let known = kind == .archive'
+    - 'let known = codes.contains(kind.rawValue)'
+invalid:
+    - 'let known = kind.rawValue == "archive"'
+    - 'switch kind.rawValue { case "archive": first(); default: rest() }'
+    - 'let known = ["archive", "folder"].contains(kind.rawValue)'

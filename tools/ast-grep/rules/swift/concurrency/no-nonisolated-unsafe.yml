@@ -3,5 +3,9 @@ severity: error
 rule:
     kind: member_modifier
     regex: '^nonisolated[\t-\r ]*\([\t-\r ]*unsafe[\t-\r ]*\)$'
-    inside: { kind: property_declaration, stopBy: { kind: 'property_declaration, class_declaration, function_declaration, init_declaration, subscript_declaration' }, has: { kind: pattern, pattern: $NAME } }
-message: '`nonisolated(unsafe)` exempts `$NAME` from data-race checking, hold the state in `Mutex`, `Atomic`, or actor-isolated storage, or hand a non-Sendable value across isolation as a `sending` parameter or result'
+    inside:
+        kind: property_declaration
+        stopBy: { kind: 'property_declaration, class_declaration, function_declaration, init_declaration, subscript_declaration' }
+        has: { kind: pattern, pattern: $NAME }
+        not: { all: [{ has: { kind: value_binding_pattern, regex: '^let$' } }, { has: { field: value, kind: regex_literal } }] }
+message: '`nonisolated(unsafe)` exempts `$NAME` from data-race checking, hold the state in `Mutex`, `Atomic`, or actor-isolated storage, or hand a non-Sendable value across isolation as a `sending` parameter or result. A `static let` holding a regex literal stays, as `Regex` is not `Sendable` and a literal in a body compiles on each call'

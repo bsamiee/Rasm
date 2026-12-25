@@ -184,13 +184,13 @@ Names take their field's term, casing from `docs/Naming.md`, and the form below:
 
 ## [11]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]                            | [REFUSES]                                             | [SOURCE]                            |
-| :-----: | :--------------------------------- | :---------------------------------------------------- | :---------------------------------- |
-|  [01]   | `InternalImportsByDefault`         | Public signatures naming an internally imported type  | `swiftSettings` in `Package.swift`  |
-|  [02]   | `MemberImportVisibility`           | Members of modules a file leaves unimported           | `swiftSettings` in `Package.swift`  |
-|  [03]   | `no-leading-underscore`            | `_`-prefixed Swift declarations outside SDK witnesses | `tools/ast-grep/rules/swift/`       |
-|  [04]   | `no-reexported-import`             | `@_exported import`                                   | `tools/ast-grep/rules/swift/`       |
-|  [05]   | `no-type-alias-swift`              | `typealias` renaming a type                           | `tools/ast-grep/rules/swift/`       |
-|  [06]   | `no-module-alias`                  | SwiftPM package and module remapping                  | `tools/ast-grep/rules/swift/`       |
-|  [07]   | `no-shader-library-default-in-lib` | `ShaderLibrary.default` in a library module           | `tools/ast-grep/rules/swift/metal/` |
-|  [08]   | `packageAccess: false`             | App targets reading a library's `package` members     | App rows in `Package.swift`         |
+| [INDEX] | [CHECK]                         | [REFUSES]                                             | [SOURCE]                            |
+| :-----: | :------------------------------ | :---------------------------------------------------- | :---------------------------------- |
+|  [01]   | `InternalImportsByDefault`      | Public signatures naming an internally imported type  | `swiftSettings` in `Package.swift`  |
+|  [02]   | `MemberImportVisibility`        | Members of modules a file leaves unimported           | `swiftSettings` in `Package.swift`  |
+|  [03]   | `no-leading-underscore`         | `_`-prefixed Swift declarations outside SDK witnesses | `tools/ast-grep/rules/swift/`       |
+|  [04]   | `no-reexported-import`          | `@_exported import`                                   | `tools/ast-grep/rules/swift/`       |
+|  [05]   | `no-type-alias-swift`           | `typealias` renaming a type                           | `tools/ast-grep/rules/swift/`       |
+|  [06]   | `no-module-alias`               | SwiftPM package and module remapping                  | `tools/ast-grep/rules/swift/`       |
+|  [07]   | `no-main-bundle-shader-library` | `ShaderLibrary.default` in a library module           | `tools/ast-grep/rules/swift/metal/` |
+|  [08]   | `packageAccess: false`          | App targets reading a library's `package` members     | App rows in `Package.swift`         |

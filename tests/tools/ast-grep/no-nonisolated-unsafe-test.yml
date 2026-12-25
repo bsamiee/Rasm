@@ -1,0 +1,6 @@
+id: no-nonisolated-unsafe
+valid:
+    - 'struct Version { private nonisolated(unsafe) static let pattern = /v(\d+)/ }'
+invalid:
+    - 'struct Version { nonisolated(unsafe) static var pattern = /v(\d+)/ }'
+    - 'final class Cache { nonisolated(unsafe) static let shared = Cache() }'

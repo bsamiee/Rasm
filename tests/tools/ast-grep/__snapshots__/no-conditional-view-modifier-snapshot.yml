@@ -1,0 +1,126 @@
+id: no-conditional-view-modifier
+snapshots:
+    'extension View { @ViewBuilder func when(_ test: Bool) -> some View { if test { self.opacity(0.5) } else { self } } }':
+        labels:
+            - source: '@ViewBuilder func when(_ test: Bool) -> some View { if test { self.opacity(0.5) } else { self } }'
+              style: primary
+              start: 17
+              end: 114
+            - source: when
+              style: secondary
+              start: 35
+              end: 39
+            - source: ViewBuilder
+              style: secondary
+              start: 18
+              end: 29
+            - source: ViewBuilder
+              style: secondary
+              start: 18
+              end: 29
+            - source: '@ViewBuilder'
+              style: secondary
+              start: 17
+              end: 29
+            - source: '@ViewBuilder'
+              style: secondary
+              start: 17
+              end: 29
+            - source: self.opacity(0.5)
+              style: secondary
+              start: 79
+              end: 96
+            - source: self
+              style: secondary
+              start: 79
+              end: 83
+            - source: if test { self.opacity(0.5) } else { self }
+              style: secondary
+              start: 69
+              end: 112
+            - source: if test { self.opacity(0.5) } else { self }
+              style: secondary
+              start: 69
+              end: 112
+            - source: extension
+              style: secondary
+              start: 0
+              end: 9
+            - source: View
+              style: secondary
+              start: 10
+              end: 14
+            - source: View
+              style: secondary
+              start: 10
+              end: 14
+            - source: 'extension View { @ViewBuilder func when(_ test: Bool) -> some View { if test { self.opacity(0.5) } else { self } } }'
+              style: secondary
+              start: 0
+              end: 116
+            - source: '{ @ViewBuilder func when(_ test: Bool) -> some View { if test { self.opacity(0.5) } else { self } } }'
+              style: secondary
+              start: 15
+              end: 116
+    ? 'extension View { @ViewBuilder func when(_ test: Bool) -> some View { switch test { case true: self.opacity(0.5); case false: self } } }'
+    :   labels:
+            - source: '@ViewBuilder func when(_ test: Bool) -> some View { switch test { case true: self.opacity(0.5); case false: self } }'
+              style: primary
+              start: 17
+              end: 133
+            - source: when
+              style: secondary
+              start: 35
+              end: 39
+            - source: ViewBuilder
+              style: secondary
+              start: 18
+              end: 29
+            - source: ViewBuilder
+              style: secondary
+              start: 18
+              end: 29
+            - source: '@ViewBuilder'
+              style: secondary
+              start: 17
+              end: 29
+            - source: '@ViewBuilder'
+              style: secondary
+              start: 17
+              end: 29
+            - source: self.opacity(0.5);
+              style: secondary
+              start: 94
+              end: 112
+            - source: self
+              style: secondary
+              start: 94
+              end: 98
+            - source: 'switch test { case true: self.opacity(0.5); case false: self }'
+              style: secondary
+              start: 69
+              end: 131
+            - source: 'switch test { case true: self.opacity(0.5); case false: self }'
+              style: secondary
+              start: 69
+              end: 131
+            - source: extension
+              style: secondary
+              start: 0
+              end: 9
+            - source: View
+              style: secondary
+              start: 10
+              end: 14
+            - source: View
+              style: secondary
+              start: 10
+              end: 14
+            - source: 'extension View { @ViewBuilder func when(_ test: Bool) -> some View { switch test { case true: self.opacity(0.5); case false: self } } }'
+              style: secondary
+              start: 0
+              end: 135
+            - source: '{ @ViewBuilder func when(_ test: Bool) -> some View { switch test { case true: self.opacity(0.5); case false: self } } }'
+              style: secondary
+              start: 15
+              end: 135
