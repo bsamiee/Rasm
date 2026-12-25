@@ -151,7 +151,7 @@ Input can stop before delivery when it would interfere with another action.
 
 Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes each event, and `client.ts` publishes it on `changes`
+2. Swift pushes each event, and `client.ts` publishes it on `events`
 3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `registry.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
 

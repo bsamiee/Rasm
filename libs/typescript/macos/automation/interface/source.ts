@@ -20,17 +20,17 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
     readonly pointer?: Stream.Stream<typeof InterfaceDescription.Pointer.Type, EP, RP>;
 }> {
     static readonly toolbar = <E1, R1, EC = never, RC = never>({
-        current,
-        listed,
-        select,
+        activeTool,
+        tools,
+        selectTool,
         changes,
         options,
         pointer = Effect.succeed({}),
         canvas,
     }: {
-        readonly current: Effect.Effect<Tool, E1, R1>;
-        readonly listed?: Effect.Effect<readonly Tool[], E1, R1>;
-        readonly select: (id: string) => Effect.Effect<unknown, E1, R1>;
+        readonly activeTool: Effect.Effect<Tool, E1, R1>;
+        readonly tools?: Effect.Effect<readonly Tool[], E1, R1>;
+        readonly selectTool: (id: string) => Effect.Effect<unknown, E1, R1>;
         readonly changes?: Stream.Stream<unknown, EC, RC>;
         readonly options?: {
             readonly describe: (at: LocatorPath) => Effect.Effect<readonly (typeof InterfaceDescription.Control.Type)[], E1, R1>;
@@ -42,23 +42,23 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
             readonly apply: (input: typeof Action.PointerInput.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E1 | SearchError, R1>;
         };
     }): InterfaceSource<E1 | SearchError | Cause.IllegalArgumentError | Cause.NoSuchElementError, R1, EC, R1 | RC> => {
-        const state = Effect.zipWith(current, pointer, (tool, facts) => ({ tool, pointer: { ...facts, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof InterfaceDescription.Pointer.Type }), { concurrent: true });
+        const state = Effect.zipWith(activeTool, pointer, (tool, facts) => ({ tool, pointer: { ...facts, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof InterfaceDescription.Pointer.Type }), { concurrent: true });
         const description = Effect.gen(function* () {
-            const [{ tool, pointer: read }, tools, view] = yield* Effect.all([state, listed ?? Effect.undefined, canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
+            const [{ tool, pointer: read }, declared, view] = yield* Effect.all([state, tools ?? Effect.undefined, canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
             const settings = yield* options?.describe(Toolbar.tool(tool.id)) ?? Effect.succeed([]);
             const choice: typeof InterfaceDescription.Control.Type = {
                 locator: Toolbar.choice,
                 kind: 'choice',
                 label: { text: 'tool' },
                 selected: 'attribute',
-                value: { _tag: 'text', value: tools === undefined ? tool.id : tool.label },
-                ...UndefinedOr.map(tools, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id && Struct.omit(tool, ['id'])), locator: Toolbar.tool(id) })) })),
+                value: { _tag: 'text', value: declared === undefined ? tool.id : tool.label },
+                ...UndefinedOr.map(declared, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id && Struct.omit(tool, ['id'])), locator: Toolbar.tool(id) })) })),
             };
             const region = Option.map(view, ({ frame }): typeof InterfaceDescription.Control.Type => ({ locator: Toolbar.canvas, kind: 'region', label: { text: 'canvas' }, frame }));
             return InterfaceDescription.make({ containers: [{ locator: Toolbar.root, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: read });
         });
         const selectAndConfirm = (id: string) =>
-            Effect.andThen(select(id), current).pipe(
+            Effect.andThen(selectTool(id), activeTool).pipe(
                 Effect.filterOrFail(
                     (taken) => taken.id === id,
                     (taken) => SearchError.from({ _tag: 'Missing' }, 'active tool', { query: id, candidates: [taken.id, taken.label] })(),
@@ -86,8 +86,8 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
                         Match.when(
                             { role: 'choice', path: Array.isReadonlyArrayEmpty, to: Match.string },
                             ({ to: toolName }) =>
-                                listed?.pipe(
-                                    Effect.flatMap((tools) => lookup(tools, { subject: 'tool', name: toolName, names: ({ id, label }) => [label, id] })),
+                                tools?.pipe(
+                                    Effect.flatMap((declared) => lookup(declared, { subject: 'tool', name: toolName, names: ({ id, label }) => [label, id] })),
                                     Effect.flatMap(({ id }) => selectAndConfirm(id)),
                                 ) ?? selectAndConfirm(toolName),
                         ),
@@ -96,7 +96,7 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
                             Effect.fromOption(Option.fromUndefinedOr(options), SearchError.from({ _tag: 'Missing' }, 'tool option', { query: key })).pipe(
                                 Effect.tap(() =>
                                     Effect.filterOrFail(
-                                        current,
+                                        activeTool,
                                         ({ id }) => id === key,
                                         ({ id }) => SearchError.from({ _tag: 'Missing' }, 'current tool option', { query: key, candidates: [id] })(),
                                     ),

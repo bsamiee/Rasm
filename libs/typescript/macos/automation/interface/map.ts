@@ -83,7 +83,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         return Record.filter(this.containers, ({ container }) => Equal.equals(container.stats.lastBuild, this.#build));
     }
 
-    get known() {
+    get cachedContainers() {
         const entries = this.#entries;
         const items = Record.values(entries).flatMap(({ container, controls }) => (container.kind === 'menu' ? Record.values(controls) : []));
         const labels = items.filter(({ retired }) => Option.isNone(retired)).flatMap(({ label }) => Option.toArray(label));
@@ -121,7 +121,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         );
     }
 
-    cursor(digest: string) {
+    toolsWithCursor(digest: string) {
         return Option.flatMap(this.#build, (build) => Option.flatMap(Record.get(this.application.cursors, build), Record.get(digest)));
     }
 
@@ -254,7 +254,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
     // --- [LEARNING]
 
-    learn(described: InterfaceDescription): readonly [InterfaceDescription, InterfaceMap] {
+    rememberOptions(described: InterfaceDescription): readonly [InterfaceDescription, InterfaceMap] {
         const { builds } = this.application;
         const build = this.#build;
         const known = Option.flatMap(build, (at) => Record.get(this.application.options, at)).pipe(Option.getOrElse(Array.empty), HashMap.fromIterable);
@@ -271,7 +271,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         ];
     }
 
-    prove({ at, from, outcome }: typeof Proof.Type): InterfaceMap {
+    recordRoute({ at, from, outcome }: typeof Proof.Type): InterfaceMap {
         const build = this.#build;
         const path = controlAt(at).key('route');
         return Option.match(

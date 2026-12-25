@@ -334,25 +334,25 @@ describe('InterfaceMap.observe', () => {
 
 describe(InterfaceMap, () => {
     it('serves what it remembers of an application whose bundle states no build', () => {
-        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).prove({ at: { container: DIALOG, control: UNITS }, from: 'window', outcome: Result.succeed({ proof: 'change', tried: [], popUps: [], disturbed: [] }) });
+        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).recordRoute({ at: { container: DIALOG, control: UNITS }, from: 'window', outcome: Result.succeed({ proof: 'change', tried: [], popUps: [], disturbed: [] }) });
         assert.deepStrictEqual(map.coverage.containers, { window: 1, dialog: 1 });
         assert.deepStrictEqual(map.route({ container: DIALOG, control: UNITS }), Option.some('accessibility'));
     });
 
     it('serves the label learned from a selected option while the source lists it under another', () => {
         const first = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} });
-        const [learned, once] = first.learn(toolbarDescription('Rectangle Tool', [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]));
-        const [served, twice] = once.learn(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
+        const [learned, once] = first.rememberOptions(toolbarDescription('Rectangle Tool', [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]));
+        const [served, twice] = once.rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
         assert.deepStrictEqual<unknown>(optionFacts(learned), [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]);
         assert.deepStrictEqual<unknown>(optionFacts(served), [{ label: 'Rectangle Tool' }, { label: 'Pen Tool' }]);
-        const [updated] = new InterfaceMap({ application: { builds: [BUILDS[1], BUILDS[0]], options: twice.application.options, cursors: {} }, containers: {} }).learn(toolbarDescription('SELECTION_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
+        const [updated] = new InterfaceMap({ application: { builds: [BUILDS[1], BUILDS[0]], options: twice.application.options, cursors: {} }, containers: {} }).rememberOptions(toolbarDescription('SELECTION_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
         assert.deepStrictEqual<unknown>(optionFacts(updated), [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]);
     });
 
     it('serves the shortcut and help learned from a selected option listed later by its id alone', () => {
         const pen = { label: 'Pen Tool', shortcut: { key: 'p', modifiers: [] }, help: 'Draw a path' } as const;
-        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).learn(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, pen]));
-        const [served] = learned.learn(toolbarDescription('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
+        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, pen]));
+        const [served] = learned.rememberOptions(toolbarDescription('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
         assert.deepStrictEqual<unknown>(optionFacts(served), [{ label: 'RECTANGLE_TOOL' }, pen]);
     });
 
@@ -360,14 +360,14 @@ describe(InterfaceMap, () => {
         { name: 'it already learned', current: 'Pen Tool', pen: 'Pen Tool' },
         { name: 'when none is selected', current: 'SELECTION_TOOL', pen: 'PEN_TOOL' },
     ])('learns nothing from options $name', ({ current, pen }) => {
-        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).learn(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
-        assert.strictEqual(learned.learn(toolbarDescription(current, [{ label: 'RECTANGLE_TOOL' }, { label: pen }]))[1], learned);
+        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
+        assert.strictEqual(learned.rememberOptions(toolbarDescription(current, [{ label: 'RECTANGLE_TOOL' }, { label: pen }]))[1], learned);
     });
 
     it('starts a write at the route last proven in this build, keeping each route that failed', () => {
         const read = observedMap(newDocument);
         const at = { container: DIALOG, control: UNITS };
-        const passed = read.prove({
+        const passed = read.recordRoute({
             at,
             from: 'accessibility',
             outcome: Result.succeed({
@@ -381,35 +381,35 @@ describe(InterfaceMap, () => {
                 disturbed: [],
             }),
         });
-        const failed = passed.prove({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'every route from window failed read-back')) });
+        const failed = passed.recordRoute({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'every route from window failed read-back')) });
         const [, dialog] = newDocument;
         const [, rebuilt] = passed.observe(Struct.assign(dialog, { build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }), OWNER);
         assert.deepStrictEqual({ unread: read.route(at), passed: passed.route(at), failed: failed.route(at), rebuilt: rebuilt.route(at) }, { unread: Option.none(), passed: Option.some('window'), failed: Option.none(), rebuilt: Option.none() });
         assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'focused'], failed: ['accessibility', 'focused', 'window'] });
-        assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
+        assert.strictEqual(passed.recordRoute({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
     });
 
     it('remembers where a write started when only the focused route passed', () => {
         const at = { container: DIALOG, control: UNITS };
-        const focused = observedMap(newDocument).prove({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
+        const focused = observedMap(newDocument).recordRoute({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
         assert.deepStrictEqual(focused.route(at), Option.some('accessibility'));
     });
 
     it('learns no route from a step that proved nothing', () => {
         const read = observedMap(newDocument);
         const at = { container: DIALOG, control: UNITS };
-        const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [], disturbed: [] }) }));
+        const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.recordRoute({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [], disturbed: [] }) }));
         assert.deepStrictEqual(unproven, [read, read, read]);
     });
 
     it('counts the tools seen with each custom cursor of the newest build', () => {
         const initial = observedMap([observation({})]);
         const learned = [customPointer('draw', 'digest-a'), customPointer('select', 'digest-a'), customPointer('draw', 'digest-a'), customPointer('select', 'digest-b')].reduce((map, pointer) => map.observePointer(pointer), initial);
-        assert.deepStrictEqual(learned.cursor('digest-a'), Option.some({ draw: 2, select: 1 }));
-        assert.deepStrictEqual(learned.cursor('digest-b'), Option.some({ select: 1 }));
+        assert.deepStrictEqual(learned.toolsWithCursor('digest-a'), Option.some({ draw: 2, select: 1 }));
+        assert.deepStrictEqual(learned.toolsWithCursor('digest-b'), Option.some({ select: 1 }));
         const [, rebuilt] = learned.observe(observation({ build: BUILDS[1] }), OWNER);
-        assert.deepStrictEqual(rebuilt.cursor('digest-a'), Option.none());
-        assert.deepStrictEqual(rebuilt.observePointer(customPointer('select', 'digest-a')).cursor('digest-a'), Option.some({ select: 1 }));
+        assert.deepStrictEqual(rebuilt.toolsWithCursor('digest-a'), Option.none());
+        assert.deepStrictEqual(rebuilt.observePointer(customPointer('select', 'digest-a')).toolsWithCursor('digest-a'), Option.some({ select: 1 }));
     });
 
     it('counts no system cursor', () => {
@@ -483,7 +483,7 @@ describe(InterfaceMap, () => {
         { name: 'a newer build whose menu was not read', map: replaced, known: { build: Option.some(BUILDS[1]), containers: [LAYOUT], labels: [] } },
     ])('knows the containers and Accessibility menu labels of the newest build: $name', ({ map, known }) => {
         assert.deepStrictEqual(
-            Option.map(map.known, ({ build, containers, labels }) => ({ build, containers: containers.toSorted(), labels: labels.toSorted() })),
+            Option.map(map.cachedContainers, ({ build, containers, labels }) => ({ build, containers: containers.toSorted(), labels: labels.toSorted() })),
             Option.some({ ...known, containers: known.containers.toSorted() }),
         );
     });

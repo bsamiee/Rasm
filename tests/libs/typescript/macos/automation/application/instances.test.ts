@@ -22,18 +22,18 @@ const unrelated = instance('50@500', { url: copy.url, identifier: 'example.palet
 
 describe(Instances, () => {
     it.each([
-        { name: 'splits the instances of an application by the bundle they run from', rows: [own, copy, exited, unrelated], here: ['10@100'], elsewhere: ['20@200'] },
-        { name: 'counts an instance whose state could not be read as running', rows: [unread, copy], here: ['11@110'], elsewhere: ['20@200'] },
-        { name: 'leaves out exited instances and other applications', rows: [exited, unrelated], here: [], elsewhere: [] },
-    ])('$name', ({ rows, here, elsewhere }) => {
+        { name: 'splits the instances of an application by the bundle they run from', entries: [own, copy, exited, unrelated], sameBundle: ['10@100'], otherBundles: ['20@200'] },
+        { name: 'counts an instance whose state could not be read as running', entries: [unread, copy], sameBundle: ['11@110'], otherBundles: ['20@200'] },
+        { name: 'leaves out exited instances and other applications', entries: [exited, unrelated], sameBundle: [], otherBundles: [] },
+    ])('$name', ({ entries, sameBundle, otherBundles }) => {
         assert.deepStrictEqual(
-            Record.map(new Instances({ rows }).of(target), (found) => found.map(Struct.get('instance'))),
-            { here, elsewhere },
+            Record.map(new Instances({ entries }).ofApplication(target), (found) => found.map(Struct.get('instance'))),
+            { sameBundle, otherBundles },
         );
     });
 
     it('tells an exited instance and one never listed from a running one', () => {
-        const instances = new Instances({ rows: [own, exited] });
+        const instances = new Instances({ entries: [own, exited] });
         assert.deepStrictEqual(
             [own.instance, exited.instance, copy.instance].map((each) => instances.isRunning(each)),
             [true, false, false],

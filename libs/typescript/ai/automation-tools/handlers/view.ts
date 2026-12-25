@@ -103,7 +103,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
         });
         const document = Effect.gen(function* () {
             const named = yield* Effect.fromNullishOr(id);
-            const showing = (yield* client.instances.get).rows.flatMap((snapshot) => {
+            const showing = (yield* client.instances.get).entries.flatMap((snapshot) => {
                 const numbers = Instance.windows(snapshot.state).flatMap((window) => (window.document === named ? [window.number] : []));
                 return Array.isReadonlyArrayNonEmpty(numbers) ? [{ snapshot, source: Source.cases.windows.make({ numbers }) }] : [];
             });

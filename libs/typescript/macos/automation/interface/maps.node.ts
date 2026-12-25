@@ -61,13 +61,13 @@ const open = Effect.fn('InterfaceMaps.open')(function* (bundle: string, language
             const writes = [...(next.application === map.application ? [] : [applications.upsert([{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [containers.upsert(rows)] : [])];
             return (Array.isReadonlyArrayNonEmpty(writes) ? sql.withTransaction(Effect.all(writes)) : Effect.void).pipe(Effect.as([value, next] as const), Effect.provideContext(services));
         });
-    return { present: SynchronizedRef.get(state), modify, update: (change: (map: InterfaceMap) => InterfaceMap) => modify((map) => [undefined, change(map)] as const) };
+    return { get: SynchronizedRef.get(state), modify, update: (change: (map: InterfaceMap) => InterfaceMap) => modify((map) => [undefined, change(map)] as const) };
 });
 const make = Effect.fnUntraced(function* ({ user = userInfo(), ...policy }: { readonly user?: Parameters<InterfaceMap['observe']>[1] | undefined } & Parameters<InterfaceMap['observe']>[2] = {}) {
     const [client, scope, services] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => open(identifier, language) });
     const mapsByInstance: RcMap.RcMap<Watched, OpenMap, Effect.Error<ReturnType<typeof open>>> = yield* RcMap.make({
-        lookup: ({ instance, ...application }: Watched) => RcMap.get(maps, application).pipe(Effect.tap(client.exit(instance).pipe(Effect.andThen(RcMap.invalidate(mapsByInstance, { instance, ...application })), Effect.forkIn(scope)))),
+        lookup: ({ instance, ...application }: Watched) => RcMap.get(maps, application).pipe(Effect.tap(client.awaitExit(instance).pipe(Effect.andThen(RcMap.invalidate(mapsByInstance, { instance, ...application })), Effect.forkIn(scope)))),
         idleTimeToLive: Duration.infinity,
     });
     const use = <A, E>({ instance, identifier, language }: Watched, run: (opened: OpenMap) => Effect.Effect<A, E>) => {
@@ -95,7 +95,7 @@ const make = Effect.fnUntraced(function* ({ user = userInfo(), ...policy }: { re
                 const rows = yield* applications.select({ bundle });
                 const present = Effect.fnUntraced(function* (language: string) {
                     const opened = yield* RcMap.getOption(maps, { identifier: bundle, language });
-                    return yield* Option.match(opened, { onNone: () => read(bundle, language), onSome: Struct.get('present') });
+                    return yield* Option.match(opened, { onNone: () => read(bundle, language), onSome: Struct.get('get') });
                 });
                 return yield* Effect.all(Record.fromIterableWith(rows, ({ language }) => [language, present(language)]));
             },

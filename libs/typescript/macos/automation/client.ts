@@ -26,8 +26,8 @@ const awaitFirst = <A>(ref: SubscriptionRef.SubscriptionRef<A>, placeholder: A) 
         Stream.runHead,
     );
 const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: Effect.Effect<void>) => Effect.Effect<RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, never, R>) {
-    const placeholders = { installed: Installation.Listing.make({ installations: [], unreadable: [] }), instances: new Instances({ rows: [] }) };
-    const [connectionCount, installed, instances, session, changes, observations] = yield* Effect.all([
+    const placeholders = { installed: Installation.Listing.make({ installations: [], unreadable: [] }), instances: new Instances({ entries: [] }) };
+    const [connectionCount, installed, instances, session, events, observations] = yield* Effect.all([
         SubscriptionRef.make(0),
         SubscriptionRef.make(placeholders.installed),
         SubscriptionRef.make(placeholders.instances),
@@ -43,8 +43,8 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
             Result.match(read, { onSuccess, onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure) });
     const handleEvent = AutomationRpcs.Event.match({
         installations: (listing): Effect.Effect<unknown> => SubscriptionRef.set(installed, listing),
-        instances: handleRead('instances', (rows) => SubscriptionRef.set(instances, new Instances({ rows }))),
-        changed: handleRead('event', (event) => PubSub.publish(changes, event)),
+        instances: handleRead('instances', (entries) => SubscriptionRef.set(instances, new Instances({ entries }))),
+        changed: handleRead('event', (event) => PubSub.publish(events, event)),
         observed: (observation) => PubSub.publish(observations, observation),
         session: handleRead('session', (state) => SubscriptionRef.set(session, Option.some(state))),
     });
@@ -104,8 +104,8 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
         installed: readOnly(installed),
         instances: readOnly(instances),
         follow,
-        exit: (instance: Instance['instance']) => follow(instance).pipe(Stream.dropWhile(Option.isNone), Stream.filter(Predicate.not(Option.exists(Instance.isAlive))), Stream.runHead, Effect.asVoid),
-        changes: Stream.fromPubSub(changes),
+        awaitExit: (instance: Instance['instance']) => follow(instance).pipe(Stream.dropWhile(Option.isNone), Stream.filter(Predicate.not(Option.exists(Instance.isRunning))), Stream.runHead, Effect.asVoid),
+        events: Stream.fromPubSub(events),
         observations: Stream.fromPubSub(observations),
         session: SubscriptionRef.get(session),
         connections,

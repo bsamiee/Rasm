@@ -31,7 +31,7 @@ const ApplicationMcpServers = {
                 ),
                 Stream.map(
                     Array.map(([application, server]: readonly [typeof ApplicationCatalog.Application.Type, (typeof SERVERS)[string]]) => {
-                        const openPorts = (instances: Instances) => Result.transposeMapOption(Array.head(instances.of(application).here), ({ listeningPorts }) => listeningPorts);
+                        const openPorts = (instances: Instances) => Result.transposeMapOption(Array.head(instances.ofApplication(application).sameBundle), ({ listeningPorts }) => listeningPorts);
                         const findHost = (listening: Option.Option<readonly number[]>) => Option.flatMap(listening, (ports) => Array.findFirst(server.hosts, ({ port }) => ports.includes(port)));
                         return Upstream.http({
                             peer: { application: application.url },
