@@ -3,6 +3,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Host
 internal import Hosting
@@ -103,6 +104,6 @@ public func runRelay() -> Never {
     let keys = MenuBar.defaultsKeys
     let (opensAtLogin, limitAlert) = (UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? 0.95)
     AppLifecycle.main(
-        scopes: [MenuBar.self], registering: { _ in opensAtLogin ? [.mainApp] : [] }, observability: .process(logRetention: .seconds(45 * 86_400)),
+        scopes: [MenuBar.self], registering: { _ in opensAtLogin ? [.mainApp] : [] }, observability: .process(logging: .init(file: .init(age: .seconds(45 * 86_400)))),
         { [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, limitAlert: limitAlert)] })
 }

@@ -47,7 +47,7 @@ enum Telemetry {
 
     // --- [BOOTSTRAP]
 
-    static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logRetention: Duration, logging: AppLifecycle.LoggingConfiguration) -> ServiceGroup {
+    static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logging: AppLifecycle.LoggingConfiguration) -> ServiceGroup {
         let process = ProcessInfo.processInfo
         let preferred = Dictionary(
             identity.preferences.compactMap { entry -> (String, String)? in
@@ -59,11 +59,10 @@ enum Telemetry {
         let environment = preferred.merging(process.environment) { _, stated in stated }
         var otelConfiguration = makeOTelConfiguration(from: environment, serviceName: identity.identifier, serviceVersion: identity.version, process: process)
         let filter = LogFilter(roots: scopes, rules: rules(from: identity.settings, reportUnrecognized: identity.unrecognized.add(variable:value:accepted:)))
-        let file = makeLogFile(identity: identity, processName: process.processName, logRetention: logRetention, logging: logging)
+        let file = makeLogFile(identity: identity, processName: process.processName, policy: logging.file)
         let (records, provider) = makeRecordFactory(
             identity: identity, pid: process.processIdentifier, file: file, filter: filter, interactive: file != nil && isatty(STDERR_FILENO) == 1, logging: logging)
-        let throttle = ThrottledLogHandler.Configuration(capacity: logging.diagnosticThrottleCapacity)
-        let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in ThrottledLogHandler(records(label, nil, provider), configuration: throttle) }
+        let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity) }
         otelConfiguration.diagnosticLogger = .custom(diagnostics)
         otelConfiguration.diagnosticLogLevel =
             switch logging.diagnosticLogLevel {
@@ -95,13 +94,14 @@ enum Telemetry {
             independent: backends.metrics.map { _ in [processUsage(every: otelConfiguration.metrics.exportInterval, reporting: logger)] } ?? [])
     }
 
-    private static func makeLogFile(identity: AppIdentity, processName: String, logRetention: Duration, logging: AppLifecycle.LoggingConfiguration) -> RotatingFile? {
+    private static func makeLogFile(identity: AppIdentity, processName: String, policy: RotatingFile.Policy) -> RotatingFile? {
         let positive: (ConfigKey) -> Int? = { key in identity.settings.int(forKey: identity.unrecognized.key(key, accepting: ["greater than 0"]), as: Positive.self)?.configInt }
-        let size: UInt = positive("log.size").map(UInt.init) ?? logging.maxFileSize
-        let retention: Duration = positive("log.age").map { seconds in .seconds(seconds) } ?? logRetention
-        let backups: UInt = positive("log.backups").map(UInt.init) ?? logging.backups
+        var policy = policy
+        policy.size = positive("log.size").map(UInt.init) ?? policy.size
+        policy.age = positive("log.age").map { seconds in .seconds(seconds) } ?? policy.age
+        policy.backups = positive("log.backups").map(UInt.init) ?? policy.backups
         let target = identity.settings.string(forKey: identity.unrecognized.key("log.target", accepting: LogTarget.allCases.map(\.rawValue)), as: LogTarget.self, default: .file)
-        return target == .file ? RotatingFile(identity.logs.appending(path: "\(processName).log", directoryHint: .notDirectory), policy: .init(size: size, age: retention, backups: backups)) : nil
+        return target == .file ? RotatingFile(identity.logs.appending(path: "\(processName).log", directoryHint: .notDirectory), policy: policy) : nil
     }
 
     private static func makeRecordFactory(

@@ -1,11 +1,12 @@
-internal import AppKit
+public import AppKit
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-internal import Files
+public import Files
 internal import Foundation
 internal import Instrumentation
 public import Logging
+internal import MemberwiseInit
 internal import OTelSemanticConventions
 internal import Processes
 public import ServiceLifecycle
@@ -22,12 +23,15 @@ public import UnixSignals
     }
 
     private let requests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let prepare: @MainActor (NSApplication) -> Void
     private let launch: @MainActor (Delegate) async -> Void
     private var state = State.running
 
-    init(launch: @escaping @MainActor (Delegate) async -> Void) { self.launch = launch }
+    init(preparing prepare: @escaping @MainActor (NSApplication) -> Void, launch: @escaping @MainActor (Delegate) async -> Void) { (self.prepare, self.launch) = (prepare, launch) }
 
     var quitting: AsyncStream<Void> { requests.stream }
+
+    func applicationWillFinishLaunching(_: Notification) { prepare(.shared) }
 
     func applicationDidFinishLaunching(_: Notification) { Task { await launch(self) } }
 
@@ -57,34 +61,16 @@ public import UnixSignals
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @MainActor public enum AppLifecycle {
-    public struct LoggingConfiguration: Equatable, Sendable {
-        public static let defaultRetention: Duration = .seconds(86_400)
-        public static let defaultMaxFileSize: UInt = 8 << 20
-        public static let defaultBackups: UInt = 7
-        public static let defaultDiagnosticThrottleCapacity = 1024
-
-        public var maxFileSize: UInt
-        public var backups: UInt
-        public var terminalLogLevel: Logger.Level
-        public var diagnosticLogLevel: Logger.Level
-        public var diagnosticThrottleCapacity: Int
-        public var errorMaximumCauseDepth: Int
-
-        public init(
-            maxFileSize: UInt = Self.defaultMaxFileSize, backups: UInt = Self.defaultBackups, terminalLogLevel: Logger.Level = .warning, diagnosticLogLevel: Logger.Level = .warning,
-            diagnosticThrottleCapacity: Int = Self.defaultDiagnosticThrottleCapacity, errorMaximumCauseDepth: Int = 2
-        ) {
-            self.maxFileSize = max(1, maxFileSize)
-            self.backups = backups
-            self.terminalLogLevel = terminalLogLevel
-            self.diagnosticLogLevel = diagnosticLogLevel
-            self.diagnosticThrottleCapacity = max(1, diagnosticThrottleCapacity)
-            self.errorMaximumCauseDepth = max(0, errorMaximumCauseDepth)
-        }
+    @MemberwiseInit(.public) public struct LoggingConfiguration: Equatable, Sendable {
+        public var file: RotatingFile.Policy = .init()
+        public var terminalLogLevel: Logger.Level = .warning
+        public var diagnosticLogLevel: Logger.Level = .warning
+        public var diagnosticThrottleCapacity = 1024
+        public var errorMaximumCauseDepth = 2
     }
 
     public enum Observability: Sendable {
-        case process(logRetention: Duration = LoggingConfiguration.defaultRetention, logging: LoggingConfiguration = .init(), watchdog: MainThreadWatchdog.Configuration? = .init())
+        case process(identity: AppIdentity = .current, logging: LoggingConfiguration = .init(), watchdog: MainThreadWatchdog.Configuration? = .init())
         case inherited
     }
 
@@ -95,7 +81,7 @@ public import UnixSignals
     public static func main(
         scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
         updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil, _ services: @escaping @MainActor () throws(any Error) -> [any Service]
+        maximumShutdownDuration: Duration? = nil, preparing prepare: @escaping @MainActor (NSApplication) -> Void = { _ in }, _ services: @escaping @MainActor () throws(any Error) -> [any Service]
     ) -> Never {
         switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
         case .failure(let error):
@@ -103,7 +89,7 @@ public import UnixSignals
             exit(EXIT_FAILURE)
         case .success:
             let app = NSApplication.shared
-            let delegate = Delegate { delegate in
+            let delegate = Delegate(preparing: prepare) { delegate in
                 let loggerScope = scopes.first ?? Self.self
                 let hosted = await Result { () async throws(HostingError) in
                     try await host(
@@ -174,9 +160,9 @@ public import UnixSignals
     private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: MainThreadWatchdog.Configuration?)? {
         switch observability {
         case .process where processObservabilityInstalled: throw HostingError.observabilityInstalled
-        case .process(let logRetention, let logging, let watchdog):
+        case .process(let identity, let logging, let watchdog):
             processObservabilityInstalled = true
-            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, logging: logging)
+            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: identity, logging: logging)
             return (telemetry, watchdog)
         case .inherited: return nil
         }

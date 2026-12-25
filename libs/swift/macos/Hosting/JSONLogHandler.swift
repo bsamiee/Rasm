@@ -1,13 +1,14 @@
 internal import Encoding
-package import Files
+public import Files
 internal import Foundation
-package import Logging
-package import OTel
+public import Logging
+internal import MemberwiseInit
+public import OTel
 internal import OTelSemanticConventions
 internal import Runtime
 internal import Subprocess
 internal import System
-package import os
+public import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,16 +53,16 @@ private struct LogRecord: Encodable {
     let resource: [String: Attribute]
 }
 
-package struct UnifiedLogSink: Sendable {
-    package let isEnabled: @Sendable (OSLogType) -> Bool
-    package let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
+public struct UnifiedLogSink: Sendable {
+    public let isEnabled: @Sendable (OSLogType) -> Bool
+    public let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
 
-    package init(isEnabled: @escaping @Sendable (OSLogType) -> Bool, write: @escaping @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void) {
+    public init(isEnabled: @escaping @Sendable (OSLogType) -> Bool, write: @escaping @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void) {
         self.isEnabled = isEnabled
         self.write = write
     }
 
-    package static func system(subsystem: String?, category: String) -> Self {
+    public static func system(subsystem: String?, category: String) -> Self {
         let logger = subsystem.map { value in os.Logger(subsystem: value, category: category) } ?? os.Logger()
         return Self(
             isEnabled: { type in logger.isEnabled(type: type) },
@@ -71,28 +72,16 @@ package struct UnifiedLogSink: Sendable {
     }
 }
 
-package struct JSONLogHandler: LogHandler {
-    package struct Configuration: Equatable, Sendable {
-        package static let defaultRedactionMarker = "<private>"
-
-        package var redactionMarker: String
-        package var sourceLocationMinimumLevel: Logging.Logger.Level
-        package var backtraceMinimumLevel: Logging.Logger.Level
-        package var errorMaximumCauseDepth: Int
-
-        package init(
-            redactionMarker: String = Self.defaultRedactionMarker, sourceLocationMinimumLevel: Logging.Logger.Level = .warning, backtraceMinimumLevel: Logging.Logger.Level = .error,
-            errorMaximumCauseDepth: Int = 2
-        ) {
-            self.redactionMarker = redactionMarker
-            self.sourceLocationMinimumLevel = sourceLocationMinimumLevel
-            self.backtraceMinimumLevel = backtraceMinimumLevel
-            self.errorMaximumCauseDepth = max(0, errorMaximumCauseDepth)
-        }
+public struct JSONLogHandler: LogHandler {
+    @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
+        public var redactionMarker = "<private>"
+        public var sourceLocationMinimumLevel: Logging.Logger.Level = .warning
+        public var backtraceMinimumLevel: Logging.Logger.Level = .error
+        public var errorMaximumCauseDepth = 2
     }
 
-    package var metadata: Logging.Logger.Metadata = [:] { didSet { terminal?.metadata = metadata } }
-    package var metadataProvider: Logging.Logger.MetadataProvider?
+    public var metadata: Logging.Logger.Metadata = [:] { didSet { terminal?.metadata = metadata } }
+    public var metadataProvider: Logging.Logger.MetadataProvider?
     private var level: Logging.Logger.Level?
     private var terminal: any LogHandler?
     private let scope: String
@@ -107,9 +96,9 @@ package struct JSONLogHandler: LogHandler {
         outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
         nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
 
-    package init(
-        label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata,
-        trace: OTel.Configuration.LoggingMetadataProviderConfiguration, metadataProvider: Logging.Logger.MetadataProvider? = nil, configuration: Configuration = .init(),
+    public init(
+        label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata = [:],
+        trace: OTel.Configuration.LoggingMetadataProviderConfiguration = .default, metadataProvider: Logging.Logger.MetadataProvider? = nil, configuration: Configuration = .init(),
         unifiedLog: @Sendable (_ subsystem: String?, _ category: String) -> UnifiedLogSink = UnifiedLogSink.system
     ) {
         (scope, (file, export, terminal), self.filter, self.trace, self.metadataProvider, self.configuration) = (label, sinks, filter, trace, metadataProvider, configuration)
@@ -117,7 +106,7 @@ package struct JSONLogHandler: LogHandler {
         unified = unifiedLog(resource[OTelAttribute.service.name]?.description, label)
     }
 
-    package var logLevel: Logging.Logger.Level {
+    public var logLevel: Logging.Logger.Level {
         get {
             let recorded = level ?? filter.level(for: scope)
             return Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(candidate.logType) } ?? recorded
@@ -125,12 +114,12 @@ package struct JSONLogHandler: LogHandler {
         set { level = newValue }
     }
 
-    package subscript(metadataKey key: String) -> Logging.Logger.Metadata.Value? {
+    public subscript(metadataKey key: String) -> Logging.Logger.Metadata.Value? {
         get { metadata[key] }
         set { metadata[key] = newValue }
     }
 
-    package func log(event: LogEvent) {
+    public func log(event: LogEvent) {
         let system = unified.isEnabled(event.level.logType) ? unified : nil
         let stored = (level ?? filter.level(for: scope)) <= event.level ? event : nil
         let emit: (() -> Void)? =
