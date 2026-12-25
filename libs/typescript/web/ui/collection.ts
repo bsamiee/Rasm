@@ -98,6 +98,7 @@ interface CollectionParts<Item, Msg, R = never> {
 interface CollectionLayout<Item, Msg, R = never> {
     readonly roles: typeof Roles.Type;
     readonly isEmptyVisible?: boolean;
+    readonly axis?: 'inline' | 'block' | undefined;
     readonly labelList?: (id: string, locale: Intl.Locale) => string;
     readonly draw: (h: Localized<Msg>, collection: CollectionParts<Item, Msg, R>) => View.Input<Msg, R>;
 }
@@ -614,6 +615,7 @@ const Collection = {
                 hasLinks: Schema.Boolean,
                 isMovable: Schema.Boolean,
                 hasOwnLists: Schema.Boolean,
+                axis: Schema.UndefinedOr(Schema.Literals(['inline', 'block'])),
                 capacity: Schema.UndefinedOr(Schema.Union([Schema.Int, Schema.Record(Schema.String, Schema.Int)])),
                 dragType: Schema.UndefinedOr(Schema.String),
                 accept: Schema.UndefinedOr(Schema.Array(Schema.String)),
@@ -851,7 +853,7 @@ const Collection = {
                                 'aria-multiselectable': props.isSelectable && choosableRoles.has(props.roles.row) ? 'true' : undefined,
                             })
                             .onMount(
-                                RovingFocus({ current: model.current ?? undefined, typeahead: true, focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
+                                RovingFocus({ current: model.current ?? undefined, typeahead: true, order: UndefinedOr.map(props.axis, (axis) => ({ groups: [arrangement.rows.map(({ id }) => id)], axis })), focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
                                     Mount.map((event) => RovingFocus.Event.match(event, { Moved: Message.Moved, Picked: Message.Picked, Toggled: ({ id, shift }) => Message.Selected({ event: ListSelection.ofPress(id, { shift }, { behavior: 'toggle' }) }), RequestedScroll: ({ id }) => Message.RequestedFocus({ id }) })),
                                 ),
                             ),
@@ -938,6 +940,7 @@ const Collection = {
                     isSelectable,
                     isMovable: onMove !== undefined,
                     hasOwnLists: layout?.labelList !== undefined,
+                    axis: layout?.axis,
                     capacity,
                     dragType,
                     accept,

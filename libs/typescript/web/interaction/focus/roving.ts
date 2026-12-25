@@ -42,7 +42,7 @@ const Args = Schema.Struct({
     current: Schema.optional(Schema.String),
     wrap: Schema.optional(Schema.Boolean),
     typeahead: Schema.optional(Schema.Union([Schema.Boolean, Schema.Duration])),
-    order: Schema.optional(Schema.Struct({ groups: Schema.String.pipe(Schema.Array, Schema.Array), lanes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))) })),
+    order: Schema.optional(Schema.Struct({ groups: Schema.String.pipe(Schema.Array, Schema.Array), lanes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), axis: Schema.optionalKey(Schema.Literals(['inline', 'block'])) })),
     focus: Schema.optional(Schema.Struct({ id: Schema.String, request: Schema.Int })),
 });
 
@@ -164,7 +164,7 @@ const laneOf = ({ node, row, args: { order } }: Press): Lane => {
 };
 
 const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent, { order, wrap = false }: typeof Args.Type, column: number): Option.Option<HTMLElement | typeof Event.Type> => {
-    const { groups = [], lanes = 1 } = order ?? {};
+    const { groups = [], lanes = 1, axis = 'block' } = order ?? {};
     const [total, spans] = Array.mapAccum(groups, 0, (first, ids) => [first + Math.ceil(ids.length / lanes), { ids, first }]);
     const last = total - 1;
     const idAt = (line: number, lane: number) => Array.findLast(spans, ({ ids, first }) => (first <= line ? Array.get(ids, Number.min((line - first) * lanes + lane, ids.length - 1)) : Option.none()));
@@ -181,9 +181,11 @@ const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent
             const rows = rowsOf(node);
             const visibleRows = Array.zip(rows, measureRows(rows, view, view)).filter(([, { top, bottom }]) => Number.between((top + bottom) / 2, { minimum: view.top, maximum: view.bottom }));
             const page = Number.max(1, new Set(visibleRows.map(([row]) => Option.getOrUndefined(lineAt(idOf(row))))).size);
+            const inlineKeys = getComputedStyle(node).direction === 'rtl' ? (['ArrowRight', 'ArrowLeft'] as const) : (['ArrowLeft', 'ArrowRight'] as const);
+            const [previousKey, nextKey] = axis === 'inline' ? inlineKeys : (['ArrowUp', 'ArrowDown'] as const);
             const goals: Record.ReadonlyRecord<string, readonly [line: number, lane: number]> = {
-                ArrowUp: [line - 1, column],
-                ArrowDown: [line + 1, column],
+                [previousKey]: [line - 1, column],
+                [nextKey]: [line + 1, column],
                 PageUp: [Number.max(0, line - page), column],
                 PageDown: [Number.min(last, line + page), column],
                 ...((ctrlKey || lanes === 1) && { Home: [0, 0], End: [last, lanes - 1] }),

@@ -158,7 +158,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
     });
 };
 
-const CollectionHero = Object.assign(<Item, Msg, R = never>(options: CollectionHero<Item>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'listbox', row: 'option' }, draw: (h, collection) => draw(h, options, collection) }), { computeLayout });
+const CollectionHero = Object.assign(<Item, Msg, R = never>(options: CollectionHero<Item>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'listbox', row: 'option' }, axis: options.axis ?? 'inline', draw: (h, collection) => draw(h, options, collection) }), { computeLayout });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
