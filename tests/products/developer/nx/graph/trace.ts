@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
-import path from 'node:path';
+import { delimiter } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL, URL } from 'node:url';
 import { getCallSites } from 'node:util';
 import workerThreads from 'node:worker_threads';
 import { Array, Formatter, Match, Predicate, Schema } from 'effect';
+import { Separators } from '#/separators';
 import { TraceEvent } from '#/trace-event';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,7 +53,7 @@ const describe = Match.type<unknown>().pipe(
 const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = process.env;
 assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined);
 const traced = fs.openSync(GRAPH_TRACE, 'a');
-const owners = GRAPH_PLUGINS.split(path.delimiter).flatMap(locations);
+const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);
 const nx = locations(GRAPH_NX);
 
 const writeEvent = (event: typeof TraceEvent.Type) => {
@@ -102,7 +103,7 @@ Object.assign(workerThreads, {
 
 const SEPARATED = { url: 'separated:path', format: 'module', shortCircuit: true };
 const separated = `import { Separators } from '${import.meta.resolve('#/separators')}';
-export const { ${Object.keys(path).join(', ')} } = Separators.path;
+export const { ${Object.keys(Separators.path).join(', ')} } = Separators.path;
 export default Separators.path;`;
 const pendingImports = new Map<string, { readonly specifier: string; readonly at: string }>();
 registerHooks({
