@@ -28,6 +28,8 @@
 
 @property --presses { inherits: true; initial-value: 0; syntax: '*'; }
 
+@property --scrub { inherits: true; initial-value: 0; syntax: '<number>'; }
+
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
 @layer motion {
