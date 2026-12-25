@@ -63,7 +63,10 @@ it('names a repeated scope once, drops empty quotes, and reads unknown keys and 
         tokens.map(({ span: [start, end] }) => input.slice(start, end)),
         ['/p', ':active', '/p', 'is:unknown', 'state:open', 'https://example.com/p', 'host:', '-', '"unclosed phrase'],
     );
-    assert.deepStrictEqual(grammar.parse('"" -""').tokens, []);
+    assert.deepStrictEqual(
+        ['"" -""', '"\\'].flatMap((text) => grammar.parse(text).tokens),
+        [],
+    );
 });
 
 it('reads prefixes and keys as terms when the grammar declares none', () => {
@@ -84,7 +87,7 @@ it.prop(
         const edges = [0, ...spans.flat(), input.length];
         const between = Array.chunksOf(edges, 2).map(([from, to]) => input.slice(from, to));
         assert.deepStrictEqual(edges, Array.sort(edges, Order.Number));
-        assert.match(between.join(''), /^[\s"\-]*$/v);
+        assert.match(between.join(''), /^[\s"\-]*(?:"\\)?$/v);
         assert.deepStrictEqual(
             spans.map(([start, end]) => input.slice(start, end)).filter((token) => /^\s/v.test(token)),
             [],
