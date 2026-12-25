@@ -52,7 +52,7 @@ it.layer(layer)('IllustratorProduct', (suite) => {
         { modifiers: 0, code: 1, held: {} },
         { modifiers: 0, code: 127, held: {} },
         { modifiers: 0, code: 63_232, held: {} },
-    ] as const)('reads modifiers $modifiers and key $code as $held', ({ modifiers, code, held }) =>
+    ] as const)('reads modifiers $modifiers and key $code as $expected', ({ modifiers, code, held }) =>
         Effect.map(readTools({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Adobe\\ Brush\\ Tool { /Modifiers ${modifiers} /Key ${code} } }` }), (tools) => assert.deepStrictEqual<readonly unknown[]>(tools, [['Adobe Brush Tool', held]])),
     );
 
