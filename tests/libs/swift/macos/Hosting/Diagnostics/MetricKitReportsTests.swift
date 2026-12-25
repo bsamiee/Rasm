@@ -75,7 +75,7 @@ struct MetricKitReportsTests {
     }
 
     @Test(arguments: [
-        (values: [], level: Logger.Level.notice, fields: [:]), ([hitches(0, ratio: 0)], .notice, ["hitch.total_ms": "0.0", "hitch.animation_ms": "3000.0", "hitch.max_ratio_ms_per_s": "0.0"]),
+        (values: [], level: Logging.Logger.Level.notice, fields: [:]), ([hitches(0, ratio: 0)], .notice, ["hitch.total_ms": "0.0", "hitch.animation_ms": "3000.0", "hitch.max_ratio_ms_per_s": "0.0"]),
         ([signpost("grab", count: 4, hitching: 250)], .warning, ["signpost.interval_count": "1", "signpost.total_count": "4", "signpost.names": "grab.span"]),
         (
             [signpost("render", count: 2, hitching: 250), hitches(750, ratio: 250), signpost("grab", count: 3, hitching: 0)], .warning,
@@ -84,7 +84,7 @@ struct MetricKitReportsTests {
                 "signpost.names": "render.span, grab.span"
             ]
         )
-    ]) func logsADayOfMetricsAsAWarningWhenFramesCameLate(values: [String], level: Logger.Level, fields: [String: String]) async throws {
+    ]) func logsADayOfMetricsAsAWarningWhenFramesCameLate(values: [String], level: Logging.Logger.Level, fields: [String: String]) async throws {
         let report = try metrics(values.joined(separator: ","))
         await reports.log(
             AsyncStream { continuation in

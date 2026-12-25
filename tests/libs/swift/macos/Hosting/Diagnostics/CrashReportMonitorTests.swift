@@ -4,6 +4,7 @@ internal import Encoding
 internal import Files
 internal import Fixtures
 internal import Foundation
+internal import Processes
 internal import System
 internal import TestSupport
 internal import Testing
