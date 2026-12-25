@@ -156,9 +156,9 @@ internal import Synchronization
         leave(for: .cancelled)
     }
 
-    private func listen(to shortcut: SystemShortcut) throws(KeyboardError) -> HotKeyDispatcher.Listener {
+    private func listen(to shortcut: SystemShortcut, keepingRefused keepsRefused: Bool = false) throws(KeyboardError) -> HotKeyDispatcher.Listener {
         let added = listener(shortcut)
-        try HotKeyDispatcher.shared.add(added, sharing: sharing)
+        try HotKeyDispatcher.shared.add(added, sharing: sharing, keepingRefused: keepsRefused)
         return added
     }
 
@@ -176,9 +176,9 @@ internal import Synchronization
         case (.some, _), (nil, _):
             leave(for: .unmapped)
             placement =
-                switch next.map({ shortcut in Result { () throws(KeyboardError) in try listen(to: shortcut) } }) {
+                switch next.map({ shortcut in Result { () throws(KeyboardError) in try listen(to: shortcut, keepingRefused: true) } }) {
                 case .success(let listener)?: .listening(listener)
-                case .failure(.hotKeyRegistration(_, let status))?, .failure(.eventHandler(let status))?: .refused(status)
+                case .failure(.eventHandler(let status))?: .refused(status)
                 case .failure?: .refused(Int32(eventHotKeyExistsErr))
                 case nil: .unmapped
                 }

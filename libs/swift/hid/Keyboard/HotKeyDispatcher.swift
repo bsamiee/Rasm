@@ -144,15 +144,15 @@ internal import Synchronization
 
     // --- [REGISTRATION]
 
-    func add(_ listener: Listener, sharing: GlobalHotKey.Sharing) throws(KeyboardError) {
+    func add(_ listener: Listener, sharing: GlobalHotKey.Sharing, keepingRefused keepsRefused: Bool = false) throws(KeyboardError) {
         let shortcut = listener.shortcut
         try install()
         var registration = registrations[shortcut] ?? Registration(sharing: sharing)
         registration.native = native(for: shortcut, in: registration)
         switch (registration.sharing == sharing, registration.native) {
         case (false, _): throw .sharingConflict(shortcut)
-        case (true, .failed(let status)): throw .hotKeyRegistration(shortcut, status)
-        case (true, .registered), (true, .inactive):
+        case (true, .failed(let status)) where !keepsRefused: throw .hotKeyRegistration(shortcut, status)
+        case (true, .registered), (true, .inactive), (true, .failed):
             registration.listeners.append(listener)
             listener.availability = registration.availability(of: listener, in: mode)
             registrations[shortcut] = registration
