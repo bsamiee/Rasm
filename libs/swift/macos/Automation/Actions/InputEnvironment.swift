@@ -22,7 +22,7 @@ extension ActionStep {
         }
 
         func timeline(for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending Input.Timeline {
-            try LoginSession.require()
+            try await LoginSession.require()
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {
                 case let source?: source

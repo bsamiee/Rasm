@@ -556,12 +556,10 @@ public actor SessionRegistry {
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (workspace, center) = (NSWorkspace.shared, NSWorkspace.shared.notificationCenter)
         let tokens = [
-            center.addObserver(of: workspace, for: NSWorkspace.WillLaunchApplicationMessage.self) { _ in recount.yield() },
-            center.addObserver(of: workspace, for: NSWorkspace.DidLaunchApplicationMessage.self) { _ in recount.yield() },
-            center.addObserver(of: workspace, for: NSWorkspace.DidTerminateApplicationMessage.self) { _ in recount.yield() },
             center.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in relist.yield() },
             center.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() }
         ]
+        let running = workspace.observe(\.runningApplications) { _, _ in recount.yield() }
         let listing: @Sendable () -> Result<[InstanceState.Window], AutomationError> = { [connection] in connection.map { connection in InstanceState.Window.listed(in: connection) } }
         let hosts = ServerConnection.statusItemHosts.keys.map { host in
             Result { () throws(AutomationError) -> AXObserverSession in
@@ -579,6 +577,7 @@ public actor SessionRegistry {
         let observers = hosts.compactMap { host in host[case: \.success] }
         recount.onTermination = { _ in
             tokens.forEach { token in center.removeObserver(token) }
+            running.invalidate()
             extendLifetime(observers)
         }
         let refusals = refused + hosts.compactMap { host in host[case: \.failure] }
@@ -690,13 +689,27 @@ extension LoginSession {
             sessions.notices(of: SessionRegistry.secureInput).results().map { notice in notice.map { _ in Self.current() } })
     }
 
-    @discardableResult static func require() throws(AutomationError) -> Self {
+    @discardableResult static func require(waking limit: Duration = .seconds(5)) async throws(AutomationError) -> Self {
         let session = current()
         return switch session.availability {
         case .available: session
         case .notOnConsole: throw .notOnConsole
         case .screenLocked: throw .screenLocked
-        case .displayAsleep: throw .displayAsleep
+        case .displayAsleep:
+            switch limit > .zero ? await woke(within: limit) : false {
+            case true: try await require(waking: .zero)
+            case false: throw .displayAsleep
+            }
         }
+    }
+
+    private static func woke(within limit: Duration) async -> Bool {
+        do {
+            let activity = try UserActivity(reason: String(reflecting: Self.self))
+            let sessions = try changes()
+            let woken = await Task.withDeadline(in: limit) { await sessions.contains { session in session.availability != .displayAsleep } }
+            extendLifetime(activity)
+            return woken == true
+        } catch { return false }
     }
 }

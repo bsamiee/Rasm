@@ -103,7 +103,9 @@ extension AutomationRequest {
         claim: ServerClaim?, sessions: SessionRegistry, watching: AsyncLock<ProcessInstance>, configuration: AutomationServer.Configuration, clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(AutomationError) -> JSONRPC::Server.Response {
         try AutomationError.checkCancellation()
-        _ = try requiresConsole ? LoginSession.require() : nil
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: String(reflecting: Self.self))
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        _ = try await requiresConsole ? LoginSession.require() : nil
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
         switch self {

@@ -336,7 +336,7 @@ extension ApplicationSession {
         let documents = self.documents()
         let recorded = await Result { () async throws(AutomationError) in
             try requireOpen()
-            try LoginSession.require()
+            try await LoginSession.require()
             return try await Capture.granted { () async throws(AutomationError) in
                 try await presenting(options.source[case: \.element].map { ref in [ref] } ?? [], foreground: nil) { _ async -> Result<Selection, AutomationError> in
                     await Result { () async throws(AutomationError) -> Selection in

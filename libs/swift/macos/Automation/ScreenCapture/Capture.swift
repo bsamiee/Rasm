@@ -91,7 +91,7 @@ public struct Capture: Encodable, Sendable {
     public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encodedData() } }
 
     public static func screen(longestSide: LongestSide? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
-        try LoginSession.require()
+        try await LoginSession.require()
         return try await granted { () async throws(AutomationError) in
             let content: SCShareableContent = try await CapturePlan.shareable()
             return await content.displays.concurrentMap { display in
@@ -122,7 +122,7 @@ extension ApplicationSession {
         _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try requireOpen()
-        try LoginSession.require()
+        try await LoginSession.require()
         return try await Capture.granted { () async throws(AutomationError) in
             let reading: Locale.Language? = recognizeText ? language : nil
             let menus: Bool = hasOpenMenus()
