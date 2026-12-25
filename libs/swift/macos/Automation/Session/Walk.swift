@@ -1,4 +1,4 @@
-internal import OrderedCollections
+internal import IdentifiedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ extension ApplicationSession {
     }
 
     struct Walk<Node: Identifiable & Sendable>: ~Copyable where Node.ID: Sendable {
-        struct Visit: Sendable {
+        struct Visit: Identifiable, Sendable {
             let id: Node.ID
             let parent: Node.ID?
             let reach: Reach
@@ -47,8 +47,8 @@ extension ApplicationSession {
         var headers: Set<Node.ID> { Set(elements.keys.filter { id in expanded[id] == nil }) }
 
         mutating func next(isStopped: Bool) -> [Visit] {
-            let deepest = OrderedDictionary(frontier.map { visit in (visit.id, visit) }) { held, visit in (held.reach, held.depth) >= (visit.reach, visit.depth) ? held : visit }
-            let open = deepest.values.filter { visit in elements[visit.id] == nil || (visit.reach != .application && (expanded[visit.id].map { depth in depth < visit.depth } ?? true)) }
+            let deepest = IdentifiedArray(frontier, uniquingIDsWith: { held, visit in (held.reach, held.depth) >= (visit.reach, visit.depth) ? held : visit })
+            let open = deepest.filter { visit in elements[visit.id] == nil || (visit.reach != .application && (expanded[visit.id].map { depth in depth < visit.depth } ?? true)) }
             let width = isStopped || unanswered >= patience ? 0 : room
             truncated += open.dropFirst(width).map { visit in visit.parent ?? visit.id }
             frontier = []

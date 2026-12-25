@@ -482,7 +482,7 @@ extension AccessibilityElement {
 
     func label(recognized: RecognizedText?) -> Control.Label? {
         let primary: Control.Label? = labelled(.title) ?? labelled(.description)
-        let secondary: Control.Label? = labelled(.attributedDescription) ?? labelled(.filename)
+        let secondary: Control.Label? = labelled(.attributedDescription) ?? labelled(.embeddedImageDescriptionAttribute) ?? labelled(.filename)
         return primary ?? secondary ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
     }
 

@@ -138,7 +138,7 @@ public actor ApplicationSession {
         let window: CGWindowID?
         let control: Int?
         let container: Int?
-        let placed: [Int: CGWindowID?]
+        let placed: OrderedDictionary<Int, CGWindowID?>
     }
 
     struct Mark: Sendable {

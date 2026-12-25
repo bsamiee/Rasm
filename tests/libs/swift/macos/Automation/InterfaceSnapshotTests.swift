@@ -272,6 +272,13 @@ struct InterfaceSnapshotTests {
         expectNoDifference(AttributeScalar.text("en.wikipedia.org/wiki/Special:Search").states(.text("https://en.wikipedia.org/wiki/Special:Search")), true)
     }
 
+    @Test func aPictureIsNamedByTheDescriptionInsideItsFileBeforeItsFileName() {
+        let picture = AccessibilityElement<ElementID>(
+            id: 1, values: [.role: .text(value: NSAccessibility.Role.image.rawValue), .embeddedImageDescriptionAttribute: .text(value: "Harbor at dusk"), .filename: .text(value: "IMG_0412.jpg")],
+            actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
+        expectNoDifference(picture.label(recognized: nil)?.text, "Harbor at dusk")
+    }
+
     @Test func anchorsOpenContainersWithoutCollisionSuppressesWebRowLabelsAndKeepsUnscrolledText() throws {
         let intern = LocatorTable().intern
         let firstWindow = AccessibilityElement<ElementID>(

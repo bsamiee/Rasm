@@ -114,7 +114,7 @@ extension InterfaceTree {
         _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, account: [(name: String, owner: URL)] = Locator.PrivateNames.account, pointer: Pointer? = nil,
         windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int
     ) {
-        let read: [ElementID: AccessibilityElement<ElementID>] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
+        let read: [ElementID: AccessibilityElement<ElementID>] = snapshot.elements.keyed(by: \.id) { _, first, _ in first }
         let (_, hosts, uncovered) = snapshot.coverage(within: windowFrameTolerance)
         let slot = { (window: CGWindowID, offset: Int) in ElementID(rawValue: ~((Int(window) << (Int.bitWidth - CGWindowID.bitWidth - 1)) + offset)) }
         let placed = { (frame: CGRect, values: [NSAccessibility.Attribute: AttributeValue<ElementID>?]) -> [NSAccessibility.Attribute: AttributeValue<ElementID>] in

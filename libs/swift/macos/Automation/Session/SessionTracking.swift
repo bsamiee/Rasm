@@ -208,7 +208,7 @@ extension ApplicationSession {
         }
     }
 
-    func placements() -> [Int: CGWindowID?] { Dictionary(uniqueKeysWithValues: open.map { ref, container in (ref, container.window) }) }
+    func placements() -> OrderedDictionary<Int, CGWindowID?> { open.mapValues(\.window) }
 
     func pictured(_ control: Int?, in window: CGWindowID?) -> Int? {
         let held: (control: Control, container: Int)? = control.flatMap { ref in handleStore.controls[ref] }
