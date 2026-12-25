@@ -1,7 +1,7 @@
 import { LocaleKey } from '@rasm/intl/locale-key';
 import { translate } from '@rasm/intl/translate';
 import { RecordFields } from '@rasm/records/fields';
-import { Array, Effect, Equal, Function, Match, Option, Predicate, Record, Result, Schema, SchemaIssue, Stream, Struct } from 'effect';
+import { Array, Effect, Equal, Function, Match, Option, Predicate, Record, Result, Schema, SchemaIssue, SchemaTransformation, Stream, Struct } from 'effect';
 import type { AtomRegistry } from 'effect/reactivity';
 import { Command, Subscription, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -323,14 +323,10 @@ const isSubmit = (submit: unknown): submit is (value: unknown, details: { readon
 
 const Values = Schema.Record(Schema.String, Schema.Unknown);
 
-const FormProps = Schema.Struct({
-    id: Schema.String,
-    title: Schema.optional(Schema.String),
-    value: Schema.optional(Values),
-    commit: Schema.Literals(['submit', 'field']),
-    save: Schema.optional(Schema.declare(isWork, { expected: 'a save' })),
-    toErrors: Schema.optional(Schema.declare(isErrorMapper, { expected: 'a refusal' })),
-});
+const unsaved = <F>(isCallback: Predicate.Refinement<unknown, F>, expected: string) =>
+    Schema.declare((value: unknown): value is F | undefined => value === undefined || isCallback(value), { expected, toCodecJson: () => Schema.link<F | undefined>()(Schema.Null, SchemaTransformation.transform<F | undefined, null>({ decode: () => undefined, encode: () => null })) });
+
+const FormProps = Schema.Struct({ id: Schema.String, title: Schema.optional(Schema.String), value: Schema.optional(Values), commit: Schema.Literals(['submit', 'field']), save: unsaved(isWork, 'a save'), toErrors: unsaved(isErrorMapper, 'a refusal') });
 
 const FormEvents = UiSchema.TaggedEnum({ Submitted: { value: Schema.Unknown, skipped: Schema.Array(Schema.String) } });
 

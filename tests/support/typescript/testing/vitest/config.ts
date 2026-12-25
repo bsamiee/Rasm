@@ -3,11 +3,12 @@ import { dirname, join, matchesGlob, resolve } from 'node:path';
 import process from 'node:process';
 import type { Page } from '@playwright/test';
 import { playwright } from '@vitest/browser-playwright';
-import { Duration, Effect, Record, Schema } from 'effect';
+import { Duration, Effect, Predicate, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 import type { BrowserCommand } from 'vitest/node';
 import manifest from '#/package.json' with { type: 'json' };
+import { unexpectedOutput } from '#/vitest/unexpected-output';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -100,6 +101,7 @@ const vitestConfig = (folder: string, suites: { readonly packages: string; reado
     return {
         root: suite.root,
         cacheDir: suite.cacheDir,
+        ...(!Predicate.isFunction(suites.projects) && { plugins: [unexpectedOutput] }),
         test: {
             name: suite.name,
             exclude: EXCLUDE,

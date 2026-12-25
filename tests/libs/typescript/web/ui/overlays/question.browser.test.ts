@@ -7,7 +7,7 @@ import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Overlay } from '@rasm/web-ui/overlay';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Question } from '@rasm/web-ui/overlays/question';
-import { Deferred, Effect, Fiber, Layer, Queue, Schema, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, Layer, Logger, Queue, Schema, Semaphore } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -99,9 +99,10 @@ it.live(
 );
 
 it.live(
-    'says in place that an answer broke, and stays for another one',
+    'says in place that an answer broke, logs why, and stays for another one',
     Effect.fnUntraced(function* () {
-        yield* mountPage();
+        const logged = yield* Queue.unbounded<unknown>();
+        yield* Effect.provide(mountPage(), Logger.layer([Logger.map(Logger.formatStructured, ({ level, message }) => Queue.offerUnsafe(logged, [level, message]))]));
         const answer = yield* Effect.forkChild(
             Question.ask({
                 ...deletion,
@@ -114,6 +115,7 @@ it.live(
         yield* expectVisible('Delete sheet?');
         yield* click('Delete');
         yield* Effect.promise(() => expect.element(page.getByRole('alertdialog').getByRole('alert')).toHaveTextContent('That did not work'));
+        assert.deepStrictEqual(yield* Queue.take(logged), ['ERROR', 'The disk is gone']);
         yield* click('Keep');
         assert.strictEqual(yield* Fiber.join(answer), 'kept');
     }, Effect.provide(services)),

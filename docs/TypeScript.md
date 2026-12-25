@@ -169,6 +169,7 @@ export default vitestConfig(import.meta.dirname, {
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness
 - Tests and hooks have 30 seconds, and 5 minutes in packages declaring `testcontainers`, whose first run pulls an image
+- Lines a passing case, Vite or a process of the run prints fail that run, so a case expecting one reads it (`TestConsole.logLines`, `vi.spyOn`)
 - `expect.poll` waits half of those 30 seconds, so its message arrives before the case is stopped
 - `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each

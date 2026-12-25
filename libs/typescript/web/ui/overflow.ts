@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
+import { Array, Effect, Equal, Match, MutableRef, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -95,12 +95,25 @@ const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } 
         Effect.acquireRelease(
             Effect.sync(() => {
                 const apply = applyOptions(node);
+                const frame = MutableRef.make(0);
+                const watched = () => [node, ...Array.fromNullishOr(node.parentElement), ...node.children];
+                const measure = () =>
+                    watched()
+                        .map((element) => element.getBoundingClientRect())
+                        .map(({ width, height }) => [width, height]);
                 const resizeObserver = new ResizeObserver(() => {
+                    const before = measure();
                     Queue.offerUnsafe(queue, apply(options));
+                    [observeChildren]
+                        .filter(() => !Equal.equals(before, measure()))
+                        .forEach((observe) => {
+                            resizeObserver.disconnect();
+                            MutableRef.set(frame, requestAnimationFrame(observe));
+                        });
                 });
                 const observeChildren = () => {
                     resizeObserver.disconnect();
-                    [node, ...Array.fromNullishOr(node.parentElement), ...node.children].forEach((element) => {
+                    watched().forEach((element) => {
                         resizeObserver.observe(element);
                     });
                 };
@@ -108,6 +121,7 @@ const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } 
                 mutationObserver.observe(node, { childList: true });
                 observeChildren();
                 return () => {
+                    cancelAnimationFrame(MutableRef.get(frame));
                     mutationObserver.disconnect();
                     resizeObserver.disconnect();
                 };

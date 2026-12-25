@@ -89,7 +89,7 @@ it.live(
 
         query.mockRejectedValueOnce(new DOMException('Refused', 'NotAllowedError'));
         const refused = yield* attachElement('div');
-        yield* BrowserHost.mountEffect(Settings, {}, refused, { head: false });
+        yield* BrowserHost.mountEffect(Settings, {}, refused, { head: false, key: 'refused' });
         yield* Effect.promise(() => list.click());
         yield* Effect.promise(() => expect.element(page.getByText(/^The browser did not share the installed fonts/v)).toBeVisible());
     }),
