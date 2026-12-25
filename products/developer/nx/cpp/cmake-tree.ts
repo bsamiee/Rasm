@@ -11,7 +11,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Bytes, Cache, Cause, Console, Data, Effect, Exit, FileSystem, Filter, Function, identity, Match, Option, pipe, type PlatformError, Predicate, Record, Ref, Schema, Sink, String, Struct } from 'effect';
+import { Array, Bytes, Cache, Cause, Console, Data, Effect, Exit, FileSystem, Filter, Function, identity, Match, Option, pipe, type PlatformError, Predicate, Record, Ref, Schema, SchemaTransformation, Sink, String, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -110,6 +110,7 @@ const Registries = Schema.Struct({
 }).pipe(Schema.fromJsonString);
 const Commands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependencies: Dependencies }));
+const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), SchemaTransformation.splitKeyValue({ separator: ';' })), Schema.decodeEffect);
 
 // --- [CONFIGURATION]
 
@@ -510,10 +511,10 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         declared: kinds.configure,
         value,
         outputs: (name: string) => Array.dedupe(['ARCHIVE', 'LIBRARY', 'RUNTIME'].flatMap((kind) => Array.fromNullishOr(value(name, `CMAKE_${kind}_OUTPUT_DIRECTORY`)))).map((at) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), at))),
-        compileJobs: (name: string) => {
-            const pools = new Map(list(name, 'CMAKE_JOB_POOLS').map((pool) => [pool.slice(0, pool.indexOf('=')), Number(pool.slice(pool.indexOf('=') + 1))] as const));
-            return pools.get(value(name, 'CMAKE_JOB_POOL_COMPILE') ?? '');
-        },
+        compileJobs: (name: string) =>
+            decodePools(value(name, 'CMAKE_JOB_POOLS') ?? '').pipe(
+                Effect.mapBoth({ onSuccess: (pools) => pools[value(name, 'CMAKE_JOB_POOL_COMPILE') ?? ''], onFailure: NxError.undecodable(`CMAKE_JOB_POOLS of configure preset ${name}`) }),
+            ),
         ports,
         configuration: ([, preset = '']: readonly string[]) => valueOf('build', preset, 'configuration'),
         tidy: (name: string) =>

@@ -49,14 +49,14 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
 
     const layouts = yield* Effect.forEach(
         Array.dedupe(presets.platforms.flatMap((system) => presets.plans(system).map(Struct.get('configure')))),
-        (configure) => Effect.map(presets.ports(configure), (vcpkg) => ({ configure, vcpkg, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure)), tidy: presets.tidy(configure) })),
+        (configure) => Effect.map(Effect.all({ vcpkg: presets.ports(configure), compileJobs: presets.compileJobs(configure) }, UNBOUNDED), (held) => ({ ...held, configure, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure)), tidy: presets.tidy(configure) })),
         UNBOUNDED,
     );
     const planned = (system: NodeJS.Platform) => presets.platforms.filter((held) => held === system).flatMap((held) => presets.plans(held));
     const plansOf = (system: NodeJS.Platform) =>
         planned(system)
             .flatMap((plan) => layouts.filter(({ configure, folder }) => configure === plan.configure && NxWorkspace.isContained(folder)).map((layout) => ({ ...plan, ...layout })))
-            .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(presets.compileJobs(plan.configure) ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
+            .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(plan.compileJobs ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
 
     // --- [MEMBERS]
 
