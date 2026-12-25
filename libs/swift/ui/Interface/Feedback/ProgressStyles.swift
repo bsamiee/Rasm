@@ -61,7 +61,7 @@ public enum MeterCurrency: Hashable, Sendable {
     public var reducedOpacity: Double = 0.4
 }
 
-struct MeterOptions {
+public struct MeterOptions: Sendable {
     let form: MeterForm
     let edge: Edge
     let thickness: CGFloat?
@@ -70,6 +70,14 @@ struct MeterOptions {
     let currency: MeterCurrency
     let thresholds: KeyValuePairs<SolvedColorScheme.Role, Double>
     let labels: MeterLabelLayout
+
+    public init(
+        _ form: MeterForm = .track, from edge: Edge = .leading, thickness: CGFloat? = nil, tint: some ShapeStyle = SolvedColorScheme.Role.accent, insets: [MeterInset] = [],
+        currency: MeterCurrency = .live, thresholds: KeyValuePairs<SolvedColorScheme.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+    ) {
+        (self.form, self.edge, self.thickness, self.tint) = (form, edge, thickness, AnyShapeStyle(tint))
+        (self.insets, self.currency, self.thresholds, self.labels) = (insets, currency, thresholds, labels)
+    }
 
     func threshold(reachedBy fraction: Double) -> SolvedColorScheme.Role? {
         thresholds.filter { _, threshold in threshold >= 0 && threshold <= fraction }.max { lhs, rhs in lhs.value < rhs.value }?.key
@@ -525,20 +533,10 @@ extension View {
     }
 }
 
-extension GaugeStyle where Self == MeterStyle {
-    public static func meter<Tint: ShapeStyle>(
-        _ form: MeterForm = .track, from edge: Edge = .leading, thickness: CGFloat? = nil, tint: Tint = SolvedColorScheme.Role.accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
-        thresholds: KeyValuePairs<SolvedColorScheme.Role, Double> = [:], labels: MeterLabelLayout = .stacked
-    ) -> Self { Self(options: MeterOptions(form: form, edge: edge, thickness: thickness, tint: AnyShapeStyle(tint), insets: insets, currency: currency, thresholds: thresholds, labels: labels)) }
-}
+extension GaugeStyle where Self == MeterStyle { public static func meter(_ options: MeterOptions = MeterOptions()) -> Self { Self(options: options) } }
 
 extension ProgressViewStyle {
-    public static func meter<Tint: ShapeStyle>(
-        _ form: MeterForm = .track, from edge: Edge = .leading, thickness: CGFloat? = nil, tint: Tint = SolvedColorScheme.Role.accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
-        thresholds: KeyValuePairs<SolvedColorScheme.Role, Double> = [:], labels: MeterLabelLayout = .stacked
-    ) -> Self where Self == MeterProgressViewStyle {
-        Self(options: MeterOptions(form: form, edge: edge, thickness: thickness, tint: AnyShapeStyle(tint), insets: insets, currency: currency, thresholds: thresholds, labels: labels))
-    }
+    public static func meter(_ options: MeterOptions = MeterOptions()) -> Self where Self == MeterProgressViewStyle { Self(options: options) }
 
     public static func segmented<ID>(_ segments: [MeterSegment<ID>], capacity: Double? = nil, showsLegend: Bool = true) -> Self where Self == SegmentedProgressViewStyle<ID> {
         Self(segments: segments.uniqued(on: \.id), capacity: capacity, showsLegend: showsLegend)

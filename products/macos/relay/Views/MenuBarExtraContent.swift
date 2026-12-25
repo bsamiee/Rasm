@@ -347,7 +347,7 @@ struct AccountCard: View {
             Text(window.name).foregroundStyle(theme.colors[label]).fixedSize(horizontal: false, vertical: true)
         } currentValueLabel: {
             Text(window.reading(at: readAt, in: locale, timeZone: timeZone)).foregroundStyle(theme.colors[value]).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
-        }.gaugeStyle(.meter(tint: tone, thresholds: thresholds)).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
+        }.gaugeStyle(.meter(.init(tint: tone, thresholds: thresholds))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
     }
 }
 

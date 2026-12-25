@@ -59,7 +59,7 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
                 position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))), lightness: Float(tone.lightness), chroma: Float(tone.chroma),
                 turn: Float(Angle(degrees: ((tone.hue ?? hue) - hue).remainder(dividingBy: 360)).radians), opacity: Float(tone.alpha))
         }
-        let record = ColorFieldRecord(falloff: min(max(falloff, 0), 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), points: UInt32(items.count), seed: seed)
+        let record = ColorFieldRecord(falloff: min(falloff.nonnegative, 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), points: UInt32(items.count), seed: seed)
         return EffectDraw(BackdropFunction.colorField, record, payload: Data(elements: items))
     }
 }
@@ -95,8 +95,8 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
 
     private func record(ground: SIMD4<Float> = .zero, upper: SIMD4<Float> = .zero, lower: SIMD4<Float> = .zero) -> GirihRecord {
         GirihRecord(
-            ground: ground, upper: upper, lower: lower, size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(max(width, 0), 0.4),
-            gap: min(max(gap, 0), 0.4), weave: weave.unit, relief: max(relief, 0), sides: tiling.sides)
+            ground: ground, upper: upper, lower: lower, size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(width.nonnegative, 0.4),
+            gap: min(gap.nonnegative, 0.4), weave: weave.unit, relief: relief.nonnegative, sides: tiling.sides)
     }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -126,10 +126,9 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [wall, floor] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = StudioRecord(
+        EffectDraw(BackdropFunction.studio, StudioRecord(
             wall: context.resolveLinearSRGB(wall), floor: context.resolveLinearSRGB(floor), pool: pool, horizon: horizon, curve: curve.positive, radius: radius.positive, contact: contact.unit,
-            flattening: contactFlattening.positive, spread: contactSpread.positive, blend: poolBlend.unit, grain: grain.unit)
-        return EffectDraw(BackdropFunction.studio, record)
+            flattening: contactFlattening.positive, spread: contactSpread.positive, blend: poolBlend.unit, grain: grain.unit))
     }
 }
 
@@ -156,11 +155,10 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [sky, lower, upper] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = AuroraRecord(
-            sky: context.resolveLinearSRGB(sky), lower: context.resolveLinearSRGB(lower), upper: context.resolveLinearSRGB(upper), altitude: altitude, height: height.positive, folds: max(folds, 0),
-            intensity: max(intensity, 0), phase: context.travel(speed), seed: seed, hem: SIMD2(hem.lowerBound, max(hem.lowerBound + 0.0001, hem.upperBound)), spacing: max(spacing, 0),
-            noise: max(noise, 0), ripple: max(ripple, 0), drift: drift, attenuation: max(attenuation, 0), curtains: UInt32(min(max(curtains, 1), 12)))
-        return EffectDraw(BackdropFunction.aurora, record)
+        EffectDraw(BackdropFunction.aurora, AuroraRecord(
+            sky: context.resolveLinearSRGB(sky), lower: context.resolveLinearSRGB(lower), upper: context.resolveLinearSRGB(upper), altitude: altitude, height: height.positive, folds: folds.nonnegative,
+            intensity: intensity.nonnegative, phase: context.travel(speed), seed: seed, hem: SIMD2(hem.lowerBound, max(hem.lowerBound + 0.0001, hem.upperBound)), spacing: spacing.nonnegative,
+            noise: noise.nonnegative, ripple: ripple.nonnegative, drift: drift, attenuation: attenuation.nonnegative, curtains: UInt32(min(max(curtains, 1), 12))))
     }
 }
 
@@ -187,11 +185,10 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [shadow, light] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = SilkRecord(
-            shadow: context.resolveLinearSRGB(shadow), light: context.resolveLinearSRGB(light), scale: scale.positive, angle: Float(angle.radians), folds: max(folds, 0), sheen: sheen.unit,
-            highlight: max(highlight, 0), phase: context.travel(speed), seed: seed, lamp: SIMD4(lightDirection.x, lightDirection.y, lightDirection.z, min(max(Float(lightRadius.radians), 0), .pi / 2)),
-            noise: foldNoise, roughness: roughness.unit, anisotropy: min(max(anisotropy, -1), 1), ambient: max(ambient, 0), limit: max(highlightLimit, 0))
-        return EffectDraw(BackdropFunction.silk, record)
+        EffectDraw(BackdropFunction.silk, SilkRecord(
+            shadow: context.resolveLinearSRGB(shadow), light: context.resolveLinearSRGB(light), scale: scale.positive, angle: Float(angle.radians), folds: folds.nonnegative, sheen: sheen.unit,
+            highlight: highlight.nonnegative, phase: context.travel(speed), seed: seed, lamp: SIMD4(lightDirection.x, lightDirection.y, lightDirection.z, min(max(Float(lightRadius.radians), 0), .pi / 2)),
+            noise: foldNoise, roughness: roughness.unit, anisotropy: min(max(anisotropy, -1), 1), ambient: ambient.nonnegative, limit: highlightLimit.nonnegative))
     }
 }
 
@@ -217,11 +214,10 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [ground, lower, upper] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = ThreadsRecord(
-            ground: context.resolveLinearSRGB(ground), lower: context.resolveLinearSRGB(lower), upper: context.resolveLinearSRGB(upper), spread: max(spread, 0), amplitude: amplitude,
-            width: width.positive, center: center, intensity: max(intensity, 0), phase: context.travel(speed), strands: UInt32(min(max(count, 1), 64)), seed: seed, sway: sway, core: max(core, 0),
-            halo: max(halo, 0), haloWidth: haloWidth.positive)
-        return EffectDraw(BackdropFunction.lightThreads, record)
+        EffectDraw(BackdropFunction.lightThreads, ThreadsRecord(
+            ground: context.resolveLinearSRGB(ground), lower: context.resolveLinearSRGB(lower), upper: context.resolveLinearSRGB(upper), spread: spread.nonnegative, amplitude: amplitude,
+            width: width.positive, center: center, intensity: intensity.nonnegative, phase: context.travel(speed), strands: UInt32(min(max(count, 1), 64)), seed: seed, sway: sway, core: core.nonnegative,
+            halo: halo.nonnegative, haloWidth: haloWidth.positive))
     }
 }
 
@@ -264,12 +260,12 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public func draw(in extent: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let place = context.interaction.normalizedLocation
         let strength = pointerStrength * Float(context.interaction.presence)
-        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: context.time - Double(max(attack, 0)), strength: strength)] : []
+        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: context.time - Double(attack.nonnegative), strength: strength)] : []
         let live = events.filter { pulse in window(of: pulse, in: extent)?.contains(context.time) == true }
-        let waves = (pointer + live).suffix(64).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
+        let waves = (pointer + live).suffix(64).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: pulse.strength.nonnegative) }
         let record = HexPulseRecord(
-            ground: context.resolveLinearSRGB(ground), active: context.resolveLinearSRGB(active), size: max(size, 1), speed: speed.positive, decay: decay.positive, gap: max(gap, 0),
-            resting: restingGlow.unit, waves: UInt32(waves.count), attack: max(attack, 0))
+            ground: context.resolveLinearSRGB(ground), active: context.resolveLinearSRGB(active), size: max(size, 1), speed: speed.positive, decay: decay.positive, gap: gap.nonnegative,
+            resting: restingGlow.unit, waves: UInt32(waves.count), attack: attack.nonnegative)
         return EffectDraw(BackdropFunction.hexPulse, record, payload: Data(elements: waves))
     }
 }
@@ -294,10 +290,9 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let travel = Double(phase) - context.time * Double(speed)
-        let record = TruchetRecord(
-            ground: context.resolveLinearSRGB(ground), path: context.resolveLinearSRGB(path), cell: max(cell, 1), width: min(max(width, 0), 0.3), phase: Float(travel - travel.rounded(.down)),
-            bands: Float(bands), crossings: crossings.unit, gap: min(max(weaveGap, 0), 0.25), seed: seed, contrast: min(max(bandContrast, 0), 0.5), bevel: max(bevel, 0))
-        return EffectDraw(BackdropFunction.truchet, record)
+        return EffectDraw(BackdropFunction.truchet, TruchetRecord(
+            ground: context.resolveLinearSRGB(ground), path: context.resolveLinearSRGB(path), cell: max(cell, 1), width: min(width.nonnegative, 0.3), phase: Float(travel - travel.rounded(.down)),
+            bands: Float(bands), crossings: crossings.unit, gap: min(weaveGap.nonnegative, 0.25), seed: seed, contrast: min(bandContrast.nonnegative, 0.5), bevel: bevel.nonnegative))
     }
 }
 
@@ -324,11 +319,10 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [sky, terrain] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = RidgesRecord(
-            sky: context.resolveLinearSRGB(sky), terrain: context.resolveLinearSRGB(terrain), roughness: roughness.unit, haze: max(haze, 0), frequency: frequency.positive, sun: max(sunHeight, 0),
-            travel: context.travel(drift), layers: UInt32(min(max(layers, 1), 16)), seed: seed, horizon: horizon, rise: skyRise, relief: max(relief, 0), parallax: max(parallax, 0), shade: shade.unit,
-            crestWidth: max(crestWidth, 0), crestGain: max(crestGain, 0))
-        return EffectDraw(BackdropFunction.layeredRidges, record)
+        EffectDraw(BackdropFunction.layeredRidges, RidgesRecord(
+            sky: context.resolveLinearSRGB(sky), terrain: context.resolveLinearSRGB(terrain), roughness: roughness.unit, haze: haze.nonnegative, frequency: frequency.positive, sun: sunHeight.nonnegative,
+            travel: context.travel(drift), layers: UInt32(min(max(layers, 1), 16)), seed: seed, horizon: horizon, rise: skyRise, relief: relief.nonnegative, parallax: parallax.nonnegative, shade: shade.unit,
+            crestWidth: crestWidth.nonnegative, crestGain: crestGain.nonnegative))
     }
 }
 
@@ -355,6 +349,7 @@ private struct BackdropSurface<Backdrop: BackgroundEffect>: FiniteSurfaceEffect 
 extension Float {
     fileprivate var unit: Self { Swift.min(Swift.max(self, 0), 1) }
     fileprivate var positive: Self { Swift.max(self, 0.0001) }
+    fileprivate var nonnegative: Self { Swift.max(self, 0) }
 }
 
 extension EffectContext { fileprivate func travel(_ speed: Float) -> Float { Float(time * Double(speed)) } }

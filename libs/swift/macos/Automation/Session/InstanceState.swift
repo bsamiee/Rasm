@@ -164,8 +164,8 @@ extension InstanceState.Activity: Encodable {
         try fields.encode(status, forKey: .status)
         try fields.encode(active, forKey: .active)
         try fields.encode(windows, forKey: .windows)
-        try fields.encodeIfPresent(usage.map(EncodedResult.init), forKey: .usage)
-        try fields.encodeIfPresent(statusItems.map(EncodedResult.init), forKey: .statusItems)
+        try fields.encodeIfPresent(usage, forKey: .usage)
+        try fields.encodeIfPresent(statusItems, forKey: .statusItems)
     }
 }
 

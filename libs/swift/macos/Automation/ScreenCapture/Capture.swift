@@ -84,7 +84,7 @@ public struct Capture: Encodable, Sendable {
         try fields.encodeIfPresent(recognized?.text.nonEmpty, forKey: .text)
         try fields.encodeIfPresent(recognized?.barcodes.nonEmpty, forKey: .barcodes)
         try fields.encodeIfPresent(recognized?.tables.nonEmpty, forKey: .tables)
-        try fields.encodeIfPresent(generatedNames.map { names in EncodedResult(names) }, forKey: .generatedNames)
+        try fields.encodeIfPresent(generatedNames, forKey: .generatedNames)
     }
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {

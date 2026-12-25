@@ -60,10 +60,10 @@ extension ApplicationSession {
             try fields.encode(outcomes.map(EncodedResult.init), forKey: .outcomes)
             try fields.encode(state, forKey: .state)
             try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
-            try fields.encodeIfPresent(written.map(EncodedResult.init), forKey: .written)
-            try fields.encodeIfPresent(pasteboard.map(EncodedResult.init), forKey: .pasteboard)
+            try fields.encodeIfPresent(written, forKey: .written)
+            try fields.encodeIfPresent(pasteboard, forKey: .pasteboard)
             try fields.encodeIfPresent(pasteboardChange, forKey: .pasteboardChange)
-            try fields.encodeIfPresent(frames.map(EncodedResult.init), forKey: .frames)
+            try fields.encodeIfPresent(frames, forKey: .frames)
             try fields.encode(released, forKey: .released)
         }
     }
