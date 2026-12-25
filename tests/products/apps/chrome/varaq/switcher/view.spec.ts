@@ -1,7 +1,7 @@
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Array, Effect, Number, Result, Struct } from 'effect';
+import { Array, Number, Result, Struct } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -383,7 +383,7 @@ it('leaves out under /w a tab Chrome moved to another window', async ({ extensio
 // --- [STRIP]
 
 it('pages through cards past the visible strip from its edge counters without moving the search bar', async ({ switcher }) => {
-    await Effect.forEach(Array.range(1, 7), (index) => Effect.promise(() => switcher.openTab(`https://site-${index}.test/`, `Site ${index}`)), { discard: true }).pipe(Effect.runPromise);
+    await switcher.openTabs(7);
     await switcher.open();
     const panel = await switcher.triggerAction();
     const previous = panel.locator('.overflow-chip.prev');

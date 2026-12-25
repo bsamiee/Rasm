@@ -154,7 +154,7 @@ it('switches at once, without drawing the panel, when the page holding the short
 
         const popup = await switcher.openPopup(() => press(extension, page));
 
-        await expect(popup.locator('.panel')).toHaveAttribute('data-mode', 'popup');
+        await expect(popup.locator('.panel')).toHaveAttribute('data-overlay', 'false');
         await expect(popup.locator('.panel')).toHaveAttribute('data-latched', 'true');
         await expect(popup.locator('.card-title', { hasText: 'Open' })).toBeVisible();
     }),

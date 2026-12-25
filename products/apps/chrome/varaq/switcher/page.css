@@ -75,7 +75,7 @@
         flex-direction: column;
         overflow: clip;
 
-        &[data-mode='popup'] {
+        &[data-overlay='false'] {
             --card-text: var(--neutral-text);
             --scrim-muted: var(--muted);
             --scrim-layers: none;

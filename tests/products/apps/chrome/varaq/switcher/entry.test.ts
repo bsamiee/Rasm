@@ -48,16 +48,19 @@ it.effect(
 );
 
 it.effect.each([
+    { action: 'split', on: 'a tab beside the one it was opened over', entry: {}, calls: [2] },
     { action: 'split', on: 'a tab of another window', entry: { windowId: 2 }, calls: [] },
     { action: 'split', on: 'a pinned tab beside one that is not', entry: { pinned: true }, calls: [] },
     { action: 'discard', on: 'the tab its window shows', entry: { active: true }, calls: [] },
+    { action: 'split', on: 'a tab that is split already', entry: { splitViewId: 4 }, calls: [] },
+    { action: 'discard', on: 'a tab asleep already', entry: { discarded: true }, calls: [] },
     { action: 'discard', on: 'a tab in the background', entry: {}, calls: [2] },
 ] as const)(
     'runs $action on $on for tabs $calls',
     Effect.fnUntraced(function* ({ action, entry, calls }) {
         const { open } = yield* listOf([chromeTab({ id: 1 }), chromeTab({ id: 2, ...entry })]);
         const run = vi.fn<(id: number) => Promise<void>>(() => Promise.resolve());
-        vi.stubGlobal('browser', { tabs: { move: run, discard: run } });
+        vi.stubGlobal('browser', { tabs: { move: run, discard: run, createSplit: () => Promise.resolve() } });
         const [host, other] = open;
 
         yield* Effect.flatMap(Effect.fromNullishOr(other), (tab) => SwitcherEntry.perform(tab, action, host));

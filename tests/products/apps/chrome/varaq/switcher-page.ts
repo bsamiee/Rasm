@@ -1,7 +1,7 @@
 import { expect, type Frame, type Locator, type Page } from '@playwright/test';
 import { builtApp } from '@rasm/testing/built-app';
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
-import { Formatter, Schema } from 'effect';
+import { Array, Effect, Formatter, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,9 +36,31 @@ class SwitcherPage {
         return this.#extension.startWorker().then((worker) => worker.evaluate((pattern) => browser.tabs.query({ url: pattern }), url));
     }
 
+    openTabs(count: number) {
+        return Effect.forEach(Array.range(1, count), (index) => Effect.promise(() => this.openTab(`https://site-${index}.test/`, `Site ${index}`)), { discard: true }).pipe(Effect.runPromise);
+    }
+
     async activeUrl() {
         const worker = await this.#extension.startWorker();
         return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url));
+    }
+
+    async previewedUrls() {
+        const worker = await this.#extension.startWorker();
+        return worker.evaluate(async () => {
+            const [stored] = await indexedDB.databases();
+            const read = Promise.withResolvers<readonly IDBValidKey[]>();
+            const opening = stored?.name === undefined ? undefined : indexedDB.open(stored.name);
+            opening?.addEventListener('success', () => {
+                const { result } = opening;
+                const keys = result.transaction('keyval').objectStore('keyval').getAllKeys();
+                keys.addEventListener('success', () => {
+                    result.close();
+                    read.resolve(keys.result);
+                });
+            });
+            return opening === undefined ? [] : read.promise;
+        });
     }
 
     dispatch<A>(run: (dispatch: (command: string, tab: chrome.tabs.Tab | undefined) => Promise<unknown>, argument: A) => Promise<unknown>, argument: A) {

@@ -27,7 +27,7 @@ const BACKDROPS = [Color.black, Color.white] as const;
 
 const cache = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ theme: Schema.optionalKey(Schema.String) }) });
 
-const decodeRelease = Schema.decodeUnknownOption(Schema.Struct({ released: Schema.String }));
+const decodeFromFrames = Schema.decodeUnknownOption(Message.FromFrames);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -81,19 +81,16 @@ Effect.gen(function* () {
     const deriveTheme = cache.remove().pipe(Effect.andThen(forgetTheme), Effect.andThen(theme));
     const { recent } = yield* RecentTabs.track;
     const currentSwitcher = yield* Ref.make(Option.none<OpenSwitcher>());
-    const find = (key: string) =>
-        Effect.map(
-            Ref.get(currentSwitcher),
-            Option.filter((switcher) => switcher.key === key),
-        );
+    const withKey = (key: string) => Option.filter((switcher: OpenSwitcher) => switcher.key === key);
+    const find = (key: string) => Effect.map(Ref.get(currentSwitcher), withKey(key));
     const attach = (key: string, patch: Partial<OpenSwitcher>) =>
-        Effect.map(
-            Ref.updateAndGet(
-                currentSwitcher,
-                Option.map((switcher) => (switcher.key === key ? { ...switcher, ...patch } : switcher)),
-            ),
-            Option.filter((switcher) => switcher.key === key),
-        );
+        Ref.modify(currentSwitcher, (current) => {
+            const attached = current.pipe(
+                withKey(key),
+                Option.map((switcher) => ({ ...switcher, ...patch })),
+            );
+            return [attached, Option.orElse(attached, () => current)] as const;
+        });
     const previews = yield* openPreviews((tabId) =>
         Effect.map(
             Ref.get(currentSwitcher),
@@ -108,8 +105,12 @@ Effect.gen(function* () {
             Effect.flatMap(([tabs, order]) => Option.match(order.step(tabs, hostTabId, delta), { onNone: () => Effect.void, onSome: (tab) => ExtensionError.call('tab activation', () => RecentTabs.activate(tab)) })),
         );
 
-    const end = ({ key, closing, hostTabId }: OpenSwitcher) => Effect.andThen(Deferred.succeed(closing, undefined), Effect.ignore(ExtensionError.call('release observers', () => browser.tabs.sendMessage(hostTabId, { closed: key }))));
-    const close = (key: string) => Ref.modify(currentSwitcher, (current) => (Option.exists(current, (switcher) => switcher.key === key) ? [current, Option.none()] : [Option.none(), current])).pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: end })));
+    const end = ({ key, closing, hostTabId }: OpenSwitcher) => Effect.andThen(Deferred.succeed(closing, undefined), Effect.ignore(ExtensionError.call('release observers', () => browser.tabs.sendMessage(hostTabId, Message.ToFrames.make({ closed: key })))));
+    const close = (key: string) =>
+        Ref.modify(currentSwitcher, (current) => {
+            const closed = withKey(key)(current);
+            return [closed, Option.isSome(closed) ? Option.none() : current] as const;
+        }).pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: end })));
     const finish = (key: string) => Effect.flatMap(close(key), Option.match({ onNone: () => Effect.void, onSome: step }));
 
     // --- [OPENING]
@@ -188,7 +189,7 @@ Effect.gen(function* () {
     yield* listen(browser.commands.onCommand, (command, tab) => Option.match(Record.get<string, number>(STEPS, command), { onNone: () => Effect.void, onSome: (delta) => (tab === undefined ? step({ hostTabId: browser.tabs.TAB_ID_NONE, delta }) : press(tab, delta, true)) }));
     yield* listen(browser.action.onClicked, (tab) => press(tab, STEPS['cycle-forward'], false));
     yield* listen(browser.runtime.onConnect, serve);
-    yield* listen(browser.runtime.onMessage, (message: unknown) => Option.match(decodeRelease(message), { onNone: () => Effect.void, onSome: ({ released }) => release(released) }));
+    yield* listen(browser.runtime.onMessage, (message: unknown) => Option.match(decodeFromFrames(message), { onNone: () => Effect.void, onSome: ({ released }) => release(released) }));
     yield* listen(browser.storage.sync.onChanged, () => deriveTheme);
     yield* listen(browser.runtime.onStartup, () => theme);
     yield* listen(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.andThen(deriveTheme, reason === 'install' ? openMissingShortcuts : Effect.void));

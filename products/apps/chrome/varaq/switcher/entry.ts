@@ -2,7 +2,7 @@ import { Grammar } from '@rasm/search/grammar';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { listen } from '@rasm/web-extension/listen';
-import { Array, Effect, Queue, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Function, Queue, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { RecentTabs } from '#/recent-tabs';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -62,13 +62,9 @@ class SwitcherEntry extends Schema.Opaque<SwitcherEntry>()(Schema.Struct({ ...St
 
     // --- [ACTIONS]
 
-    static readonly actions = ({ tab }: SwitcherEntry, host?: SwitcherEntry): readonly (typeof SwitcherEntry.Action.Type)[] => {
-        const isOpen = tab !== undefined;
-        const availability: Record<typeof SwitcherEntry.Action.Type, boolean> = { open: true, unsplit: tab?.splitViewId !== undefined, split: isSplittable(tab, host?.tab), mute: isOpen, pin: isOpen, duplicate: isOpen, discard: tab?.active === false && !tab.asleep, copy: true, close: isOpen };
-        return SwitcherEntry.Action.literals.filter((action) => availability[action]);
-    };
+    static readonly actions = (entry: SwitcherEntry, host?: SwitcherEntry): readonly (typeof SwitcherEntry.Action.Type)[] => SwitcherEntry.Action.literals.filter((action) => ACTIONS[action](entry, host?.tab) !== undefined);
 
-    static readonly perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type, host?: SwitcherEntry): Effect.Effect<unknown, ExtensionError> => (SwitcherEntry.actions(entry, host).includes(action) ? ExtensionError.call(action, () => ACTIONS[action](entry, host?.tab)) : Effect.void);
+    static readonly perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type, host?: SwitcherEntry): Effect.Effect<unknown, ExtensionError> => UndefinedOr.match(ACTIONS[action](entry, host?.tab), { onUndefined: () => Effect.void, onDefined: (run) => ExtensionError.call(action, run) });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -111,22 +107,31 @@ const rank = SearchMatcher.default.rank({ fields: FIELDS, grammar });
 
 // --- [ACTIONS]
 
-const isSplittable = (tab?: typeof OpenTab.Type, host?: typeof OpenTab.Type): boolean => tab !== undefined && host !== undefined && host.id !== tab.id && host.splitViewId === undefined && tab.splitViewId === undefined && host.windowId === tab.windowId && host.pinned === tab.pinned && host.group?.id === tab.group?.id;
+const isSplittable = (tab: typeof OpenTab.Type, host: typeof OpenTab.Type): boolean => host.id !== tab.id && host.splitViewId === undefined && tab.splitViewId === undefined && host.windowId === tab.windowId && host.pinned === tab.pinned && host.group?.id === tab.group?.id;
 
 const onTab =
-    (run: (tab: typeof OpenTab.Type, url: string, host?: typeof OpenTab.Type) => Promise<unknown>) =>
-    ({ tab, url }: SwitcherEntry, host?: typeof OpenTab.Type): Promise<unknown> =>
-        tab === undefined ? Promise.resolve() : run(tab, url, host);
+    (run: (tab: typeof OpenTab.Type, url: string) => Promise<unknown>, isAvailable: (tab: typeof OpenTab.Type) => boolean = Function.constTrue) =>
+    ({ tab, url }: SwitcherEntry) =>
+        tab !== undefined && isAvailable(tab) ? () => run(tab, url) : undefined;
 
-const ACTIONS: Record<typeof SwitcherEntry.Action.Type, ReturnType<typeof onTab>> = {
-    open: ({ key, tab }) => (tab === undefined ? browser.sessions.restore(key) : RecentTabs.activate(tab)),
-    unsplit: onTab(({ splitViewId = browser.tabs.SPLIT_VIEW_ID_NONE }) => browser.tabs.unsplit(splitViewId)),
-    split: onTab(({ id, index }, _url, host) => (host === undefined ? Promise.resolve() : browser.tabs.move(id, { index: host.index + Number(index > host.index) }).then(() => browser.tabs.createSplit([host.id, id])))),
+const ACTIONS: Record<typeof SwitcherEntry.Action.Type, (entry: SwitcherEntry, host?: typeof OpenTab.Type) => (() => Promise<unknown>) | undefined> = {
+    open:
+        ({ key, tab }) =>
+        () =>
+            tab === undefined ? browser.sessions.restore(key) : RecentTabs.activate(tab),
+    unsplit: ({ tab }) => UndefinedOr.map(tab?.splitViewId, (splitViewId) => () => browser.tabs.unsplit(splitViewId)),
+    split: ({ tab }, host) => (tab !== undefined && host !== undefined && isSplittable(tab, host) ? () => browser.tabs.move(tab.id, { index: host.index + Number(tab.index > host.index) }).then(() => browser.tabs.createSplit([host.id, tab.id])) : undefined),
     mute: onTab(({ id, muted }) => browser.tabs.update(id, { muted: !muted })),
     pin: onTab(({ id, pinned }) => browser.tabs.update(id, { pinned: !pinned })),
     duplicate: onTab(({ windowId, index, pinned }, url) => browser.tabs.create({ url, windowId, index: index + 1, pinned, active: false })),
-    discard: onTab(({ id }) => browser.tabs.discard(id)),
-    copy: ({ url }) => (document.featurePolicy.allowsFeature('clipboard-write') ? navigator.clipboard.writeText(url) : Promise.reject(new DOMException('This page keeps the clipboard from its frames', 'NotAllowedError'))),
+    discard: onTab(
+        ({ id }) => browser.tabs.discard(id),
+        ({ active, asleep }) => !(active || asleep),
+    ),
+    copy:
+        ({ url }) =>
+        () =>
+            document.featurePolicy.allowsFeature('clipboard-write') ? navigator.clipboard.writeText(url) : Promise.reject(new DOMException('This page keeps the clipboard from its frames', 'NotAllowedError')),
     close: onTab(({ id }) => browser.tabs.remove(id)),
 };
 

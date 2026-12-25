@@ -1,6 +1,6 @@
 import '@rasm/varaq/switcher/page.css';
 import { Workload } from '@rasm/bench/workload';
-import { openSwitcher } from '@rasm/varaq/switcher/view';
+import { switcherView } from '@rasm/varaq/switcher/view';
 import { Array, Effect, Fiber, Function, MutableRef, Option, Record } from 'effect';
 import { assert, describe, it, vi } from 'vitest';
 
@@ -82,7 +82,7 @@ describe('@rasm/varaq', () => {
         const close = () => switcherFiber.pipe(MutableRef.get, Fiber.interrupt, Effect.runPromise);
         const show = (tabs: readonly ReturnType<typeof tabsOf>[number][]) => {
             MutableRef.set(open, tabs);
-            MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(openSwitcher, { log: 'Error' })));
+            MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(switcherView, { log: 'Error' })));
             return waitForCards(tabs.length);
         };
         await Workload.measure(
