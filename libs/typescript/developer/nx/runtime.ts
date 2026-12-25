@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { dirname } from 'node:path';
 import process from 'node:process';
 import { emitPluginWorkerLog, FileLock, killChildOnHostExit } from '@nx/devkit/internal';
-import { Array, Cause, ConfigProvider, Effect, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, type Scope, Stream } from 'effect';
+import { Array, Cause, ConfigProvider, Context, Effect, Fiber, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, RcRef, type Scope, Stream } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,6 +13,8 @@ const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Runtime = { readonly Services: Layer.Success<typeof services> | Scope.Scope };
+
+class Cancellation extends Context.Service<Cancellation>()('@rasm/nx/runtime/Cancellation', { make: RcRef.make({ acquire: Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.as(name)))).pipe(Effect.forkScoped({ startImmediately: true })) }) }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,8 +27,6 @@ const normalizeError = (error: unknown): Error =>
         Match.when(Error.isError, (err) => err),
         Match.orElse((other) => new Cause.UnknownError(other, Formatter.format(other))),
     );
-
-const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(new Cause.UnknownError(name, `task cancelled by ${name}`)))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -60,17 +60,22 @@ const baseServices = Effect.promise(() => Promise.all([import('@effect/platform-
 );
 const services = trackedSpawner.pipe(Layer.provideMerge(baseServices));
 
-const managed = ManagedRuntime.make(services);
+const managed = ManagedRuntime.make(Layer.merge(services, Layer.effect(Cancellation, Cancellation.make)));
+const cancelled = Cancellation.use(RcRef.get).pipe(Effect.map((signal) => Effect.flatMap(Fiber.join(signal), (name) => new Cause.UnknownError(name, `task cancelled by ${name}`))));
 const provide = <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));
 const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>): ReadableStream<A> =>
     Stream.toReadableStream(
         managed.contextEffect.pipe(
-            Effect.map((context) => stream.pipe(Stream.mapError(normalizeError), Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Stream.provideContext(context))),
+            Effect.flatMap((context) =>
+                cancelled.pipe(
+                    Effect.map((signal) => stream.pipe(Stream.mapError(normalizeError), Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Stream.interruptWhen(signal), Stream.provideContext(context))),
+                    Effect.provideContext(context),
+                ),
+            ),
             Stream.unwrap,
-            Stream.interruptWhen(cancellation),
         ),
     );
-const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise), {
+const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => managed.runPromise(Effect.scoped(Effect.flatMap(cancelled, (signal) => Effect.raceFirst(provide(effect), signal)))), {
     layer: services,
     provide,
     batch,
