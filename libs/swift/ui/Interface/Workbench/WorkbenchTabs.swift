@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Encoding
 public import Foundation
 internal import OrderedCollections
 public import SwiftUI

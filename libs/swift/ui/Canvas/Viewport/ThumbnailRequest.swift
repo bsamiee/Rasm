@@ -4,7 +4,6 @@ internal import Containers
 internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
-internal import Foundation
 internal import Host
 public import Rendering
 internal import SwiftUI

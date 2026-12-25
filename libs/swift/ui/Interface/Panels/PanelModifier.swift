@@ -5,7 +5,7 @@ public import SwiftUI
 
 private struct PanelModifier<PanelContent: View>: ViewModifier {
     @Environment(WindowScope.self) private var scope: WindowScope?
-    @State private var region = CGRect.zero
+    @State private var region: CGRect?
 
     @Binding var isPresented: Bool
 
@@ -43,7 +43,7 @@ private struct PanelAnchor<Content: View>: NSViewRepresentable {
     let profile: PanelProfile
     let placement: PanelPlacement?
     let scope: WindowScope?
-    let region: CGRect
+    let region: CGRect?
     let content: Content?
 
     func makeCoordinator() -> SurfacePanel<Content> { SurfacePanel(profile: profile) }
@@ -63,8 +63,8 @@ private struct PanelAnchor<Content: View>: NSViewRepresentable {
         case profile: break
         default: panel.applyProfile(profile)
         }
-        anchor.update = { [weak anchor, weak panel, placement, content] in
-            switch (content, anchor.flatMap { anchor in (unsafe anchor.window).map { _ in anchor } }) {
+        anchor.update = { [weak anchor, weak panel, placement, content, region] in
+            switch (content, region.flatMap { _ in anchor }.flatMap { anchor in (unsafe anchor.window).map { _ in anchor } }) {
             case (let content?, let anchor?):
                 anchor.pointer = panel?.isPresented == true ? anchor.pointer : NSEvent.mouseLocation
                 let place: PanelPlacement =

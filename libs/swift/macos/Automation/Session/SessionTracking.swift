@@ -9,7 +9,6 @@ internal import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
-internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Privacy

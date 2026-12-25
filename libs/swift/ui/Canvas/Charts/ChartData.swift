@@ -62,8 +62,6 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         fileprivate(set) var bridges: [Observation] = []
         fileprivate(set) var points: [Observation] = []
 
-        var count: Int { lines.count + bridges.count + points.count }
-
         func spacing(over visible: ClosedRange<Double>?, across width: CGFloat) -> CGFloat? {
             let measured: (min: Double, max: Double)? = lines.lazy.map(\.offset).minAndMax()
             let extent: Double? = visible.map { visible in visible.upperBound - visible.lowerBound } ?? measured.map { ends in ends.max - ends.min }

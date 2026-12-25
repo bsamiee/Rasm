@@ -1,6 +1,4 @@
-internal import CasePathsCore
 internal import Foundation
-internal import IdentifiedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

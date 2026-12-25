@@ -71,7 +71,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     // --- [NETWORK]
 
-    (.package(url: "https://github.com/apple/swift-nio", from: "2.106.1"), ["NIOCore", "NIOFoundationCompat", "NIOPosix", "NIOTestUtils"]),
+    (.package(url: "https://github.com/apple/swift-nio", from: "2.106.1"), ["NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix", "NIOTestUtils"]),
 
     // --- [OBSERVABILITY]
 
@@ -277,7 +277,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",
             [
-                "Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationCompat", "NIOPosix",
+                "Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
                 "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
             ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "Clocks", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),

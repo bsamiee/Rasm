@@ -1,5 +1,4 @@
 internal import CasePathsCore
-internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections

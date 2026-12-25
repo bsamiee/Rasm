@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import AppKit
 public import Foundation
-internal import Observation
 internal import OrderedCollections
 public import SwiftUI
 internal import Tagged

@@ -91,7 +91,6 @@ struct SelectionTests {
     ) {
         let items = [("one", 10), ("two", 40), ("three", 90)].map { id, origin in (id: id, frame: CGRect(x: origin, y: origin, width: 20, height: 20)) }
         let marquee = MarqueeState<String>(origin: CGPoint(x: 50, y: 50), current: CGPoint(x: 5, y: 5), baselineSelection: ["one", "three"], modifiers: modifiers)
-        expectNoDifference(marquee.resolvedSelection(in: items), selected)
         expectNoDifference(marquee.resolvedSelection(in: SpatialIndex(items.map { item in (id: item.id, bounds: item.frame) })), selected)
     }
 

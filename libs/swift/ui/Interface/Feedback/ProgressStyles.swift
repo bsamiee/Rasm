@@ -447,7 +447,6 @@ private struct ProgressRing: View {
     let lineWidth: CGFloat
     let tint: AnyShapeStyle
 
-    @Environment(\.theme) private var theme
     @Environment(\.theme.progress) private var metrics
     @Environment(\.meterTrackStyle) private var trackStyle
     @Environment(\.pixelLength) private var pixelLength

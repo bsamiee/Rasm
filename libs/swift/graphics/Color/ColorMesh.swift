@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------

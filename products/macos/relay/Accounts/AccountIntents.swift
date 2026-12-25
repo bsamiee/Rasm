@@ -1,6 +1,5 @@
 internal import AppIntents
 internal import Foundation
-internal import IdentifiedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

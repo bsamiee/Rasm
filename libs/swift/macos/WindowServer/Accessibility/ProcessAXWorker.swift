@@ -5,8 +5,6 @@ internal import Concurrency
 internal import Containers
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
-internal import Dispatch
-internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 package import Processes

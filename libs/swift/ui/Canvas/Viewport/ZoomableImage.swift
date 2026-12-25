@@ -1,7 +1,6 @@
 internal import AVFoundation
 public import CoreGraphics
 internal import Desktop
-internal import Foundation
 internal import Interface
 public import Rendering
 public import SwiftUI

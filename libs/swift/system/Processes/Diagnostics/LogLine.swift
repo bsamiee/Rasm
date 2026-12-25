@@ -3,7 +3,6 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
-internal import Dispatch
 internal import Encoding
 public import Files
 public import Foundation

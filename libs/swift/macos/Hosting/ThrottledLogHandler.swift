@@ -1,6 +1,5 @@
 internal import Containers
 internal import Encoding
-internal import Foundation
 public import Logging
 internal import Synchronization
 

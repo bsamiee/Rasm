@@ -1,6 +1,5 @@
 public import Color
 public import CoreFoundation
-internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
 

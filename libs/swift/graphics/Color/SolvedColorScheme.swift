@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
 internal import simd

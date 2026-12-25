@@ -11,6 +11,8 @@ internal import Testing
 
 private func samples(_ positions: some Sequence<Double>, _ value: (Double) -> Double?) -> [ChartSeries<Double>.Sample] { positions.map { position in .init(position, value(position)) } }
 
+extension ChartData.LineMarks { fileprivate var count: Int { lines.count + bridges.count + points.count } }
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ChartDataTests {

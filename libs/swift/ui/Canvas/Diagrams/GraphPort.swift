@@ -2,7 +2,6 @@ internal import Algorithms
 public import CoreGraphics
 public import Foundation
 public import Interface
-internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

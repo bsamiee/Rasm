@@ -69,6 +69,4 @@ extension InterfaceError {
     static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {
         try catching(JSONDecoder().decode(type, from: data)) { failure in .decoding(file, failure) }
     }
-
-    static func system(_ code: Errno, at file: URL) -> Self { .file(file, .system(code, at: file.filePath)) }
 }

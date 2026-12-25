@@ -5,7 +5,6 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Pointer
-internal import SwiftUI
 internal import Tagged
 internal import WindowServer
 

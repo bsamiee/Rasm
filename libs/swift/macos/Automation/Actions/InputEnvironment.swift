@@ -3,7 +3,6 @@ internal import AppKit
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
-internal import Encoding
 internal import Keyboard
 internal import OrderedCollections
 internal import Synchronization

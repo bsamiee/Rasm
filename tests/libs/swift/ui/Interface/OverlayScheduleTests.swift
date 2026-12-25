@@ -43,7 +43,7 @@ private final class Stage {
         time = target
     }
 
-    func phase(_ id: Overlay.Presentation.ID) -> Overlay.Phase? { schedule.phase(of: id) ?? ended[id].map(Overlay.Phase.finished) }
+    func phase(_ id: Overlay.Presentation.ID) -> Overlay.Phase? { schedule.entries[id: id]?.phase ?? schedule.waiting[id: id].map { _ in .queued } ?? ended[id].map(Overlay.Phase.finished) }
     func phases(_ ids: Overlay.Presentation.ID...) -> [Overlay.Phase?] { ids.map(phase) }
 }
 

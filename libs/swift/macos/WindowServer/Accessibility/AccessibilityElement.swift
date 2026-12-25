@@ -264,13 +264,6 @@ extension AXUIElement {
         case unanswered
         case malformed
 
-        var isUnanswered: Bool {
-            switch self {
-            case .refused(.cannotComplete), .unanswered: true
-            case .value, .refused, .malformed: false
-            }
-        }
-
         var projected: AttributeValue<AXElementHandle>? {
             switch self {
             case .value(let value): value

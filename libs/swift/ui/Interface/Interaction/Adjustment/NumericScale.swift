@@ -1,5 +1,5 @@
 internal import Algorithms
-internal import Foundation
+internal import CoreFoundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

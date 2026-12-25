@@ -661,13 +661,6 @@ enum WindowCommandAdmission: Equatable {
         reconcile(center)
     }
 
-    func handleWindowEvent(_ event: WindowEvent, center: CommandCenter) {
-        switch event {
-        case .willClose: attach(to: nil, center: center)
-        default: break
-        }
-    }
-
     private func reconcile(_ center: CommandCenter) {
         let next: WindowCommands? =
             switch (isMounted, window) {

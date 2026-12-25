@@ -7,7 +7,7 @@ internal import Files
 public import Foundation
 internal import MemberwiseInit
 internal import NIOCore
-internal import NIOFoundationCompat
+internal import NIOFoundationEssentialsCompat
 internal import NIOPosix
 public import Subprocess
 internal import System

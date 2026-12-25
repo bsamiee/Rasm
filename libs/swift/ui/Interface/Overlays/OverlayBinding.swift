@@ -1,4 +1,3 @@
-internal import Foundation
 internal import Observation
 public import SwiftUI
 

@@ -260,7 +260,7 @@ extension Window<Commands> {
 
 let benchmarks: @Sendable () -> Void = {
     [100, 100_000].forEach { count in
-        BenchmarkCase("find-nearest", "scattered", count, "rectangles", moves: [.instructions, .timed], input: Lookup.init(rectangles:), run: \.nearest) { lookup, found in
+        BenchmarkCase("find-nearest", "scattered", count, "rectangles", moves: [.instructions, .timed], input: { count in Lookup(rectangles: count) }, run: \.nearest) { lookup, found in
             let errors = zip(found, lookup.nearestByScan).map { (nearest: CGFloat, wanted: CGFloat) -> CGFloat in abs(nearest - wanted) }
             return errors.count == lookup.points.count && errors.allSatisfy { error in error < 1e-9 }
         }.register()

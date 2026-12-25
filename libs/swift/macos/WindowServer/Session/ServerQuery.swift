@@ -4,7 +4,6 @@ internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Desktop
-internal import Encoding
 public import Foundation
 public import IdentifiedCollections
 internal import MacOSSPI

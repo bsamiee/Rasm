@@ -1,4 +1,3 @@
-internal import Darwin
 public import Foundation
 internal import MemberwiseInit
 internal import Synchronization

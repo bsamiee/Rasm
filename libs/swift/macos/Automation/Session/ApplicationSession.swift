@@ -9,10 +9,8 @@ internal import CoreGraphics
 internal import Desktop
 internal import Dispatch
 internal import Encoding
-internal import Files
 public import Foundation
 internal import IdentifiedCollections
-internal import Logging
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization

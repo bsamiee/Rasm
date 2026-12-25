@@ -2,7 +2,6 @@ internal import Algorithms
 public import CasePaths
 public import CoreGraphics
 public import Desktop
-internal import Encoding
 public import Foundation
 public import OrderedCollections
 public import SwiftUI

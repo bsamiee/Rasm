@@ -441,6 +441,7 @@ const plugin = Plugin({
                               return 'moduleType' in member && sources.length > 0 ? [{ member, sources }] : [];
                           });
                 const hasAnalysis = compiledFiles.some((source) => SwiftPackage.clang.extensions.has(extname(source))) || (!released && checkScope.members.some((member) => 'moduleType' in member && member.moduleType === 'ClangTarget')) || appSources.length > 0 || lintTargets.length > 0;
+                const analysisOptions = (configuration: string, extraFlags: readonly string[] = []) => ({ commands: analyses(extraFlags), ...lint(configuration, appSources, { folders: [] }) });
 
                 const tests = testSchemes.flatMap(({ name: scheme, plans, testables }) =>
                     (plans.length === 0 ? [{ name: undefined, file: undefined, default: true, codeCoverage: false, entries: testables }] : plans).map(({ name: plan, file: planFile, default: primary, codeCoverage = false, entries }) => {
@@ -471,10 +472,6 @@ const plugin = Plugin({
                         ...(sanitizer === undefined && distinctRows.every(({ codeCoverage }) => !codeCoverage) && logOptions(variant ?? configurationOf('test'))),
                     };
                 };
-                const analysisOptions = (configuration: string, extraFlags: readonly string[] = []) => ({
-                    commands: [...analyses(extraFlags), ...tests.map(({ scheme, plan }) => invoke('build-for-testing', scheme, ...destination, ...planArguments(plan), ...extraFlags))],
-                    ...lint(configuration, appSources, { folders: [] }),
-                });
                 const testOptions = (rows: readonly Row[], extraFlags?: readonly string[], variant?: string) => ({ ...runTests(rows, variant), ...buildTests(rows, extraFlags, variant) });
                 const resultsOf = (sizes: Array.NonEmptyReadonlyArray<number>) => (output === undefined ? {} : { outputs: Array.makeBy(Array.max(sizes, Number.Order), (index) => `{options.results.${index}}`) });
                 const testInputs = (rows: readonly Row[]) => {
@@ -521,15 +518,12 @@ const plugin = Plugin({
                         ? [
                               runTarget(technology, 'check', {
                                   ...run,
-                                  inputs: [...inputsFor(checkScope), ...(tests.length > 0 ? testInputs(tests) : []), ...(appSources.length > 0 ? lintInputs : [])],
+                                  inputs: [...inputsFor(checkScope), ...(appSources.length > 0 ? lintInputs : [])],
                                   ...dependsOn,
                                   options: analysisOptions(configurationOf('analyze')),
                                   configurations: Record.mapEntries(configurationFlags, (buildFlags, variant) => [variant.toLowerCase(), analysisOptions(variant, buildFlags)]),
                                   ...launchDefaults,
-                                  metadata: {
-                                      description: `Analyzes each shared scheme${tests.length > 0 ? ' and compiles its test plans' : ''} for the architecture of this Mac only${appSources.length > 0 ? ', then runs the SwiftLint analyzer rules over the compiler invocation of its sources' : ''}`,
-                                      help: Plugin.help('xcodebuild analyze -help', '-quiet'),
-                                  },
+                                  metadata: { description: `Analyzes each shared scheme for the architecture of this Mac only${appSources.length > 0 ? ', then runs the SwiftLint analyzer rules over the compiler invocation of its sources' : ''}`, help: Plugin.help('xcodebuild analyze -help', '-quiet') },
                               }),
                           ]
                         : []),

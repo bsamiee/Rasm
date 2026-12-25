@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Foundation
+internal import Synchronization
 internal import TestSupport
 internal import Testing
 
@@ -62,7 +63,7 @@ struct Refusal: CancellableError, Equatable {
         let deferred = Deferred<Int, Never>()
         let (waking, woke) = AsyncStream<Int>.makeStream()
         (0..<4).forEach { _ in Thread.detachNewThread { woke.yield(deferred.wait().get()) } }
-        _ = await AsyncStream { await Task.yield() }.first { _ in deferred.waiterCount == 4 }
+        _ = await AsyncStream { await Task.yield() }.first { _ in deferred.state.withLock { held in held.waiters.count } == 4 }
         deferred.resolve(7)
         let values = await waking.prefix(4).reduce(into: [Int]()) { values, value in values.append(value) }
         expectNoDifference(values, [7, 7, 7, 7])

@@ -1,10 +1,10 @@
 private import Dispatch
-private import Synchronization
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
-    private struct State {
+    struct State {
         var outcome: Result<Success, Failure>?
         var nextID: UInt64 = 0
         var waiters: [UInt64: @Sendable (Result<Success, Failure>) -> Void] = [:]
@@ -20,13 +20,11 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
         }
     }
 
-    private let state = Mutex(State())
+    let state = Mutex(State())
 
     public init() {}
 
     public var isResolved: Bool { state.withLock { held in held.outcome != nil } }
-
-    var waiterCount: Int { state.withLock { held in held.waiters.count } }
 
     // --- [RESOLUTION]
 

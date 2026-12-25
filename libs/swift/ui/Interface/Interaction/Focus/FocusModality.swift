@@ -12,6 +12,8 @@ public import SwiftUI
     case keyboard
     case pointer
     case accessibility
+
+    func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool { isFocused && (alwaysVisible || self != .pointer) }
 }
 
 @CasePathable public enum FocusInputEvent: Equatable, Sendable {
@@ -22,26 +24,13 @@ public import SwiftUI
 }
 
 extension FocusInputEvent {
-    fileprivate var modality: FocusModality {
+    var modality: FocusModality {
         switch self {
         case .keyDown: .keyboard
         case .accessibilityFocus: .accessibility
         case .pointerDown, .reset: .pointer
         }
     }
-}
-
-struct FocusModalityState: Equatable, Sendable {
-    private(set) var modality: FocusModality
-
-    init(initial: FocusModality = .pointer) { modality = initial }
-
-    mutating func receive(_ event: FocusInputEvent) -> FocusModality {
-        modality = event.modality
-        return modality
-    }
-
-    func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool { isFocused && (alwaysVisible || modality != .pointer) }
 }
 
 @MainActor @Observable package final class FocusModalityTracker {
@@ -149,7 +138,7 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
-        let isVisible = isEnabled && (tracker?.isKey ?? appearsActive) && FocusModalityState(initial: modality).showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
+        let isVisible = isEnabled && (tracker?.isKey ?? appearsActive) && modality.showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
         return content.overlay { (isVisible ? outline(theme) : nil).map { shape in shape.stroke(color, lineWidth: width * 2).clipShape(shape).allowsHitTesting(false).accessibilityHidden(true) } }
     }

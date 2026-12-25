@@ -264,8 +264,6 @@ extension OverlaySchedule {
         return Dictionary(grouping: ready.filter { !hasVacancy(in: lane($0.overlay.lane), of: $0.parent) }, by: \.overlay.lane.id).mapValues(\.count)
     }
 
-    func phase(of id: Overlay.Presentation.ID) -> Overlay.Phase? { entries[id: id]?.phase ?? waiting[id: id].map { _ in .queued } }
-
     func isBlocked(_ id: Overlay.Presentation.ID, by modal: Overlay.Presentation.ID?) -> Bool {
         modal.map { modal in id != modal && entries[id: id].map { descends($0.request, from: modal) } != true } ?? false
     }

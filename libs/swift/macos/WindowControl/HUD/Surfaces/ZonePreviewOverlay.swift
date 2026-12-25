@@ -193,7 +193,6 @@ struct ZonePreviewEntrance {
 
 struct ZonePreviewOverlayView: View {
     @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.theme) private var theme
     @State private var entered: UUID?
 
     let snapshot: ZonePreviewSnapshot

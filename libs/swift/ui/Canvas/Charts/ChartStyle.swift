@@ -161,7 +161,6 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiatesWithoutColor
     @Environment(\.chartStyle.legend) private var legend
     @Environment(\.locale) private var locale
-    @Environment(\.zonedCalendar) private var calendar
 
     let data: ChartData<Position>
     let positions: ChartDimension<Position>?

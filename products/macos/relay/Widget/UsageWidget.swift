@@ -1,8 +1,8 @@
 public import AppIntents
 internal import Foundation
-internal import OSLog
 public import SwiftUI
 public import WidgetKit
+internal import os
 
 // --- [INTENTS] -------------------------------------------------------------------------
 
