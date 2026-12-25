@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertNone, assertSome } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Target } from '@rasm/automation-tools/target';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
@@ -30,9 +30,8 @@ const reopened = Effect.gen(function* () {
     );
     return (options: Parameters<typeof open>[0] = {}) => open({ ...options, store, handle });
 });
-const application = (name: string, stated: Partial<typeof installation> = {}) =>
-    ApplicationCatalog.Application.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, product: name, channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular', ...stated });
-const runs = ({ identifier, name, url }: typeof installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
+const application = (name: string, fields: Partial<Installation> = {}) => Installation.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, activationPolicy: 'regular', ...fields });
+const runs = ({ identifier, name, url }: Installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
     Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make(id), identifier, name, url, state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, ...shown }) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -41,8 +40,8 @@ const runs = ({ identifier, name, url }: typeof installation, id: string, shown:
 
 it.effect('names, while no target is held, the running applications that show a window or a status item', () =>
     Effect.gen(function* () {
-        const listed = { shown: installation, driven: application('Companion', { drivenBy: Option.some({ prefixes: ['sketchbook_'], server: 'sketchbook', scope: 'Sketchbook' }) }), statusItem: application('StatusBar', { activationPolicy: 'accessory' }), unpresented: application('Hidden') };
-        const { run, list } = yield* open({ catalog: { byBundle: Effect.succeed(Record.fromIterableBy(Record.values(listed), ({ url }) => url.href)) } });
+        const listed = { shown: installation, driven: application('Companion', { claim: Option.some({ prefixes: ['test.companion'], server: 'sketchbook', scope: 'Sketchbook' }) }), statusItem: application('StatusBar', { activationPolicy: 'accessory' }), unpresented: application('Hidden') };
+        const { run, list } = yield* open({ installed: Record.values(listed) });
         yield* list([instance, runs(listed.driven, '200@1', { windows: [window] }), runs(listed.statusItem, '201@1', { windows: [], statusItems: Result.succeed(1) }), runs(listed.unpresented, '202@1', { windows: [{ ...window, presented: false }] })]);
         const { value } = yield* run(Effect.flip(current));
         assertInstanceOf(value, AutomationToolsError);
@@ -117,9 +116,7 @@ it.effect.each([
         Effect.gen(function* () {
             const [applied, begun, late] = yield* Effect.all([SubscriptionRef.make<readonly string[]>([]), Deferred.make<void>(), Deferred.make<void>()]);
             const apply = (given: Instance['instance'], mode: string) =>
-                given === instance.instance
-                    ? Effect.andThen(mode === earlier ? Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(late)) : Effect.void, SubscriptionRef.update(applied, Array.append(mode))).pipe(Effect.uninterruptible)
-                    : Effect.never;
+                given === instance.instance ? Effect.andThen(mode === earlier ? Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(late)) : Effect.void, SubscriptionRef.update(applied, Array.append(mode))).pipe(Effect.uninterruptible) : Effect.never;
             const { run, list } = yield* open({ client: { watch: ({ instance: given, mode }) => Effect.as(apply(given, mode), instance), release: ({ instance: given }) => apply(given, 'released') } });
             yield* list([instance, runs(installation, '321@654', { windows: [] })]);
             yield* run(Effect.asVoid<unknown, Error, Handle | Target>(begin(SubscriptionRef.changes(applied).pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead))));

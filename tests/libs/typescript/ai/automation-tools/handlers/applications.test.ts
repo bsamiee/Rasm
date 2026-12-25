@@ -1,12 +1,11 @@
 import { assert, it } from '@effect/vitest';
 import { assertDefined, assertSome, assertUndefined } from '@effect/vitest/utils';
 import { Target } from '@rasm/automation-tools/target';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream, Struct } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { FakeApplication } from '#/fake-application';
@@ -23,9 +22,8 @@ const { container, installation, instance, open, supervised } = FakeApplication;
 const { LaunchEvent } = AutomationRpcs;
 const launching = ({ instance: id, identifier, state }: Instance, { until = Effect.void, ...found }: { readonly until?: Effect.Effect<unknown>; readonly created?: boolean; readonly replacedOnDisk?: boolean } = {}) =>
     Stream.make(LaunchEvent.cases.launched.make({ instance: id, identifier, created: true, replacedOnDisk: false, ...found })).pipe(Stream.concat(Stream.fromEffectDrain(until)), Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state }))));
-const plain = { channel: Option.none(), drivenBy: Option.none() };
-const nested = ApplicationCatalog.Application.make({ ...plain, url: new URL('file:///Applications/Sketchbook.app/Contents/Helpers/Updater.app/'), identifier: 'test.updater', name: 'Updater', product: 'Updater', activationPolicy: 'accessory' });
-const gallery = ApplicationCatalog.Application.make({ ...plain, url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', product: 'Gallery', activationPolicy: 'regular' });
+const nested = Installation.make({ url: new URL('file:///Applications/Sketchbook.app/Contents/Helpers/Updater.app/'), identifier: 'test.updater', name: 'Updater', activationPolicy: 'accessory' });
+const gallery = Installation.make({ url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', activationPolicy: 'regular' });
 const opening = { action: 'open', application: 'Sketchbook' } as const;
 const held = Target.use(Struct.get('held'));
 
@@ -49,14 +47,12 @@ it.effect('reopens an application when open is given the instance id of a proces
             Effect.scoped,
         );
         const relaunched = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('777@888') }));
-        const asked = yield* Ref.make<readonly string[]>([]);
         yield* supervised((settle) =>
             Effect.gen(function* () {
-                const { call } = yield* open({ store, handle, running: [], catalog: { findUnclaimed: (query) => Ref.update(asked, Array.append(query)).pipe(Effect.as(installation)) }, client: { watch: () => Effect.succeed(relaunched), launch: () => launching(relaunched) } });
+                const { call } = yield* open({ store, handle, running: [], client: { watch: () => Effect.succeed(relaunched), launch: () => launching(relaunched) } });
                 yield* settle;
                 const { value } = yield* call('applications', { action: 'open', application: instance.instance });
                 assert.deepStrictEqual([value['target'], value['launched']], [relaunched.instance, { created: true }]);
-                assert.deepStrictEqual(yield* Ref.get(asked), [installation.url.href]);
             }),
         );
     }),
@@ -188,8 +184,6 @@ it.effect.each([
 
 it.effect('counts top-level installations and lists unregistered helpers only while they present a window', () =>
     Effect.gen(function* () {
-        const bundles = yield* SubscriptionRef.make({ [installation.url.href]: installation, [nested.url.href]: nested, [gallery.url.href]: gallery });
-        const { call, list } = yield* open({ catalog: { byBundle: SubscriptionRef.get(bundles) } });
         const reportWindow = Struct.assign(Struct.omit(FakeApplication.window, ['kind', 'container']), { title: 'Error reporting' });
         const reporter = Instance.make(
             Struct.assign(Struct.omit(instance, ['language']), {
@@ -203,10 +197,17 @@ it.effect('counts top-level installations and lists unregistered helpers only wh
         const idle = Instance.make(
             Struct.assign(reporter, { instance: Instance.fields.instance.make('987@654'), state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [Struct.assign(reportWindow, { presented: false }), { ...reportWindow, number: reportWindow.number + 1, kind: 'menu' }] }) }),
         );
+        const { call, list } = yield* open({
+            installed: [installation, nested, gallery],
+            client: {
+                installations: () => Effect.succeed({ installations: [], unreadable: [] }),
+                installation: ({ url }) => Effect.succeed(Installation.make({ url, identifier: reporter.identifier, name: 'Reporter', activationPolicy: 'accessory' })),
+                dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary'),
+            },
+        });
         yield* list([instance, reporter, idle]);
         const counted = yield* Effect.flatMap(call('applications'), ({ value }) => decodeListing(value));
-        const found = ApplicationCatalog.Application.make({ ...plain, url: reporter.url, identifier: reporter.identifier, name: reporter.identifier, product: reporter.identifier, activationPolicy: 'accessory' });
-        yield* SubscriptionRef.update(bundles, (rows) => ({ ...rows, [found.url.href]: found }));
+        yield* call('applications', { application: 'Reporter' });
         yield* list([instance, idle]);
         const named = yield* Effect.flatMap(call('applications', { installed: true }), ({ value }) => decodeListing(value));
         assert.deepStrictEqual([counted.installed, named.installed], [2, ['Gallery']]);
@@ -223,7 +224,7 @@ it.effect('counts top-level installations and lists unregistered helpers only wh
 
 it.effect('lists the applications that open a document, and refuses a document none opens', () =>
     Effect.gen(function* () {
-        const { call } = yield* open({ catalog: { byBundle: Effect.succeed({ [installation.url.href]: installation, [gallery.url.href]: gallery }) }, client: { installationsOpening: ({ document }) => Effect.succeed({ installations: document.pathname.endsWith('.sketch') ? [installation] : [], unreadable: [] }) } });
+        const { call } = yield* open({ installed: [installation, gallery], client: { installationsOpening: ({ document }) => Effect.succeed({ installations: document.pathname.endsWith('.sketch') ? [installation] : [], unreadable: [] }) } });
         const draft = 'file:///synthetic/draft.sketch';
         const { applications } = yield* Effect.flatMap(call('applications', { documents: [draft] }), ({ value }) => decodeListing(value));
         assert.deepStrictEqual(
@@ -250,8 +251,8 @@ it.effect.each([
     { described: 'does not', scriptable: Option.none<boolean>(), unread: undefined },
 ])('reports an unreadable dictionary only of an application that $described', ({ scriptable, unread }) =>
     Effect.gen(function* () {
-        const row = ApplicationCatalog.Application.make({ ...gallery, scriptable });
-        const { call } = yield* open({ catalog: { find: () => Effect.succeed(row) }, client: { dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
+        const row = Installation.make({ ...gallery, scriptable });
+        const { call } = yield* open({ installed: [row], client: { dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
         assert.deepStrictEqual((yield* call('applications', { application: 'Gallery' })).value['unread'], unread);
     }),
 );

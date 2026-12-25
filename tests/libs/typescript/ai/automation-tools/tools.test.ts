@@ -72,7 +72,10 @@ it.effect.each([
 ] as const)('takes an inspect of $given', ({ given, expected }) => inspect.succeedEffect(given, expected));
 
 it.effect('takes a recording of a rectangle left of the main display into a file', () =>
-    view.succeedEffect({ of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 750, frames: 3, into: '/synthetic/drawing.mov', annotations: false, text: false }, { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.millis(750), frames: 3, into: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false }),
+    view.succeedEffect(
+        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 750, frames: 3, into: '/synthetic/drawing.mov', annotations: false, text: false },
+        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.millis(750), frames: 3, into: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false },
+    ),
 );
 
 it.effect.each([

@@ -13,7 +13,7 @@ const decodeFrames = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mar
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, frame, installation, instance, open, remembered, window } = FakeApplication;
+const { container, control, entry, frame, instance, open, remembered, window } = FakeApplication;
 const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 const opening = { action: 'open', application: instance.instance } as const;
 const refusalOf = ({ reason, message }: AutomationError) => ({ $error: { _tag: 'AutomationError', reason: reason._tag, values: [], message } });
@@ -104,7 +104,7 @@ it.effect('starts a plain press at the route remembered for its control, and lea
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
             client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'accepted', route: { _tag: 'window', number: window.number } }))) },
         });
-        const learned = run(InterfaceMaps.use(({ read }) => read(installation.identifier))).pipe(Effect.map(({ value }) => value['en']?.route({ container: 'main', control: 'export' })));
+        const learned = run(InterfaceMaps.use(({ use }) => use(instance, Struct.get('present')))).pipe(Effect.map(({ value }) => value.route({ container: 'main', control: 'export' })));
         yield* call('applications', opening);
         yield* call('act', { steps: [{ at: 2 }] });
         yield* call('act', { steps: [{ at: 2, action: 'AXShowMenu' }] });
