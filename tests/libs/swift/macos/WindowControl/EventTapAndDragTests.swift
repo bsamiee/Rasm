@@ -28,6 +28,7 @@ private final class TapDouble: Sendable {
 
     let taps = Mutex<[Installed]>([])
     let switches = Mutex<[Bool]>([])
+    let replays = Mutex<[CGEventType]>([])
     let secureReads = Mutex(0)
     let callbackDuration = Mutex(Duration.zero)
     let whileStarting = Mutex<(@Sendable () -> Void)?>(nil)
@@ -60,7 +61,11 @@ private final class TapDouble: Sendable {
                                 return taps[index].options == .defaultTap
                             }
                             switches.withLock { switches in switches += isActive ? [isEnabled] : [] }
-                        }, isEnabled: { [self] in taps.withLock { taps in taps[index].isEnabled } })
+                        }, isEnabled: { [self] in taps.withLock { taps in taps[index].isEnabled } },
+                        replay: { [self] packet in
+                            let kind = CGEvent(withDataAllocator: nil, data: packet as CFData)?.type
+                            replays.withLock { replays in replays += [kind].compactMap(\.self) }
+                        })
                 },
                 isSecureInputActive: { [self] in
                     secureReads.withLock { count in count += 1 }
@@ -234,7 +239,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
 
 @Suite(.timeLimit(.minutes(1))) struct EventTapRoutingTests {
     private func sample(_ kind: CGEventType, button: CGMouseButton, at point: CGPoint = .zero) throws -> TapEventSample {
-        try TapEventSample(kind, mouse(kind, at: point, button: button), trigger: MouseButton(button), deliveredAt: .zero)
+        try TapEventSample(kind, mouse(kind, at: point, button: button), policy: EventTapPolicy(triggerButton: MouseButton(button)), deliveredAt: .zero)
     }
 
     @Test func configuredRightButtonTracksDragsAndReplaysClicks() throws {
@@ -361,6 +366,34 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let hovers = await Array(stream).compactMap { event in event[case: \.dragHover] }
         expectNoDifference(hovers.map(\.phase), [.began, .changed, .ended])
         expectNoDifference(Set(hovers.map(\.dragKind)), [.move])
+        expectNoDifference(double.replays.withLock { replays in replays }, [])
+        #expect(router.isRunning)
+    }
+
+    @Test(arguments: [CGEventFlags.maskAlternate, .maskCommand]) func aClickWithTheKeysOfADragReachesTheApp(flags: CGEventFlags) async throws {
+        let (double, router, events, stream) = try start()
+        _ = try drag(double, from: CGPoint(x: 300, y: 300), through: CGPoint(x: 302, y: 301), flags: flags)
+        try double.deliver(mouse(.leftMouseUp, at: CGPoint(x: 302, y: 301), flags: flags))
+        expectNoDifference(double.replays.withLock { replays in replays }, [.leftMouseDown, .leftMouseUp])
+        events.finish()
+        let hovers = await Array(stream).compactMap { event in event[case: \.dragHover] }
+        expectNoDifference(hovers, [])
+        #expect(router.isRunning)
+    }
+
+    @Test(arguments: [true, false]) func aPressReturnsToTheAppWhenItsDragIsInterrupted(bySecureInput isSecured: Bool) throws {
+        let (double, router, _, _) = try start()
+        _ = try drag(double, from: CGPoint(x: 300, y: 300), flags: .maskAlternate)
+        router.update { context in (context.secureInputActive, context.desktop.modalLayerActive) = (isSecured, !isSecured) }
+        let releasedToTheApp = try !double.deliver(mouse(.leftMouseUp, at: CGPoint(x: 300, y: 300), flags: .maskAlternate))
+        expectNoDifference(double.replays.withLock { replays in replays }, [.leftMouseDown])
+        #expect(releasedToTheApp)
+    }
+
+    @Test func aPressWithMoreKeysThanADragAsksForIsLeftToTheApp() throws {
+        let (double, router, _, _) = try start()
+        let routed = try drag(double, from: CGPoint(x: 300, y: 300), through: CGPoint(x: 330, y: 340), flags: [.maskAlternate, .maskShift])
+        expectNoDifference(routed, [false, false])
         #expect(router.isRunning)
     }
 
