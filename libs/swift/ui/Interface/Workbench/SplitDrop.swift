@@ -60,7 +60,7 @@ enum SplitDropZone: Hashable, CaseIterable, Sendable {
 struct SplitDropPayload: Codable, Identifiable, Sendable, Transferable {
     let id: UUID
 
-    static var transferRepresentation: some TransferRepresentation { CodableRepresentation(contentType: .data) }
+    static var transferRepresentation: some TransferRepresentation { CodableRepresentation(for: Self.self, contentType: .data).visibility(.ownProcess) }
 }
 
 struct WorkbenchZoneDrop: ViewModifier {
@@ -74,7 +74,10 @@ struct WorkbenchZoneDrop: ViewModifier {
 
     func body(content: Content) -> some View {
         content.contentShape(.rect).dropDestination(for: SplitDropPayload.self) { payloads, session in
-            acceptedDrop(in: session, token: payloads.first?.id).map { perform($0.token, $0.zone) } ?? ()
+            switch acceptedDrop(in: session, token: payloads.first?.id) {
+            case let drop?: perform(drop.token, drop.zone)
+            case nil: ()
+            }
             preview = nil
         }.onDropSessionUpdated { session in
             let next: SplitDropZone? =

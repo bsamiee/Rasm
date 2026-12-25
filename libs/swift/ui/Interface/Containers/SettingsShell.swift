@@ -164,14 +164,13 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         }.disabled(!routes.canStep(direction)).help(Text(title))
     }
 
-    private func visit(_ location: SettingsLocation, from active: SettingsPane.ID?) {
+    private func visit(_ location: SettingsLocation?, from active: SettingsPane.ID?) {
         let current = routes.plan.path.last ?? base ?? active
-        let accepted = current == location.pane || routes.push(location.pane) ? location : nil
-        switch accepted {
-        case let destination?:
+        switch location {
+        case let destination? where current == destination.pane || routes.push(destination.pane):
             reveal?.isPending = false
             reveal = destination.row.map { row in SettingsReveal(target: SettingsScrollID(address: routes.pathAddress, pane: destination.pane, row: row)) }
-        case nil: break
+        case .some, nil: ()
         }
     }
 
@@ -184,8 +183,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             ? results.filter { result in result.row == nil }
             : matcher.ranked(results) { result in SearchableCandidate(title: result.title.resolved(in: locale), keywords: result.keywords, subtitle: result.subtitle?.resolved(in: locale)) }
         let resultSections = matcher.isEmpty ? Dictionary(uniqueKeysWithValues: matches.compactMap { result in sections[result.id.pane].map { (result.id, $0) } }) : [:]
-        let visible = OrderedDictionary(grouping: matches) { result in resultSections[result.id]?.id }.values.flatMap(\.self)
-        let ids = visible.map(\.id)
+        let groups = OrderedDictionary(grouping: matches) { result in resultSections[result.id]?.id }
+        let ids = groups.values.joined().map(\.id)
         let currentPane = activeID.map { SettingsLocation(pane: $0) }
         let location = reveal?.target.location
         let current = matcher.isEmpty || location?.pane != activeID ? currentPane : location ?? currentPane
@@ -194,9 +193,9 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             isSearchable
-                ? SearchField(text: $query).onSubmit { (highlightedID ?? fallback).map { visit($0, from: activeID) } }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                ? SearchField(text: $query).onSubmit { visit(highlightedID ?? fallback, from: activeID) }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                     let offset: Int? =
-                        switch (press.key, press.modifiers.isEmpty) {
+                        switch (press.key, press.heldModifiers.isEmpty) {
                         case (.upArrow, true): -1
                         case (.downArrow, true): 1
                         default: nil
@@ -207,20 +206,25 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                     } ?? .ignored
                 }.padding([.horizontal, .top], theme.spacing.sm) : nil
 
-            SelectableList(
-                results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), selectionKey: \.id, visibility: .filtered(visible), highlightedID: $highlighted,
-                sectionsByItem: resultSections, onActivate: { result in visit(result.id, from: activeID) }
-            ) { result, isSelected, isHighlighted in resultRow(result, selected: isSelected, highlighted: isHighlighted) }
+            List(selection: Binding(get: { current }, set: { visit($0, from: activeID) })) {
+                ForEach(groups.elements, id: \.key) { group in
+                    Section {
+                        ForEach(group.value) { result in resultRow(result, highlighted: !matcher.isEmpty && highlightedID == result.id).tag(result.id) }
+                    } header: {
+                        group.value.first.flatMap { resultSections[$0.id] }.flatMap { section in section.header.isEmpty ? nil : section.header }
+                    }
+                }
+            }.listStyle(.sidebar).overlay { matches.isEmpty ? ContentUnavailableView.search(text: query) : nil }
         }.onChange(of: ids) { highlighted = highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback }.onChange(of: query) { highlighted = fallback }.onChange(of: current, initial: true) {
             highlighted = matcher.isEmpty ? fallback : highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback
         }
     }
 
-    private func resultRow(_ result: SettingsResult, selected: Bool, highlighted: Bool) -> some View {
+    private func resultRow(_ result: SettingsResult, highlighted: Bool) -> some View {
         let label = Text(result.title)
         let subtitle = result.subtitle.map { Text($0) }
-        return CollectionRow(label, subtitle: subtitle, isSelected: selected, isHighlighted: highlighted) {
-            Image(systemName: result.pane.systemImage).foregroundStyle(selected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
+        return CollectionRow(label, subtitle: subtitle, isHighlighted: highlighted) {
+            Image(systemName: result.pane.systemImage).foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
         }
     }
 }

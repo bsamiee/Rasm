@@ -46,12 +46,6 @@ enum WindowCommandAdmission: Equatable {
         let id: CommandID
     }
 
-    private struct ShortcutPriority {
-        weak var view: NSView?
-        let overlayID: UUID?
-        let handle: @MainActor (NSEvent, NSResponder?) -> Bool
-    }
-
     fileprivate private(set) var sections: [Section] = []
     private(set) var inventory = CommandInventory([])
     private(set) var recent: [CommandID] = []
@@ -64,7 +58,6 @@ enum WindowCommandAdmission: Equatable {
     private var runners: [ExecutionKey: AsyncActionRunner<any Error>] = [:]
     fileprivate private(set) var routes: [CommandID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
-    @ObservationIgnored private var shortcutPriorities: OrderedDictionary<ObjectIdentifier, ShortcutPriority> = [:]
     @ObservationIgnored private weak var overlays: OverlayController?
     @ObservationIgnored private var recentLimit = 0
     @ObservationIgnored private var storage: String?
@@ -181,21 +174,6 @@ enum WindowCommandAdmission: Equatable {
             commands.reset()
         case (true, nil): break
         case (false, _): _ = shortcutSuspensions.remove(id)
-        }
-    }
-
-    fileprivate func configureShortcutPriority(_ view: NSView, overlayID: UUID?, handle: (@MainActor (NSEvent, NSResponder?) -> Bool)?) {
-        shortcutPriorities[ObjectIdentifier(view)] = handle.map { ShortcutPriority(view: view, overlayID: overlayID, handle: $0) }
-    }
-
-    fileprivate func removeShortcutPriority(_ view: NSView) { shortcutPriorities.removeValue(forKey: ObjectIdentifier(view)) }
-
-    fileprivate func handleShortcutPriority(_ event: NSEvent, in window: NSWindow, firstResponder: NSResponder?) -> Bool {
-        shortcutPriorities.values.reversed().contains { priority in
-            switch priority.view {
-            case let view? where allowsWindowRoute(overlay: priority.overlayID) && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor: priority.handle(event, firstResponder)
-            default: false
-            }
         }
     }
 
@@ -518,7 +496,7 @@ enum WindowCommandAdmission: Equatable {
             let responder = window.firstResponder
             let accepted =
                 inserted
-                && (handleTextSelection(event, responder: responder) || centers.first?.handleShortcutPriority(event, in: window, firstResponder: responder) == true
+                && (handleTextSelection(event, responder: responder)
                     || submit(in: centers) { inventory in physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: responder) })
             switch accepted ? code : nil {
             case let key?: _ = consumedKeys.insert(key)
@@ -606,33 +584,6 @@ enum WindowCommandAdmission: Equatable {
         default: break
         }
     }
-}
-
-private struct WindowShortcutPriorityProbe: NSViewRepresentable {
-    final class Probe: NSView {
-        weak var center: CommandCenter?
-
-        override func hitTest(_: NSPoint) -> NSView? { nil }
-    }
-
-    let handle: @MainActor (NSEvent, NSResponder?) -> Bool
-    @Environment(\.commandCenter) private var center
-    @Environment(\.commandScopeDepth) private var depth
-    @Environment(OverlayController.self) private var overlays: OverlayController?
-    @Environment(\.overlayPresentation) private var overlayPresentation
-
-    func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
-
-    func updateNSView(_ view: Probe, context _: Context) {
-        switch view.center {
-        case let previous? where previous !== center: previous.removeShortcutPriority(view)
-        default: break
-        }
-        view.center = center
-        center?.configureShortcutPriority(view, overlayID: overlays?.parent(overlayPresentation), handle: depth == nil ? nil : handle)
-    }
-
-    static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.center?.removeShortcutPriority(view) }
 }
 
 private struct WindowCommandScopeProbe: NSViewRepresentable {
@@ -854,9 +805,5 @@ extension View {
 
     func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) -> some View {
         background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }
-    }
-
-    func windowShortcutPriority(_ handle: @escaping @MainActor (NSEvent, NSResponder?) -> Bool) -> some View {
-        background { WindowShortcutPriorityProbe(handle: handle).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }

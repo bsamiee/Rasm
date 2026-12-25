@@ -611,9 +611,9 @@ internal import Tracing
     }
 
     func moveAccounts(_ difference: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>) {
-        switch difference.move(in: accounts.ids) {
-        case let move? where canReorderAccounts:
-            accounts.move(fromOffsets: move.from, toOffset: move.to)
+        switch accounts.elements.moving(difference.sources, to: difference.destination) {
+        case let moved? where canReorderAccounts:
+            accounts = IdentifiedArray(uniqueElements: moved)
             saves.continuation.yield()
         case .some, nil: ()
         }

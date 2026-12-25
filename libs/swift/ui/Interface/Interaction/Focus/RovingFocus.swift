@@ -145,6 +145,8 @@ public enum RovingFocus: Sendable {
     }
 }
 
+extension KeyPress { public var heldModifiers: EventModifiers { modifiers.intersection([.shift, .control, .option, .command]) } }
+
 extension View {
     public func onRovingMoveCommand(axes: Axis.Set = [.vertical, .horizontal], perform: @escaping @MainActor (RovingDelta) -> Bool) -> some View {
         modifier(RovingMoveModifier(axes: axes, perform: perform))

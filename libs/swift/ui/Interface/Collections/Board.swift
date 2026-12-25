@@ -1,0 +1,116 @@
+public import Foundation
+internal import HashTreeCollections
+public import IdentifiedCollections
+internal import MemberwiseInit
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct BoardColumn<ID: Hashable & Sendable, Card: Identifiable>: Identifiable where Card.ID: Sendable {
+    public let id: ID
+    public var title: LocalizedStringResource
+    public var cards: [Card]
+    @Init(default: nil) public var capacity: Int?
+    @Init(default: nil) public var tint: SwiftUI.Color?
+}
+
+extension BoardColumn: Sendable where Card: Sendable {}
+
+public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: Sendable {
+    @MemberwiseInit(.public) public struct Location: Hashable, Sendable {
+        public let column: Int
+        public let row: Int
+    }
+
+    public private(set) var columns: IdentifiedArrayOf<BoardColumn<ID, Card>>
+    private var locations: TreeDictionary<Card.ID, Location>
+
+    public init?(_ columns: [BoardColumn<ID, Card>]) {
+        let identified = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
+        let entries = Self.locations(in: columns)
+        locations = TreeDictionary(entries, uniquingKeysWith: { first, _ in first })
+        self.columns = identified
+        switch identified.count == columns.count && locations.count == entries.count {
+        case true: break
+        case false: return nil
+        }
+    }
+
+    private static func locations(in columns: some Collection<BoardColumn<ID, Card>>) -> [(Card.ID, Location)] {
+        columns.enumerated().flatMap { column, entry in entry.cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
+    }
+
+    // --- [LOCATIONS]
+
+    public subscript(card: Card.ID) -> Card? { locations[card].map { columns[$0.column].cards[$0.row] } }
+
+    public func location(of card: Card.ID) -> Location? { locations[card] }
+
+    public func column(of card: Card.ID) -> BoardColumn<ID, Card>? { locations[card].map { columns[$0.column] } }
+
+    func stepping(_ delta: RovingDelta, from card: Card.ID) -> Card.ID? {
+        column(of: card).flatMap { column in
+            let cards = column.cards.map(\.id)
+            return switch delta {
+            case .up: RovingFocus.step(in: cards, current: card, offset: -1)
+            case .down: RovingFocus.step(in: cards, current: card, offset: 1)
+            case .home: cards.first
+            case .end: cards.last
+            case .left: RovingFocus.step2D(in: columns.map { $0.cards.map(\.id) }, current: card, delta: .up)
+            case .right: RovingFocus.step2D(in: columns.map { $0.cards.map(\.id) }, current: card, delta: .down)
+            case .pageUp, .pageDown: nil
+            }
+        }
+    }
+
+    // --- [MOVES]
+
+    public func steps(for card: Card.ID, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> [ReorderStep<Card.ID, ID>] {
+        locations[card].map { place in
+            let cards = columns[place.column].cards
+            let beside = { (column: Int) -> ReorderDifference<Card.ID, ID>.Destination? in
+                columns.indices.contains(column) ? .init(position: columns[column].cards.dropFirst(place.row).first.map { .before($0.id) } ?? .end, collectionID: columns[column].id) : nil
+            }
+            let above = cards[..<place.row].last.map { ReorderDifference<Card.ID, ID>.Destination(position: .before($0.id), collectionID: columns[place.column].id) }
+            let below = cards.dropFirst(place.row + 1).first.map { _ in
+                ReorderDifference<Card.ID, ID>.Destination(position: cards.dropFirst(place.row + 2).first.map { .before($0.id) } ?? .end, collectionID: columns[place.column].id)
+            }
+            let steps: [(Edge, LocalizedStringResource, ReorderDifference<Card.ID, ID>.Destination?)] = [
+                (.top, .moveUp, above), (.bottom, .moveDown, below), (.leading, .moveToPreviousColumn, beside(place.column - 1)), (.trailing, .moveToNextColumn, beside(place.column + 1))
+            ]
+            return steps.compactMap { edge, title, destination in destination.flatMap { canMove([card], to: $0, allows: allows) ? ReorderStep(edge: edge, title: title, destination: $0) : nil } }
+        } ?? []
+    }
+
+    public func canMove(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Bool {
+        arrangement(moving: ids, to: destination, allows: allows) != nil
+    }
+
+    public func moving(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Self? {
+        arrangement(moving: ids, to: destination, allows: allows).map { arranged in
+            let moving = Set(ids)
+            var updated = self
+            arranged.sources.forEach { column in updated.columns[column].cards.removeAll { moving.contains($0.id) } }
+            updated.columns[arranged.target].cards = arranged.cards
+            arranged.sources.union([arranged.target]).forEach { column in
+                updated.locations.merge(updated.columns[column].cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) }) { _, current in current }
+            }
+            return updated
+        }
+    }
+
+    private func arrangement(moving ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> (target: Int, cards: [Card], sources: Set<Int>)? {
+        let requested = Set(ids)
+        let places = requested.compactMap { locations[$0] }.sorted { ($0.column, $0.row) < ($1.column, $1.row) }
+        return columns.index(id: destination.collectionID).flatMap { target in
+            let (column, moved) = (columns[target], places.map { columns[$0.column].cards[$0.row] })
+            let arriving = places.count { $0.column != target }
+            let isKnown = !requested.isEmpty && places.count == requested.count
+            let fits = arriving == 0 || column.capacity.map { column.cards.count + arriving <= $0 } ?? true
+            let isAllowed = zip(places, moved).allSatisfy { place, card in allows(card, columns[place.column].id, column.id) }
+            return (isKnown && fits && isAllowed ? column.cards.receiving(moved, at: destination.position) : nil).map { (target, $0, Set(places.map(\.column))) }
+        }
+    }
+}
+
+extension Board: Sendable where Card: Sendable {}

@@ -1,0 +1,91 @@
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendable {
+    private let outline: Outline<Item>
+    private let canActivate: (Item) -> Bool
+    private let activate: (Item) -> Void
+    private let row: (Item, Bool) -> Row
+    @Binding private var highlighted: Item.ID?
+    @Binding private var expanded: Set<Item.ID>
+
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var hovered: Item.ID?
+    @State private var visibleCount = 1
+    @State private var isScrolling = false
+    @State private var position = ScrollPosition(idType: Item.ID.self)
+
+    public init(
+        _ outline: Outline<Item>, highlighted: Binding<Item.ID?>, expanded: Binding<Set<Item.ID>> = .constant([]), canActivate: @escaping (Item) -> Bool = { _ in true },
+        activate: @escaping (Item) -> Void, @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
+    ) {
+        self.outline = outline
+        self.canActivate = canActivate
+        self.activate = activate
+        self.row = row
+        _highlighted = highlighted
+        _expanded = expanded
+    }
+
+    public var body: some View {
+        let rows = outline.visible(expanded: expanded)
+        let reachable = rows.filter { row in row.isBranch || canActivate(row.item) }.map(\.id)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) { ForEach(rows) { entry in cell(entry, isReachable: entry.isBranch || canActivate(entry.item)) } }.scrollTargetLayout().padding(
+                theme.spacing.xs)
+        }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onScrollTargetVisibilityChange(
+            idType: Item.ID.self
+        ) { ids in visibleCount = max(1, ids.count) }.focusable(isEnabled && !reachable.isEmpty).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
+            navigate(press, reachable: reachable)
+        }.onKeyPress(keys: [.return, .space], phases: .down) { press in
+            let target = press.heldModifiers.isEmpty ? highlighted.flatMap { outline[$0] } : nil
+            return target.map { row in
+                choose(row)
+                return .handled
+            } ?? .ignored
+        }.onChange(of: reachable) { previous, current in highlighted = RovingFocus.reconcile(in: current, current: highlighted, previousOrder: previous) }.onChange(of: highlighted, initial: true) {
+            _, current in
+            switch current {
+            case let id? where id != hovered: position.scrollTo(id: id)
+            case .some, nil: ()
+            }
+        }.accessibilityElement(children: .contain)
+    }
+
+    private func cell(_ entry: Outline<Item>.Row, isReachable: Bool) -> some View {
+        let (turn, state) = expanded.contains(entry.id) ? (Angle.degrees(90), Text(.expanded)) : (.zero, Text(.collapsed))
+        return HStack(spacing: 0) {
+            outline.isFlat
+                ? nil
+                : Image(systemName: "chevron.forward").font(theme.typography.caption.weight(.semibold)).foregroundStyle(theme.colors.secondary).rotationEffect(turn).frame(width: theme.spacing.lg)
+                    .opacity(entry.isBranch ? 1 : 0).accessibilityHidden(true)
+            row(entry.item, highlighted == entry.id)
+        }.padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).contentShape(.rect).onTapGesture { choose(entry) }.allowsWindowActivationEvents().onRestFilteredHover(
+            suppress: isScrolling || !isReachable
+        ) { phase in
+            hovered = phase == .ended ? nil : entry.id
+            highlighted = hovered ?? highlighted
+        }.accessibilityElement(children: .contain).accessibilityAddTraits(.isButton).accessibilityAction { choose(entry) }.accessibilityValue(state, isEnabled: entry.isBranch).disabled(!isReachable)
+            .id(entry.id)
+    }
+
+    private func navigate(_ press: KeyPress, reachable: [Item.ID]) -> KeyPress.Result {
+        let axes: Axis.Set = outline.isFlat ? .vertical : [.horizontal, .vertical]
+        let delta = press.heldModifiers.isEmpty ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: visibleCount) : nil
+        return delta.map { delta in
+            (highlighted, expanded) = outline.stepping(delta, from: highlighted, expanded: expanded, where: canActivate)
+            return .handled
+        } ?? .ignored
+    }
+
+    private func choose(_ row: Outline<Item>.Row) {
+        switch (isEnabled, row.isBranch) {
+        case (true, true): expanded[contains: row.id].toggle()
+        case (true, false) where canActivate(row.item): activate(row.item)
+        case (true, false), (false, _): ()
+        }
+    }
+}

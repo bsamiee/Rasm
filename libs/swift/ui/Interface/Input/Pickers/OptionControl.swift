@@ -154,7 +154,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     private let title: LocalizedStringResource
     private let items: [OptionItem<ID>]
-    private let hierarchy: ListHierarchy<OptionItem<ID>>
+    private let hierarchy: Outline<OptionItem<ID>>
     private let selection: OptionSelection<ID>
     private let presentation: OptionPresentation
     private let emptyPrompt: LocalizedStringResource
@@ -178,7 +178,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     ) {
         self.title = title
         self.items = items
-        hierarchy = ListHierarchy(items, children: \.children)
+        hierarchy = Outline(items, children: \.children)
         self.selection = selection
         self.presentation = presentation
         self.emptyPrompt = emptyPrompt ?? LocalizedStringResource("Select", bundle: .module)
@@ -187,7 +187,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     private var dropdownPresentation: Binding<Bool> { Binding(get: { dropdown == .open }, set: { shown in dropdown = shown ? .open : dropdown == .open ? .closed : dropdown }) }
 
-    private var leaves: [OptionItem<ID>] { hierarchy.rows.values.lazy.filter { !$0.isBranch }.map(\.item) }
+    private var leaves: [OptionItem<ID>] { hierarchy.rows.lazy.filter { !$0.isBranch }.map(\.item) }
 
     private var selectedItems: [OptionItem<ID>] {
         let selected = selection.selectedIDs
@@ -258,7 +258,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     @ContentBuilder private var segmented: some View {
         switch selection {
-        case .single(let binding) where hierarchy.rows[binding.wrappedValue]?.isBranch == false:
+        case .single(let binding) where hierarchy[binding.wrappedValue]?.isBranch == false:
             Picker(selection: Binding(get: { binding.wrappedValue }, set: { id, transaction in activate(id, transaction: transaction) })) {
                 ForEach(leaves) { item in
                     HStack {
@@ -373,20 +373,19 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             search
             showsTokens ? tokenStrip : nil
 
-            SelectableList(
-                matches ?? items, selection: .activation(selected: selected), selectionKey: \.id, children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
-                isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight ?? theme.panels.fallbackSize.height, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) },
-                onSelectAll: selection.allowsMultiple ? { @MainActor @Sendable in selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil
-            ) { item, selected, highlighted in
-                CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted) {
+            ListBox(matches.map { Outline($0) } ?? hierarchy, highlighted: $highlightedID, expanded: $expanded, canActivate: canActivate, activate: { activate($0.id, dismiss: dismiss) }) {
+                item, isHighlighted in
+                CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected.contains(item.id), isHighlighted: isHighlighted) {
                     HStack(spacing: theme.spacing.xs) {
-                        Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected ? 1 : 0).accessibilityHidden(true)
+                        Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected.contains(item.id) ? 1 : 0).accessibilityHidden(true)
                         item.icon.map { Glyph($0).font(theme.typography.callout) }
                     }
-                } accessory: {
+                } trailing: {
                     accessory(item)
-                }
-            }
+                }.disabled(!isEnabledInHierarchy(item))
+            }.fittedScrollHeight(maxHeight: maxHeight ?? theme.panels.fallbackSize.height).onCommand(
+                #selector(NSResponder.selectAll(_:)),
+                perform: selection.allowsMultiple ? { _ = selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil)
 
             switch (bulk, clearLabel) {
             case (nil, nil): EmptyView()
@@ -441,7 +440,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         return matcher.isEmpty
             ? nil
             : matcher.ranked(leaves) { item in
-                let ancestry = hierarchy.ancestors(of: item.id).compactMap { hierarchy.rows[$0]?.item.title.resolved(in: locale) }
+                let ancestry = hierarchy.ancestors(of: item.id).compactMap { hierarchy[$0]?.item.title.resolved(in: locale) }
                 return SearchableCandidate(title: item.title.resolved(in: locale), keywords: item.keywords + ancestry, subtitle: item.subtitle?.resolved(in: locale))
             }
     }
@@ -483,14 +482,14 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     // --- [SELECTION]
 
-    private func isEnabledInHierarchy(_ item: OptionItem<ID>) -> Bool { !item.isDisabled && !hierarchy.ancestors(of: item.id).contains { hierarchy.rows[$0]?.item.isDisabled == true } }
+    private func isEnabledInHierarchy(_ item: OptionItem<ID>) -> Bool { !item.isDisabled && !hierarchy.ancestors(of: item.id).contains { hierarchy[$0]?.item.isDisabled == true } }
 
     private func isAvailable(_ item: OptionItem<ID>) -> Bool { item.children == nil && isEnabledInHierarchy(item) }
 
     private func canActivate(_ item: OptionItem<ID>) -> Bool { isEnabled && isAvailable(item) && selection.canSelect(item.id) }
 
     private func activate(_ id: ID, dismiss: Bool = false, transaction: Transaction = .init()) {
-        switch hierarchy.rows[id] {
+        switch hierarchy[id] {
         case let row? where canActivate(row.item):
             selection.toggle(id, transaction: transaction)
             switch (dropdown, selection) {
@@ -517,15 +516,15 @@ extension OptionControl where Accessory == EmptyView {
 }
 
 private struct OptionMenuRows<ID: Hashable & Sendable>: View {
-    let hierarchy: ListHierarchy<OptionItem<ID>>
+    let hierarchy: Outline<OptionItem<ID>>
     let parent: ID?
     let selection: OptionSelection<ID>
     let canActivate: (OptionItem<ID>) -> Bool
     let activate: (ID) -> Void
 
     var body: some View {
-        ForEach(hierarchy.children(of: parent).elements, id: \.self) { id in
-            hierarchy.rows[id].map { entry in
+        ForEach(hierarchy.children(of: parent), id: \.self) { id in
+            hierarchy[id].map { entry in
                 Group {
                     switch entry.item.children {
                     case .some:

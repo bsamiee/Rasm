@@ -120,10 +120,9 @@ struct CommandPaletteView: View {
             switch matches.first {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
-                SelectableList(
-                    matches, selection: .activation(selected: activeID.map { Set([$0]) } ?? []), selectionKey: \.id, isSelectable: { eligible.contains($0.id) }, maxFittedHeight: fittedHeight,
-                    highlightedID: $highlightedID, onActivate: { command in onSelect(command.id) }
-                ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.surfaceShape(.panel))
+                ListBox(Outline(matches), highlighted: $highlightedID, canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }) { command, isHighlighted in
+                    commandRow(command, isSelected: activeID == command.id, isHighlighted: isHighlighted)
+                }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
         }.onExitCommand(perform: onDismiss).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }
             .padding(.top, theme.spacing.xxl)
@@ -150,8 +149,7 @@ struct CommandPaletteView: View {
         SearchField(configuration.placeholder, text: $query).font(theme.typography.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onKeyPress(
             keys: [.upArrow, .downArrow], phases: [.down, .repeat]
         ) { press in
-            let direction: RovingDelta = press.key == .upArrow ? .up : .down
-            let next = press.modifiers.isEmpty ? direction.listTarget(in: eligible, current: highlightedID) : nil
+            let next = press.modifiers.isEmpty ? RovingFocus.step(in: eligible, current: highlightedID, offset: press.key == .upArrow ? -1 : 1) : nil
             highlightedID = next ?? highlightedID
             return next == nil ? .ignored : .handled
         }

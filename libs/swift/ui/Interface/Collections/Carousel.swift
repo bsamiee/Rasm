@@ -1,153 +1,138 @@
 internal import Algorithms
-internal import ConcurrencyExtras
+internal import Clocks
 internal import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Carousel<Item: Identifiable, ItemContent: View>: View {
+@MemberwiseInit(.public) public struct CarouselMetrics: Codable, Hashable, Sendable {
+    public var spacing: CGFloat = 12
+    public var peek: CGFloat = 0
+    public var neighborScale: CGFloat = 1
+    public var neighborOpacity: Double = 1
+}
+
+public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: Sendable {
     private struct Advance: Equatable {
         let from: Item.ID
-        let to: Item.ID
         let interval: Duration
     }
 
     private let items: [Item]
-    private let selection: Binding<Item.ID?>?
     private let axis: Axis
-    private let spacing: CGFloat?
-    private let showsIndicator: Bool
-    private let showsArrows: Bool
     private let boundary: RovingBoundary
-    private let advanceInterval: Duration?
-    private let itemContent: (Item) -> ItemContent
+    private let interval: Duration?
+    private let content: (Item) -> Content
+    @Binding private var selection: Item.ID?
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
+    @Environment(\.accessibilityPlayAnimatedImages) private var playsMotion
+    @Environment(\.continuousClock) private var clock
     @FocusState private var isFocused: Bool
-    @State private var localSelection: Item.ID?
     @State private var isHovered = false
-    @State private var phase = ScrollPhase.idle
+    @State private var isScrolling = false
+    @State private var isPlaying = true
 
     public init(
-        _ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>? = nil, axis: Axis = .horizontal, spacing: CGFloat? = nil, showsIndicator: Bool = true, showsArrows: Bool = true,
-        boundary: RovingBoundary = .clamp, advanceInterval: Duration? = nil, @ContentBuilder content: @escaping (Item) -> ItemContent
+        _ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>, axis: Axis = .horizontal, boundary: RovingBoundary = .clamp, advancingEvery interval: Duration? = nil,
+        @ContentBuilder content: @escaping (Item) -> Content
     ) {
         self.items = items.uniqued(on: \.id)
-        self.selection = selection
         self.axis = axis
-        self.spacing = spacing.flatMap { gap in gap.isFinite ? max(0, gap) : nil }
-        self.showsIndicator = showsIndicator
-        self.showsArrows = showsArrows
         self.boundary = boundary
-        self.advanceInterval = advanceInterval.flatMap { $0 > .zero ? $0 : nil }
-        itemContent = content
+        self.interval = interval
+        self.content = content
+        _selection = selection
     }
 
     public var body: some View {
-        let (axes, cross): (Axis.Set, Axis) = axis == .horizontal ? (.horizontal, .vertical) : (.vertical, .horizontal)
-        let ids = items.map(\.id)
-        let chosen = selection ?? $localSelection
-        let index = chosen.wrappedValue.flatMap { ids.firstIndex(of: $0) } ?? 0
-        let current = items.isEmpty ? nil : items[index].id
-        let position = Binding<Item.ID?>(
-            get: { current },
-            set: { id in
-                switch id {
-                case let id? where ids.contains(id): chosen.wrappedValue = id
-                default: break
-                }
-            })
-        let gap = spacing ?? theme.spacing.md
-        let pages = ForEach(items) { item in itemContent(item).containerRelativeFrame(axes) }
-        let canPage = isEnabled && ids.count > 1
-        let controlsVisible = canPage && (isHovered || isFocused)
-        let nextAdvance = automaticAdvance(from: current, in: ids, enabled: canPage)
-
-        AnyLayout(along: cross, spacing: theme.spacing.sm) {
-            ScrollView(axes) {
-                switch axis {
-                case .horizontal: LazyHStack(spacing: gap) { pages }.scrollTargetLayout()
-                case .vertical: LazyVStack(spacing: gap) { pages }.scrollTargetLayout()
-                }
-            }.scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne)).scrollPosition(id: position).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: axes).focusable(canPage)
-                .focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused).onRovingMoveCommand(axes: axes) { move($0, from: current, in: ids, selection: chosen) }
-                .onScrollPhaseChange { _, next in phase = next }.onRestFilteredHover(suppress: !isEnabled) { isHovered = $0 != .ended }.overlay {
-                    showsArrows ? arrows(visible: controlsVisible, current: current, ids: ids, selection: chosen) : nil
-                }.accessibilityScrollAction { edge in
-                    let direction: RovingDelta =
-                        switch edge {
-                        case .top: .up
-                        case .bottom: .down
-                        case .leading: .left
-                        case .trailing: .right
+        let metrics = theme.carousel
+        let paging = axis.paging
+        let index = items.firstIndex { $0.id == selection } ?? 0
+        AnyLayout(along: paging.cross, spacing: theme.spacing.sm) {
+            ScrollView(paging.axes) {
+                AnyLayout(along: axis, spacing: metrics.spacing) {
+                    ForEach(items) { item in
+                        content(item).frame(maxWidth: .infinity, maxHeight: .infinity).containerRelativeFrame(paging.axes).scrollTransition(axis: axis) { page, phase in
+                            let (scale, opacity) = phase.isIdentity ? (1, 1) : (metrics.neighborScale, metrics.neighborOpacity)
+                            return page.scaleEffect(scale).opacity(opacity)
                         }
-                    _ = move(direction, from: current, in: ids, selection: chosen)
-                }
-
-            showsIndicator ? PageIndicator(page: Binding(get: { index + 1 }, set: { page in select(ids[page - 1], in: chosen) }), pageCount: ids.count, axis: axis) : nil
-        }.correcting(chosen, to: current).task(id: nextAdvance) {
-            switch nextAdvance {
-            case let advance?:
-                switch await Result(catching: { try await Task.sleep(for: advance.interval) }) {
-                case .success where !Task.isCancelled && chosen.wrappedValue == advance.from: select(advance.to, in: chosen)
-                case .success, .failure: break
-                }
-            case nil: break
+                    }
+                }.fixedSize(horizontal: axis == .vertical, vertical: axis == .horizontal).scrollTargetLayout()
+            }.contentMargins(paging.margins, metrics.peek, for: .scrollContent).scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne)).scrollPosition(id: $selection).scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: paging.axes).focusable(isEnabled && items.count > 1).focused($isFocused).onRovingMoveCommand(axes: paging.axes, perform: move)
+                .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onHover { isHovered = $0 }.overlay { arrows }.accessibilityScrollAction { edge in
+                    turn(by: edge == .top || edge == .leading ? -1 : 1)
+                }.accessibilityScrollStatus(Text("Page \(index + 1) of \(items.count)", bundle: .module), isEnabled: items.count > 1)
+            HStack(spacing: theme.spacing.xs) {
+                PageIndicator(page: Binding(get: { index + 1 }, set: { page in select(items[page - 1].id) }), count: items.count, axis: axis)
+                interval.map { _ in playback }
+            }
+        }.task(id: advance(from: items.isEmpty ? nil : items[index].id)) {
+            switch advance(from: items.isEmpty ? nil : items[index].id) {
+            case let next? where (try? await clock.sleep(for: next.interval)) != nil: turn(by: 1, wrapping: true)
+            case .some, nil: break
             }
         }.accessibilityElement(children: .contain)
     }
 
-    private func arrows(visible: Bool, current: Item.ID?, ids: [Item.ID], selection: Binding<Item.ID?>) -> some View {
-        let previous = RovingFocus.step(in: ids, current: current, offset: -1, boundary: boundary).flatMap { $0 == current ? nil : $0 }
-        let next = RovingFocus.step(in: ids, current: current, offset: 1, boundary: boundary).flatMap { $0 == current ? nil : $0 }
-        let previousSymbol = axis == .horizontal ? "chevron.backward" : "chevron.up"
-        let nextSymbol = axis == .horizontal ? "chevron.forward" : "chevron.down"
-
-        return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: previousSymbol) {
-                switch previous {
-                case let id?: select(id, in: selection)
-                case nil: break
-                }
-            }.disabled(previous == nil)
-            Spacer(minLength: 0)
-            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: nextSymbol) {
-                switch next {
-                case let id?: select(id, in: selection)
-                case nil: break
-                }
-            }.disabled(next == nil)
-        }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(visible ? 1 : 0).disabled(!visible).allowsHitTesting(visible).accessibilityHidden(!visible).motionAnimation(
-            theme.motion.animation(.snappy), value: visible)
+    private var playback: some View {
+        let (title, symbol) = isPlaying ? (LocalizedStringResource.pause, "pause.fill") : (.play, "play.fill")
+        return Button(title, systemImage: symbol) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless)
     }
 
-    private func move(_ delta: RovingDelta, from current: Item.ID?, in ids: [Item.ID], selection: Binding<Item.ID?>) -> Bool {
-        let destination: Item.ID? =
+    private var arrows: some View {
+        let isVisible = isEnabled && items.count > 1 && (isHovered || isFocused)
+        return AnyLayout(along: axis, spacing: theme.spacing.sm) {
+            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: axis.paging.previous) { turn(by: -1) }.disabled(target(by: -1) == nil)
+            Spacer(minLength: 0)
+            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: axis.paging.next) { turn(by: 1) }.disabled(target(by: 1) == nil)
+        }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).motionAnimation(.snappy, value: isVisible)
+    }
+
+    // --- [PAGING]
+
+    private func advance(from current: Item.ID?) -> Advance? {
+        let isHeld = !isPlaying || isHovered || isFocused || isScrolling || isSpoken || !playsMotion || renderActivity.isPaused || !motionPolicy.permitsMotion
+        return isEnabled && !isHeld && items.count > 1 ? current.flatMap { current in interval.map { Advance(from: current, interval: $0) } } : nil
+    }
+
+    private func target(by offset: Int, wrapping: Bool = false) -> Item.ID? {
+        let ids = items.map(\.id)
+        let current = selection ?? ids.first
+        return RovingFocus.step(in: ids, current: current, offset: offset, boundary: wrapping ? .wrap : boundary).flatMap { $0 == current ? nil : $0 }
+    }
+
+    private func turn(by offset: Int, wrapping: Bool = false) { select(target(by: offset, wrapping: wrapping)) }
+
+    private func select(_ id: Item.ID?) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { selection = id ?? selection } }
+
+    private func move(_ delta: RovingDelta) -> Bool {
+        let next: Item.ID? =
             switch delta {
-            case .left, .up: RovingFocus.step(in: ids, current: current, offset: -1, boundary: boundary)
-            case .right, .down: RovingFocus.step(in: ids, current: current, offset: 1, boundary: boundary)
-            case .home: ids.first
-            case .end: ids.last
+            case .left, .up: target(by: -1)
+            case .right, .down: target(by: 1)
+            case .home: items.first?.id
+            case .end: items.last?.id
             case .pageUp, .pageDown: nil
             }
-        switch (isEnabled, destination) {
-        case (true, let target?) where target != current:
-            select(target, in: selection)
-            return true
-        default: return false
-        }
+        select(next)
+        return next != nil
     }
+}
 
-    private func select(_ id: Item.ID, in selection: Binding<Item.ID?>) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { selection.wrappedValue = id } }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private func automaticAdvance(from current: Item.ID?, in ids: [Item.ID], enabled: Bool) -> Advance? {
-        let paused = isHovered || isFocused || phase != .idle || renderActivity.isPaused || !motionPolicy.permitsMotion
-        return switch (enabled && !paused, advanceInterval, current) {
-        case (true, let interval?, let id?): RovingFocus.step(in: ids, current: id, offset: 1, boundary: .wrap).map { Advance(from: id, to: $0, interval: interval) }
-        default: nil
+extension Axis {
+    fileprivate var paging: (axes: Axis.Set, cross: Axis, margins: Edge.Set, previous: String, next: String) {
+        switch self {
+        case .horizontal: (.horizontal, .vertical, .horizontal, "chevron.backward", "chevron.forward")
+        case .vertical: (.vertical, .horizontal, .vertical, "chevron.up", "chevron.down")
         }
     }
 }

@@ -106,7 +106,7 @@ public struct SurfaceButtonStyle: ButtonStyle {
         ).frame(minWidth: target, minHeight: target)
         return Group {
             switch appearance.resting {
-            case nil, .some(.selection):
+            case nil, .some(.wash):
                 label.background { (appearance.wash ?? appearance.resting).map { tier in SwiftUI.Color.clear.surface(tier, in: outline).allowsHitTesting(false).accessibilityHidden(true) } }
             case let tier?: label.surface(tier, in: outline)
             }
