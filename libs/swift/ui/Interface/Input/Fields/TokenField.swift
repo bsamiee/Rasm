@@ -38,15 +38,18 @@ struct TokenList<Token: Hashable> {
     func title(of entry: Any) -> String? { (entry as? Entry).map { entry in label(entry.token) } ?? entry as? String }
 
     func admitting(_ candidates: [Any], after tokens: [Token] = []) -> (entries: [Entry], refusal: Refusal?) {
-        candidates.reduce((entries: [], refusal: nil)) { (state: (entries: [Entry], refusal: Refusal?), candidate: Any) -> (entries: [Entry], refusal: Refusal?) in
-            let known = tokens + state.entries.map(\.token)
-            return switch candidate as? Entry {
-            case nil: (state.entries, .unreadable(title(of: candidate) ?? ""))
-            case let entry? where known.contains(entry.token): (state.entries, .repeated(label(entry.token)))
-            case .some where known.count >= limit ?? .max: (state.entries, .full(known.count))
-            case let entry?: (state.entries + [entry], state.refusal)
+        let start: (entries: [Entry], refusal: Refusal?, known: Set<Token>) = ([], nil, Set(tokens))
+        let read = candidates.reduce(into: start) { state, candidate in
+            switch candidate as? Entry {
+            case nil: state.refusal = .unreadable(title(of: candidate) ?? "")
+            case let entry? where state.known.contains(entry.token): state.refusal = .repeated(label(entry.token))
+            case .some where state.known.count >= limit ?? .max: state.refusal = .full(state.known.count)
+            case let entry?:
+                state.entries.append(entry)
+                state.known.insert(entry.token)
             }
         }
+        return (read.entries, read.refusal)
     }
 
     func finished(_ entries: [Any], in text: String) -> [Any] {
