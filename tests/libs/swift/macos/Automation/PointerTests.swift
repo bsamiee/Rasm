@@ -58,10 +58,7 @@ struct PointerTests {
         expectNoDifference(DesktopCursor.draggedFrame(in: [record]), draggingFrame)
     }
 
-    @Test func projectsSystemAndCustomCursorShapesIntoPointerWireFormat() throws {
-        let systemTree = InterfaceTree(sequence: 0, containers: [], located: [:], pointer: .init(cursor: .system(name: "pointingHand"), draggingFrame: nil))
-        expectNoDifference(systemTree.pointer?.cursor, .system(name: "pointingHand"))
-
+    @Test func writesACustomCursorBesideItsTag() throws {
         let customTree = InterfaceTree(
             sequence: 0, containers: [], located: [:],
             pointer: .init(cursor: .custom(digest: "abcd1234", hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)), draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40)))

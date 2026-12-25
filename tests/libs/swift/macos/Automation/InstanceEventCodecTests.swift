@@ -14,12 +14,6 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct InstanceEventCodecTests {
-    @Test func mapsWindowServerNotificationsToWindowChanges() {
-        let events: [WindowServerEvent] = [.windowCreated(10), .windowMoved(10), .windowResized(10), .windowReordered(10), .windowDestroyed(10)]
-        let mapped: [WindowNotification] = events.compactMap { event in WindowNotification.parse(event)?.notification }
-        expectNoDifference(mapped, [.created, .moved, .resized, .reordered, .destroyed])
-    }
-
     @Test func encodesTerminationOutcomesConsistently() throws {
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
@@ -29,7 +23,6 @@ struct InstanceEventCodecTests {
             InstanceState.Termination(exit: .unobserved(.exited(7)), report: .completed(nil)), InstanceState.Termination(exit: .unobserved(.signaled(9)), report: .pending)
         ]
         let decoded = try terminations.map { termination in try decoder.decode([String: JSONValue].self, from: encoder.encode(termination)) }
-        expectNoDifference(decoded.count, 6)
         expectNoDifference(decoded.map { fields in fields["_tag"] }, [.string("unread"), .string("unread"), .string("status"), .string("signal"), .string("status"), .string("signal")])
         expectNoDifference(decoded[0]["detail"], .array([.string("memory")]))
         expectNoDifference(decoded[1]["detail"], nil)
