@@ -46,7 +46,7 @@ public struct FindQuery: Hashable, Sendable {
         let limit: Duration
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.utf8.elementsEqual(rhs.pattern.utf8) && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.utf8.elementsEqual(rhs.pattern.utf8) && lhs.text.hasSameBytes(as: rhs.text)
         }
     }
 
@@ -99,7 +99,7 @@ public struct FindQuery: Hashable, Sendable {
 
     func presentation(in text: String, selections: [NSRange]) -> Presentation? {
         currentSearch.flatMap { search in
-            let current = options.contains(.inSelection) ? search.input == input(for: text, ranges: selections) : search.input.text.utf8.elementsEqual(text.utf8)
+            let current = options.contains(.inSelection) ? search.input == input(for: text, ranges: selections) : search.input.text.hasSameBytes(as: text)
             return current ? Presentation(matches: search.matches, active: selectedIndex.map { search.matches[$0] }) : nil
         }
     }
@@ -117,7 +117,7 @@ public struct FindQuery: Hashable, Sendable {
         let ranges = lastSearch.flatMap { search in
             let prior = search.input
             let sameScope = prior.options.contains(.inSelection) == options.contains(.inSelection)
-            return sameScope ? prior.ranges.map { prior.text.utf8.elementsEqual(text.utf8) ? $0 : [] } : nil
+            return sameScope ? prior.ranges.map { prior.text.hasSameBytes(as: text) ? $0 : [] } : nil
         }
         let input = input(for: text, ranges: ranges)
         publish(resolve(input))
@@ -412,6 +412,8 @@ extension FindReplacePanel {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension String { fileprivate func hasSameBytes(as other: String) -> Bool { isTriviallyIdentical(to: other) || utf8.elementsEqual(other.utf8) } }
 
 extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
 

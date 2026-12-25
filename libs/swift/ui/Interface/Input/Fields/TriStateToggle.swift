@@ -94,7 +94,7 @@ public struct TriStateToggle<Label: View>: View {
 
     public init(state: Binding<SelectionState>, presentation: ControlTogglePresentation = .checkbox, @ContentBuilder label: () -> Label) {
         self.presentation = presentation
-        sources = SelectionState.bridgedSources(for: state)
+        sources = [state.isAnySelected, state.isAllSelected]
         self.label = label()
     }
 
@@ -147,11 +147,14 @@ extension SelectionState {
         }
     }
 
-    fileprivate static func bridgedSources(for state: Binding<Self>) -> [Binding<Bool>] {
-        [
-            Binding(get: { state.wrappedValue != .unselected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected }),
-            Binding(get: { state.wrappedValue == .selected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected })
-        ]
+    fileprivate var isAnySelected: Bool {
+        get { self != .unselected }
+        set { self = newValue ? .selected : .unselected }
+    }
+
+    fileprivate var isAllSelected: Bool {
+        get { self == .selected }
+        set { self = newValue ? .selected : .unselected }
     }
 }
 
