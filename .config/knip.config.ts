@@ -2,7 +2,7 @@ import { basename, dirname, join, matchesGlob, relative, resolve } from 'node:pa
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { ModLayout } from '@rasm/claude-mods/plugin/layout';
+import { PluginLayout } from '@rasm/claude-mods/plugin/layout';
 import { modVite } from '@rasm/claude-mods/plugin/vite.node';
 import { CodegenModule } from '@rasm/nx/codegen-module';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -42,7 +42,7 @@ const configuration = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile] = NxWorkspace.MANIFESTS;
-    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: ModLayout.manifest, generators: CodegenModule.file, hostingConfigs: 'hosting.config.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
+    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: PluginLayout.manifest, generators: CodegenModule.file, hostingConfigs: 'hosting.config.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
     const [nxConfig, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
@@ -65,7 +65,7 @@ const configuration = Effect.gen(function* () {
     const claudeEntries = yield* Effect.forEach(
         claudeManifests,
         Effect.fnUntraced(function* (manifest) {
-            const directory = join(workspaceRoot, manifest, relative(ModLayout.manifest, '.'));
+            const directory = join(workspaceRoot, manifest, relative(PluginLayout.manifest, '.'));
             const owner = workspaceOf(NxWorkspace.relativize(workspaceRoot, directory));
             const entries = yield* modVite.readEntries(directory);
             return [owner, { entry: entries.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), join(directory, source))) }] as const;
@@ -155,7 +155,7 @@ const configuration = Effect.gen(function* () {
         treatTagHintsAsErrors: true,
 
         ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
-        ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', ModLayout.module],
+        ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', PluginLayout.module],
         ignoreIssues: Record.fromIterableWith(Record.keys(Record.filter(manifests, ({ imports = {} }) => Record.keys(imports).some((row) => row.includes('?')))), (root) => [join(root, packageFile), ['subpaths' as const]]),
 
         compilers: {

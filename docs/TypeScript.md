@@ -166,7 +166,7 @@ export default vitestConfig(import.meta.dirname, {
 - `appTest(serve)` of `@rasm/testing/playwright/app-test` starts an app once per worker, and a line the app writes is a problem too
 
 [RUNS]:
-- Node projects load `global-setup.ts` and `setup.ts` of their package, and each test file runs in a fork of its own
+- Node projects load `global-setup.ts` and `setup.ts` of their package, or the module its `imports` name as `#/global-setup` or `#/setup`, and each test file runs in a fork of its own
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness
 - Tests and hooks have 30 seconds, and 5 minutes in packages declaring `testcontainers`, whose first run pulls an image
