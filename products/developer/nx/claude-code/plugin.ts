@@ -4,21 +4,21 @@ import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, Schema } from 'effect';
-import { Manifest } from '#/manifest';
+import { ClaudeCodeManifest } from '#/manifest';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: `**/${Manifest.file}`,
-    options: Schema.Struct({ outputPath: Plugin.outputPath, marketplace: Manifest.MarketplaceFile }),
+    glob: `**/${ClaudeCodeManifest.file}`,
+    options: Schema.Struct({ outputPath: Plugin.outputPath, marketplace: ClaudeCodeManifest.MarketplaceFile }),
     technology: 'claude-code',
     versionActions: true,
     nodes:
         (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, pack, install }) =>
         (file) =>
-            Effect.map(NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot }), ({ name, version }) => {
-                const root = Manifest.root(file);
+            Effect.map(NxWorkspace.decodeFile(ClaudeCodeManifest.Json, file, { root: workspaceRoot }), ({ name, version }) => {
+                const root = ClaudeCodeManifest.root(file);
                 const registered = isProject(root);
                 const built = [targetName('build')];
                 return {

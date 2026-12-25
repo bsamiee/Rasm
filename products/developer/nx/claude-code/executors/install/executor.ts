@@ -5,7 +5,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String } from 'effect';
-import { Manifest } from '#/manifest';
+import { ClaudeCodeManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -29,15 +29,15 @@ const install = executor(
     function* ({ marketplace, __unparsed__ }, { host, project, root, sources, nxJsonConfiguration }) {
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
         const manifest = yield* Effect.fromOption(
-            Array.findFirst(Array.sortWith(files, String.length, Order.Number), (file) => posix.join(Manifest.root(file), Manifest.file) === file),
-            () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, project.name),
+            Array.findFirst(Array.sortWith(files, String.length, Order.Number), (file) => posix.join(ClaudeCodeManifest.root(file), ClaudeCodeManifest.file) === file),
+            () => NxError.of({ _tag: 'Missing', expected: ClaudeCodeManifest.file }, project.name),
         );
-        const folder = Manifest.root(manifest);
+        const folder = ClaudeCodeManifest.root(manifest);
         const [{ name }, staged, catalog] = yield* Effect.all([
-            NxWorkspace.decodeFile(Manifest.Json, manifest, { root }),
+            NxWorkspace.decodeFile(ClaudeCodeManifest.Json, manifest, { root }),
             deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry))),
             Option.fromUndefinedOr(marketplace).pipe(
-                Option.map((file) => Effect.map(NxWorkspace.decodeFile(Manifest.Marketplace, file, { root }), (stated) => ({ name: stated.name, file: path.resolve(root, file) }))),
+                Option.map((file) => Effect.map(NxWorkspace.decodeFile(ClaudeCodeManifest.Marketplace, file, { root }), (stated) => ({ name: stated.name, file: path.resolve(root, file) }))),
                 Effect.transposeOption,
             ),
         ]);
