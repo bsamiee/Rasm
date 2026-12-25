@@ -1,4 +1,5 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, matchesGlob, resolve } from 'node:path';
 import process from 'node:process';
 import type { Page } from '@playwright/test';
@@ -21,16 +22,22 @@ const RENDERS = /\bTestHost\b[^;]+\bfrom 'effect\/ui\/testing'/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeManifest = Schema.Struct({ name: Schema.NonEmptyString, os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(
-    Schema.fromJsonString,
-    Schema.decodeSync,
-);
+const decodeManifest = Schema.Struct({
+    name: Schema.NonEmptyString,
+    os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    imports: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+}).pipe(Schema.fromJsonString, Schema.decodeSync);
 const locate = (root: string, cache: string) => {
-    const { name, os, devDependencies } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
+    const manifestFile = join(root, 'package.json');
+    const { name, os, devDependencies, imports } = decodeManifest(readFileSync(manifestFile, 'utf-8'));
+    const setupModules = (module: string) => (`#/${module}` in imports ? [createRequire(manifestFile).resolve(`#/${module}`)] : [join(root, `${module}.ts`)].filter(existsSync));
     return {
         root,
         name,
         cacheDir: join(cache, 'vite', 'node_modules', name),
+        globalSetup: setupModules('global-setup'),
+        setupFiles: setupModules('setup'),
         startsContainers: Record.keys(devDependencies).some((dependency) => /^(?:@testcontainers\/|testcontainers$)/v.test(dependency)),
         supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`),
     };
@@ -55,7 +62,7 @@ const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfig
               project,
           );
 
-const suiteProjects = ({ root, name, cacheDir, startsContainers }: ReturnType<typeof locate>, { node = {}, browser: page = {}, workers, ...others }: Readonly<Record<string, TestProjectInlineConfiguration>> = {}): readonly TestProjectInlineConfiguration[] => {
+const suiteProjects = ({ root, name, cacheDir, globalSetup, setupFiles, startsContainers }: ReturnType<typeof locate>, { node = {}, browser: page = {}, workers, ...others }: Readonly<Record<string, TestProjectInlineConfiguration>> = {}): readonly TestProjectInlineConfiguration[] => {
     const sources = globSync('**/*.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE });
     const files = sources.filter((file) => file.endsWith('.test.ts'));
     const hosted: Readonly<Record<string, TestProjectInlineConfiguration>> = {
@@ -75,7 +82,6 @@ const suiteProjects = ({ root, name, cacheDir, startsContainers }: ReturnType<ty
     };
     const exclude = Record.values(hosted).flatMap(({ test }) => test?.include ?? []);
     const suites = files.filter((file) => !exclude.some((pattern) => matchesGlob(file, pattern)));
-    const [globalSetup, setupFiles] = ['global-setup.ts', 'setup.ts'].map((file) => [join(root, file)].filter(existsSync));
     const shared = mergeConfig({ test: { name, dir: root, exclude, globalSetup, setupFiles, ...(startsContainers && { testTimeout: CONTAINER_TIMEOUT, hookTimeout: CONTAINER_TIMEOUT }) } }, node);
     return [
         ...(suites.length > 0 ? [shared] : []),
