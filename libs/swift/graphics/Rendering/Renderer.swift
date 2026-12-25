@@ -409,9 +409,12 @@ public final class Renderer: Sendable {
         let device = graph.commandQueue.device
         let history = graph.history
         let placed = try Pass.placing(passes) { transient throws(RenderingError) in try graph.buffer(for: transient) }
+        func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary {
+            try pipelineLibrary(source, device: device, bundle: bundle, fallback: library) { owner throws(RenderingError) in try shared(for: device).pipelineLibrary(bundle: owner) }
+        }
         let attempts = placed.map { pass in
             Result { () throws(RenderingError) -> PreparedPass in
-                switch try prepare(pass.operation, device: device, history: history, library: library, bundle: bundle) {
+                switch try prepare(pass.operation, device: device, history: history, load: load) {
                 case let prepared?: prepared
                 case nil: throw .unmet(.parameters)
                 }
@@ -437,10 +440,11 @@ public final class Renderer: Sendable {
     public func prepare(_ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil) async throws(RenderingError) { _ = try await prepared(passes, on: ring ?? offscreen, bundle: bundle) }
 
     private func prepared(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?) async throws(RenderingError) -> [PreparedPass] {
+        func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary { try Self.pipelineLibrary(source, device: device, bundle: bundle, load: pipelineLibrary(bundle:)) }
         let ready = try await PipelineWaits.retrying { [device] compiling async throws(RenderingError) in
             try RenderingError.checkCancellation()
             let attempts = try compiling.collecting { () throws(RenderingError) in
-                passes.map { pass in Result { () throws(RenderingError) in try Self.prepare(pass.operation, device: device, history: ring.history, library: nil, bundle: bundle) } }
+                passes.map { pass in Result { () throws(RenderingError) in try Self.prepare(pass.operation, device: device, history: ring.history, load: load) } }
             }
             return try attempts.map { attempt throws(RenderingError) in try attempt.get() }
         }
@@ -457,10 +461,9 @@ public final class Renderer: Sendable {
         }
     }
 
-    private static func prepare(_ operation: Pass.Operation, device: any MTLDevice, history: FrameHistory, library: PipelineLibrary?, bundle: ShaderBundle?) throws(RenderingError) -> PreparedPass? {
-        func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary {
-            try pipelineLibrary(source, device: device, bundle: bundle, fallback: library) { owner throws(RenderingError) in try shared(for: device).pipelineLibrary(bundle: owner) }
-        }
+    private static func prepare(
+        _ operation: Pass.Operation, device: any MTLDevice, history: FrameHistory, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary
+    ) throws(RenderingError) -> PreparedPass? {
         switch operation {
         case .compute(let shader, let arguments, let grid):
             let (pipeline, name): (any MTLComputePipelineState, String) =

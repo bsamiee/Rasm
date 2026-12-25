@@ -272,8 +272,9 @@ private struct GrownColor: BitwiseCopyable {
     @Test(.temporaryFolder) func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async throws {
         let device = try GPU.current.device
         let folder = try TemporaryFolder.current.url
+        let (picture, output) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
         let first = try Renderer(device: device, pipelineArchive: folder)
-        _ = try await first.pipelineLibrary().pipeline(for: ComputeRequest("signal_color"))
+        try await first.prepare([ImagePresentation().pass(picture, into: output)])
         try await first.flushPipelineArchive()
         let second = try Renderer(device: device, pipelineArchive: folder)
         _ = try await second.pipelineLibrary().pipeline(for: .vector(into: [.init(.bgra8Unorm)]))
