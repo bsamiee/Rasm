@@ -452,6 +452,7 @@
 
       devSandbox = {
         drivers = isLinux;
+        docker = true;
         programs = [
           "nx"
           "npx"
@@ -535,11 +536,6 @@
             {
               name = "sysctl";
               run = "sudo sysctl -q --system";
-            }
-            {
-              name = "docker";
-              check = "docker info >/dev/null 2>&1";
-              run = "timeout 180 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'";
             }
           ];
           ensure = [

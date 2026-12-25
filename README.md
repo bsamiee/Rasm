@@ -229,7 +229,7 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 ## [08]-[MACHINES]
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
-- Docker clients connect directly to Docker Engine on Linux. On macOS, `DOCKER_HOST` names the agent host's engine over the tailnet
+- Docker clients connect directly to Docker Engine on Linux, and container suites typed on a Mac run on their sandbox's engine
 - Tests that depend on a Docker client receive `DOCKER_*` and `TESTCONTAINERS_*` through the `containers` channel
 - Use `docs/Compute.md` for where a checkout's commands run, sandboxes, shared stores, and machine capacity
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures

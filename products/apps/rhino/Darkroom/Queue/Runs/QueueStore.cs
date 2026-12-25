@@ -63,7 +63,7 @@ internal static class QueueStore {
     private static IO<Store> StoreFor(QueueSettings settings) {
         IO<Option<Store>> current = s_store.ValueIO;
         IO<Store> opened = Open(settings).Transferring(store => s_store.Exchange(_ => Some(store)).Map(_ => store)).Uninterrupted;
-        IO<Store> waiting = (Scopes.Acquired(Session.Waited(token => s_opening.WaitAsync(token).ToUnit()),
+        IO<Store> waiting = (Scopes.Acquired(IO.liftAsync(static env => s_opening.WaitAsync(env.Token).ToUnit()),
             static _ => IO.lift(() => ignore(s_opening.Release()))) >> current.Bind(held => held.Match(
                 Some: IO.pure, None: () => opened))).Bracket();
         return current.Bind(held => held.Match(Some: IO.pure, None: () => waiting));
@@ -101,20 +101,22 @@ internal static class QueueStore {
            select items;
 
     private static IO<Seq<WorkItem<QueueJob, QueueProgress>>> Catalogued(QueueSettings settings) {
-        return (from turn in Scopes.Acquired(Session.Waited(token => s_catalogGate.WaitAsync(token).ToUnit()),
-                static _ => IO.lift(() => ignore(s_catalogGate.Release())))
-                from revision in Revision
-                from now in IO.lift(static () => DarkroomPlugIn.Now)
-                from cached in s_catalog.ValueIO
-                let prior = cached.Filter(held => held.Checked <= now && held.Revision.Database.Created == revision.Database.Created)
-                from items in cached.Filter(held => held.Revision == revision).Match(Some: held => IO.pure(held.Items), None: () =>
-                    from updated in revision.Database == default && revision.Journal == default ? IO.pure(Seq<WorkItem<QueueJob, QueueProgress>>())
-                        : Use(settings, store => store.Run(Items(new WorkFilter(UpdatedSince: prior.Bind(static held => held.Updated)))))
-                    let replaced = toHashSet(updated.Map(static item => item.Id))
-                    from observed in s_catalog.SwapIO(current => Some(Updated(current, revision, now, updated, replaced)))
-                    from woken in IO.lift(() => ignore(s_catalogChanged.Writer.TryWrite(unit)))
-                    select observed.Map(static held => held.Items).IfNone([]))
-                select items).Bracket();
+        IO<Seq<WorkItem<QueueJob, QueueProgress>>> read =
+            (from turn in Scopes.Acquired(IO.liftAsync(static env => s_catalogGate.WaitAsync(env.Token).ToUnit()),
+             static _ => IO.lift(() => ignore(s_catalogGate.Release())))
+             from revision in Revision
+             from now in IO.lift(static () => DarkroomPlugIn.Now)
+             from cached in s_catalog.ValueIO
+             let prior = cached.Filter(held => held.Checked <= now && held.Revision.Database.Created == revision.Database.Created)
+             from items in cached.Filter(held => held.Revision == revision).Match(Some: held => IO.pure(held.Items), None: () =>
+                 from updated in revision.Database == default && revision.Journal == default ? IO.pure(Seq<WorkItem<QueueJob, QueueProgress>>())
+                     : Use(settings, store => store.Run(Items(new WorkFilter(UpdatedSince: prior.Bind(static held => held.Updated)))))
+                 let replaced = toHashSet(updated.Map(static item => item.Id))
+                 from observed in s_catalog.SwapIO(current => Some(Updated(current, revision, now, updated, replaced)))
+                 from woken in IO.lift(() => ignore(s_catalogChanged.Writer.TryWrite(unit)))
+                 select observed.Map(static held => held.Items).IfNone([]))
+             select items).Bracket();
+        return IO.liftAsync(env => Task.Run(() => read.RunAsync(env).AsTask(), env.Token));
 
         static CatalogRead Updated(Option<CatalogRead> current, StoreRevision revision, Instant now,
             Seq<WorkItem<QueueJob, QueueProgress>> updated, HashSet<WorkId> replaced) {

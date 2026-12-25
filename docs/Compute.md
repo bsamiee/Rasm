@@ -240,13 +240,14 @@ Files cross by Git's rules:
 - `[run] github_token = true` serves a GitHub token from memory for one command's lifetime, for Git in steps and commands
 
 [CONTAINERS]:
-- Each sandbox runs its own Docker engine, and `docker` is a linked name, so container suites of a checkout start their containers there
+- `devSandbox.docker` gives each sandbox Forge's Docker engine over Boat's stock one, as suites need the release hosts run
+- `docker` is a linked name, so container suites of a checkout start their containers in its sandbox
 - Suites and their engine share one sandbox, as each request to a distant engine pays a round trip
 - Snapshots keep containers, named volumes and tagged images, and drop Docker's build cache and untagged images
 - Suites pull their images by digest when they run, so no base holds one
 - Containers running at a stop start again at resume, so suites keep their own cleanup
 - Boat pulls each restarted container's registry image again at a resume, so a private or rate-limited registry needs the environment's sign-in
-- Docker answers later than a sandbox reports ready, so setup step `docker` waits on `docker info`
+- Forge's ensure step `docker` starts that engine at a sandbox's first command after each boot, as its Nix store mounts then
 - Use `docs/Infrastructure.md` for container channels and local services
 
 ## [05]-[MACHINES]
