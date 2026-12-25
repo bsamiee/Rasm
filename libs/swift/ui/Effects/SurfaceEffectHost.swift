@@ -77,20 +77,30 @@ struct SurfaceEffectClock: Equatable, Sendable {
 }
 
 struct EffectPlay {
+    private static let mostEvents = 64
+
     let origin: UnitPoint
     let onTap: Bool
     let limit: Int
     let margin: CGFloat
     let effect: ([EffectEvent]) -> EffectChain
 
+    init(origin: UnitPoint, onTap: Bool, limit: Int, margin: CGFloat, effect: @escaping ([EffectEvent]) -> EffectChain) {
+        self.origin = origin
+        self.onTap = onTap
+        self.limit = min(max(0, limit), Self.mostEvents)
+        self.margin = margin
+        self.effect = effect
+    }
+
     var slots: Int {
         func inline(_ events: [EffectEvent]) -> Int { effect(events).resolvedPasses(context: .idle, budget: .full).count(where: \.isInline) }
         let resting = inline([])
-        return resting > 0 ? resting : inline([EffectEvent()]) * max(0, limit)
+        return resting > 0 ? resting : min(inline([EffectEvent()]) * limit, Self.mostEvents)
     }
 
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
-        events.filter { event in effect([event]).animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true }.suffix(max(0, limit))
+        events.filter { event in effect([event]).animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true }.suffix(limit)
     }
 }
 
@@ -295,7 +305,7 @@ extension View {
         _ style: WarpEffect.Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, movesOutline: Bool = true,
         isEnabled: Bool = true
     ) -> some View {
-        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(max(0, limit), RippleRecord.maximumWaveCount), margin: movesOutline ? abs(style.amplitude) : 0) { events in
+        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, RippleRecord.maximumWaveCount), margin: movesOutline ? abs(style.amplitude) : 0) { events in
             let waves = events.map { event in WarpEffect.Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
             return EffectChain.buildExpression(WarpEffect.Ripple(waves: waves, movesOutline: movesOutline))
         }
