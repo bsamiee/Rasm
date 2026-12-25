@@ -475,6 +475,21 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         expectNoDifference(ended.settled(by: window).phase, phase)
     }
 
+    @Test(arguments: [true, false]) func aDragNearTheTopOfAWindowCountsOnceTheWindowFollows(follows: Bool) {
+        var (confirmation, reads) = (DragConfirmation(), 0)
+        let (start, moved) = (ContinuousClock.now, WindowRecord(id: 77, ownerPID: 1, bounds: Self.window.bounds.offsetBy(dx: 200, dy: 0)))
+        let steps: [(phase: InputTriggerPhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
+        let admitted = steps.flatMap { phase, milliseconds in
+            let hover = DragHoverEvent(windowID: 77, cursor: CGPoint(x: 500, y: 110), phase: phase, travel: CGVector(dx: 200, dy: 0), pressed: Self.window)
+            return confirmation.admit(hover, at: start.advanced(by: .milliseconds(milliseconds)), askingEvery: .milliseconds(33)) {
+                reads += 1
+                return follows && milliseconds >= 30 ? moved : Self.window
+            }
+        }
+        expectNoDifference(admitted.map(\.phase), follows ? [.began, .changed, .changed, .ended] : [])
+        expectNoDifference(reads, 3)
+    }
+
     @Test(arguments: [false, true]) func dragSpansMultipleZonesAndComputesDropZonePreview(stacks: Bool) async throws {
         let display = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800)))
         let (double, router, events, stream) = try start(

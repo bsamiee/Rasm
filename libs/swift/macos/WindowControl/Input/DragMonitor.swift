@@ -32,6 +32,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var resizeEdgeTolerance: CGFloat = 6
     public var dragThreshold: CGFloat = 6
     public var speedWindow = Duration.milliseconds(50)
+    public var confirmationInterval = Duration.milliseconds(33)
     public var moveModifiers: Set<Modifier> = [.option]
     public var resizeModifiers: Set<Modifier> = [.command]
     public var spanModifiers: Set<Modifier> = [.shift, .control]
@@ -43,6 +44,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
         resizeEdgeTolerance = max(0, resizeEdgeTolerance)
         dragThreshold = max(0, dragThreshold)
         speedWindow = max(.zero, speedWindow)
+        confirmationInterval = max(.zero, confirmationInterval)
     }
 
     fileprivate func grip(at cursor: CGPoint, flags: CGEventFlags, among windows: [WindowRecord]) -> DragMonitor.Grip? {

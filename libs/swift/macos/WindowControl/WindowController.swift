@@ -87,6 +87,7 @@ public actor WindowController: Service {
     private var eventTapError: WindowControlError?
     private var trackpadError: WindowControlError?
     private var tap: EventTapRouter?
+    private var dragConfirmation = DragConfirmation()
     private var isOnConsole = true
     private var ready: Deferred<Void, WindowControlError>?
     private var multitouch: MultitouchRecognizer?
@@ -627,9 +628,10 @@ public actor WindowController: Service {
             eventTapError = error
             logger.error("\(error)")
         case .input(.eventTapRestored): eventTapError = nil
-        case .input(.dragHover(let hover)) where hover.phase == .ended && !hover.isModifierDrag:
-            let window = hover.windowID.flatMap { id in session.connection.window(id: id.rawValue) }
-            await apply(observations: [.input(.dragHover(hover.settled(by: window)))])
+        case .input(.dragHover(let hover)) where !hover.isModifierDrag:
+            let interval = state.settings.input.eventTap.drag?.confirmationInterval ?? .zero
+            let confirmed = dragConfirmation.admit(hover, at: .now, askingEvery: interval) { hover.windowID.flatMap { id in session.connection.window(id: id.rawValue, reading: []) } }
+            await apply(observations: confirmed.map { hover in .input(.dragHover(hover)) })
         case .windowServer(.secureInputChanged(let isActive)):
             tap?.update { context in context.secureInputActive = isActive }
             await apply(observations: [event])

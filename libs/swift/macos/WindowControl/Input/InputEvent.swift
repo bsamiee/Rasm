@@ -110,6 +110,34 @@ struct DragHoverEvent: Hashable, Sendable {
     }
 }
 
+struct DragConfirmation: Sendable {
+    private enum Stage: Sendable {
+        case confirmed
+        case waiting(began: DragHoverEvent, askedAt: ContinuousClock.Instant?)
+    }
+
+    private var stage = Stage.confirmed
+
+    mutating func admit(_ hover: DragHoverEvent, at now: ContinuousClock.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
+        switch (hover.phase, stage) {
+        case (.began, _) where hover.dragKind == .move:
+            stage = .waiting(began: hover, askedAt: nil)
+            return []
+        case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: return []
+        case (.changed, .waiting(let began, _)), (.ended, .waiting(let began, _)):
+            let settled = hover.settled(by: window())
+            let isFollowed = settled.phase == hover.phase
+            stage = isFollowed || hover.phase == .ended ? .confirmed : .waiting(began: began, askedAt: now)
+            return isFollowed ? [began, settled] : []
+        case (_, .waiting):
+            stage = .confirmed
+            return []
+        case (.ended, .confirmed): return [hover.settled(by: window())]
+        case (_, .confirmed): return [hover]
+        }
+    }
+}
+
 @CasePathable enum InputEvent: Hashable, Sendable {
     case hotKeyAvailabilityChanged
     case eventTapCutOff(until: Duration)
