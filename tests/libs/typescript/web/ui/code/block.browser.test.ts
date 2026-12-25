@@ -135,6 +135,30 @@ it.live(
 );
 
 it.live(
+    'leaves a half-written line without color, colors it once it ends, and draws no other line anew',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.arriving);
+        const readRoles = (index: number) => [...(parts(container, 'CodeBlock-line')[index]?.querySelectorAll<HTMLElement>('[data-syntax]') ?? [])].map(({ dataset: { syntax } }) => syntax);
+        yield* until(() => readRoles(19).includes('keyword'), true);
+        const finishedLines = parts(container, 'CodeBlock-line').slice(0, 20);
+        const observer = yield* Effect.acquireRelease(
+            Effect.sync(() => new MutationObserver(() => undefined)),
+            (mutations) => Effect.sync(() => mutations.disconnect()),
+        );
+        observer.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
+        yield* click('Add');
+        yield* until(() => parts(container, 'CodeBlock-line')[20]?.textContent, 'const text = "ha');
+        yield* Effect.sleep('300 millis');
+        const halfWrittenRoles = readRoles(20);
+        yield* click('Add');
+        yield* until(() => ['keyword', 'string'].every((role) => readRoles(20).includes(role)), true);
+        const redrawnLines = observer.takeRecords().flatMap(({ target }) => finishedLines.filter((line) => line.contains(target)));
+
+        assert.deepStrictEqual([halfWrittenRoles, redrawnLines, parts(container, 'CodeBlock-line').slice(0, 20)], [[], [], finishedLines]);
+    }, Effect.scoped),
+);
+
+it.live(
     'shows the last lines alone and all of them on request',
     Effect.fnUntraced(function* () {
         const { container, focused } = yield* openCase(BlockCases.tail);

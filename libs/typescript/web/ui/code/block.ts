@@ -144,6 +144,11 @@ const getText = Function.memoize((line: Line): string => line.map(([text]) => te
 
 const parseSource = ({ code, language = '', meta }: Pick<typeof Props.Type, 'code' | 'language' | 'meta'>) => (meta === undefined ? { language, code, marks: [] } : { language, ...parseCommentNotation(code) });
 
+const getHighlightArgs = ({ streaming = false, ...props }: typeof Props.Type) => {
+    const { language, code } = parseSource(props);
+    return { language, code: streaming && language !== 'ansi' ? code.slice(0, code.lastIndexOf('\n') + 1) : code };
+};
+
 const reconcileLines = (previousLines: readonly Line[], { language, code }: ReturnType<typeof parseSource>): readonly Line[] =>
     CodeLine.splitLines(code).map((source, index) => {
         const text = language === 'ansi' ? Ansi.toPlainText(source) : source;
@@ -203,16 +208,7 @@ const Block = Html.component({
     model: Schema.Struct({ copyState: CopyState, isExpanded: Schema.Boolean, follows: Schema.Boolean }),
     message: Message,
     reads: { locale: { provider: LocaleProvider, optional: true } },
-    queries: {
-        lines: {
-            query: HighlightCode,
-            args: ({ props }) => {
-                const { language, code } = parseSource(props);
-                return { language, code };
-            },
-            restore: false,
-        },
-    },
+    queries: { lines: { query: HighlightCode, args: ({ props }) => getHighlightArgs(props), restore: false } },
 }).make({
     init: () => ({ copyState: 'idle' as const, isExpanded: false, follows: true }),
     update: {
