@@ -152,15 +152,12 @@ public struct PanelProfile: Equatable, Sendable {
     public var allowsPinning = false
     public var sizing: PanelSizing = .fitted
     public var notchPresentation: NotchPresentation = .expanded
-    public var sharingType: NSWindow.SharingType = .readOnly
 
-    public static func hudOverlay(
-        level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: CornerRadii.Style? = nil, interactive: Bool = false, sharingType: NSWindow.SharingType = .readOnly
-    ) -> Self {
+    public static func hudOverlay(level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: CornerRadii.Style? = nil, interactive: Bool = false) -> Self {
         Self(
             archetype: .hud, level: level, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
             usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
-            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual, sharingType: sharingType)
+            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual)
     }
 
     public var pinned: Self {

@@ -42,6 +42,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public var sheenWidth: Float = 0.2
     public var animationSpeed: Float = 1
     public var cyclesPerSecond: Float?
+    public var framesPerSecond: Float = 30
     public var phaseInTurns: Float?
     public var colorRamp: ColorGradient?
     public var dashPattern: DashPattern?
@@ -134,6 +135,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         glowRadius = glowRadius.flatMap { $0.isFinite ? max(0, $0) : nil }
         sheenWidth = min(1, max(0, sheenWidth))
         railOffset = railOffset.isFinite ? railOffset : 0
+        framesPerSecond = clampedHUDMetric(framesPerSecond, minimum: 1)
     }
 }
 
@@ -141,10 +143,12 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     private let logger = Logger(subsystem: "WindowControl", category: "FocusBorder")
     private var configuration: FocusBorderConfiguration
     private let capabilities: Set<OverlayCapability>
-    private let makeShaderPanel: (SurfaceTransitionConfiguration, NSWindow.SharingType) -> SurfacePanel<FocusBorderShaderView?>
+    private let makeShaderPanel: (SurfaceTransitionConfiguration) -> SurfacePanel<FocusBorderShaderView?>
     private var panel: SurfacePanel<FocusBorderShaderView?>?
     private var surface: OverlaySurface?
     private var surfaceDisplay: Display.ID?
+    private var ordered: (window: CGWindowID, stackingOrder: Int?, level: Int32?, panel: CGWindowID, ignoresScreenCapture: Bool)?
+    private var drawn: (shape: FocusBorderShape, path: CGPath)?
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
@@ -156,10 +160,8 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         self.configuration = configuration
         self.configuration.clamp()
         self.capabilities = capabilities
-        self.makeShaderPanel = { transition, sharingType in
-            SurfacePanel(profile: .hudOverlay(sharingType: sharingType), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) {
-                FocusBorderShaderView?.none
-            }
+        self.makeShaderPanel = { transition in
+            SurfacePanel(profile: .hudOverlay(), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { FocusBorderShaderView?.none }
         }
         let workspace = NSWorkspace.shared
         appearanceObservers = [
@@ -214,7 +216,9 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
                 }
             }
             switch stroked {
-            case .success: panel?.dismiss(animated: false)
+            case .success:
+                ordered = nil
+                panel?.dismiss(animated: false)
             case .failure, nil:
                 surface = nil
                 let pixel = 1 / scale
@@ -225,7 +229,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
                     on: connection)
             }
         case nil:
-            surface = nil
+            (surface, ordered) = (nil, nil)
             panel?.dismiss(animated: false)
         }
     }
@@ -233,26 +237,31 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     private func present(
         _ border: FocusBorderShaderView, covering outline: CGRect, above windowID: CGWindowID, level: Int32?, screen: NSScreen?, on connection: ServerConnection?
     ) throws(WindowServerError) {
-        let sharingType: NSWindow.SharingType = configuration.ignoresScreenCapture ? .none : .readOnly
-        let panel = self.panel ?? makeShaderPanel(border.configuration.transition, sharingType)
+        let panel = self.panel ?? makeShaderPanel(border.configuration.transition)
         self.panel = panel
-        let profile = PanelProfile.hudOverlay(level: level.map { NSWindow.Level(rawValue: Int($0)) } ?? .floating, sharingType: sharingType)
+        let profile = PanelProfile.hudOverlay(level: level.map { NSWindow.Level(rawValue: Int($0)) } ?? .floating)
         switch panel.profile {
         case let current where current == profile: ()
         default: panel.applyProfile(profile)
         }
         panel.updateContent(border)
         panel.show(at: .frame(outline.applying(.quartzToAppKit)), size: outline.size, referenceScreen: screen)
-        switch (panel.panelWindow.flatMap { CGWindowID(exactly: $0.windowNumber) }, windowID) {
-        case (let number?, 1...) where number != kCGNullWindowID:
-            panel.order(.above, relativeTo: Int(windowID))
-            try connection?.setWindowCaptureIgnored(configuration.ignoresScreenCapture, for: number)
-        default: ()
+        switch panel.panelWindow.flatMap({ CGWindowID(exactly: $0.windowNumber) }) {
+        case let number? where number != kCGNullWindowID && windowID != kCGNullWindowID:
+            let next = (window: windowID, stackingOrder: target?.window.stackingOrder, level: level, panel: number, ignoresScreenCapture: configuration.ignoresScreenCapture)
+            switch ordered {
+            case let same? where same == next: ()
+            case .some, nil:
+                panel.order(.above, relativeTo: Int(windowID))
+                try connection?.setWindowCaptureIgnored(configuration.ignoresScreenCapture, for: number)
+                ordered = next
+            }
+        case .some, nil: ()
         }
     }
 
     func hide() {
-        target = nil
+        (target, ordered) = (nil, nil)
         surface.take()?.fade(to: 0, lasting: configuration.fadeDuration)
         surfaceDisplay = nil
         panel?.dismiss()
@@ -317,11 +326,9 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         switch appliedRim ? nil : previous ?? CAShapeLayer() {
         case nil: previous?.removeFromSuperlayer()
         case let outlineLayer?:
-            let outerBounds = surface.layer.bounds.insetBy(dx: configuration.margin - outset, dy: configuration.margin - outset)
-            let innerBounds = outerBounds.insetBy(dx: thickness, dy: thickness)
-            let outside = outline(in: outerBounds, radii: outer, inset: 0)
-            let inside = innerBounds.isEmpty ? Path() : outline(in: innerBounds, radii: outer, inset: thickness)
-            let path = outside.subtracting(inside).cgPath
+            let shape = FocusBorderShape(bounds: surface.layer.bounds.insetBy(dx: configuration.margin - outset, dy: configuration.margin - outset), radii: outer, thickness: thickness)
+            let path = drawn.flatMap { drawn in drawn.shape == shape ? drawn.path : nil } ?? shape.path
+            drawn = (shape, path)
             outlineLayer.frame = surface.layer.bounds
             outlineLayer.contentsScale = surface.layer.contentsScale
             outlineLayer.path = path
@@ -338,8 +345,19 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         }
         CATransaction.commit()
     }
+}
 
-    private func outline(in bounds: CGRect, radii: BezelRadii, inset: CGFloat) -> Path {
+private struct FocusBorderShape: Equatable {
+    let bounds: CGRect
+    let radii: BezelRadii
+    let thickness: CGFloat
+
+    var path: CGPath {
+        let inner = bounds.insetBy(dx: thickness, dy: thickness)
+        return outline(in: bounds, inset: 0).subtracting(inner.isEmpty ? Path() : outline(in: inner, inset: thickness)).cgPath
+    }
+
+    private func outline(in bounds: CGRect, inset: CGFloat) -> Path {
         UnevenRoundedRectangle(
             topLeadingRadius: max(0, radii.bottomLeading - inset), bottomLeadingRadius: max(0, radii.topLeading - inset), bottomTrailingRadius: max(0, radii.topTrailing - inset),
             topTrailingRadius: max(0, radii.bottomTrailing - inset)
@@ -358,7 +376,11 @@ struct FocusBorderShaderView: View {
     var body: some View {
         let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
-        HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
+        let rate = CAFrameRateRange(minimum: min(15, configuration.framesPerSecond), maximum: configuration.framesPerSecond, preferred: configuration.framesPerSecond)
+        HUDMetalCanvas(
+            configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate, drawableAccess: .renderAttachment), cadence: moves ? .display : .demand,
+            accent: tint.map(AdaptiveColor.init(uniform:))
+        ) { _, context, budget in
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []

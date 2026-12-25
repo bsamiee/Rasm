@@ -683,7 +683,6 @@ private struct SurfacePanelRootView<Content: View>: View {
         }
         panel.level = profile.level
         panel.collectionBehavior = profile.collectionPolicy
-        panel.sharingType = profile.sharingType
         panel.allowsKeyFocus = profile.allowsKeyWindow
         panel.becomesKeyOnlyIfNeeded = !profile.takesKeyOnPresentation
         panel.allowsMainFocus = profile.allowsMainWindow
