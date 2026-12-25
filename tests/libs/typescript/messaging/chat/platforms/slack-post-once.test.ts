@@ -1,7 +1,7 @@
 import { SlackChat } from '@effect/chat-slack';
 import { assert, it } from '@effect/vitest';
 import { slackPostOnce } from '@rasm/chat/platforms/slack-post-once';
-import { Array, Effect, Formatter, Layer, Logger, MutableHashMap, MutableRef, Option, Redacted, Result, Schema } from 'effect';
+import { Array, Effect, Formatter, Layer, Logger, MutableHashMap, MutableRef, Option, Redacted, Ref, Result, Schema } from 'effect';
 import { Chat } from 'effect/chat';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestConsole } from 'effect/testing';
@@ -16,18 +16,18 @@ const parseMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused')[]>>) => {
     const messages = MutableHashMap.empty<string, { readonly text: string; readonly files: string; readonly metadata: unknown }>();
     const uploads = MutableRef.make(Array.empty<string>());
-    const left = MutableRef.make(failures);
+    const failuresByMethod = MutableRef.make(failures);
     const methods: Readonly<Record<string, (field: (name: string) => string) => object>> = {
         'auth.test': () => ({ user_id: 'UBOT', bot_id: 'BBOT' }),
         'files.getUploadURLExternal': () => {
-            const file_id = `F${MutableRef.updateAndGet(uploads, (held) => [...held, `F${held.length + 1}`]).length}`;
+            const file_id = `F${MutableRef.updateAndGet(uploads, (fileIds) => [...fileIds, `F${fileIds.length + 1}`]).length}`;
             return { file_id, upload_url: `https://files.slack.com/upload/${file_id}` };
         },
         'files.completeUploadExternal': () => ({ files: [] }),
         'files.delete': (field) => {
             MutableRef.update(
                 uploads,
-                Array.filter((held) => held !== field('file')),
+                Array.filter((fileId) => fileId !== field('file')),
             );
             return {};
         },
@@ -36,13 +36,13 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
             return { ts: '1700000000.000100', channel: 'C1' };
         },
         'chat.update': (field) => {
-            MutableHashMap.modify(messages, field('ts'), (held) => ({ ...held, files: field('file_ids') }));
+            MutableHashMap.modify(messages, field('ts'), (message) => ({ ...message, files: field('file_ids') }));
             return { ts: field('ts') };
         },
         'chat.delete': (field) => {
-            const held = MutableHashMap.has(messages, field('ts'));
+            const isPosted = MutableHashMap.has(messages, field('ts'));
             MutableHashMap.remove(messages, field('ts'));
-            return held ? {} : { ok: false, error: 'message_not_found' };
+            return isPosted ? {} : { ok: false, error: 'message_not_found' };
         },
         'conversations.history': () => ({ messages: Array.fromIterable(messages).map(([ts, held]) => ({ type: 'message', ts, user: 'UBOT', bot_id: 'BBOT', text: held.text, metadata: held.metadata })) }),
     };
@@ -50,8 +50,8 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
         const web = yield* Effect.orDie(HttpClientRequest.toWeb(request));
         const form = new URLSearchParams(yield* Effect.promise(() => web.text()));
         const name = request.url.replace('https://slack.com/api/', '');
-        const [failure, ...rest] = MutableRef.get(left)[name] ?? [];
-        MutableRef.update(left, (held) => ({ ...held, [name]: rest }));
+        const [failure, ...rest] = MutableRef.get(failuresByMethod)[name] ?? [];
+        MutableRef.update(failuresByMethod, (previousFailures) => ({ ...previousFailures, [name]: rest }));
         const answered = failure === 'refused' ? { ok: false, error: 'cant_do' } : { ok: true, ...methods[name]?.((field) => form.get(field) ?? 'null') };
         return failure === 'lost' ? new Response(null, { status: 500 }) : Response.json(answered);
     });
@@ -64,21 +64,46 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each<{ readonly label: string; readonly failures: Parameters<typeof openSlack>[0]; readonly content?: object; readonly options?: object; readonly outcome: unknown; readonly messages: readonly (readonly string[])[]; readonly uploads?: readonly string[]; readonly warned?: string }>([
-    { label: 'reports a post Slack answered', failures: {}, outcome: false, messages: [['done', '[]']] },
-    { label: 'finds a post whose answer was lost', failures: { 'chat.postMessage': ['lost'] }, outcome: true, messages: [['done', '[]']] },
-    { label: 'leaves a lost answer uncertain where nothing marks the post', failures: { 'chat.postMessage': ['lost'] }, options: {}, outcome: 'uncertain', messages: [['done', '[]']] },
-    { label: 'leaves a refusal as it is', failures: { 'chat.postMessage': ['refused'] }, outcome: 'denied', messages: [] },
-    { label: 'takes back a post that landed without its files, so it can be sent again', failures: { 'chat.postMessage': ['lost'] }, content: { files }, outcome: 'retry', messages: [] },
-    { label: 'takes back a message its files could not join', failures: { 'chat.update': ['refused'], 'chat.delete': ['lost'] }, content: { files }, outcome: 'denied', messages: [] },
-    { label: 'keeps a post uncertain while its message cannot be taken back', failures: { 'chat.update': ['refused'], 'chat.delete': ['refused', 'refused'] }, content: { files }, outcome: 'uncertain', messages: [['done', '[]']], uploads: ['F1'], warned: 'Slack message left without its files' },
-])(
+it.effect.each<{ readonly label: string; readonly failures: Parameters<typeof openSlack>[0]; readonly content?: object; readonly options?: object; readonly outcome: unknown; readonly messages: readonly (readonly string[])[]; readonly uploads?: readonly string[]; readonly warned?: string; readonly discarded?: object }>(
+    [
+        { label: 'reports a post Slack answered', failures: {}, outcome: false, messages: [['done', '[]']] },
+        { label: 'finds a post whose answer was lost', failures: { 'chat.postMessage': ['lost'] }, outcome: true, messages: [['done', '[]']] },
+        { label: 'leaves a lost answer uncertain where nothing marks the post', failures: { 'chat.postMessage': ['lost'] }, options: {}, outcome: 'uncertain', messages: [['done', '[]']] },
+        { label: 'leaves a refusal as it is', failures: { 'chat.postMessage': ['refused'] }, outcome: 'denied', messages: [] },
+        { label: 'takes back a post that landed without its files, so it can be sent again', failures: { 'chat.postMessage': ['lost'] }, content: { files }, outcome: 'retry', messages: [], discarded: { messageDeleted: true, deletedFileIds: [], failedFileIds: [] } },
+        { label: 'takes back a message its files could not join', failures: { 'chat.update': ['refused'], 'chat.delete': ['lost'] }, content: { files }, outcome: 'denied', messages: [], discarded: { messageDeleted: true, deletedFileIds: ['F1'], failedFileIds: [] } },
+        {
+            label: 'keeps a post uncertain while its message cannot be taken back',
+            failures: { 'chat.update': ['refused'], 'chat.delete': ['refused', 'refused'] },
+            content: { files },
+            outcome: 'uncertain',
+            messages: [['done', '[]']],
+            uploads: ['F1'],
+            warned: 'Slack message left without its files',
+            discarded: { messageDeleted: false, deletedFileIds: [], failedFileIds: ['F1'] },
+        },
+        { label: 'keeps a post uncertain while Slack cannot be searched', failures: { 'chat.postMessage': ['lost'], 'conversations.history': ['lost'] }, outcome: 'uncertain', messages: [['done', '[]']] },
+        { label: 'takes no post from before the send for it', failures: { 'chat.postMessage': ['lost'] }, options: { metadata, after: '1700000000.000100' }, outcome: 'uncertain', messages: [['done', '[]']] },
+        {
+            label: 'deletes every other file where one cannot go',
+            failures: { 'chat.update': ['refused'], 'chat.delete': ['lost'], 'files.delete': ['refused'] },
+            content: { files: [...files, ...files] },
+            outcome: 'denied',
+            messages: [],
+            uploads: ['F1'],
+            warned: 'Slack file left without its message',
+            discarded: { messageDeleted: true, deletedFileIds: ['F2'], failedFileIds: ['F1'] },
+        },
+    ],
+)(
     '$label',
-    Effect.fnUntraced(function* ({ failures, content, options = { metadata }, outcome, messages, uploads = [], warned }) {
+    Effect.fnUntraced(function* ({ failures, content, options = { metadata }, outcome, messages, uploads = [], warned, discarded }) {
         const { slack, state } = openSlack(failures);
-        const posted = yield* slackPostOnce(thread, { markdown: 'done', ...content }, options).pipe(Effect.provide([slack, Logger.layer([Logger.consoleLogFmt])]), Effect.result);
+        const reports = yield* Ref.make(Array.empty<object>());
+        const posted = yield* slackPostOnce(thread, { markdown: 'done', ...content }, { ...options, onDiscard: (report) => Ref.update(reports, Array.append(report)) }).pipe(Effect.provide([slack, Logger.layer([Logger.consoleLogFmt])]), Effect.result);
         assert.deepStrictEqual(Result.match(posted, { onSuccess: ({ recovered }): unknown => recovered, onFailure: ({ retry }) => retry }), outcome);
-        assert.deepStrictEqual(yield* state, { messages: messages.map((held) => [...held]), uploads: [...uploads] });
+        assert.deepStrictEqual(yield* state, { messages: messages.map((message) => [...message]), uploads: [...uploads] });
+        assert.deepStrictEqual(yield* Ref.get(reports), discarded === undefined ? [] : [{ thread, messageId: '1700000000.000100', ...discarded }]);
         assert.deepStrictEqual(
             Option.map(Array.head(yield* TestConsole.logLines), (line) => Formatter.format(line).includes(warned ?? 'nothing')),
             warned === undefined ? Option.none() : Option.some(true),

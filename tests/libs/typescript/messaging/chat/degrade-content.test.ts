@@ -12,17 +12,20 @@ const replyTo = { messageId: 'old' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each<{ readonly label: string; readonly capabilities: readonly ChatError.Capability[]; readonly slots?: number; readonly kept: readonly ChatUi.Action[]; readonly degraded: readonly ChatError.Capability[]; readonly markdown: string }>([
-    { label: 'everything where each part is supported', capabilities: ['buttons', 'selects', 'replyTo', 'files'], slots: 3, kept: actions, degraded: [], markdown: 'Summary' },
-    { label: 'the first button that fits', capabilities: ['buttons'], slots: 1, kept: actions.slice(1, 2), degraded: ['replyTo', 'files', 'selects', 'buttons'], markdown: 'Summary\n\nAttachments unavailable on test: report.txt\n- Color: Red, Blue\n- Save' },
-    { label: 'text alone', capabilities: [], kept: [], degraded: ['replyTo', 'files', 'selects', 'buttons'], markdown: 'Summary\n\nAttachments unavailable on test: report.txt\n- Color: Red, Blue\n- [Guide](https://guide.example)\n- Save' },
-])(
+it.effect.each<{ readonly label: string; readonly capabilities: readonly ChatError.Capability[]; readonly slots?: number; readonly text?: string; readonly given?: readonly ChatUi.Action[]; readonly placedActions: readonly ChatUi.Action[]; readonly degraded: readonly ChatError.Capability[]; readonly markdown: string }>(
+    [
+        { label: 'everything where each part is supported', capabilities: ['buttons', 'selects', 'replyTo', 'files'], slots: 3, placedActions: actions, degraded: [], markdown: 'Summary' },
+        { label: 'the first button that fits', capabilities: ['buttons'], slots: 1, placedActions: actions.slice(1, 2), degraded: ['replyTo', 'files', 'selects', 'buttons'], markdown: 'Summary\n\nAttachments unavailable on test: report.txt\n- Color: Red, Blue\n- Save' },
+        { label: 'text alone', capabilities: [], placedActions: [], degraded: ['replyTo', 'files', 'selects', 'buttons'], markdown: 'Summary\n\nAttachments unavailable on test: report.txt\n- Color: Red, Blue\n- [Guide](https://guide.example)\n- Save' },
+        { label: 'a menu without a placeholder under no text', capabilities: [], text: '', given: [{ _tag: 'Select', id: 'color', options }], placedActions: [], degraded: ['replyTo', 'files', 'selects'], markdown: 'Attachments unavailable on test: report.txt\n- Options: Red, Blue' },
+    ],
+)(
     'keeps $label and writes out what a platform cannot show',
-    Effect.fnUntraced(function* ({ capabilities, slots, kept, degraded, markdown }) {
+    Effect.fnUntraced(function* ({ capabilities, slots, text = 'Summary', given = actions, placedActions, degraded, markdown }) {
         const descriptor = yield* Chat.Chat.use((chat) => chat.descriptor('test')).pipe(Effect.provide(ChatTest.layer({ capabilities, limits: slots === undefined ? {} : { actionsPerMessage: slots } })));
         const whole = degraded.length === 0;
-        const { content, degraded: lost } = degradeContent(descriptor, { markdown: 'Summary', replyTo, files, actions });
-        assert.deepStrictEqual(content, { markdown, replyTo: whole ? replyTo : undefined, files: whole ? files : [], actions: [...kept] });
+        const { content, degraded: lost } = degradeContent(descriptor, { markdown: text, replyTo, files, actions: given });
+        assert.deepStrictEqual(content, { markdown, replyTo: whole ? replyTo : undefined, files: whole ? files : [], actions: [...placedActions] });
         assert.deepStrictEqual<readonly ChatError.Capability[]>(lost, degraded);
     }),
 );

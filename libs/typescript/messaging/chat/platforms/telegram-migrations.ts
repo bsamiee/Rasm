@@ -18,12 +18,12 @@ class TelegramMigrations extends Context.Service<TelegramMigrations>()('@rasm/ch
         const adapter = yield* registry.get('telegram');
         const resolve = (thread: ChatThread.ChatThread) =>
             Effect.map(
-                store.get(new MigrationKey({ thread })).pipe(Effect.flatMap((held) => Effect.transposeOption(Option.fromUndefinedOr(held)))),
+                store.get(new MigrationKey({ thread })).pipe(Effect.flatMap((exit) => Effect.transposeOption(Option.fromUndefinedOr(exit)))),
                 Option.getOrElse(() => thread),
             );
         const record = (from: ChatThread.ChatThread, to: ChatThread.ChatThread) => store.set(new MigrationKey({ thread: from }), Exit.succeed(to)).pipe(Effect.andThen(onMigrated(from, to)), Effect.provideContext(context));
         const warn = Effect.catch((error: Persistence.PersistenceError | Schema.SchemaError) => Effect.logWarning('Telegram migration not kept', Cause.fail(error)));
-        const follow = <A>(thread: ChatThread.ChatThread, run: (current: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError>) =>
+        const follow = <A, R2 = never>(thread: ChatThread.ChatThread, run: (current: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, R2>) =>
             resolve(thread).pipe(
                 Effect.catch((error) => Effect.as(warn(Effect.fail(error)), thread)),
                 Effect.flatMap((current) => Effect.catchReason(run(current), 'ChatError', 'NotFound', (reason, error) => (isMigration(reason.cause) ? record(thread, reason.cause.thread).pipe(warn, Effect.andThen(run(reason.cause.thread))) : error))),
@@ -34,7 +34,7 @@ class TelegramMigrations extends Context.Service<TelegramMigrations>()('@rasm/ch
             getThread: (thread) => follow(thread, adapter.getThread),
             getUser: (id, options) => (options?.in === undefined ? adapter.getUser(id, options) : follow(options.in, (current) => adapter.getUser(id, { in: current }))),
         });
-        return { resolve, record };
+        return { resolve, record, follow };
     }),
 }) {
     static readonly layer = <R = never>(options?: MigrationsOptions<R>) => Layer.effect(this, this.make(options));

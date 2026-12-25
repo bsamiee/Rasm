@@ -8,7 +8,7 @@ class ShardKey extends Persistable.Class<{ payload: { readonly id: number; reado
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const orFresh =
+const withFallback =
     <A>(fallback: A) =>
     (effect: Effect.Effect<A, Persistence.PersistenceError | Schema.SchemaError>) =>
         Effect.catch(effect, (error) => Effect.logWarning('Discord shard state unavailable', Cause.fail(error)).pipe(Effect.as(fallback)));
@@ -21,11 +21,11 @@ const DiscordShardState = {
                     const key = new ShardKey({ id, count });
                     return {
                         get: store.get(key).pipe(
-                            Effect.flatMap((held) => Effect.transposeOption(Option.fromUndefinedOr(held))),
-                            orFresh(Option.none<ShardState>()),
+                            Effect.flatMap((exit) => Effect.transposeOption(Option.fromUndefinedOr(exit))),
+                            withFallback(Option.none<ShardState>()),
                         ),
-                        set: (state: ShardState) => store.set(key, Exit.succeed(state)).pipe(orFresh<void>(undefined)),
-                        clear: store.remove(key).pipe(orFresh<void>(undefined)),
+                        set: (state: ShardState) => store.set(key, Exit.succeed(state)).pipe(withFallback<void>(undefined)),
+                        clear: store.remove(key).pipe(withFallback<void>(undefined)),
                     };
                 },
             })),

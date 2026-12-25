@@ -16,6 +16,7 @@
         "./degrade-content": "./degrade-content.ts",
         "./follow-up": "./follow-up.ts",
         "./inbox": "./inbox.ts",
+        "./platforms/discard-slack-upload": "./platforms/discard-slack-upload.ts",
         "./platforms/discord-interactions": "./platforms/discord-interactions.ts",
         "./platforms/discord-launch": "./platforms/discord-launch.ts",
         "./platforms/discord-shard-state": "./platforms/discord-shard-state.ts",

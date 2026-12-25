@@ -1,9 +1,9 @@
 import { assert, layer } from '@effect/vitest';
 import { Inbox } from '@rasm/chat/inbox';
-import { Array, Cause, Deferred, Effect, Exit, Fiber, Formatter, Layer, Logger, Metric, Number, Ref } from 'effect';
+import { Array, Deferred, Effect, Fiber, Formatter, Layer, Logger, Metric, Number, Ref } from 'effect';
 import { ChatEvent, ChatTest } from 'effect/chat';
 import { PersistedQueue } from 'effect/persistence';
-import { TestClock, TestConsole } from 'effect/testing';
+import { Assert, TestClock, TestConsole } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -35,20 +35,26 @@ layer(ChatTest.layer(), { buildPerTest: true })('Inbox', (methods) => {
         'stays interrupted when its handler is interrupted',
         Effect.fnUntraced(function* () {
             const { fake, event } = yield* receive('request');
-            const interrupted = yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(() => Effect.interrupt)), Effect.exit);
-            assert.isTrue(Exit.isFailure(interrupted) && Cause.hasInterruptsOnly(interrupted.cause));
+            Assert.hasInterruptsOnly(yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(() => Effect.interrupt)), Effect.exit));
         }),
     );
 
     methods.effect(
-        'records how long an event took, by platform and kind',
+        'records how long an event took and names its span, by platform and kind',
         Effect.fnUntraced(
             function* () {
                 const { fake, event } = yield* receive('request');
-                const delivery = yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(() => Effect.sleep('250 millis'))), Effect.forkChild);
+                const named = yield* Ref.make<object>({});
+                const handle = () =>
+                    Effect.currentSpan.pipe(
+                        Effect.flatMap(({ attributes }) => Ref.set(named, Object.fromEntries(attributes))),
+                        Effect.andThen(Effect.sleep('250 millis')),
+                    );
+                const delivery = yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(handle)), Effect.forkChild);
                 yield* TestClock.adjust('250 millis');
                 yield* Fiber.join(delivery);
                 const attributes = { 'chat.platform': 'test', 'chat.event': 'MessageCreated' };
+                assert.containSubset(yield* Ref.get(named), { ...attributes, 'messaging.operation.name': 'process' });
                 assert.containSubset(yield* Metric.snapshot, [
                     { id: 'messaging.process.duration', attributes, state: { count: 1, sum: 0.25 } },
                     { id: 'messaging.client.consumed.messages', attributes, state: { count: 1 } },
