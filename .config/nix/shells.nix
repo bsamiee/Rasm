@@ -259,9 +259,18 @@
         swift = {
           requires = [ "base" ];
           swift = { };
-          variables = lib.optionalAttrs isDarwin {
-            NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
-          };
+          variables =
+            lib.optionalAttrs isDarwin {
+              NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
+            }
+            // lib.optionalAttrs isLinux {
+              MACOS_RESOURCE_DIR = "${pkgs.linkFarm "macos-resource-dir" (
+                lib.genAttrs [ "apinotes" "clang" "module.modulemap" "shims" ] (
+                  name: "${pkgs.local.swift-toolchain}/lib/swift/${name}"
+                )
+              )}";
+              MACOS_SDKROOT = "${inputs.nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_27.src}";
+            };
         };
 
         apple = {
