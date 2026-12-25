@@ -67,15 +67,15 @@ public struct WindowHit: Hashable, Sendable {
     public let id: CGWindowID
     public let ownerPID: pid_t
     public let bounds: CGRect
-    public internal(set) var parentID: CGWindowID? = nil
-    public internal(set) var ownerConnection: Int32 = 0
-    public internal(set) var level: Int32 = 0
-    public internal(set) var title: String? = nil
-    public internal(set) var alpha: Float = 1
-    public internal(set) var isOrderedIn: Bool = false
-    public internal(set) var tags: WindowTags = []
-    public internal(set) var cornerRadii: BezelRadii? = nil
-    public internal(set) var spaceIDs: [SpaceRecord.ID]? = nil
+    @Init(.public) public internal(set) var parentID: CGWindowID? = nil
+    @Init(.public) public internal(set) var ownerConnection: Int32 = 0
+    @Init(.public) public internal(set) var level: Int32 = 0
+    @Init(.public) public internal(set) var title: String? = nil
+    @Init(.public) public internal(set) var alpha: Float = 1
+    @Init(.public) public internal(set) var isOrderedIn: Bool = false
+    @Init(.public) public internal(set) var tags: WindowTags = []
+    @Init(.public) public internal(set) var cornerRadii: BezelRadii? = nil
+    @Init(.public) public internal(set) var spaceIDs: [SpaceRecord.ID]? = nil
     @Init(.ignore) var hasPrivateMetadata: Bool = true
 
     public var isMinimized: Bool? { hasPrivateMetadata ? tags.contains(.minimized) : nil }

@@ -153,7 +153,7 @@ extension WindowSnapshot {
 extension ServerConnection {
     func isReachedByPointer(_ id: CGWindowID, from front: pid_t?) async -> Bool {
         let pointer = CGEvent(source: nil)?.location
-        let record = window(id: id, reading: [])
+        let record = try? window(id: id, reading: [])
         let target = isPointerFree && pointer.flatMap(hit(at:))?.id == id ? record : nil
         switch target {
         case let target? where target.isOrderedIn:
@@ -175,7 +175,7 @@ extension ServerConnection {
         CGEventSource.flagsState(.hidSystemState).modifiers.isEmpty && ![CGMouseButton.left, .right, .center].contains { button in CGEventSource.buttonState(.hidSystemState, button: button) }
     }
 
-    private func root(of id: CGWindowID) -> CGWindowID { sequence(first: id) { id in self.window(id: id, reading: [])?.parentID }.prefix(8).reduce(id) { _, ancestor in ancestor } }
+    private func root(of id: CGWindowID) -> CGWindowID { sequence(first: id) { id in (try? self.window(id: id, reading: []))?.parentID }.prefix(8).reduce(id) { _, ancestor in ancestor } }
 }
 
 extension WindowRecord {

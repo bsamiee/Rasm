@@ -20,9 +20,9 @@ internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func written(_ value: some Encodable) throws -> String? {
+private func written(_ value: some Encodable) throws -> String {
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-    return String(data: try encoder.encode(value), encoding: .utf8)
+    return String(decoding: try encoder.encode(value), as: UTF8.self)
 }
 
 private func read<Value: Decodable>(_: Value.Type, _ text: String) throws -> Value { try JSONDecoder().decode(Value.self, from: Data(text.utf8)) }

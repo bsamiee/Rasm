@@ -46,7 +46,7 @@ public import SwiftUI
         let rows = Self.strengths(over: size.height, near: fade.top, far: fade.bottom)
         let line = { (row: Double) -> [UInt8] in columns.flatMap { column in [UInt8](repeating: UInt8((row * column * 255).rounded()), count: 4) } }
         return CGDataProvider(data: Data(rows.flatMap(line)) as CFData).flatMap { provider in
-            CGImage(
+            unsafe CGImage(
                 width: columns.count, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: columns.count * 4, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }

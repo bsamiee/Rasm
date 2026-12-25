@@ -253,7 +253,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let (accesses, dependencies) = recording
         dependencies.encodeBarriers(in: encoder, at: .queue)
         dependencies.encodeFenceWaits(in: encoder, residency: &residency)
-        var scope = makeScope(encoder, exchange(&residency, with: RecordingResidency()), tracker, accesses)
+        var scope = makeScope(encoder, Swift::exchange(&residency, with: RecordingResidency()), tracker, accesses)
         defer {
             swap(&residency, &scope.residency)
             tracker.record(scope.accesses, source: .encoder)
@@ -283,7 +283,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     package func retainAllocations(_ retentions: SubmissionRetentions) { reservedAllocations.withLock { $0.allocations.append(contentsOf: retentions.allocations) } }
 
     consuming func finish() -> FinishedPassGraph {
-        residency.retain(reservedAllocations.withLock { exchange(&$0, with: SubmissionRetentions()) }.allocations)
+        residency.retain(reservedAllocations.withLock { Swift::exchange(&$0, with: SubmissionRetentions()) }.allocations)
         return FinishedPassGraph(
             scratch: scratch, argumentTables: argumentTables, fences: fences, transients: transients, tracker: tracker, retentions: residency.finalize(), measurements: measurements,
             timestampHeap: timestampHeap, submittedHistory: submittedHistory)

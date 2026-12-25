@@ -608,7 +608,7 @@ extension DesktopState {
 
     mutating func requestSpace(for destination: LogicalWorkspaceKey, selecting target: SwitcherCandidate.Target? = nil) -> [DesktopEffect] {
         pendingActivation = WorkspaceActivation(destination: destination, target: target)
-        return [.switchNativeSpace(.spaceID(destination.surface.spaceID.rawValue))]
+        return [.switchNativeSpace(.spaceID(destination.surface.spaceID))]
     }
 
     mutating func activateWorkspace(_ destination: LogicalWorkspaceKey, selecting preferred: WindowSnapshot.ID? = nil) -> [DesktopEffect] {

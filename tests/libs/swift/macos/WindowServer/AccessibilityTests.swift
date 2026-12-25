@@ -9,6 +9,7 @@ internal import Dispatch
 internal import Foundation
 internal import SwiftUI
 internal import Synchronization
+internal import Tagged
 internal import TestSupport
 internal import Testing
 

@@ -2,7 +2,7 @@ public import AppKit
 internal import CasePathsCore
 public import CoreGraphics
 internal import Darwin
-public import Desktop
+internal import Desktop
 internal import Dispatch
 internal import Encoding
 internal import Files

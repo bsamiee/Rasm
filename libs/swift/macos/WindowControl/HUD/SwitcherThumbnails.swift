@@ -224,7 +224,7 @@ struct SwitcherThumbnailDemand: Equatable {
 
 extension CaptureService {
     func thumbnails() async -> @Sendable (SwitcherThumbnail) async -> SwitcherThumbnails.Outcome {
-        let catalog = await catalog()
+        let catalog = try? await catalog()
         return { request in
             let captured = await Result { () async throws(WindowServerError) in
                 try await captureWindow(

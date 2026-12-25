@@ -210,8 +210,8 @@ let exported: [(target: Target, suite: Suite?)] = [
             ]),
         Suite(
             [
-                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections",
-                "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
+                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
+                "IdentifiedCollections", "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
             ], resources: [.copy("server-messages.json")])
     ),
     (
@@ -261,7 +261,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]),
-        Suite(["Concurrency", "Desktop", "Encoding", "MacOSSPI", "AsyncAlgorithms", "CasePathsCore", "Tagged"], metal: ["Encoding", "Rendering"])
+        Suite(["Concurrency", "Desktop", "Encoding", "MacOSSPI", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
     // --- [NETWORK]

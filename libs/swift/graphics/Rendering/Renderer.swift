@@ -483,8 +483,9 @@ public final class Renderer: Sendable {
         return switch immediate.count {
         case passes.count: immediate
         default:
-            try await Array(zip(passes, ready)).concurrentMap { [self] pass, ready async throws(RenderingError) in
-                switch ready {
+            try await Array(zip(passes, ready)).concurrentMap { [self] entry async throws(RenderingError) in
+                let (pass, ready) = entry
+                return switch ready {
                 case let ready?: ready
                 case nil: try await prepareAwaited(pass.operation, ring: ring, bundle: bundle)
                 }

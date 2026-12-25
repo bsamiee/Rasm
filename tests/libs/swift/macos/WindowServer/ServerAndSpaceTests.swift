@@ -7,6 +7,7 @@ internal import CustomDump
 internal import Desktop
 internal import Fixtures
 internal import Foundation
+internal import IdentifiedCollections
 internal import Synchronization
 internal import System
 internal import Tagged

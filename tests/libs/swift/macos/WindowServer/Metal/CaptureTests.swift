@@ -164,8 +164,10 @@ struct CaptureTests {
             context.draw(joined, in: CGRect(x: 0, y: 0, width: joined.width, height: joined.height))
         }
         let bytes = try #require(shown.dataProvider?.data as Data?)
+        let row = 20 * shown.bytesPerRow
         let red = { (x: Int) -> Float in
-            unsafe bytes.withUnsafeBytes { pixels in unsafe pixels.loadUnaligned(fromByteOffset: 20 * shown.bytesPerRow + x * MemoryLayout<SIMD4<Float>>.stride, as: Float.self) }
+            let offset: Int = row + x * MemoryLayout<SIMD4<Float>>.stride
+            return unsafe bytes.withUnsafeBytes { pixels in unsafe pixels.loadUnaligned(fromByteOffset: offset, as: Float.self) }
         }
         let (inWindow, between, inChild) = (red(20), red(50), red(80))
         #expect(inWindow > 1.5)

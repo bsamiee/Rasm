@@ -46,17 +46,20 @@ extension ServerConnection {
         _ requests: [FrameWriteRequest], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock(),
         onSettled: (FrameWriteReport) async -> Void = { _ in }
     ) async -> FrameWriteReport {
-        let frames = requests.isEmpty ? [:] : Dictionary(windows(requests.map(\.windowID), reading: []).map { window in (window.id, window.bounds) }) { first, _ in first }
+        let listed = requests.isEmpty ? [] : (try? windows(requests.map(\.windowID), reading: [])) ?? []
+        let frames = Dictionary(listed.map { window in (window.id, window.bounds) }) { first, _ in first }
         return await frameWriter.write(requests, from: frames, motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled)
     }
 
     @discardableResult public func setFrames(
         _ frames: [CGWindowID: CGRect], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil
     ) async -> FrameWriteReport {
-        let records = frames.isEmpty ? [] : windows(frames.keys.sorted(), reading: [])
-        let report = await setFrames(records.compactMap { window in frames[window.id].map { frame in FrameWriteRequest(window, to: frame) } }, motion: motion, policy: policy, in: displays)
-        let absent = frames.keys.filter { id in records[id: id] == nil }.map { id in (id, FrameWriteOutcome.failure(.absent)) }
-        return FrameWriteReport(outcomes: report.outcomes.merging(absent) { written, _ in written }, restorationFailures: report.restorationFailures)
+        do throws(WindowServerError) {
+            let records = try frames.isEmpty ? [] : windows(frames.keys.sorted(), reading: [])
+            let report = await setFrames(records.compactMap { window in frames[window.id].map { frame in FrameWriteRequest(window, to: frame) } }, motion: motion, policy: policy, in: displays)
+            let absent = frames.keys.filter { id in records[id: id] == nil }.map { id in (id, FrameWriteOutcome.failure(.absent)) }
+            return FrameWriteReport(outcomes: report.outcomes.merging(absent) { written, _ in written }, restorationFailures: report.restorationFailures)
+        } catch { return FrameWriteReport(outcomes: frames.mapValues { _ in .failure(error) }) }
     }
 
     public func setFrame(

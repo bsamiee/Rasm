@@ -3,7 +3,7 @@ internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
-public import Desktop
+internal import Desktop
 internal import Encoding
 public import Foundation
 internal import Host
