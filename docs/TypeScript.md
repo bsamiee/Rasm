@@ -17,6 +17,8 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 Shared tools and package selection belong to the workspace root.
 - Packages join through folders matching `pnpm-workspace.yaml` `packages` globs and import siblings through `node_modules` links and `exports`
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
+- `@rasm/web-motion` moves HTML boxes and `<svg>` roots, which lays out no frame. Moving a mark inside an `<svg>` lays out each one
+- Such marks animate `opacity`, `clip-path`, colors or `stroke-dashoffset`
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
@@ -163,6 +165,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - `animationsOf(root).seek` pauses what moves under an element at `{ progress: 0.5 }` or `{ elapsed: '120 millis' }`, and fails where nothing moves
 - `animationsOf(root).finish` ends it and returns once the page has its events (`transitionend`)
 - `pixelsOf(element)` reads drawn colors by `at(x, y)`, and refuses an element `page.viewport` cannot hold
+- `countLayouts(work)` answers how many layouts Chromium ran during an effect, so a case holds an animation to none
 - `scanAccessibility(target)` answers WCAG 2.2 AA violations of an element (Vitest) or a locator (Playwright)
 - Scans end every finite animation first, so a case pauses one that closes what its scan reads
 - `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`

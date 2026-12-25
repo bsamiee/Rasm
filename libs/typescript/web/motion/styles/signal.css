@@ -1,3 +1,9 @@
+@property --clip-bottom { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --clip-left { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --clip-right { inherits: true; initial-value: 0; syntax: '<length>'; }
+
 @property --drag-x { inherits: true; initial-value: 0; syntax: '<length>'; }
 
 @property --drag-y { inherits: true; initial-value: 0; syntax: '<length>'; }

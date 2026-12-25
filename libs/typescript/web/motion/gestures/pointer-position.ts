@@ -1,4 +1,4 @@
-import { Effect, MutableRef, Record, Schema, Stream, Struct } from 'effect';
+import { Effect, MutableRef, Option, Record, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
 import { MotionToken } from '#/token';
 import { Transition } from '#/transition';
@@ -10,50 +10,79 @@ const Options = Schema.Struct({ within: Schema.optionalKey(Schema.String), range
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.Stream<typeof Options.Type> = Stream.succeed(args)): Stream.Stream<never> => {
-    const held = MutableRef.make(Record.map({ x: 0, y: 0, near: 0, present: 0 }, MotionValue.rest));
-    const frame = Effect.callback<number>((resume) => {
-        const request = requestAnimationFrame((now) => resume(Effect.succeed(now)));
-        return Effect.sync(() => cancelAnimationFrame(request));
-    });
-    return Stream.switchMap(changes, ({ within, range, transition = Transition.spring('200 millis') }) => {
-        const area = within === undefined ? node : (node.closest<HTMLElement>(within) ?? node);
-        const locate = ({ clientX, clientY }: PointerEvent) => {
-            const { left, top, width, height } = node.getBoundingClientRect();
-            const x = clientX - left - width / 2;
-            const y = clientY - top - height / 2;
-            return { x: (2 * x) / width, y: (2 * y) / height, near: Math.max(0, 1 - Math.hypot(x, y) / (range ?? Math.hypot(width, height) / 2)), present: 1 };
-        };
-        const leave = () =>
-            held.pipe(
-                MutableRef.get,
-                Record.map(({ to }) => to),
-                Struct.assign({ near: 0, present: 0 }),
+const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.Stream<typeof Options.Type> = Stream.succeed(args)): Stream.Stream<never> =>
+    Stream.callback<never>(
+        Effect.fnUntraced(function* () {
+            const latest = MutableRef.make(args);
+            const held = MutableRef.make(Record.map({ x: 0, y: 0, near: 0, present: 0 }, MotionValue.rest));
+            const request = MutableRef.make(Option.none<number>());
+            const watched = MutableRef.make(Option.none<AbortController>());
+            const at = (now: number) => {
+                const { transition = Transition.spring('200 millis') } = MutableRef.get(latest);
+                return held.pipe(
+                    MutableRef.get,
+                    Record.map((value) => value.at(now, transition)),
+                );
+            };
+            const draw = (now: number) => {
+                const read = at(now);
+                Object.entries(read).forEach(([name, { value }]) => node.style.setProperty(`--pointer-${name}`, `${value}`));
+                MutableRef.set(request, Object.values(read).every(({ settled }) => settled) ? Option.none() : Option.some(requestAnimationFrame(draw)));
+            };
+            const aim = (now: number, target: Readonly<Record<'x' | 'y' | 'near' | 'present', number>>) => {
+                const { transition = Transition.spring('200 millis') } = MutableRef.get(latest);
+                const place = at(now).present.value === 0 ? Record.map({ x: target.x, y: target.y }, MotionValue.rest) : {};
+                held.pipe(MutableRef.update((values) => Record.map({ ...values, ...place }, (value, name) => value.toward(target[name], now, transition))));
+                request.pipe(MutableRef.update(Option.orElseSome(() => requestAnimationFrame(draw))));
+            };
+            const locate = ({ clientX, clientY }: PointerEvent) => {
+                const { left, top, width, height } = node.getBoundingClientRect();
+                const { range = Math.hypot(width, height) / 2 } = MutableRef.get(latest);
+                const x = clientX - left - width / 2;
+                const y = clientY - top - height / 2;
+                return { x: (2 * x) / width, y: (2 * y) / height, near: Math.max(0, 1 - Math.hypot(x, y) / range), present: 1 };
+            };
+            const watch = () => {
+                const { within } = MutableRef.get(latest);
+                const area = within === undefined ? node : (node.closest<HTMLElement>(within) ?? node);
+                const stop = new AbortController();
+                area.addEventListener(
+                    'pointermove',
+                    (event) => {
+                        if (event.pointerType !== 'touch' && MotionToken.hasTravel(node)) {
+                            aim(event.timeStamp, locate(event));
+                        }
+                    },
+                    { signal: stop.signal },
+                );
+                area.addEventListener('pointerleave', ({ timeStamp }) => aim(timeStamp, { ...Record.map(MutableRef.get(held), ({ to }) => to), near: 0, present: 0 }), { signal: stop.signal });
+                watched.pipe(
+                    MutableRef.getAndSet(Option.some(stop)),
+                    Option.map((previous) => previous.abort()),
+                );
+            };
+            yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                    watched.pipe(
+                        MutableRef.get,
+                        Option.map((stop) => stop.abort()),
+                    );
+                    request.pipe(MutableRef.get, Option.map(cancelAnimationFrame));
+                }),
             );
-        const draw = (now: number) => {
-            const read = held.pipe(
-                MutableRef.get,
-                Record.map((value) => value.at(now, transition)),
+            watch();
+            draw(0);
+            yield* changes.pipe(
+                Stream.runForEach((next) =>
+                    Effect.sync(() => {
+                        MutableRef.set(latest, next);
+                        watch();
+                    }),
+                ),
+                Effect.forkScoped,
             );
-            Object.entries(read).forEach(([name, { value }]) => node.style.setProperty(`--pointer-${name}`, `${value}`));
-            return Object.values(read).every(({ settled }) => settled);
-        };
-        const settle = frame.pipe(Effect.map(draw), Effect.repeat({ until: (settled) => settled }), Stream.fromEffectDrain);
-        const retarget = ({ now, target }: { readonly now: number; readonly target: Readonly<Record<'x' | 'y' | 'near' | 'present', number>> }) => {
-            const arrives = MutableRef.get(held).present.at(now, transition).value === 0;
-            const place = Record.map({ x: target.x, y: target.y }, MotionValue.rest);
-            return held.pipe(MutableRef.update((values) => Record.map(arrives ? { ...values, ...place } : values, (value, name) => value.toward(target[name], now, transition))));
-        };
-        const heard = Stream.merge(
-            Stream.fromEventListener<PointerEvent>(area, 'pointermove').pipe(
-                Stream.filter(({ pointerType }) => pointerType !== 'touch' && MotionToken.hasTravel(node)),
-                Stream.map((event) => ({ now: event.timeStamp, target: locate(event) })),
-            ),
-            Stream.fromEventListener<PointerEvent>(area, 'pointerleave').pipe(Stream.map(({ timeStamp }) => ({ now: timeStamp, target: leave() }))),
-        );
-        return Stream.concat(Stream.succeed(held), Stream.map(heard, retarget)).pipe(Stream.switchMap(() => settle));
-    });
-};
+        }),
+    );
 
 const PointerPosition = Object.assign(Mount.makeStream('PointerPosition', { args: Options }, stream), { Options, stream });
 

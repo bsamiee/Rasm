@@ -8,7 +8,6 @@ import { Transition } from '@rasm/web-motion/transition';
 import { Effect, Record } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
-import { DisclosureCases } from '#/disclosure.cases';
 import { PresenceCases } from '#/presence.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -105,23 +104,5 @@ it.effect(
 
         assert.isTrue(opacity(closing) > 0 && opacity(closing) < 1);
         assert.strictEqual(Number.parseFloat(getComputedStyle(closing).translate), 0);
-    }),
-);
-
-it.effect(
-    'folds a panel of the kit while the button that closes it stands still',
-    Effect.fnUntraced(function* () {
-        const container = yield* animate('system');
-        yield* BrowserCase.mount(DisclosureCases.fold, container);
-        const element = page.getByRole('region', { name: 'Structure' }).element();
-        yield* press('Structure');
-        yield* Effect.promise(() => expect.poll(() => element.matches('[data-ending-style]')).toBe(true));
-        const exit = animationsOf(element);
-        yield* exit.seek({ progress: 0.3 });
-
-        assert.isTrue(element.clientHeight > 0 && element.clientHeight < 120);
-        assert.deepStrictEqual(page.getByRole('button', { name: 'Structure' }).element().getAnimations(), []);
-        yield* exit.finish;
-        yield* Effect.promise(() => expect.poll(() => element.isConnected).toBe(false));
     }),
 );

@@ -118,7 +118,7 @@ const stylelintConfig: Config = {
         'gamut/color-no-out-gamut-range': true,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
-        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['block-size', 'display'] }],
+        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
         'projectwallace/no-duplicate-anchor-names': null,
         'projectwallace/no-duplicate-container-names': null,
         'projectwallace/no-duplicate-custom-properties': null,

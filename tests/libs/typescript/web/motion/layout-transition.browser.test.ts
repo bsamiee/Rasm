@@ -7,10 +7,18 @@ import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Effect, Record } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
+import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { DisclosureCases } from '#/disclosure.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const clipped = (element: Element) => {
+    const { clipPath } = getComputedStyle(element);
+    const [top = 0, right = top, bottom = top] = clipPath.startsWith('inset(') ? clipPath.slice('inset('.length).split(' ').map(Number.parseFloat) : [];
+    return { right, bottom };
+};
 
 const open = Effect.fnUntraced(function* (state: (typeof LayoutTransitionCases)[keyof typeof LayoutTransitionCases], policy: string) {
     yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
@@ -21,7 +29,8 @@ const open = Effect.fnUntraced(function* (state: (typeof LayoutTransitionCases)[
     const box = (element: Element) => {
         const corner = list.getBoundingClientRect();
         const { left, top, width, height } = element.getBoundingClientRect();
-        return [left - corner.left, top - corner.top, width, height].map(Math.round);
+        const cut = clipped(element);
+        return [left - corner.left, top - corner.top, width - cut.right, height - cut.bottom].map(Math.round);
     };
     return { list, box, tile: (name: string) => page.getByRole('listitem', { includeHidden: true }).filter({ hasText: name }).element(), moves: animationsOf(list) };
 });
@@ -102,7 +111,7 @@ it.effect(
 
 it.effect.each([
     { size: 'scale', state: LayoutTransitionCases.scale },
-    { size: 'reflow', state: LayoutTransitionCases.reflow },
+    { size: 'clip', state: LayoutTransitionCases.clip },
 ] as const)(
     'grows a tile from its old size without covering its neighbor, by $size',
     Effect.fnUntraced(function* ({ state }) {
@@ -136,5 +145,81 @@ it.effect(
 
         assert.deepStrictEqual(list.getAnimations({ subtree: true }), []);
         assert.strictEqual(box(tile('Plan'))[0], 360);
+    }),
+);
+
+// --- [COLLAPSE]
+
+const disclose = Effect.fnUntraced(function* (policy: string) {
+    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+    const container = yield* attachElement('main');
+    container.dataset['motion'] = policy;
+    yield* BrowserCase.mount(DisclosureCases.collapse, container);
+    const panel = () => container.querySelector('[role="region"]');
+    const edges = () => {
+        const element = panel() ?? container;
+        const { top, bottom } = element.getBoundingClientRect();
+        return { shown: bottom - clipped(element).bottom - top, below: page.getByRole('note').element().getBoundingClientRect().top - top };
+    };
+    const follows = (share: number) => {
+        const { shown, below } = edges();
+        assert.approximately(shown, below, 0.5);
+        assert.approximately(shown, share, 0.5);
+    };
+    const running = Effect.promise(() => vi.waitUntil(() => (panel()?.getAnimations().length ?? 0) > 0));
+    return { container, panel, edges, follows, running, moves: animationsOf(container) };
+});
+
+it.effect(
+    'closes a panel by its clip as the text below glides over it, then drops it',
+    Effect.fnUntraced(function* () {
+        const { panel, follows, running, moves } = yield* disclose('system');
+        yield* press('Structure');
+        yield* running;
+        yield* moves.seek({ progress: 0 });
+        follows(120);
+        yield* moves.seek({ progress: 0.5 });
+        follows(60);
+        assert.deepStrictEqual(page.getByRole('button', { name: 'Structure' }).element().getAnimations(), []);
+        yield* moves.finish;
+
+        yield* Effect.promise(() => expect.poll(panel).toBe(null));
+    }),
+);
+
+it.effect(
+    'carries the clip and the text below on together, on one edge, as a panel turns back halfway',
+    Effect.fnUntraced(function* () {
+        const { container, panel, edges, follows, running, moves } = yield* disclose('system');
+        yield* press('Structure');
+        yield* running;
+        yield* moves.finish;
+        yield* Effect.promise(() => expect.poll(panel).toBe(null));
+        yield* press('Structure');
+        yield* running;
+        yield* moves.seek({ progress: 0.5 });
+        follows(60);
+        yield* press('Structure');
+        yield* Effect.promise(() => expect.poll(() => panel()?.matches('[data-pinned]')).toBe(true));
+        follows(60);
+        const { shown, below } = edges();
+        container.getAnimations({ subtree: true }).forEach((animation) => {
+            Object.assign(animation, { currentTime: Number(animation.currentTime) + 60_000 });
+        });
+        const next = edges();
+
+        assert.approximately(shown, below, 0.5);
+        assert.approximately(next.shown, next.below, 0.5);
+        assert.isTrue(next.shown > shown && next.shown < 120);
+    }),
+);
+
+it.effect(
+    'closes a panel at once in a region that reduces motion',
+    Effect.fnUntraced(function* () {
+        const { panel } = yield* disclose('reduced');
+        yield* press('Structure');
+
+        yield* Effect.promise(() => expect.poll(panel).toBe(null));
     }),
 );

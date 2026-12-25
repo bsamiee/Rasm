@@ -2,7 +2,6 @@
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
     "files": [
-        "../../libs/typescript/adobe/applications/aftereffects/dist/reference.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/contract.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",
@@ -17,6 +16,7 @@
         "../../*.ts",
         "../../.config/*.ts",
         "../../infra/**/*.ts",
+        "../../libs/typescript/adobe/applications/aftereffects/dist/reference.ts",
         "../../libs/typescript/adobe/platform/extendscript/**/*.ts",
         "../../libs/typescript/adobe/platform/installation/**/*.ts",
         "../../libs/typescript/ai/automation-tools/**/*.ts",
@@ -68,7 +68,7 @@
         "../../**/*.media.ts",
         "../../**/*.spec.ts",
         "../../**/*.workers.test.ts",
-        "../../**/dist"
+        "../../**/dist/**/*.d.ts"
     ],
     "references": [{ "path": "./browser.json" }, { "path": "./extendscript.json" }, { "path": "./extension.json" }, { "path": "./mod.json" }, { "path": "./universal.json" }]
 }

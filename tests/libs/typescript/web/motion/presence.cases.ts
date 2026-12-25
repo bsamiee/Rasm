@@ -1,3 +1,4 @@
+import { LayoutTransition } from '@rasm/web-motion/layout-transition';
 import { Presence } from '@rasm/web-motion/presence';
 import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -18,7 +19,7 @@ const Rooms = Presence.of({ item: Room, key: ({ id }) => id });
 
 const Directory = Html.component({
     name: 'Directory',
-    props: Schema.Struct({ enter: Presence.Offset, exit: Presence.Offset, stagger: Schema.optionalKey(Schema.Boolean), wait: Schema.optionalKey(Schema.Boolean), appear: Schema.optionalKey(Schema.Boolean) }),
+    props: Schema.Struct({ enter: Presence.Offset, exit: Presence.Offset, stagger: Schema.optionalKey(Schema.Boolean), wait: Schema.optionalKey(Schema.Boolean), appear: Schema.optionalKey(Schema.Boolean), collapse: Schema.optionalKey(Schema.Boolean) }),
     model: Schema.Struct({ open: Schema.Array(Room), settled: Schema.Int }),
     message: Message,
 }).make({
@@ -32,24 +33,27 @@ const Directory = Html.component({
         Settled: ($) => $.evolve({ settled: (count) => count + 1 }),
     },
     view: (h, { open, settled }) => {
-        const { enter, exit, stagger = false, ...options } = h.props;
+        const { enter, exit, stagger = false, collapse = false, ...options } = h.props;
         return h.div(
             h.button.on('click', Message.Opened()).children('Open a room'),
             Rooms(h, {
                 props: { items: open, ...options },
                 onEmit: { Settled: () => Message.Settled() },
                 view: (presence) =>
-                    h.ul.style({ ...Presence.style({ enter, exit }), ...(stagger && { '--stagger-interval': 'var(--motion-stagger)' }) }).children(
-                        presence.items.map((entry) =>
-                            presence.item(h.li.key(entry.key), entry).children(
-                                entry.item.title,
-                                h.button
-                                    .attr('aria-label', `Close ${entry.item.title}`)
-                                    .on('click', Message.Closed({ id: entry.key }))
-                                    .children('Close'),
+                    h.ul
+                        .style({ position: 'relative', ...Presence.style({ enter, exit }), ...(stagger && { '--stagger-interval': 'var(--motion-stagger)' }) })
+                        .onMount(LayoutTransition({ pin: collapse }))
+                        .children(
+                            presence.items.map((entry) =>
+                                presence.item(h.li.key(entry.key).attr('data-collapse', collapse ? '' : undefined), entry).children(
+                                    entry.item.title,
+                                    h.button
+                                        .attr('aria-label', `Close ${entry.item.title}`)
+                                        .on('click', Message.Closed({ id: entry.key }))
+                                        .children('Close'),
+                                ),
                             ),
                         ),
-                    ),
             }),
             h.output(`${settled}`),
         );
@@ -63,6 +67,7 @@ const PresenceCases = Case.make(Directory, {
     slide: { props: { enter: { x: '-2rem' }, exit: { x: '2rem' } } },
     grow: { props: { enter: { scale: 0.8, filter: 'blur(6px)' }, exit: { scale: 1.1 } } },
     appear: { props: { enter: { y: '1rem' }, exit: {}, appear: true, stagger: true } },
+    collapse: { props: { enter: {}, exit: {}, collapse: true } },
     wait: { props: { enter: { y: '1rem' }, exit: { y: '-1rem' }, wait: true } },
 });
 

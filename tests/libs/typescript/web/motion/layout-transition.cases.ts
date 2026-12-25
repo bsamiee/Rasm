@@ -47,7 +47,7 @@ const Board = Html.component({ name: 'Board', props: LayoutTransition.Options, m
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const LayoutTransitionCases = Case.make(Board, { reorder: { props: { pin: true } }, scale: { props: LayoutTransition.Options.make({ size: 'scale' }) }, reflow: { props: LayoutTransition.Options.make({ size: 'reflow' }) }, arc: { props: { arc: { strength: 0.4 } } } });
+const LayoutTransitionCases = Case.make(Board, { reorder: { props: { pin: true } }, scale: { props: LayoutTransition.Options.make({ size: 'scale' }) }, clip: { props: LayoutTransition.Options.make({ size: 'clip' }) }, arc: { props: { arc: { strength: 0.4 } } } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

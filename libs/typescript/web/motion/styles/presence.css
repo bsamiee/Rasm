@@ -8,7 +8,7 @@
     }
 
     :where([data-presence]) {
-        transition: opacity var(--motion-effects), filter var(--motion-effects), translate var(--motion-spatial), scale var(--motion-spatial), rotate var(--motion-spatial), block-size var(--motion-spatial), display var(--motion-effects) allow-discrete, overlay var(--motion-effects) allow-discrete;
+        transition: opacity var(--motion-effects), filter var(--motion-effects), translate var(--motion-spatial), scale var(--motion-spatial), rotate var(--motion-spatial), display var(--motion-effects) allow-discrete, overlay var(--motion-effects) allow-discrete;
         transition-delay: calc(var(--stagger-interval, 0s) * var(--stagger-index, calc(sibling-index() - 1)));
 
         &[data-instant] { transition: none; }
@@ -48,11 +48,5 @@
         }
     }
 
-    :where([data-presence='size']) {
-        block-size: var(--presence-size, auto);
-        overflow: clip;
-        interpolate-size: allow-keywords;
-
-        &:is([data-starting-style], [data-ending-style]) { block-size: 0; opacity: var(--enter-opacity, 1); }
-    }
+    :where([data-presence][data-collapse]:is([data-starting-style], [data-ending-style])) { opacity: var(--enter-opacity, 1); }
 }

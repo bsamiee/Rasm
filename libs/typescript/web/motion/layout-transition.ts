@@ -8,13 +8,17 @@ const SUBPIXEL = 0.5;
 
 const ARC_POINTS = 16;
 
-const PINNED = ['position', 'inset', 'inline-size', 'block-size', 'margin'] as const;
+const PINNED = ['position', 'inset', 'inline-size', 'block-size', 'margin', 'clip-path', '--clip-left', '--clip-right', '--clip-bottom'] as const;
+
+const CLIP = 'layout-clip';
+
+const LEAVING = '[data-ending-style]:not([data-pinned])';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({
     transition: Schema.optionalKey(MotionToken),
-    size: Schema.optionalKey(Schema.Literals(['instant', 'reflow', 'scale'])),
+    size: Schema.optionalKey(Schema.Literals(['instant', 'clip', 'scale'])),
     select: Schema.optionalKey(Schema.String),
     pin: Schema.optionalKey(Schema.Boolean),
     arc: Schema.optionalKey(Schema.Struct({ strength: Schema.Finite, peak: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) })),
@@ -24,10 +28,12 @@ const Options = Schema.Struct({
 
 const measure = (node: HTMLElement, select = ':scope > *') => {
     const origin = node.getBoundingClientRect();
+    const panels = Array.fromIterable(node.querySelectorAll<HTMLElement>('[data-collapse]')).filter((panel) => panel.parentElement?.closest('[data-layout-transition]') === node);
     return new Map(
-        Array.fromIterable(node.querySelectorAll<HTMLElement>(select)).flatMap((element) => {
+        Array.dedupe([...node.querySelectorAll<HTMLElement>(select), ...panels]).flatMap((element) => {
             const { left, top, width, height } = element.getBoundingClientRect();
-            return element.checkVisibility() ? [[element.dataset['layoutId'] ?? element, { element, box: new DOMRect(left - origin.left, top - origin.top, width, height) }] as const] : [];
+            const shown = element.matches('[data-collapse][data-pinned]') ? 0 : height;
+            return element.checkVisibility() ? [[element.dataset['layoutId'] ?? element, { element, shown, box: new DOMRect(left - origin.left, top - origin.top, width, height) }] as const] : [];
         }),
     );
 };
@@ -40,6 +46,12 @@ const pin = (node: HTMLElement, element: HTMLElement, box: DOMRect) => {
     const placed = element.getBoundingClientRect();
     place(box.left + origin.left - placed.left, box.top + origin.top - placed.top);
     element.toggleAttribute('data-pinned', true);
+    if (element.matches('[data-collapse]')) {
+        Object.entries({ left: 0, right: 0, bottom: box.height }).forEach(([side, cut]) => {
+            element.style.setProperty(`--clip-${side}`, `${cut}px`);
+        });
+        element.style.setProperty('clip-path', 'inset(0px 0px 100%)');
+    }
 };
 
 const unpin = (element: HTMLElement) => {
@@ -64,12 +76,7 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
         Effect.fnUntraced(function* () {
             const latest = MutableRef.make(args);
             const before = MutableRef.make<ReturnType<typeof measure>>(new Map());
-            const resizing = MutableRef.make<readonly Animation[]>([]);
-            const moved = () =>
-                measure(node, MutableRef.get(latest).select)
-                    .entries()
-                    .flatMap(([id, { element, box }]) => Array.fromNullishOr(MutableRef.get(before).get(id)).map((held) => ({ element, from: held.box, to: box, resized: Math.max(Math.abs(held.box.width - box.width), Math.abs(held.box.height - box.height)) > SUBPIXEL })))
-                    .toArray();
+            node.toggleAttribute('data-layout-transition', true);
             yield* changes.pipe(
                 Stream.runForEach((next) => Effect.sync(() => MutableRef.set(latest, next))),
                 Effect.forkScoped,
@@ -79,29 +86,49 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
                     MutableRef.set(before, measure(node, MutableRef.get(latest).select));
                 },
                 after: () => {
-                    const { transition = 'spatial', size = 'instant', pin: pins = false, arc } = MutableRef.get(latest);
+                    const { transition = 'spatial', size = 'instant', select, pin: pins = false, arc } = MutableRef.get(latest);
                     const timing = MotionToken.timing(node, transition);
-                    const travels = MotionToken.hasTravel(node);
-                    MutableRef.get(resizing).forEach((animation) => animation.cancel());
+                    const held = MutableRef.get(before);
                     node.querySelectorAll<HTMLElement>('[data-pinned]:not([data-ending-style])').forEach(unpin);
-                    MutableRef.get(before)
-                        .values()
-                        .filter(({ element }) => pins && element.isConnected && element.matches('[data-ending-style]:not([data-pinned])'))
+                    held.values()
+                        .filter(({ element }) => element.isConnected && element.matches(pins ? LEAVING : `[data-collapse]${LEAVING}`))
                         .forEach(({ element, box }) => pin(node, element, box));
-                    MutableRef.set(resizing, travels && size === 'reflow' ? moved().flatMap(({ element, from, to, resized }) => (resized ? [element.animate({ boxSizing: ['border-box', 'border-box'], width: [`${from.width}px`, `${to.width}px`], height: [`${from.height}px`, `${to.height}px`] }, timing)] : [])) : []);
-                    const scales = size === 'scale';
-                    const anchor = scales ? 0.5 : 0;
-                    const shifted = (travels ? moved() : []).map((change) => ({ ...change, x: change.from.left - change.to.left + (change.from.width - change.to.width) * anchor, y: change.from.top - change.to.top + (change.from.height - change.to.height) * anchor }));
+                    const shifted = (MotionToken.hasTravel(node) ? [...measure(node, select)] : []).flatMap(([id, to]) =>
+                        Array.fromNullishOr(held.get(id) ?? (to.element.matches('[data-collapse]:is([data-starting-style], [data-presence="added"])') ? { ...to, shown: 0 } : undefined)).map((from) => {
+                            const clips = size === 'clip';
+                            const width = to.box.width - from.box.width;
+                            const height = to.box.height - from.box.height;
+                            const isRightToLeft = getComputedStyle(to.element).direction === 'rtl';
+                            const across = size === 'scale' ? 0.5 : Number(isRightToLeft);
+                            return {
+                                element: to.element,
+                                x: from.box.left - to.box.left - width * across,
+                                y: from.box.top - to.box.top - (size === 'scale' ? height / 2 : 0),
+                                scale: size === 'scale' && Math.max(Math.abs(width), Math.abs(height)) > SUBPIXEL ? [`${from.box.width / to.box.width} ${from.box.height / to.box.height}`, '1 1'] : [],
+                                clip: { left: clips && isRightToLeft ? width : 0, right: clips && !isRightToLeft ? width : 0, bottom: clips || to.element.matches('[data-collapse]') ? to.shown - from.shown : 0 },
+                            };
+                        }),
+                    );
                     const shifts = new Map<Element, { readonly x: number; readonly y: number }>(shifted.map(({ element, x, y }) => [element, { x, y }]));
                     const carried = (element: Element | null): { readonly x: number; readonly y: number } => (element === null || element === node ? { x: 0, y: 0 } : (shifts.get(element) ?? carried(element.parentElement)));
                     shifted
                         .map((change) => {
                             const ancestor = carried(change.element.parentElement);
-                            return { ...change, x: change.x - ancestor.x, y: change.y - ancestor.y, scaled: scales && change.resized };
+                            return { ...change, x: change.x - ancestor.x, y: change.y - ancestor.y };
                         })
-                        .filter(({ x, y, scaled }) => scaled || Math.max(Math.abs(x), Math.abs(y)) > SUBPIXEL)
-                        .forEach(({ element, from, to, x, y, scaled }) => {
-                            element.animate({ translate: path(x, y, arc), ...(scaled && { scale: [`${from.width / to.width} ${from.height / to.height}`, '1 1'] }) }, { ...timing, composite: 'add' });
+                        .filter(({ x, y, scale }) => Array.isReadonlyArrayNonEmpty(scale) || Math.max(Math.abs(x), Math.abs(y)) > SUBPIXEL)
+                        .forEach(({ element, x, y, scale }) => {
+                            element.animate({ translate: path(x, y, arc), ...(Array.isReadonlyArrayNonEmpty(scale) && { scale }) }, { ...timing, composite: 'add' });
+                        });
+                    shifted
+                        .filter(({ clip }) => Object.values(clip).some((cut) => Math.abs(cut) > SUBPIXEL))
+                        .forEach(({ element, clip: { left, right, bottom } }) => {
+                            element.style.setProperty('clip-path', `inset(0px var(--clip-right) var(--clip-bottom) var(--clip-left) round ${getComputedStyle(element).borderRadius})`);
+                            element.animate({ '--clip-left': [`${left}px`, '0px'], '--clip-right': [`${right}px`, '0px'], '--clip-bottom': [`${bottom}px`, '0px'] }, { ...timing, id: CLIP, composite: 'add' }).addEventListener('finish', () => {
+                                if (element.matches(':not([data-pinned])') && element.getAnimations().every(({ id }) => id !== CLIP)) {
+                                    element.style.removeProperty('clip-path');
+                                }
+                            });
                         });
                 },
             });
