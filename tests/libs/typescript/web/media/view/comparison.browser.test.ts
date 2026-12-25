@@ -47,6 +47,7 @@ it.live.each([
         assert.deepStrictEqual([yield* shown(280), yield* shown(320)], [left, right]);
 
         yield* point({ keys: '[/MouseLeft]' });
+        yield* Effect.promise(() => expect.element(comparison).not.toHaveAttribute('data-dragging'));
         yield* keys('{ArrowLeft}');
         yield* Effect.promise(() => expect.element(divider).toHaveAttribute('aria-valuetext', stepped));
     }),
@@ -65,7 +66,7 @@ it.live(
 it.live(
     'glides to a side pressed by name, turns from where it is, and goes back when the name is pressed again',
     Effect.fnUntraced(function* () {
-        const { container } = yield* open(ComparisonCases.split);
+        const { container } = yield* open(ComparisonCases.split, '--motion-spatial: 3600s linear');
         const moving = animationsOf(container);
         const line = () => Math.round(divider.element().getBoundingClientRect().x);
         yield* press('Edited');
