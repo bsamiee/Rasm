@@ -40,22 +40,25 @@ internal import Testing
         }
     }
 
-    @Test(arguments: WindowProxyMode.allCases) func completedProxyLeavesNoColorOrShadow(mode: WindowProxyMode) async throws {
+    private func proxy(_ mode: WindowProxyMode, at progress: Float) throws -> HUDPass {
         let texture = try device.texture(.rgba8, 16, 8) { x, y in (4..<12).contains(x) ? SIMD4<UInt8>(255, UInt8(32 * y), 64, 255) : SIMD4<UInt8>(0, 0, 255, 255) }
-        func proxy(_ progress: Float) -> HUDPass {
-            let instance = WindowProxyInstanceInput(
-                bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: progress, uvBounds: CGRect(x: 0.25, y: 0, width: 0.5, height: 1),
-                cornerRadii: .uniform(16), flags: [.selected])
-            return .windowProxies(WindowProxyPassInput(mode: mode, instances: [instance]), texture: texture)
-        }
-        let start = try await render(proxy(0))
-        let center = start[32, 32]
-        let edge = start[9, 32]
-        let end = try await render(proxy(1))
+        let instance = WindowProxyInstanceInput(
+            bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: progress, uvBounds: CGRect(x: 0.25, y: 0, width: 0.5, height: 1),
+            cornerRadii: .uniform(16), flags: [.selected])
+        return .windowProxies(WindowProxyPassInput(mode: mode, instances: [instance]), texture: texture)
+    }
+
+    @Test(arguments: WindowProxyMode.allCases) func aMovingWindowStartsAsItsPartOfThePicture(mode: WindowProxyMode) async throws {
+        let start = try await render(proxy(mode, at: 0))
+        let (center, edge) = (start[32, 32], start[9, 32])
         #expect(center.x >= 245 && center.w >= 250)
-        #expect(edge.x >= 245 && edge.z < 180)
         #expect(abs(Int(center.y) - 115) <= 3)
-        #expect(end.values.allSatisfy { $0 == .zero })
+        #expect(edge.x >= 245 && edge.z < 180)
+    }
+
+    @Test(arguments: WindowProxyMode.allCases) func aWindowThatHasLeftLeavesNothingBehind(mode: WindowProxyMode) async throws {
+        let end = try await render(proxy(mode, at: 1))
+        expectNoDifference(end.values.count { pixel in pixel != .zero }, 0)
     }
 
     @Test func burnUsesTheSuppliedEmberColor() async throws {
@@ -86,20 +89,31 @@ internal import Testing
         let actual = try await render(.windowProxies(WindowProxyPassInput(mode: .genie, instances: [instance], flags: []), texture: texture))[sample.x, sample.y]
         #expect(actual.w >= 240)
         expected.indices.forEach { channel in #expect(abs(Int(actual[channel]) - Int(expected[channel])) <= 75) }
-        var style = WindowProxyStyle.standard
-        style.genieTiming = .init(near: 0.7...0.9, far: 0.9...1)
-        style.shadowColor = PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0)
-        let delayed = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .genie, instances: [instance], flags: []), texture: texture))
-        expectNoDifference(delayed[sample.x, sample.y], .zero)
     }
 
-    @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
+    @Test(arguments: [(Float(0.7), false), (0, true)]) func aGenieReachesItsTargetOnceItsTimeHasCome(start: Float, isReached: Bool) async throws {
+        let texture = try device.texture(.rgba8, 8, 8) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
+        var style = WindowProxyStyle.standard
+        style.genieTiming = .init(near: start...(start + 0.2), far: 0.9...1)
+        style.shadowColor = PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0)
+        let instance = WindowProxyInstanceInput(
+            bounds: CGRect(x: 16, y: 16, width: 32, height: 32), targetBounds: CGRect(x: 28, y: 54, width: 8, height: 8), progress: 0.45, cornerRadii: .uniform(2), edge: .bottom, flags: [])
+        let target = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .genie, instances: [instance], flags: []), texture: texture))[30, 58]
+        expectNoDifference(target.w > 0, isReached)
+    }
+
+    private func menu(selecting axis: SIMD2<Float>, lighting: OverlayLighting = OverlayLighting()) -> RadialMenuUniforms {
         let center = SIMD2<Float>(32, 32)
-        var uniforms = RadialMenuUniforms(
+        return RadialMenuUniforms(
             viewport: Self.viewport.abi, primaryColor: SIMD4(0, 1, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero, glowColor: .zero, center: center, pointer: center + axis * 18,
             sectorAxis: axis, sectorCosine: cos(Float.pi / 8), commitRadius: 6, time: 0, progress: 1, innerRadius: 10, outerRadius: 26, cornerRadius: 26, borderWidth: 0, deadzoneRadius: 6,
             ringStepWidth: 0, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 1, ringIndex: 0, maxVisitedRing: 0, segmentCount: 32, flags: [.hasSelection], ringOrigin: 10,
-            lighting: OverlayLighting().abi(ambient: 0.5))
+            lighting: lighting.abi(ambient: 0.5))
+    }
+
+    @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
+        let uniforms = menu(selecting: axis)
+        let center = uniforms.center
         let image = try await render(.radialMenu(uniforms))
         let perpendicular = SIMD2(-axis.y, axis.x)
         [axis, perpendicular, -axis, -perpendicular].forEach { direction in
@@ -112,13 +126,16 @@ internal import Testing
             #expect(abs(Int(pixel.z) - Int(((1 - phase) * 255).rounded())) <= 3)
         }
         expectNoDifference(image[32, 32].w, 0)
-        uniforms.lighting = OverlayLighting(angleDegrees: 0).abi(ambient: 0.5)
-        let horizontal = try await render(.radialMenu(uniforms))
-        let across = axis.x == 0 ? SIMD2<Float>(1, 0) : -axis
-        let sample = center + across * 18
-        let value = horizontal[Int(sample.x), Int(sample.y)]
-        let green = 0.5 + 0.5 * (sample.x + 0.5 - center.x) / uniforms.outerRadius
-        #expect(abs(Int(value.y) - Int((green * 255).rounded())) <= 3)
+    }
+
+    @Test(arguments: [(Float(0), SIMD2<Float>(1, 0)), (90, SIMD2(0, 1)), (180, SIMD2(-1, 0))]) func theMenuBrightensTowardItsLight(angle: Float, toward: SIMD2<Float>) async throws {
+        let uniforms = menu(selecting: SIMD2(-toward.y, toward.x), lighting: OverlayLighting(angleDegrees: angle))
+        let image = try await render(.radialMenu(uniforms))
+        [toward, -toward].forEach { side in
+            let point = uniforms.center + side * 18
+            let share = 0.5 + 0.5 * ((point + 0.5 - uniforms.center) * toward).sum() / uniforms.outerRadius
+            #expect(abs(Int(image[Int(point.x), Int(point.y)].y) - Int((share * 255).rounded())) <= 3)
+        }
     }
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
@@ -131,46 +148,51 @@ internal import Testing
         #expect(image[32, 16].y > image[32, 19].y)
     }
 
-    @Test(arguments: [FocusBorderStyle.solid, .glow, .rotatingGradient, .dashed]) func focusBorderPreservesTheCutoutAndGlowExtent(style: FocusBorderStyle) async throws {
+    private func border(_ configuration: FocusBorderConfiguration, at time: Float = 0, flags: BorderFlags = []) -> HUDPass {
         let instance = FocusBorderInstance(
-            bounds: SIMD4(12, 12, 40, 40), cornerRadii: SIMD4(repeating: 4), primaryColor: SIMD4(1, 0, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), glowColor: SIMD4(0, 1, 0, 1), thickness: 2,
-            glowRadius: style == .glow ? 3 : 0, progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0, alignment: style == .rotatingGradient ? .outside : .center, flags: [])
-        var configuration = FocusBorderConfiguration(style: style)
-        configuration.hdrBoost = 0
-        let image = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
-        expectNoDifference(image[32, 32].w, 0)
-        let halo = image[32, 8]
-        switch style {
-        case .glow: #expect(halo.y > 0 && halo.w > 0)
-        case .rotatingGradient:
-            #expect(image[32, 10].w > 0)
-            configuration.cyclesPerSecond = 2
-            configuration.phaseInTurns = 0.25
-            configuration.colorRamp = .init(
-                stops: [.init(color: .init(gamut: .displayP3, linear: SIMD3(1, 0, 0)), location: 0), .init(color: .init(gamut: .displayP3, linear: SIMD3(0, 1, 0)), location: 1)],
-                interpolation: .linear)
-            var input = FocusBorderPassInput(instances: [instance], configuration: configuration, ramp: configuration.rampSamples)
-            let opening = try await render(.focusBorders(input))[32, 10]
-            input.time = 0.25
-            let later = try await render(.focusBorders(input))[32, 10]
-            input.flags = .reduceMotion
-            let reduced = try await render(.focusBorders(input))[32, 10]
-            #expect(opening.y > opening.x && later.x > later.y)
-            expectNoDifference(reduced, opening)
-        case .dashed:
-            configuration.dashPattern = .init(periodInStrokeWidths: 8, duty: 0)
-            let empty = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
-            configuration.dashPattern?.duty = 1
-            let full = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
-            expectNoDifference(empty[32, 12].w, 0)
-            #expect(full[32, 12].w >= 245)
-        default:
-            expectNoDifference(halo.w, 0)
-            let horizontal = image[32, 12]
-            let vertical = image[12, 32]
-            #expect(horizontal.x >= 245 && horizontal.w >= 245)
-            #expect(vertical.x >= 245 && vertical.w >= 245)
+            bounds: SIMD4(12, 20, 40, 24), cornerRadii: SIMD4(repeating: 4), primaryColor: SIMD4(1, 0, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), glowColor: SIMD4(0, 1, 0, 1),
+            thickness: Float(configuration.thickness), glowRadius: Float(configuration.halo), progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0,
+            alignment: configuration.alignment.shaderValue, flags: [])
+        return .focusBorders(FocusBorderPassInput(instances: [instance], time: time, configuration: configuration, flags: flags, ramp: configuration.rampSamples))
+    }
+
+    @Test(arguments: [(.inside, -4...0), (.center, -2...2), (.outside, 0...4)] as [(FocusBorderAlignment, ClosedRange<Float>)]) func aBorderCoversItsSideOfTheEdgeAndNothingElse(
+        alignment: FocusBorderAlignment, stroke: ClosedRange<Float>
+    ) async throws {
+        let image = try await render(border(FocusBorderConfiguration(alignment: alignment, thickness: 4, hdrBoost: 0)))
+        let wrong = (0..<64).filter { x in
+            let outward = abs(Float(x) + 0.5 - 32) - 20
+            let (depth, alpha) = (min(outward - stroke.lowerBound, stroke.upperBound - outward), image[x, 32].w)
+            return depth > 1 && alpha < 245 || depth < -1 && alpha > 0
         }
+        expectNoDifference(wrong, [])
+    }
+
+    @Test func aGlowFadesOutwardAndEndsWithinTheRoomABorderKeeps() async throws {
+        let configuration = FocusBorderConfiguration(style: .glow, thickness: 2, glowRadius: 2, hdrBoost: 0)
+        let image = try await render(border(configuration))
+        let alphas = (0..<10).map { x in image[x, 32].w }
+        let end = 12 - Int(configuration.margin)
+        expectNoDifference(alphas, alphas.sorted())
+        expectNoDifference(alphas.prefix(end).max(), 0)
+        #expect(alphas[end + 1] > 0)
+    }
+
+    @Test(
+        arguments: [(0, false, SIMD4(0, 255, 0, 255)), (0.25, false, SIMD4(255, 0, 0, 255)), (0.5, false, SIMD4(0, 255, 0, 255)), (0.25, true, SIMD4(0, 255, 0, 255))] as [(Float, Bool, SIMD4<UInt8>)])
+    func aGradientTurnsWithTimeUnlessMotionIsReduced(time: Float, isReduced: Bool, color: SIMD4<UInt8>) async throws {
+        let ramp = ColorGradient(
+            stops: [.init(color: .init(gamut: .displayP3, linear: SIMD3(1, 0, 0)), location: 0), .init(color: .init(gamut: .displayP3, linear: SIMD3(0, 1, 0)), location: 1)], interpolation: .linear)
+        let configuration = FocusBorderConfiguration(style: .rotatingGradient, thickness: 4, hdrBoost: 0, cyclesPerSecond: 2, phaseInTurns: 0.25, colorRamp: ramp)
+        let top = try await render(border(configuration, at: time, flags: isReduced ? .reduceMotion : []))[32, 17]
+        expectNoDifference(top.snapped(to: color, within: 10), color)
+    }
+
+    @Test(arguments: [Float(0), 0.5, 1]) func dashesCoverTheirShareOfABorder(duty: Float) async throws {
+        let configuration = FocusBorderConfiguration(style: .dashed, alignment: .center, thickness: 4, hdrBoost: 0, dashPattern: .init(periodInStrokeWidths: 2, duty: duty))
+        let image = try await render(border(configuration))
+        let share = (16..<48).map { x in Float(image[x, 19].w) / 255 }.reduce(0, +) / 32
+        #expect(abs(share - duty) < 0.1)
     }
 
     @Test func asymmetricBezelPreservesCornerOrder() async throws {
@@ -186,28 +208,32 @@ internal import Testing
         #expect(image[61, 2].w > 0)
     }
 
-    @Test(arguments: [false, true]) func zoneOffsetClampsBoundsAndRendersTargetedSliceOnGPU(morphing: Bool) async throws {
-        let zones = [CGRect(x: 2, y: 2, width: 12, height: 12), CGRect(x: 16, y: 24, width: 14, height: 16), CGRect(x: 34, y: 24, width: 14, height: 16), CGRect(x: 50, y: 50, width: 12, height: 12)]
-            .map { bounds in
-                ZoneInstance(
-                    bounds: bounds, fillColor: SIMD4(0, 0.5, 1, 1), accentColor: SIMD4(0, 0.5, 1, 1), borderColor: .zero, cornerRadii: .uniform(2), borderWidth: 0, glowRadius: 0,
-                    flags: morphing ? [.active, .spanned] : [])
-            }
+    private static let zones = [
+        CGRect(x: 2, y: 2, width: 12, height: 12), CGRect(x: 16, y: 24, width: 14, height: 16), CGRect(x: 34, y: 24, width: 14, height: 16), CGRect(x: 50, y: 50, width: 12, height: 12)
+    ]
+
+    private func slice(from offset: UInt32, count: UInt32 = .max, merging: Bool) -> HUDPass {
         var configuration = ZonePreviewConfiguration()
         (configuration.mergeDistance, configuration.shadowFeather, configuration.hdrBoost, configuration.appearance) = (12, 0, 0, .system)
-        func slice(_ offset: UInt32, count: UInt32 = .max) -> HUDPass {
-            let input = ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: zones, configuration: configuration, zoneOffset: offset, zoneCount: count)
-            return morphing ? .zoneField(input) : .zoneQuads(input)
+        let instances = Self.zones.map { bounds in
+            ZoneInstance(
+                bounds: bounds, fillColor: SIMD4(0, 0.5, 1, 1), accentColor: SIMD4(0, 0.5, 1, 1), borderColor: .zero, cornerRadii: .uniform(2), borderWidth: 0, glowRadius: 0,
+                flags: [.active, .spanned])
         }
-        let image = try await render(slice(1, count: 2), slice(5))
-        expectNoDifference(image[8, 8].w, 0)
-        expectNoDifference(image[56, 56].w, 0)
-        #expect(image[23, 32].w >= 245)
-        #expect(image[41, 32].w >= 245)
-        expectNoDifference(image[32, 32].w > 0, morphing)
-        let suffix = try await render(slice(3))
-        expectNoDifference(suffix[41, 32].w, 0)
-        #expect(suffix[56, 56].w >= 245)
+        let input = ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: instances, configuration: configuration, zoneOffset: offset, zoneCount: count)
+        return merging ? .zoneField(input) : .zoneQuads(input)
+    }
+
+    @Test(arguments: [(0, .max, [0, 1, 2, 3]), (1, 2, [1, 2]), (3, .max, [3]), (5, .max, [])] as [(offset: UInt32, count: UInt32, drawn: [Int])], [false, true]) func onlyTheZonesOfItsSliceAreDrawn(
+        slice: (offset: UInt32, count: UInt32, drawn: [Int]), merging: Bool
+    ) async throws {
+        let image = try await render(self.slice(from: slice.offset, count: slice.count, merging: merging))
+        expectNoDifference(Self.zones.indices.filter { index in image[Int(Self.zones[index].midX), Int(Self.zones[index].midY)].w > 0 }, slice.drawn)
+    }
+
+    @Test(arguments: [false, true]) func onlyMergingZonesFlowTogetherAcrossTheirGap(merging: Bool) async throws {
+        let gap = try await render(slice(from: 1, count: 2, merging: merging))[32, 32]
+        expectNoDifference(gap.w > 0, merging)
     }
 
     @Test func flippedPreviewAndDropGuideCompositeWithoutClearingTheUpperZone() async throws {
