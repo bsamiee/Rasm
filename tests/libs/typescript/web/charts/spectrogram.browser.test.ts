@@ -2,6 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-charts/charts.css';
 import { assert, it } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { ChartProvider } from '@rasm/web-charts/provider';
 import { Spectrogram } from '@rasm/web-charts/spectrogram';
@@ -9,17 +10,12 @@ import { Array, Duration, Effect, Number, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
-import { userEvent } from 'vitest/browser';
+import { vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RATE = 44_100;
-
-const nextFrame = Effect.callback<void>((resume) => {
-    requestAnimationFrame(() => {
-        resume(Effect.void);
-    });
-});
 
 const listening = (hertz: number) =>
     Effect.promise(async () => {
@@ -48,7 +44,7 @@ const drawTone = Effect.fnUntraced(function* (hertz: number) {
     const passUntil = (until: () => boolean, times = 120) => Effect.repeat(Effect.andThen(TestClock.adjust('20 millis'), nextFrame), { until, times });
     yield* passUntil(() => distinct() > 2);
     assert.isAbove(distinct(), 2);
-    return { canvas, column, passUntil, shades: (x: number, width: number) => new Set(new Uint32Array(painter.getImageData(x, 0, width, canvas.height).data.buffer)) };
+    return { canvas, painter, column, passUntil, shades: (x: number, width: number) => new Set(new Uint32Array(painter.getImageData(x, 0, width, canvas.height).data.buffer)), pause: Effect.promise(() => userEvent.click(page.elementLocator(container).getByRole('button'))) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -84,5 +80,39 @@ it.effect(
         const kept = () => light.intersection(shades(0, canvas.width)).size;
         yield* passUntil(() => kept() === 0, 25);
         assert.strictEqual(kept(), 0);
+    }),
+);
+
+it.effect(
+    'stands still while it is paused, and moves on after it',
+    Effect.fnUntraced(function* () {
+        const { painter, passUntil, pause } = yield* drawTone(1000);
+        const readPixels = () => painter.getImageData(0, 0, painter.canvas.width, painter.canvas.height).data.join(' ');
+        const pass = (frames: number) => Effect.repeat(Effect.andThen(TestClock.adjust('20 millis'), nextFrame), { times: frames });
+        yield* pause;
+        yield* pass(3);
+        const paused = readPixels();
+        yield* pass(10);
+        assert.isTrue(readPixels() === paused);
+
+        yield* pause;
+        yield* passUntil(() => readPixels() !== paused);
+        assert.isFalse(readPixels() === paused);
+    }),
+);
+
+it.effect(
+    'draws once a second for a reader who asked for less motion',
+    Effect.fnUntraced(function* () {
+        yield* Effect.acquireRelease(
+            Effect.sync(() => vi.stubGlobal('PressureObserver', undefined)),
+            () => Effect.sync(() => vi.unstubAllGlobals()),
+        );
+        yield* emulateMedia({ reducedMotion: 'reduce' });
+        const { painter } = yield* drawTone(1000);
+        const paint = vi.spyOn(painter, 'putImageData');
+        yield* Effect.repeat(Effect.andThen(TestClock.adjust('20 millis'), nextFrame), { times: 125 });
+        assert.isAtLeast(paint.mock.calls.length, 2);
+        assert.isAtMost(paint.mock.calls.length, 3);
     }),
 );

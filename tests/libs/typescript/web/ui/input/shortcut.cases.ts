@@ -1,0 +1,38 @@
+import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
+import { InputShortcut } from '@rasm/web-ui/input/shortcut';
+import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Array, Schema } from 'effect';
+import { UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { Case } from 'effect/ui/testing';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Message = UiSchema.TaggedEnum({ Recorded: { keys: InputShortcut.Value }, Cleared: {}, Exported: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const KeyEditor = Html.component({
+    name: 'KeyEditor',
+    props: Schema.Struct({ steps: Schema.Int, keys: Schema.NullOr(InputShortcut.Value) }),
+    model: Schema.Struct({ keys: Schema.NullOr(InputShortcut.Value), log: Schema.Array(Schema.String) }),
+    message: Message,
+    reads: { locale: { provider: LocaleProvider, optional: true } },
+}).make({
+    init: ({ props: { keys } }) => ({ keys, log: [] }),
+    subscriptions: () => [Shortcuts({ export: { hotkey: 'Control+E', meta: { name: 'Export sheet' } } }, () => Message.Exported())],
+    update: { Recorded: ($, { keys }) => $.set({ keys, log: [...$.model.log, Array.ensure(keys).join(' ')] }), Cleared: ($) => $.set({ keys: null, log: [...$.model.log, 'cleared'] }), Exported: ($) => $.evolve({ log: [...$.model.log, 'exported'] }) },
+    view: (h, { keys, log }) =>
+        h.main.children(
+            InputShortcut(h, { label: 'Open the sheet list', value: keys, maxSteps: h.props.steps, platform: 'windows', reserved: ['Control+L'], assignments: { 'Print sheet': 'Control+P' }, onCommit: (recorded) => Message.Recorded({ keys: recorded }), onClear: Message.Cleared() }),
+            h.output.attr('aria-label', 'Reports').children(log.join(', ')),
+        ),
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const ShortcutCases = Case.make(KeyEditor, { empty: { props: { steps: 1, keys: null } }, held: { props: { steps: 1, keys: 'Control+K' } }, sequence: { props: { steps: 2, keys: null } } } as const);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { ShortcutCases };

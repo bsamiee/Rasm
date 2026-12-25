@@ -63,14 +63,18 @@
         "./input/field": "./input/field.ts",
         "./input/file": "./input/file.ts",
         "./input/inline-edit": "./input/inline-edit.ts",
+        "./input/find-bar": "./input/find-bar.ts",
+        "./input/find-query": "./input/find-query.ts",
         "./input/one-time-code": "./input/one-time-code.ts",
         "./input/schema-form": "./input/schema-form.ts",
+        "./input/rich-text": "./input/rich-text.ts",
         "./input/select": "./input/select.ts",
         "./input/slider": "./input/slider.ts",
         "./input/text": "./input/text.ts",
         "./input/time": "./input/time.ts",
         "./input/unsaved-changes-guard": "./input/unsaved-changes-guard.ts",
         "./input/xy-pad": "./input/xy-pad.ts",
+        "./input/shortcut": "./input/shortcut.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
@@ -154,6 +158,14 @@
         "anser": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
+        "prosemirror-commands": "catalog:",
+        "prosemirror-history": "catalog:",
+        "prosemirror-inputrules": "catalog:",
+        "prosemirror-keymap": "catalog:",
+        "prosemirror-model": "catalog:",
+        "prosemirror-schema-list": "catalog:",
+        "prosemirror-state": "catalog:",
+        "prosemirror-view": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
@@ -171,6 +183,14 @@
         "anser": "catalog:peers",
         "effect": "catalog:peers",
         "lucide": "catalog:peers",
+        "prosemirror-commands": "catalog:peers",
+        "prosemirror-history": "catalog:peers",
+        "prosemirror-inputrules": "catalog:peers",
+        "prosemirror-keymap": "catalog:peers",
+        "prosemirror-model": "catalog:peers",
+        "prosemirror-schema-list": "catalog:peers",
+        "prosemirror-state": "catalog:peers",
+        "prosemirror-view": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -211,6 +231,30 @@
             "optional": true
         },
         "lucide": {
+            "optional": true
+        },
+        "prosemirror-commands": {
+            "optional": true
+        },
+        "prosemirror-history": {
+            "optional": true
+        },
+        "prosemirror-inputrules": {
+            "optional": true
+        },
+        "prosemirror-keymap": {
+            "optional": true
+        },
+        "prosemirror-model": {
+            "optional": true
+        },
+        "prosemirror-schema-list": {
+            "optional": true
+        },
+        "prosemirror-state": {
+            "optional": true
+        },
+        "prosemirror-view": {
             "optional": true
         },
         "vite": {

@@ -430,6 +430,14 @@ catalog:
     focus-trap: 8.2.6 # Tab order inside a region drawn in place, shadow roots and nested regions included
     motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
     motion-utils: 15.0.0 # Bezier curves evaluated in script
+    prosemirror-commands: 1.7.3
+    prosemirror-history: 1.5.3
+    prosemirror-inputrules: 1.7.0
+    prosemirror-keymap: 1.2.3
+    prosemirror-model: 1.26.0 # Document model of the rich text editor, with rules for pasted HTML
+    prosemirror-schema-list: 1.6.1
+    prosemirror-state: 1.4.4
+    prosemirror-view: 1.45.0
     tabbable: 6.5.3 # Elements the Tab key reaches in a region, in its order
 
     # --- [VERSIONING]
@@ -546,6 +554,14 @@ catalogs:
         playwright-core: ^1.67.0-0
         postcss: ^8.5.35
         ppu-paddle-ocr: ^6.12.0
+        prosemirror-commands: ^1.7.3
+        prosemirror-history: ^1.5.3
+        prosemirror-inputrules: ^1.7.0
+        prosemirror-keymap: ^1.2.3
+        prosemirror-model: ^1.26.0
+        prosemirror-schema-list: ^1.6.1
+        prosemirror-state: ^1.4.4
+        prosemirror-view: ^1.45.0
         publint: ^0.3.25
         sharp: ^0.35.6
         resvg-napi: ^0.15.2

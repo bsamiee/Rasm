@@ -300,6 +300,81 @@
     [part~='inputGroup'] textarea { min-block-size: calc(var(--rows, 1) * 1lh); max-block-size: 60svb; field-sizing: content; resize: none; }
 
     [part~='suggestion'] { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-muted); white-space: pre; cursor: pointer; }
+
+    /* --- [SHORTCUT] */
+
+    [part~='InputShortcut-control'] {
+        flex: 1;
+        min-inline-size: 12ch;
+        text-align: start;
+
+        > kbd { padding: 0; font: inherit; color: inherit; background: none; border: 0; }
+    }
+
+    [part~='InputShortcut-placeholder'] { color: var(--color-muted); }
+
+    [part~='inputGroup']:has(> [data-recording]) { border-color: var(--color-accent-border); }
+
+    /* --- [FIND_BAR] */
+
+    ::highlight(find) { background: var(--color-accent-tint-pressed); }
+
+    ::highlight(find-active) { color: var(--color-accent-on-fill); background: var(--color-accent-fill); }
+
+    [part~='FindBar'] { display: grid; gap: var(--space-2xs); }
+
+    [part~='FindBar-row'] { display: flex; flex-wrap: wrap; gap: var(--space-3xs); align-items: center; > [part~='Field-root'] { flex: 1 1 12rem; } }
+
+    [part~='FindBar-status'] { min-inline-size: 8ch; font-size: var(--text--1); font-variant-numeric: tabular-nums; color: var(--color-secondary); text-align: end; }
+
+    /* --- [RICH_TEXT] */
+
+    [part~='InputRichText-body'] { flex: 1 0 100%; min-inline-size: 0; }
+
+    [part~='InputRichText-toolbar'] {
+        --nested-align: initial;
+        --nested-inline-size: initial;
+        --nested-line-height: initial;
+        --nested-margin: initial;
+        --nested-min-size: initial;
+        --nested-padding: initial;
+        --nested-radius: initial;
+
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3xs);
+    }
+
+    [part~='InputRichText-editor'] {
+        min-block-size: 6lh;
+        overflow-wrap: anywhere;
+        white-space: break-spaces;
+        outline: 0;
+
+        > * + * { margin-block-start: var(--space-2xs); }
+
+        :is(ul, ol) { padding-inline-start: 1.5em; }
+
+        ul { list-style: disc; }
+
+        ol { list-style: decimal; }
+
+        blockquote { padding-inline-start: var(--space-xs); border-inline-start: 2px solid var(--color-separator-strong); }
+
+        :is(code, pre) { font-family: var(--font-code); background: var(--color-panel); border-radius: calc(var(--radius-control) / 2); }
+
+        pre { padding: var(--space-2xs); overflow-inline: auto; overscroll-behavior: contain; white-space: pre; }
+
+        a { color: var(--color-accent-text); text-decoration: underline; }
+
+        .ProseMirror-selectednode { outline: var(--focus-ring) solid var(--color-accent-border); }
+
+        [data-placeholder]::before { float: inline-start; block-size: 0; color: var(--color-muted); pointer-events: none; content: attr(data-placeholder); }
+    }
+
+    [part~='inputGroup']:has([part~='InputRichText-editor']:focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
+
+    [part~='InputRichText-unsupported'] { padding-inline: var(--space-3xs); color: var(--color-secondary); background: var(--color-panel); border: 1px solid var(--color-separator); border-radius: calc(var(--radius-control) / 2); }
 }
 
 /* --- [HANDLES] ---------------------------------------------------------------------- */
