@@ -1,6 +1,7 @@
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { InputShortcut } from '@rasm/web-ui/input/shortcut';
 import { LocaleProvider } from '@rasm/web-ui/localization';
+import type { Hotkey } from '@tanstack/hotkeys';
 import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -31,7 +32,7 @@ const KeyEditor = Html.component({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ShortcutCases = Case.make(KeyEditor, { empty: { props: { steps: 1, keys: null } }, held: { props: { steps: 1, keys: 'Control+K' } }, sequence: { props: { steps: 2, keys: null } } } as const);
+const ShortcutCases = Case.make(KeyEditor, { empty: { props: { steps: 1, keys: null } }, held: { props: { steps: 1, keys: 'Control+K' satisfies Hotkey } }, sequence: { props: { steps: 2, keys: null } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

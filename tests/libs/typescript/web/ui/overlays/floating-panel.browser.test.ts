@@ -105,13 +105,9 @@ it.live(
         yield* Effect.promise(() => expect.poll(() => findButton()?.textContent).toBe('Pressed 1'));
 
         const inner = MutableRef.get(panelWindow)?.document;
-        const pressShortcut = () =>
-            ['keydown', 'keyup'].map((type) => {
-                const event = new KeyboardEvent(type, { key: 'k', code: 'KeyK', altKey: true, bubbles: true, cancelable: true, composed: true });
-                inner?.body.dispatchEvent(event);
-                return event.defaultPrevented;
-            })[0];
-        yield* Effect.promise(() => expect.poll(pressShortcut).toBe(true));
+        ['keydown', 'keyup'].forEach((type) => {
+            inner?.body.dispatchEvent(new KeyboardEvent(type, { key: 'k', code: 'KeyK', altKey: true, bubbles: true, cancelable: true, composed: true }));
+        });
         yield* expectStatus('Count', '2');
         const findInner = (text: string) => [...(inner?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === text);
         findInner('Clear layers')?.dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true, composed: true }));

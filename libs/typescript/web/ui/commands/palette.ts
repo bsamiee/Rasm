@@ -228,31 +228,33 @@ const canHandleKey = (action: typeof KeyAction.Type, hotkey: AppHotkeyBinding, {
     return isOpen && (conditions[action] ?? true);
 };
 
-const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), hotkeys: Hotkeys, enabledHotkeys: Hotkeys, ...Struct.Record(['isNested', 'isOpen'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
+const FieldArgs = Schema.Struct({ bindings: Schema.Array(KeyBinding), hotkeys: Hotkeys, enabledHotkeys: Hotkeys, ...Struct.Record(['isNested', 'isOpen'], Schema.Boolean), scope: Schema.String });
+
+const listenToListKeys = (node: HTMLInputElement, args: typeof FieldArgs.Type, changes: Stream.Stream<typeof FieldArgs.Type>) => {
     const latestArgs = MutableRef.make(args);
-    const canRunHotkey = (hotkey: AppHotkeyBinding) => (node.value === '' || !Shortcuts.editsText(hotkey)) && MutableRef.get(latestArgs).enabledHotkeys.some((enabledHotkey) => CommandRegistry.isSameHotkey(enabledHotkey, hotkey));
-    return changes.pipe(
-        Stream.tap((nextArgs) => Effect.sync(() => MutableRef.set(latestArgs, nextArgs))),
-        Stream.map(Struct.pick(['bindings', 'hotkeys', 'scope'])),
+    const getBinding = (id: string) => Array.get(MutableRef.get(latestArgs).bindings, globalThis.Number(id));
+    const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, requireReset: !REPEATING_ACTIONS.has(action) } }]));
+    const keyChanges = changes.pipe(
+        Stream.map((nextArgs) => getKeys(MutableRef.setAndGet(latestArgs, nextArgs))),
         Stream.changesWith((left, right) => Equal.equals(left, right)),
-        Stream.switchMap(({ bindings, hotkeys, scope }) => {
-            const bindingsById: Record.ReadonlyRecord<string, typeof KeyBinding.Type> = Record.fromEntries(bindings.map((binding, index) => [`${index}`, binding]));
-            const hotkeysById: Record.ReadonlyRecord<string, AppHotkeyBinding> = Record.fromEntries(hotkeys.map((hotkey, index) => [`${index}`, hotkey]));
-            const listKeys = Shortcuts.stream(
-                Record.map(bindingsById, ({ hotkey, action }) => ({ hotkey, scope, options: { conflictBehavior: 'allow' as const, requireReset: !REPEATING_ACTIONS.has(action) } })),
-                { target: node, accepts: (id) => Option.exists(Record.get(bindingsById, id), ({ action, hotkey }) => canHandleKey(action, hotkey, { ...MutableRef.get(latestArgs), isEmpty: node.value === '' })) },
-            );
-            const commandKeys = Shortcuts.stream(
-                Record.map(hotkeysById, (hotkey) => ({ hotkey, scope, options: { conflictBehavior: 'allow' as const } })),
-                { target: node, accepts: (id) => Option.exists(Record.get(hotkeysById, id), canRunHotkey) },
-            );
-            return Stream.merge(
-                Stream.flatMap(listKeys, ({ id, repeat }) => Stream.fromIterable(Array.fromNullishOr(bindingsById[id]).map(({ action }) => Message.PressedKey({ action, isRepeat: repeat })))),
-                Stream.flatMap(commandKeys, ({ id }) => Stream.fromIterable(Array.fromNullishOr(hotkeysById[id]).map((hotkey) => Message.PressedShortcut({ hotkey })))),
-            );
-        }),
     );
-});
+    const accepts = (id: string) => Option.exists(getBinding(id), ({ action, hotkey }) => canHandleKey(action, hotkey, { ...MutableRef.get(latestArgs), isEmpty: node.value === '' }));
+    return Shortcuts.listen(getKeys(args), { target: node, accepts }, keyChanges).pipe(Effect.map(Stream.flatMap(({ id, repeat }) => Stream.fromIterable(Option.toArray(getBinding(id)).map(({ action }) => Message.PressedKey({ action, isRepeat: repeat }))))));
+};
+
+const listenToCommandKeys = (node: HTMLInputElement, args: typeof FieldArgs.Type, changes: Stream.Stream<typeof FieldArgs.Type>) => {
+    const latestArgs = MutableRef.make(args);
+    const getHotkey = (id: string) => Array.get(MutableRef.get(latestArgs).hotkeys, globalThis.Number(id));
+    const getKeys = ({ hotkeys, scope }: typeof args) => Record.fromEntries(hotkeys.map((hotkey, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const } }]));
+    const keyChanges = changes.pipe(
+        Stream.map((nextArgs) => getKeys(MutableRef.setAndGet(latestArgs, nextArgs))),
+        Stream.changesWith((left, right) => Equal.equals(left, right)),
+    );
+    const canRunHotkey = (hotkey: AppHotkeyBinding) => (node.value === '' || !Shortcuts.editsText(hotkey)) && MutableRef.get(latestArgs).enabledHotkeys.some((enabledHotkey) => CommandRegistry.isSameHotkey(enabledHotkey, hotkey));
+    return Shortcuts.listen(getKeys(args), { target: node, accepts: (id) => Option.exists(getHotkey(id), canRunHotkey) }, keyChanges).pipe(Effect.map(Stream.flatMap(({ id }) => Stream.fromIterable(Option.toArray(getHotkey(id)).map((hotkey) => Message.PressedShortcut({ hotkey }))))));
+};
+
+const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: FieldArgs }, (node: HTMLInputElement, args, changes) => Stream.unwrap(Effect.map(Effect.all([listenToListKeys(node, args, changes), listenToCommandKeys(node, args, changes)]), ([listKeys, commandKeys]) => Stream.merge(listKeys, commandKeys))));
 
 const exclusiveScopes = Stream.callback<string | undefined>((queue) => {
     const { scopes } = getHotkeyManager();
@@ -266,36 +268,45 @@ const exclusiveScopes = Stream.callback<string | undefined>((queue) => {
     );
 }).pipe(Stream.changes);
 
-const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { shortcut: Schema.optional(CommandRegistry.HotkeySchema), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } }, (node: HTMLElement, args, changes) => {
-    const requestOpen = (formCommandId: string | null) => Message.RequestedOpen({ offers: CommandRegistry.findReachableOffers(node), formCommandId });
-    const listenFor = (hotkey: AppHotkeyBinding, scope?: string) => Shortcuts.stream({ open: { hotkey, ...(scope !== undefined && { scope }) } }, { whileModal: true });
-    const shortcutPresses = changes.pipe(
-        Stream.map(({ shortcut }) => shortcut),
-        Stream.changesWith((left, right) => Equal.equals(left, right)),
-        Stream.switchMap((hotkey) =>
-            hotkey === undefined
-                ? Stream.empty
-                : Stream.merge(
-                      listenFor(hotkey),
-                      Stream.switchMap(exclusiveScopes, (scope) => (scope === undefined ? Stream.empty : listenFor(hotkey, scope))),
-                  ),
-        ),
-        Stream.map(() => requestOpen(null)),
+const requestOpen = (node: HTMLElement, formCommandId: string | null) => Message.RequestedOpen({ offers: CommandRegistry.findReachableOffers(node), formCommandId });
+
+const listenToPaletteKey = (node: HTMLElement, shortcut: AppHotkeyBinding | undefined, shortcuts: Stream.Stream<AppHotkeyBinding | undefined>) => {
+    const getKeys = (hotkey: AppHotkeyBinding | undefined, scope: string | undefined) => (hotkey === undefined ? {} : { open: { hotkey }, ...(scope !== undefined && { openInScope: { hotkey, scope } }) });
+    const keyChanges = Stream.zipLatestWith(
+        Stream.changesWith(shortcuts, (left, right) => Equal.equals(left, right)),
+        exclusiveScopes,
+        getKeys,
     );
+    return Effect.map(
+        Shortcuts.listen(getKeys(shortcut, getHotkeyManager().scopes.state.exclusive ?? undefined), { whileModal: true }, keyChanges),
+        Stream.map(() => requestOpen(node, null)),
+    );
+};
+
+const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { shortcut: Schema.optional(CommandRegistry.HotkeySchema), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } }, (node: HTMLElement, args, changes) => {
     const offerChanges = changes.pipe(
         Stream.map(({ isInline, isOpen, offerIds }) => ({ isInline, isOpen, offerIds: isInline ? offerIds : [] })),
         Stream.changesWith((left, right) => Equal.equals(left, right)),
         Stream.filter(({ isInline, isOpen }) => isInline || isOpen),
         Stream.mapEffect(({ isInline }) => Effect.as(Effect.yieldNow, isInline)),
-        Stream.map((isInline) => (isInline ? Message.ChangedOffers({ offers: CommandRegistry.findReachableOffers(node) }) : requestOpen(null))),
+        Stream.map((isInline) => (isInline ? Message.ChangedOffers({ offers: CommandRegistry.findReachableOffers(node) }) : requestOpen(node, null))),
     );
     const formRequests = changes.pipe(
         Stream.map(({ incompleteCommandId }) => incompleteCommandId),
         Stream.changes,
         Stream.filter((commandId) => commandId !== null && commandId !== args.incompleteCommandId),
-        Stream.map(requestOpen),
+        Stream.map((commandId) => requestOpen(node, commandId)),
     );
-    return Stream.mergeAll([shortcutPresses, offerChanges, formRequests], { concurrency: 'unbounded' });
+    return Stream.unwrap(
+        Effect.map(
+            listenToPaletteKey(
+                node,
+                args.shortcut,
+                Stream.map(changes, ({ shortcut }) => shortcut),
+            ),
+            (shortcutPresses) => Stream.mergeAll([shortcutPresses, offerChanges, formRequests], { concurrency: 'unbounded' }),
+        ),
+    );
 });
 
 const findTargetIndex = (action: typeof KeyAction.Type, isRepeat: boolean, { commands, sections, highlightedCommand }: ReturnType<typeof buildListing>): number => {

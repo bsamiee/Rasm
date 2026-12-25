@@ -32,6 +32,7 @@
         "./web/next-frame": "./web/next-frame.ts",
         "./web/open-case": "./web/open-case.ts",
         "./web/pixels-of": "./web/pixels-of.ts",
+        "./web/press-while-changing": "./web/press-while-changing.ts",
         "./web/scan-accessibility": "./web/scan-accessibility.ts",
         "./server/start-app": "./server/start-app.ts",
         "./web/start-bucket": "./web/start-bucket.ts",

@@ -42,9 +42,16 @@ const PlanCanvas = Html.component({ name: 'PlanCanvas', model: Schema.Array(Sche
     view: (h, log) => h.div.style({ minBlockSize: '1600px' }).children(h.input.attr('aria-label', 'Title'), h.output.attr('aria-label', 'Reports').children(log.join(', '))),
 });
 
+const RebindingPage = Html.component({ name: 'RebindingPage', model: Schema.Struct({ runs: Schema.Int, hasHelp: Schema.Boolean }), message: UiSchema.TaggedEnum({ Ran: {}, Rebound: {} }) }).make({
+    init: () => ({ runs: 0, hasHelp: false }),
+    subscriptions: ({ model: { hasHelp } }) => [Shortcuts({ note: { hotkey: 'N' }, ...(hasHelp && { help: { hotkey: '?' } }) }, () => ({ _tag: 'Ran' as const }))],
+    update: { Ran: ($) => $.evolve({ runs: (count) => count + 1 }), Rebound: ($) => $.evolve({ hasHelp: (value) => !value }) },
+    view: (h, { runs }) => h.div.children(h.button.on('click', { _tag: 'Rebound' as const }).children('Rebind'), h.output.attr('aria-label', 'Runs').children(`${runs}`)),
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ShortcutsCases = { ...Case.make(CommandKeys, { page: {} } as const), ...Case.make(PlanCanvas, { canvas: {} } as const) };
+const ShortcutsCases = { ...Case.make(CommandKeys, { page: {} } as const), ...Case.make(PlanCanvas, { canvas: {} } as const), ...Case.make(RebindingPage, { rebinding: {} } as const) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,6 +1,7 @@
 import { detectPlatform, getKeyboardLayoutStore, loadKeyboardLayout, matchesKeyboardEvent, parseKeyboardEvent } from '@tanstack/hotkeys';
-import { Array, Effect, MutableRef, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, MutableRef, Option, Schema, Stream, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
+import { listenSynchronously } from '#/synchronous-stream';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,27 +48,29 @@ const SwitcherSession = {
         }),
     modifierRelease: (document: Document): Stream.Stream<KeyboardEvent | PointerEvent> => Stream.merge(Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }), Stream.fromEventListener<PointerEvent>(document, 'pointermove', { capture: true })).pipe(Stream.filter(isRelease), Stream.take(1)),
     letters: (document: Document): Stream.Stream<string> =>
-        Stream.callback<string>((queue) =>
-            Effect.gen(function* () {
-                yield* Effect.acquireRelease(Effect.sync(loadKeyboardLayout), (release) => Effect.sync(release));
-                const signal = yield* Effect.abortSignal;
-                const isReleased = MutableRef.make(false);
-                const stopAtRelease = (event: KeyboardEvent | PointerEvent) => {
-                    MutableRef.update(isReleased, (wasReleased) => wasReleased || isRelease(event));
-                };
-                document.addEventListener('keyup', stopAtRelease, { capture: true, signal });
-                document.addEventListener('pointermove', stopAtRelease, { capture: true, signal });
-                document.addEventListener(
-                    'keydown',
-                    (event) => {
-                        Option.map(MutableRef.get(isReleased) ? Option.none() : letter(event), (text) => {
-                            event.preventDefault();
-                            return Queue.offerUnsafe(queue, text);
-                        });
-                    },
-                    { capture: true, signal },
-                );
-            }),
+        Stream.unwrap(
+            listenSynchronously<string>((emit) =>
+                Effect.gen(function* () {
+                    yield* Effect.acquireRelease(Effect.sync(loadKeyboardLayout), (release) => Effect.sync(release));
+                    const signal = yield* Effect.abortSignal;
+                    const isReleased = MutableRef.make(false);
+                    const stopAtRelease = (event: KeyboardEvent | PointerEvent) => {
+                        MutableRef.update(isReleased, (wasReleased) => wasReleased || isRelease(event));
+                    };
+                    document.addEventListener('keyup', stopAtRelease, { capture: true, signal });
+                    document.addEventListener('pointermove', stopAtRelease, { capture: true, signal });
+                    document.addEventListener(
+                        'keydown',
+                        (event) => {
+                            Option.map(MutableRef.get(isReleased) ? Option.none() : letter(event), (text) => {
+                                event.preventDefault();
+                                emit(text);
+                            });
+                        },
+                        { capture: true, signal },
+                    );
+                }),
+            ),
         ),
 } as const;
 

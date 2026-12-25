@@ -195,15 +195,11 @@ const Message = UiSchema.TaggedEnum({
 
 const shortcuts = { next: { hotkey: 'Mod+G', options: { requireReset: false } }, previous: { hotkey: 'Mod+Shift+G', options: { requireReset: false } }, find: { hotkey: 'Mod+F' } } as const;
 
-const FindShortcuts = Mount.makeStream('FindBar.Shortcuts', {}, (node: HTMLElement) =>
-    Stream.unwrap(
-        Effect.map(Effect.yieldNow, () => {
-            const scope = KeyScope.of(node);
-            const scopedShortcuts = Record.map(shortcuts, (shortcut) => ({ ...shortcut, scope }));
-            return Stream.map(Shortcuts.stream(scopedShortcuts, { accepts: () => isForeground(node) }), ({ id }) => ({ next: Message.Stepped({ direction: 1 }), previous: Message.Stepped({ direction: -1 }), find: Message.RequestedFocus() })[id]);
-        }),
-    ),
-);
+const FindShortcuts = Mount.makeStream('FindBar.Shortcuts', {}, (node: HTMLElement) => {
+    const scope = KeyScope.of(node);
+    const scopedShortcuts = Record.map(shortcuts, (shortcut) => ({ ...shortcut, scope }));
+    return Stream.map(Shortcuts.stream(scopedShortcuts, { accepts: () => isForeground(node) }), ({ id }) => ({ next: Message.Stepped({ direction: 1 }), previous: Message.Stepped({ direction: -1 }), find: Message.RequestedFocus() })[id]);
+});
 
 const focusCommands = [Command.asNoop(HtmlCommand.Focus.make({ ref: PatternInput })), Command.asNoop(HtmlCommand.Select.make({ ref: PatternInput }))] as const;
 

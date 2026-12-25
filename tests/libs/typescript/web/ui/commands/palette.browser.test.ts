@@ -3,17 +3,13 @@ import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { getHotkeyManager } from '@tanstack/hotkeys';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { PaletteCases } from '#/commands/palette.cases';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const UNDECIDABLE_REASONS = new Set(['Element content contains only non-text characters', 'Element content is too short to determine if it is actual text content', 'Element has no value; test color contrast with a value entered']);
-
-const REGISTERED_HOTKEYS = 8;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -44,7 +40,6 @@ const forgetRecentCommands = Effect.sync(() => {
 
 const reopenDrawing = Effect.fnUntraced(function* (state: (typeof PaletteCases)[keyof typeof PaletteCases]) {
     const drawing = yield* openCase(state);
-    yield* Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() >= REGISTERED_HOTKEYS));
     return { ...drawing, openPalette: Effect.andThen(drawing.pressShortcut('k'), drawing.expectFocus(field)) };
 });
 

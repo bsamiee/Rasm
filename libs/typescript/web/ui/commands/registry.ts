@@ -162,25 +162,23 @@ const findReachableOffers = (node: Element) => {
 
 const CommandShortcuts = Mount.makeStream('CommandShortcuts', { args: { bindings: Schema.Array(KeyBinding) } }, (node: HTMLElement, args, changes) => {
     const latestBindings = MutableRef.make(args.bindings);
-    return changes.pipe(
-        Stream.tap(({ bindings }) =>
-            Effect.andThen(
-                Effect.yieldNow,
-                Effect.sync(() => MutableRef.set(latestBindings, bindings)),
-            ),
-        ),
-        Stream.map(({ bindings }) => bindings.map(Struct.omit(['competingOfferIds']))),
-        Stream.changesWith((left, right) => Equal.equals(left, right)),
-        Stream.switchMap((bindings) => {
-            const scope = KeyScope.of(node);
-            const precedesNode = (offer: Element) => KeyScope.of(offer) === scope && isReachable(offer) && (offer.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-            const isBoundByEarlierOffer = (commandId: string) => MutableRef.get(latestBindings).some((binding) => binding.commandId === commandId && binding.competingOfferIds.some((offerId) => Array.fromNullishOr(getTreeRoot(node).getElementById(offerId)).some(precedesNode)));
-            return Shortcuts.stream(Record.fromEntries(bindings.map(({ commandId, hotkey, repeats }) => [commandId, { hotkey, scope, options: { conflictBehavior: 'allow' as const, requireReset: !repeats } }])), {
-                target: node.ownerDocument,
-                accepts: (commandId) => isReachable(node) && !isBoundByEarlierOffer(commandId),
-            }).pipe(Stream.map(({ id }) => ({ offerId: node.id, commandId: id })));
+    const getKeys = () => {
+        const scope = KeyScope.of(node);
+        return Record.fromEntries(MutableRef.get(latestBindings).map(({ commandId, hotkey, repeats }) => [commandId, { hotkey, scope, options: { conflictBehavior: 'allow' as const, requireReset: !repeats } }]));
+    };
+    const isBoundByEarlierOffer = (commandId: string) => {
+        const scope = KeyScope.of(node);
+        const precedesNode = (offer: Element) => KeyScope.of(offer) === scope && isReachable(offer) && (offer.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        return MutableRef.get(latestBindings).some((binding) => binding.commandId === commandId && binding.competingOfferIds.some((offerId) => Array.fromNullishOr(getTreeRoot(node).getElementById(offerId)).some(precedesNode)));
+    };
+    const keyChanges = changes.pipe(
+        Stream.map(({ bindings }) => {
+            MutableRef.set(latestBindings, bindings);
+            return getKeys();
         }),
+        Stream.changesWith((left, right) => Equal.equals(left, right)),
     );
+    return Shortcuts.stream(getKeys(), { target: node.ownerDocument, accepts: (commandId) => isReachable(node) && !isBoundByEarlierOffer(commandId) }, keyChanges).pipe(Stream.map(({ id }) => ({ offerId: node.id, commandId: id })));
 });
 
 const ClickFirstChild = Mount.make('ClickFirstChild', {}, (node: HTMLElement) => Effect.sync(() => node.querySelector<HTMLElement>(':scope > *')?.click()));

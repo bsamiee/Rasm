@@ -1,14 +1,12 @@
 import { it } from '@effect/vitest';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { openCase } from '@rasm/testing/web/open-case';
-import { getHotkeyManager } from '@tanstack/hotkeys';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
 import { ShortcutsCases } from '#/keyboard/shortcuts.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.tap(openCase(ShortcutsCases.page), () => Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 8)));
+const open = openCase(ShortcutsCases.page);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

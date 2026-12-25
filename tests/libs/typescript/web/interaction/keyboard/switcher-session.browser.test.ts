@@ -1,14 +1,12 @@
 import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { getHotkeyManager } from '@tanstack/hotkeys';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { SwitcherSessionCases } from '#/keyboard/switcher-session.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.tap(openCase(SwitcherSessionCases.sheets), () => Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 1)));
+const open = openCase(SwitcherSessionCases.sheets);
 
 const note = page.getByRole('textbox', { name: 'Note' });
 

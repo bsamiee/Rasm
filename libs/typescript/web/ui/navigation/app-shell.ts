@@ -126,19 +126,19 @@ const followFocus = (node: HTMLElement) => {
         const previous = next === undefined ? undefined : lastFocused.get(next);
         (previous?.checkVisibility() === true && next?.contains(previous) === true ? previous : next)?.focus();
     };
-    return Stream.merge(
-        Stream.fromEventListener<FocusEvent>(node, 'focusin').pipe(
-            Stream.tap(({ target }) =>
-                Effect.sync(() => {
-                    const landmark = target instanceof HTMLElement ? landmarkOf(target) : undefined;
-                    (landmark !== undefined && target instanceof HTMLElement ? [[landmark, target] as const] : []).forEach(([region, element]) => {
-                        lastFocused.set(region, element);
-                    });
-                }),
-            ),
-        ),
-        Stream.tap(Shortcuts.stream({ next: { hotkey: 'F6' }, previous: { hotkey: 'Shift+F6' } }, { accepts: () => isForeground(node) }), ({ id }) => Effect.sync(() => move(id === 'next' ? 1 : -1))),
-    ).pipe(Stream.drain);
+    return Effect.flatMap(Effect.abortSignal, (signal) => {
+        node.addEventListener(
+            'focusin',
+            ({ target }) => {
+                const landmark = target instanceof HTMLElement ? landmarkOf(target) : undefined;
+                (landmark !== undefined && target instanceof HTMLElement ? [[landmark, target] as const] : []).forEach(([region, element]) => {
+                    lastFocused.set(region, element);
+                });
+            },
+            { signal },
+        );
+        return Effect.map(Shortcuts.listen({ next: { hotkey: 'F6' }, previous: { hotkey: 'Shift+F6' } }, { accepts: () => isForeground(node) }), (presses) => Stream.drain(Stream.tap(presses, ({ id }) => Effect.sync(() => move(id === 'next' ? 1 : -1)))));
+    });
 };
 
 const followPresses = (node: HTMLElement, path: (typeof Props.Type)['path']) =>
@@ -184,7 +184,7 @@ const followLoading = (delay: Duration.Duration) =>
     );
 
 const Follow = Mount.makeStream('AppShellFollow', { args: { path: Props.fields.path, loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, _args, changes) =>
-    Stream.mergeAll([followLayout(node), followKeyboard(node), followScroll(node), followFocus(node), Stream.switchMap(changes, ({ path, loadingDelay }) => Stream.merge(followPresses(node, path), followLoading(loadingDelay)))], { concurrency: 'unbounded' }),
+    Stream.unwrap(Effect.map(followFocus(node), (focusMoves) => Stream.mergeAll([focusMoves, followLayout(node), followKeyboard(node), followScroll(node), Stream.switchMap(changes, ({ path, loadingDelay }) => Stream.merge(followPresses(node, path), followLoading(loadingDelay)))], { concurrency: 'unbounded' }))),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,14 +1,14 @@
 import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { defineAppHotkeys, getHotkeyManager, provideAppHotkeys } from '@tanstack/hotkeys';
+import { pressWhileChanging } from '@rasm/testing/web/press-while-changing';
+import { defineAppHotkeys, provideAppHotkeys } from '@tanstack/hotkeys';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ShortcutsCases } from '#/keyboard/shortcuts.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.tap(openCase(ShortcutsCases.page), () => Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 8)));
+const open = openCase(ShortcutsCases.page);
 
 const title = page.getByRole('textbox', { name: 'Title' });
 
@@ -110,7 +110,6 @@ it.live(
     'holds the hand while Space is down, takes the key from the page, and leaves it to a text field',
     Effect.fnUntraced(function* () {
         const { recordEvents, keyboard, expectStatus } = yield* openCase(ShortcutsCases.canvas);
-        yield* Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 1));
         const pressed = yield* recordEvents('keydown');
         yield* keyboard('{ >3}');
         yield* expectStatus('Reports', 'takes pan');
@@ -171,5 +170,14 @@ it.live(
                 .map(({ defaultPrevented }) => defaultPrevented),
             [false, true],
         );
+    }),
+);
+
+it.live(
+    'hears each press once while its page binds other keys',
+    Effect.fnUntraced(function* () {
+        yield* openCase(ShortcutsCases.rebinding);
+        const missed = yield* pressWhileChanging({ key: { key: 'n', code: 'KeyN' }, button: page.getByRole('button', { name: 'Rebind' }), runs: page.getByRole('status', { name: 'Runs' }), rounds: 6 });
+        assert.deepStrictEqual(missed, []);
     }),
 );

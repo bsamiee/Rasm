@@ -42,7 +42,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
     );
 };
 
-const KeyScope = Object.assign(Mount.makeStream('KeyScope', { args: Args }, stream), { Args, stream, of: scopeOf });
+const KeyScope = Object.assign(Mount.makeStream('KeyScope', { args: Args, beforeCommit: true }, stream), { Args, stream, of: scopeOf });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
