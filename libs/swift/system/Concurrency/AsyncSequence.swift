@@ -1,3 +1,6 @@
+private import OrderedCollections
+private import Synchronization
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct Results<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
@@ -12,6 +15,53 @@ private struct Results<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable 
     let base: Base
 
     func makeAsyncIterator() -> AsyncIterator { AsyncIterator(base: base.makeAsyncIterator()) }
+}
+
+private final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
+    private enum Slot: Hashable, Sendable {
+        case keyed(Key)
+        case single(UInt64)
+    }
+
+    private let limit: Int
+    private let waiting = Mutex<(elements: OrderedDictionary<Slot, Element>, nextID: UInt64)>(([:], 0))
+    private let arrivals: AsyncStream<Void>
+    private let arrival: AsyncStream<Void>.Continuation
+
+    init(limit: Int) {
+        self.limit = limit
+        (arrivals, arrival) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    func insert(_ element: Element, for key: Key?) {
+        let replaced = waiting.withLock { waiting -> Element? in
+            waiting.nextID += 1
+            let slot = key.map(Slot.keyed) ?? .single(waiting.nextID)
+            let replaced = waiting.elements.removeValue(forKey: slot)
+            waiting.elements[slot] = key != nil || waiting.elements.count < limit ? element : nil
+            return replaced
+        }
+        withExtendedLifetime(replaced) { _ = arrival.yield() }
+    }
+
+    func finish() { arrival.finish() }
+
+    func next() async -> Element? {
+        switch take() {
+        case let element?: element
+        case nil: await arrivals.compactMap { _ in self.take() }.first { _ in true } ?? take()
+        }
+    }
+
+    private func take() -> Element? { waiting.withLock { waiting in waiting.elements.isEmpty ? nil : waiting.elements.removeFirst().value } }
+}
+
+private final class Pump: Sendable {
+    private let task: Task<Void, Never>
+
+    init(_ work: @escaping @Sendable () async -> Void) { task = Task { await work() } }
+
+    deinit { task.cancel() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -29,3 +79,17 @@ extension AsyncSequence {
 }
 
 extension AsyncSequence where Self: Sendable, Element: Sendable { public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { Results(base: self) } }
+
+extension AsyncSequence where Self: Sendable, Element: Sendable, Failure == Never {
+    public func coalesced<Key: Hashable & Sendable>(by key: @escaping @Sendable (Element) -> Key?, limit: Int = .max) -> AsyncStream<Element> {
+        let backlog = Backlog<Key, Element>(limit: limit)
+        let pump = Pump { [self] in
+            await forEach { element in backlog.insert(element, for: key(element)) }
+            backlog.finish()
+        }
+        return AsyncStream(unfolding: {
+            defer { withExtendedLifetime(pump) {} }
+            return await backlog.next()
+        })
+    }
+}

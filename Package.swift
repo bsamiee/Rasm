@@ -230,8 +230,8 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
-                "CasePathsCore", "IdentifiedCollections", "Tagged"
+                "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
+                "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
     (
@@ -264,7 +264,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [SYSTEM]
 
-    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit"]), ["Clocks", "MemberwiseInit"]),
+    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["Clocks", "MemberwiseInit"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]), ["Encoding", "CasePathsCore", "Clocks"]),
     (library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]), ["Processes"]),
     (
