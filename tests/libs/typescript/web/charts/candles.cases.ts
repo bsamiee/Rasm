@@ -1,10 +1,7 @@
+import { cartesian } from '@rasm/web-charts/cartesian';
 import { Chart } from '@rasm/web-charts/chart';
 import { barY } from '@tanstack/charts/bar';
-import { crosshair } from '@tanstack/charts/crosshair';
 import { link } from '@tanstack/charts/link';
-import { scaleLinear } from '@tanstack/charts/scales/linear';
-import { scaleUtc } from '@tanstack/charts/scales/time';
-import { defineChart } from '@tanstack/charts/scene';
 import { Array, DateTime, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
 import { examplePage } from '#/fixtures/example-page';
@@ -24,13 +21,7 @@ const candles = Array.makeBy(40, (index) => {
 const CandlesChart = Chart.of({
     name: 'CandlesChart',
     data: Candles,
-    definition: (rows, { theme }) =>
-        defineChart({
-            marks: [link(rows, { x1: 'day', x2: 'day', y1: 'low', y2: 'high', stroke: theme.muted }), barY(rows, { x: 'day', y1: 'open', y2: 'close', color: ({ open, close }) => (close < open ? 'Fell' : 'Rose'), inset: 1 }), crosshair({ y: false })],
-            scales: { x: { scale: scaleUtc }, y: { scale: scaleLinear, nice: true, grid: true } },
-            color: { domain: ['Rose', 'Fell'] },
-            focus: 'nearest-x',
-        }),
+    definition: (rows, { theme }) => cartesian([link(rows, { x1: 'day', x2: 'day', y1: 'low', y2: 'high', stroke: theme.muted }), barY(rows, { x: 'day', y1: 'open', y2: 'close', color: ({ open, close }) => (close < open ? 'Fell' : 'Rose'), inset: 1 })], { color: { domain: ['Rose', 'Fell'] } }),
     recede: true,
     value: ({ datum: { open, close, low, high } }, { format }) => `${format.range(open, close)} (${format.range(low, high)})`,
 });

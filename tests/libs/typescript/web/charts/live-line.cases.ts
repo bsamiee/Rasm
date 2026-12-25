@@ -1,12 +1,11 @@
+import { cartesian } from '@rasm/web-charts/cartesian';
 import { Chart } from '@rasm/web-charts/chart';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { areaY } from '@tanstack/charts/area';
-import { crosshair } from '@tanstack/charts/crosshair';
 import { d3Curve } from '@tanstack/charts/d3/shape';
 import { lineY } from '@tanstack/charts/line';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { scaleUtc } from '@tanstack/charts/scales/time';
-import { defineChart } from '@tanstack/charts/scene';
 import { curveMonotoneX } from 'd3-shape';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
@@ -27,8 +26,7 @@ const LiveLineChart = Chart.live({
     data: Quotes,
     track: ({ quotes: rows, seconds }) => ({ rows, x: 'at', y: 'price', series: 'market', window: { seconds } }),
     definition: (_quotes, { theme }, { x, y, rows }) =>
-        defineChart({
-            marks: [areaY(rows, { x: 'at', y: 'price', y1: y[0], z: 'market', color: 'market', fill: 'url(#fade)', curve }), lineY(rows, { x: 'at', y: 'price', z: 'market', color: 'market', curve }), crosshair({ y: false, marker: true })],
+        cartesian([areaY(rows, { x: 'at', y: 'price', y1: y[0], z: 'market', color: 'market', fill: 'url(#fade)', curve }), lineY(rows, { x: 'at', y: 'price', z: 'market', color: 'market', curve })], {
             gradients: [
                 {
                     id: 'fade',
@@ -42,10 +40,9 @@ const LiveLineChart = Chart.live({
                     ],
                 },
             ],
-            scales: { x: { scale: scaleUtc().domain(x), axis: { ticks: { count: 5 } } }, y: { scale: scaleLinear().domain(y), grid: true, axis: { line: false } } },
+            scales: { x: { scale: scaleUtc().domain(x), axis: { ticks: { count: 5 } } }, y: { scale: scaleLinear().domain(y) } },
             margin: { left: 48, right: 72 },
             clip: true,
-            focus: 'group-x',
         }),
 });
 

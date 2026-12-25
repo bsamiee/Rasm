@@ -1,9 +1,6 @@
+import { cartesian } from '@rasm/web-charts/cartesian';
 import { Chart } from '@rasm/web-charts/chart';
-import { crosshair } from '@tanstack/charts/crosshair';
 import { lineY } from '@tanstack/charts/line';
-import { scaleLinear } from '@tanstack/charts/scales/linear';
-import { scaleUtc } from '@tanstack/charts/scales/time';
-import { defineChart } from '@tanstack/charts/scene';
 import { DateTime, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
 import { examplePage } from '#/fixtures/example-page';
@@ -16,13 +13,7 @@ const Levels = Schema.Struct({ rows: Schema.Array(Schema.Struct({ at: Schema.Dat
 
 const levels = (ticks: number, days: Readonly<Record<string, number | null>>) => ({ ticks, rows: Object.entries(days).map(([at, level]) => ({ at: DateTime.toDateUtc(DateTime.makeUnsafe(at)), level })) });
 
-const LineChart = Chart.of({
-    name: 'LineChart',
-    data: Levels,
-    recede: true,
-    definition: ({ rows, ticks, reverse = false }) =>
-        defineChart({ marks: [lineY(rows, { x: 'at', y: 'level' }), crosshair({ y: false, marker: true })], scales: { x: { scale: scaleUtc, reverse, axis: { ticks: { count: ticks } } }, y: { scale: scaleLinear, grid: true, axis: { ticks: { count: 5 } } } }, focus: 'nearest-x' }),
-});
+const LineChart = Chart.of({ name: 'LineChart', data: Levels, recede: true, definition: ({ rows, ticks, reverse = false }) => cartesian([lineY(rows, { x: 'at', y: 'level' })], { scales: { x: { reverse, axis: { ticks: { count: ticks } } }, y: { axis: { ticks: { count: 5 } } } } }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

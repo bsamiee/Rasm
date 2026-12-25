@@ -1,17 +1,16 @@
 import '@rasm/web-charts/charts.css';
 import '@rasm/web-ui/styles/index.css';
+import { cartesian } from '@rasm/web-charts/cartesian';
 import { ChartContext } from '@rasm/web-charts/context';
 import { sparkline } from '@rasm/web-charts/sparkline';
 import { lineY } from '@tanstack/charts/line';
-import { scaleLinear } from '@tanstack/charts/scales/linear';
-import { defineChart } from '@tanstack/charts/scene';
 import { Function, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const define = Function.memoize((values: readonly number[]) => defineChart({ marks: [lineY(values, { x: (_value, { index }) => index, y: (value) => value, strokeWidth: 1.5 })], scales: { x: { scale: scaleLinear }, y: { scale: scaleLinear } } }));
+const define = Function.memoize((values: readonly number[]) => cartesian([lineY(values, { strokeWidth: 1.5 })], { scales: { y: { nice: false } } }));
 
 const Trend = Html.component({ name: 'Trend', props: Schema.Struct({ label: Schema.String, values: Schema.Array(Schema.Finite) }), model: Schema.Null, message: Schema.Never, reads: { environment: { provider: ChartContext } } }).make({
     init: () => null,

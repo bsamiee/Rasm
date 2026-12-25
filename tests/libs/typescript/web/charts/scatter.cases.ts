@@ -1,8 +1,7 @@
+import { cartesian } from '@rasm/web-charts/cartesian';
 import { Chart } from '@rasm/web-charts/chart';
 import { withSymbol } from '@rasm/web-charts/with-symbol';
 import { dot } from '@tanstack/charts/dot';
-import { scaleLinear } from '@tanstack/charts/scales/linear';
-import { defineChart } from '@tanstack/charts/scene';
 import { symbolDiamond } from 'd3-shape';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
@@ -19,10 +18,9 @@ const ScatterChart = Chart.of({
     name: 'ScatterChart',
     data: Samples,
     definition: ({ rows, window }, { theme }) =>
-        defineChart({
+        cartesian([withSymbol(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined))], {
             margin: { left: 56, right: 16 },
-            marks: [withSymbol(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined))],
-            scales: { x: { scale: scaleLinear, nice: true, ...(window !== undefined && { viewport: { domain: window } }), axis: { label: 'Load' } }, y: { scale: scaleLinear, nice: true, grid: true, axis: { label: 'Latency' } } },
+            scales: { x: { ...(window !== undefined && { viewport: { domain: window } }), axis: { label: 'Load' } }, y: { axis: { label: 'Latency' } } },
         }),
 });
 
