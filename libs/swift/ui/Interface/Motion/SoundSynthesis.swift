@@ -1,5 +1,5 @@
 internal import Algorithms
-public import Foundation
+internal import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
