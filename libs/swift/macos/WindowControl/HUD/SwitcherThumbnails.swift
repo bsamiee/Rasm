@@ -209,10 +209,10 @@ struct SwitcherThumbnailDemand: Equatable {
             isDenied = true
             forget()
         case .captured(let image) where image.bytesPerRow * image.height <= demand?.value.limits.bytes ?? 0:
-            let evicted = held.insert((request, image.bytesPerRow * image.height), forKey: request.slot)
+            let gone = held.insert((request, image.bytesPerRow * image.height), forKey: request.slot).filter { left in held.peek(left.key) == nil }
             picture.outcome = outcome
-            failed.formUnion(evicted.map(\.value.request))
-            clear(evicted.map(\.key))
+            failed.formUnion(gone.map(\.value.request))
+            clear(gone.map(\.key))
         case .captured, .noFrame:
             failed.insert(request)
             picture.outcome = picture.outcome ?? .noFrame
