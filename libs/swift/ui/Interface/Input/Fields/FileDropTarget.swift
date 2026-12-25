@@ -165,8 +165,6 @@ private struct FileDropOverlayModifier: ViewModifier {
 extension EnvironmentValues { @Entry public var fileDropZoneMetrics = FileDropZoneMetrics.standard }
 
 extension View {
-    public func fileDropZoneMetrics(_ metrics: FileDropZoneMetrics) -> some View { environment(\.fileDropZoneMetrics, metrics) }
-
     public func fileDropZoneOverlay(policy: FileDropPolicy = FileDropPolicy(), isEnabled: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
         modifier(FileDropOverlayModifier(policy: policy, isEnabled: isEnabled, onDrop: onDrop))
     }

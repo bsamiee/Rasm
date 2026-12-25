@@ -404,8 +404,6 @@ extension EnvironmentValues {
 }
 
 extension View {
-    public func dateControlMetrics(_ metrics: DateControlMetrics) -> some View { environment(\.dateControlMetrics, metrics) }
-
     public func dateClock(_ now: @escaping @Sendable () -> Date) -> some View { environment(\.dateClock, DateClock(now)) }
 }
 

@@ -444,5 +444,3 @@ extension NSPasteboard.Name {
 }
 
 extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
-
-extension View { public func findReplacePanelMetrics(_ metrics: FindReplacePanelMetrics) -> some View { environment(\.findReplacePanelMetrics, metrics) } }

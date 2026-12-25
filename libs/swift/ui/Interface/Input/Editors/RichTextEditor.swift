@@ -205,8 +205,6 @@ public struct RichTextFormatting: AttributedTextFormattingDefinition {
 
 extension EnvironmentValues { @Entry public var editorMetrics: EditorMetrics = .standard }
 
-extension View { public func editorMetrics(_ metrics: EditorMetrics) -> some View { environment(\.editorMetrics, metrics) } }
-
 extension AttributedTextSelection {
     public func activeCommands(in text: AttributedString) -> Set<RichTextCommand> {
         let selected = Array(attributes(in: text))

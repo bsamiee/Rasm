@@ -62,7 +62,6 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
         self.dividerAccessibilityStep = dividerAccessibilityStep.isFinite ? min(max(dividerAccessibilityStep, 0.01), 0.5) : 0.05
         self.splitResizeDuration = splitResizeDuration.flatMap(\.nonnegativeFinite)
     }
-
 }
 
 @MainActor final class WorkbenchWindow<Pane: Hashable> {
@@ -406,5 +405,3 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
 extension ContainerValues { @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable? }
 
 extension EnvironmentValues { @Entry public var workbenchMetrics: WorkbenchMetrics = .standard }
-
-extension View { public func workbenchMetrics(_ metrics: WorkbenchMetrics) -> some View { environment(\.workbenchMetrics, metrics) } }
