@@ -520,7 +520,7 @@ package final class ProcessAXWorkerPool: Sendable {
             case (nil, _): throw .cancelled
             case (.some, let current?) where !current.identity.hasExited: return (current, nil)
             case (.some, let stale):
-                let identity = try WindowServerError.catching(ProcessInstance(of: pid)) { _ in .noSuchProcess }
+                let identity = try WindowServerError.catching(ProcessInstance(of: pid)) { (_: Errno) in .noSuchProcess }
                 let fresh = Worker(worker: ProcessAXWorker(pid: pid, connectionID: connectionID, policy: policy, identity: identity), identity: identity, watch: watch(identity))
                 table?[pid] = fresh
                 return (fresh, stale)

@@ -10,6 +10,7 @@ internal import Foundation
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -237,7 +238,7 @@ package final class AXObserverSession: Sendable {
     package init(
         pid: pid_t, runLoop: CFRunLoop? = nil, handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(WindowServerError) {
-        let process = try WindowServerError.catching(ProcessInstance(of: pid)) { _ in .noSuchProcess }
+        let process = try WindowServerError.catching(ProcessInstance(of: pid)) { (_: Errno) in .noSuchProcess }
         let observer = try process.read(exited: WindowServerError.noSuchProcess) { () throws(WindowServerError) in
             switch runLoop {
             case let runLoop?: try Shared(process: process, runLoop: runLoop)
