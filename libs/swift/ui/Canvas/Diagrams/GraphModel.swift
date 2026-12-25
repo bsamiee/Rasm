@@ -209,15 +209,15 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
 
     private func isConcealed(_ portID: PortID) -> Bool { portOwners[portID].flatMap { collapsedGroup(of: $0.nodeID) } != nil }
 
-    public func visibleNodeIDs(in viewport: CanvasViewport, margin: CGFloat = 96) -> [NodeID] {
+    public func visibleNodeIDs(in region: CanvasRegion, margin: CGFloat = 96) -> [NodeID] {
         let retained = pinnedNodes.union(selection).union(focusedNodeID.map { [$0] } ?? []).filter { nodeIndex.bounds(for: $0) != nil }
-        return retained.union(viewport.queryVisible(in: nodeIndex, viewportMargin: margin)).subtracting(concealedNodeIDs).compactMap { id in nodeStorage.index(forKey: id) }.sorted().map { index in
+        return retained.union(region.entries(in: nodeIndex, margin: margin).map(\.id)).subtracting(concealedNodeIDs).compactMap { id in nodeStorage.index(forKey: id) }.sorted().map { index in
             nodeStorage.keys[index]
         }
     }
 
-    func visibleEdgeIDs(in viewport: CanvasViewport, requests: GraphRouteRequests<EdgeID>, routeCache: GraphRouteCache<EdgeID>, margin: CGFloat = 96) -> [EdgeID] {
-        let world = viewport.visibleWorldBounds(margin: margin)
+    func visibleEdgeIDs(in region: CanvasRegion, requests: GraphRouteRequests<EdgeID>, routeCache: GraphRouteCache<EdgeID>, margin: CGFloat = 96) -> [EdgeID] {
+        let world = region.world(margin: margin)
         let drawn = requests.edges(near: world).filter { id in
             let box = requests[id].map { request in routeCache.cachedOutcome(for: id, request: request).flatMap { try? $0.get().boundingBox } ?? request.extent.insetBy(dx: -margin, dy: -margin) }
             return box?.intersects(world) == true

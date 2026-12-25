@@ -148,18 +148,22 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             commands(
                 on: InfiniteCanvas(
                     viewport: $viewport, contentBounds: contentBounds, limits: limits, fit: requestedFit ?? CanvasFit(margin: theme.spacing.lg, followsContent: false),
+                    subject: { point in
+                        let concealed = model.concealedNodeIDs
+                        return model.nodeIndex.entries(intersecting: CGRect(origin: point, size: CGSize(width: 1, height: 1))).last { entry in !concealed.contains(entry.id) }?.bounds
+                    },
                     onSelection: { _ in
                         model.setSelection([])
                         model.setSelectedEdges([])
                         keyboardPendingPortID = nil
                         refusal = nil
                     }
-                ) { activeViewport in
-                    let activeWorld = activeViewport.visibleWorldBounds(margin: graphStyle.node.visibilityMargin)
-                    let isReadable = activeViewport.scale >= graphStyle.node.readableZoomThreshold
-                    let visibleNodes = model.visibleNodeIDs(in: activeViewport, margin: graphStyle.node.visibilityMargin)
+                ) { region in
+                    let activeWorld = region.world(margin: graphStyle.node.visibilityMargin)
+                    let isReadable = region.scale >= graphStyle.node.readableZoomThreshold
+                    let visibleNodes = model.visibleNodeIDs(in: region, margin: graphStyle.node.visibilityMargin)
                     let visibleSpecs = (visibleNodes + previewOrigins.keys.filter { !visibleNodes.contains($0) }).compactMap { model.node(for: $0) }
-                    let visibleEdges = model.visibleEdgeIDs(in: activeViewport, requests: requests, routeCache: routeCache, margin: graphStyle.node.visibilityMargin)
+                    let visibleEdges = model.visibleEdgeIDs(in: region, requests: requests, routeCache: routeCache, margin: graphStyle.node.visibilityMargin)
                     ForEach(model.groups) { group in
                         switch model.groupBounds(for: group) {
                         case let rect? where !activeWorld.isNull && rect.intersects(activeWorld):
@@ -174,7 +178,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                         switch requests[id] {
                         case let request?:
                             let outcome = routeCache.cachedOutcome(for: id, request: request) ?? GraphEdgeRouter.preview(request)
-                            placedEdge(request, outcome: outcome, viewport: activeViewport, isSelected: model.selectedEdges.contains(id)) {
+                            placedEdge(request, outcome: outcome, scale: region.scale, isSelected: model.selectedEdges.contains(id)) {
                                 model.setSelectedEdges([id])
                                 model.setSelection([])
                             }
@@ -188,7 +192,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                         let request = GraphRouteRequest(
                             start: source.center, end: target?.center ?? draft.pointerWorld, startEdge: source.edge, endEdge: target?.edge ?? .leading, startTangent: source.tangent,
                             endTangent: target?.tangent, style: draftStyle, edgeStyle: graphStyle.edge)
-                        placedEdge(request, outcome: GraphEdgeRouter.preview(request), viewport: activeViewport, isSelected: true)
+                        placedEdge(request, outcome: GraphEdgeRouter.preview(request), scale: region.scale, isSelected: true)
                     default: EmptyView()
                     }
 
@@ -203,15 +207,14 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                             }
                         nodeContent(spec, nodeState, isReadable).graphConnections(for: PortID.self) { measured in
                             let offsets = measured.mapValues { placement in
-                                GraphPortGeometry(
-                                    center: CGPoint(x: placement.center.x / activeViewport.scale, y: placement.center.y / activeViewport.scale).pixelAligned(scale: 100), edge: placement.edge)
+                                GraphPortGeometry(center: CGPoint(x: placement.center.x / region.scale, y: placement.center.y / region.scale).pixelAligned(scale: 100), edge: placement.edge)
                             }
                             Color.clear.onChange(of: offsets, initial: true) { _, updated in model.applyMeasuredPorts(updated, in: spec.id) }.onChange(
                                 of: offsets.keys.contains { model.awaitsMeasurement(of: $0, in: spec.id) }
                             ) { _, isAwaited in (isAwaited ? offsets : nil).map { model.applyMeasuredPorts($0, in: spec.id) } }
                         }.pointerDrag(
                             Drag.Configuration(minimumDistance: graphStyle.node.dragMinimumDistance, cancelsOnEscape: true), coordinateSpace: .canvasViewport,
-                            onTransition: { transition in handleNodeDrag(spec: spec, transition: transition, viewport: activeViewport) }
+                            onTransition: { transition in handleNodeDrag(spec: spec, transition: transition) }
                         ).simultaneousGesture(
                             TapGesture().onEnded {
                                 model.select(spec.id, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
@@ -227,7 +230,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                                 let highlighted = connectingDraft?.snappedPortID == port.id || keyboardPendingPortID == port.id || model.focusedPortID == port.id
                                 GraphPortView(
                                     port, isConnected: model.edgeCount(for: port.id) > 0, isHighlighted: highlighted, coordinateSpace: .canvasViewport,
-                                    activation: .action { handlePortActivate(port.id) }, onDrag: { transition in handlePortDrag(from: port.id, transition: transition, viewport: activeViewport) },
+                                    activation: .action { handlePortActivate(port.id) }, onDrag: { transition in handlePortDrag(from: port.id, transition: transition) },
                                     onDetach: { edit(.init("Detach Connections", bundle: .module)) { $0.detachAll(for: port.id) > 0 } }
                                 ).canvasPlacement(.point(point, anchor: .center))
                             case nil: EmptyView()
@@ -252,7 +255,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                     }
                 }.environment(\.canvasReservedKeys, model.selection.isEmpty ? [] : [.leftArrow, .rightArrow, .upArrow, .downArrow]).environment(\.canvasReservedModifiers, .shift).marqueeSelection(
                     selection: marqueeSelection,
-                    itemFrames: { model.visibleNodeIDs(in: viewport, margin: 0).compactMap { id in model.node(for: id).map { (id: id, frame: $0.frame.applying(viewport.worldToViewport)) } } },
+                    itemFrames: { model.visibleNodeIDs(in: viewport.region, margin: 0).compactMap { id in model.node(for: id).map { (id: id, frame: $0.frame.applying(viewport.worldToViewport)) } } },
                     minimumDistance: canvasStyle.panDragMinimumDistance, shouldBegin: isEmptyCanvas
                 ).focusable(true, interactions: .edit).focused($canvasFocused).onKeyPress { handleKeyPress($0) }
             ).task(id: requests) {
@@ -315,18 +318,18 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         }.buttonStyle(.plain).accessibilityValue(Text(state)).accessibilityHint(Text(action)).padding(theme.spacing.xs)
     }
 
-    private func placedEdge(_ request: GraphRouteRequest, outcome: Result<GraphEdgeRoute, GraphRouteFailure>, viewport: CanvasViewport, isSelected: Bool, action: (() -> Void)? = nil) -> some View {
+    private func placedEdge(_ request: GraphRouteRequest, outcome: Result<GraphEdgeRoute, GraphRouteFailure>, scale: CGFloat, isSelected: Bool, action: (() -> Void)? = nil) -> some View {
         let bounds = (try? outcome.get().boundingBox) ?? request.extent
         let edgeStyle = graphStyle.edge
-        let padding = max(edgeStyle.minimumHitWidth, edgeStyle.lineWidth * edgeStyle.hitWidthMultiplier) / viewport.scale
+        let padding = max(edgeStyle.minimumHitWidth, edgeStyle.lineWidth * edgeStyle.hitWidthMultiplier) / scale
         let envelope = bounds.insetBy(dx: -padding, dy: -padding)
-        let local = CGAffineTransform(translationX: -envelope.minX, y: -envelope.minY).concatenating(CGAffineTransform(scaleX: viewport.scale, y: viewport.scale))
+        let local = CGAffineTransform(translationX: -envelope.minX, y: -envelope.minY).concatenating(CGAffineTransform(scaleX: scale, y: scale))
         return GraphEdge(request, outcome: outcome, transform: local, isSelected: isSelected, action: action).canvasPlacement(.bounds(envelope))
     }
 
     // --- [INPUT]
 
-    private func handleNodeDrag(spec: GraphNodeSpec<NodeID, PortID, PortKind>, transition: Drag.Transition, viewport: CanvasViewport) {
+    private func handleNodeDrag(spec: GraphNodeSpec<NodeID, PortID, PortKind>, transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
         case (.active, let sample?):
             let started = draggingNode.flatMap { $0.id == spec.id ? $0 : nil }
@@ -368,7 +371,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         }
     }
 
-    private func handlePortDrag(from portID: PortID, transition: Drag.Transition, viewport: CanvasViewport) {
+    private func handlePortDrag(from portID: PortID, transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
         case (.active, let sample?):
             let worldPointer = sample.location.applying(viewport.viewportToWorld)

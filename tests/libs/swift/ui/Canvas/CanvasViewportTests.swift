@@ -101,15 +101,82 @@ struct CanvasViewportTests {
         expectNoDifference(curve.displacement(at: curve.duration * 2), curve.displacement(at: curve.duration))
     }
 
-    @Test func logZoomSpringInterpolation() throws {
-        let spring = try #require(LogZoomSpring(startScale: 1.0, targetScale: 4.0, anchor: CGPoint(x: 50, y: 50), spring: .snappy(duration: 0.3, extraBounce: 0)))
-        #expect(spring.settlingDuration > 0)
-        expectNoDifference(spring.scale(at: 0), 1.0)
-        let mid = spring.scale(at: spring.settlingDuration * 0.25)
-        #expect(mid > 1.0)
-        #expect(mid < 4.0)
-        expectNoDifference(spring.scale(at: spring.settlingDuration), 4.0)
-        #expect(spring.isSettled(at: spring.settlingDuration))
+    // --- [FLIGHT]
+
+    private static func glides() throws -> [CanvasGlide] {
+        let start = try #require(CanvasViewport(offset: CGPoint(x: 10, y: -20), rotation: .degrees(30), viewportSize: CGSize(width: 200, height: 100)))
+        let anchor = CGPoint(x: 50, y: 70)
+        let targets = [
+            start.transformed(to: 4, anchoredAt: anchor), start.transformed(to: 1, anchoredAt: anchor, rotation: .degrees(170)), start.transformed(to: 0.5, anchoredAt: anchor, rotation: .degrees(-60))
+        ]
+        return try targets.map { target in try #require(CanvasGlide(from: start, to: target, spring: .smooth(duration: 0.3))) }
+    }
+
+    @Test func aGlideHoldsThePointItTurnsAndZoomsAboutAndEndsOnItsTarget() throws {
+        let anchor = CGPoint(x: 50, y: 70)
+        let glides = try Self.glides()
+        glides.forEach { glide in
+            let world = anchor.applying(glide.start.viewportToWorld)
+            let strays = [0, 0.05, 0.1, 0.2].map { elapsed in
+                let held = world.applying(glide.viewport(at: elapsed).worldToViewport)
+                return hypot(held.x - anchor.x, held.y - anchor.y)
+            }
+            expectNoDifference(strays.filter { stray in stray > 1e-6 }, [])
+            expectNoDifference(glide.viewport(at: glide.duration), glide.target)
+        }
+        let (lower, middle, upper) = (glides[0].viewport(at: 0).scale, glides[0].viewport(at: 0.1).scale, glides[0].target.scale)
+        #expect(lower < middle)
+        #expect(middle < upper)
+    }
+
+    @Test func aGlideThatOnlyPansFollowsALine() throws {
+        let start = try #require(CanvasViewport(offset: CGPoint(x: 10, y: 20), viewportSize: CGSize(width: 200, height: 100)))
+        let glide = try #require(CanvasGlide(from: start, to: start.translated(by: CGSize(width: 90, height: -30)), spring: .smooth(duration: 0.3)))
+        let middle = glide.viewport(at: 0.1).offset
+        let bend = (middle.x - 10) + 3 * (middle.y - 20)
+        #expect(abs(bend) < 1e-6)
+        expectNoDifference(glide.viewport(at: glide.duration), glide.target)
+    }
+
+    @Test func aHeadingOutlivesAResizeAndEndsWithTheNextMove() throws {
+        let start = try #require(CanvasViewport(viewportSize: CGSize(width: 200, height: 100)))
+        let target = start.transformed(to: 2, anchoredAt: .zero)
+        let flying = start.flying(to: target)
+        expectNoDifference(flying.settled, start)
+        expectNoDifference(flying.destination, target)
+        expectNoDifference(start.flying(to: start), start)
+        expectNoDifference(flying.resized(to: CGSize(width: 300, height: 100), backingScale: 1).destination?.scale, 2)
+        expectNoDifference(flying.translated(by: CGSize(width: 1, height: 0)).heading, nil)
+    }
+
+    @Test(arguments: [(1, 2), (2, 1), (1.04, 2)] as [(CGFloat, CGFloat)]) func aSmartZoomGoesCloserAndBackToTheWhole(scale: CGFloat, expected: CGFloat) throws {
+        let content = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let viewport = try #require(CanvasViewport(scale: scale, viewportSize: content.size))
+        let zoomed = viewport.magnifying(at: CGPoint(x: 20, y: 20), onto: nil, content: content, fit: CanvasFit(), style: .standard)
+        expectNoDifference(zoomed.scale, expected)
+    }
+
+    // --- [REGION]
+
+    @Test func aRegionHoldsStillForAShortPanAndHoldsAllThatIsVisible() throws {
+        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -10, y: -10), scale: 0.7, rotation: .degrees(20), viewportSize: CGSize(width: 200, height: 100)))
+        let near = viewport.translated(by: CGSize(width: -0.5, height: -0.25))
+        let pans = stride(from: 0, through: 900, by: 45).map { distance in viewport.translated(by: CGSize(width: distance, height: -distance)) }
+        expectNoDifference(near.region, viewport.region)
+        expectNoDifference(pans.filter { pan in !pan.region.world(margin: 0.001).contains(pan.visibleWorldBounds()) }, [])
+        #expect(Set(pans.map(\.region.world)).count < pans.count)
+        #expect(CanvasViewport().region.world.isNull)
+    }
+
+    @Test func aPictureDrawsAgainOnlyThePixelsThatChanged() throws {
+        let viewport = try #require(CanvasViewport(scale: 2, backingScale: 2, viewportSize: CGSize(width: 100, height: 50)))
+        let whole = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let world = CGRect(x: 5, y: 5, width: 10, height: 5)
+        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport), CGRect(x: 20, y: 20, width: 40, height: 20))
+        expectNoDifference(viewport.drawablePixels(changing: .null, since: viewport), .null)
+        expectNoDifference(viewport.drawablePixels(changing: nil, since: viewport), whole)
+        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport.translated(by: CGSize(width: 1, height: 0))), whole)
+        expectNoDifference(viewport.drawablePixels(changing: world, since: nil), whole)
     }
 
     @Test func commandZoomsAtThePointerAndMomentumLeavesTheScaleAlone() {

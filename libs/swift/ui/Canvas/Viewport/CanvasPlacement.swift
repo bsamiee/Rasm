@@ -1,9 +1,12 @@
 public import CoreGraphics
 internal import Desktop
+internal import Effects
 public import Foundation
 public import Interface
 internal import MemberwiseInit
+internal import Observation
 public import SwiftUI
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -179,14 +182,14 @@ private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
 }
 
 public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: View {
-    private let viewport: CanvasViewport
+    private let region: CanvasRegion
     private let index: SpatialIndex<ID>
     private let viewportMargin: CGFloat
     private let pinned: Set<ID>
     private let content: (SpatialIndex<ID>.Entry) -> Content
 
-    public init(viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ContentBuilder content: @escaping (SpatialIndex<ID>.Entry) -> Content) {
-        self.viewport = viewport
+    public init(region: CanvasRegion, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ContentBuilder content: @escaping (SpatialIndex<ID>.Entry) -> Content) {
+        self.region = region
         self.index = index
         self.viewportMargin = viewportMargin
         self.pinned = pinned
@@ -194,7 +197,7 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
     }
 
     public var body: some View {
-        let visible = viewport.visibleEntries(in: index, viewportMargin: viewportMargin)
+        let visible = region.entries(in: index, margin: viewportMargin)
         let visibleIDs = Set(visible.map(\.id))
         let retained = pinned.isEmpty ? [] : index.entries.filter { pinned.contains($0.id) && !visibleIDs.contains($0.id) }
         let entries = retained.isEmpty ? visible : (visible + retained).sorted { lhs, rhs in lhs.order < rhs.order }
@@ -203,13 +206,13 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
 }
 
 private struct CanvasPlacementModifier: ViewModifier {
-    @Environment(\.canvasPlacementViewport) private var viewport
+    @Environment(\.canvasRotation) private var canvasRotation
     let placement: CanvasPlacement
 
     func body(content: Content) -> some View {
         let rotation: Angle =
             switch placement {
-            case .bounds: viewport?.rotation ?? .zero
+            case .bounds: canvasRotation
             case .point: .zero
             }
         return content.rotationEffect(rotation).layoutValue(key: CanvasPlacementKey.self, value: placement)
@@ -240,7 +243,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     let handleAccessibilityLabel: LocalizedStringResource
     let snapping: CanvasPointSnapping<ID>?
     let handle: Handle
-    @Environment(\.canvasPlacementViewport) private var viewport
+    @Environment(\.canvasProjection) private var projection
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var handleFocused: Bool
@@ -248,7 +251,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
 
     private var resolvedKeyboardStep: CGFloat { keyboardStep ?? canvasStyle.keyboardNudgeStep }
 
-    private var canMove: Bool { isEnabled && isDragEnabled && viewport != nil && position.isFinite }
+    private var canMove: Bool { isEnabled && isDragEnabled && projection != nil && position.isFinite }
 
     private var canNudge: Bool {
         switch movement {
@@ -259,17 +262,18 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
 
     private var activeDrag: CanvasPlacementDrag<ID>? { movement.draft.flatMap { canMove && $0.origin == position ? $0 : nil } }
 
-    private var placementContext: CanvasPlacementDrag<ID>.Context? { viewport.map { value in CanvasPlacementDrag<ID>.Context(viewport: value, snapping: snapping) } }
+    private var placementContext: CanvasPlacementDrag<ID>.Context? { projection?.viewport.map { viewport in CanvasPlacementDrag<ID>.Context(viewport: viewport, snapping: snapping) } }
 
-    private var displayedPosition: CGPoint { placementContext.flatMap { context in activeDrag?.point(in: context) } ?? position }
+    private var displayedPosition: CGPoint { activeDrag.flatMap { drag in placementContext.flatMap(drag.point(in:)) } ?? position }
 
     // --- [PRESENTATION]
 
     func body(content: Content) -> some View {
         content.overlay(alignment: handleAlignment) { movementHandle }.canvasPlacement(.point(displayedPosition, anchor: anchor)).onChange(of: canMove ? position : nil) {
             movement = activeDrag.map(Movement.dragging) ?? movement.cancelled
-        }.onChange(of: placementContext) { _, updated in movement = updated.flatMap { context in activeDrag.map { .dragging($0.projecting(at: $0.pointer, in: context)) } } ?? movement.cancelled }
-            .onChange(of: handleFocused) { _, focused in movement = focused ? movement : movement.cancelled }.onDisappear { movement = .idle }
+        }.onChange(of: activeDrag == nil ? nil : placementContext) { _, updated in
+            movement = updated.flatMap { context in activeDrag.map { .dragging($0.projecting(at: $0.pointer, in: context)) } } ?? movement.cancelled
+        }.onChange(of: handleFocused) { _, focused in movement = focused ? movement : movement.cancelled }.onDisappear { movement = .idle }
     }
 
     private var movementHandle: some View {
@@ -345,7 +349,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     }
 
     @discardableResult private func nudge(by direction: CGSize, multiplier: CGFloat = 1) -> Bool {
-        switch viewport {
+        switch projection?.viewport {
         case let viewport? where canNudge:
             let step = resolvedKeyboardStep * multiplier
             let inverse = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
@@ -362,6 +366,39 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
             return true
         default: return false
         }
+    }
+}
+
+final class CanvasProjection: Observable, Sendable {
+    private struct State {
+        var viewport: CanvasViewport?
+        var presented: CanvasViewport?
+        var leaders = 0
+    }
+
+    private let registrar = ObservationRegistrar()
+    private let state = Mutex(State())
+
+    var viewport: CanvasViewport? {
+        registrar.access(self, keyPath: \.viewport)
+        return state.withLock(\.viewport)
+    }
+
+    private var presented: CanvasViewport? {
+        registrar.access(self, keyPath: \.presented)
+        return state.withLock { state in state.leaders > 0 ? state.presented : nil }
+    }
+
+    func displayed(_ live: CanvasViewport) -> CanvasViewport { presented ?? live }
+
+    func stand(at viewport: CanvasViewport) { registrar.withMutation(of: self, keyPath: \.viewport) { state.withLock { state in state.viewport = viewport } } }
+
+    func frame(of viewport: CanvasViewport) -> SurfaceFrame {
+        SurfaceFrame(leads: { [weak self] leads in self?.follow { state in state.leaders += leads ? 1 : -1 } }, present: { [weak self] in self?.follow { state in state.presented = viewport } })
+    }
+
+    @MainActor private func follow(_ change: (inout sending State) -> Void) {
+        withTransaction(\.disablesAnimations, true) { registrar.withMutation(of: self, keyPath: \.presented) { state.withLock(change) } }
     }
 }
 
@@ -398,9 +435,11 @@ struct CanvasPlacementLayout: Layout {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry var canvasPlacementViewport: CanvasViewport?
+    @Entry public var canvasScale: CGFloat = 1
+    @Entry var canvasRotation = Angle.zero
+    @Entry var canvasProjection: CanvasProjection?
 
-    public var canvasViewport: CanvasViewport? { canvasPlacementViewport }
+    public var canvasViewport: CanvasViewport? { canvasProjection?.viewport }
 }
 
 extension View {

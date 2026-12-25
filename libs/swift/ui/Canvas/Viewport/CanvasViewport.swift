@@ -92,6 +92,13 @@ public struct CanvasViewport: Equatable, Sendable {
         func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: min(x.upperBound, max(x.lowerBound, offset.x)), y: min(y.upperBound, max(y.lowerBound, offset.y))) }
     }
 
+    public struct Heading: Equatable, Sendable {
+        public let offset: CGPoint
+        public let scale: CGFloat
+        public let rotation: Angle
+        public let followsFit: Bool
+    }
+
     public static let defaultScaleRange: ClosedRange<CGFloat> = 0.001...32
     public static let defaultNearestSamplingMinimumZoom: CGFloat = 2
     public static let defaultPixelGridMinimumZoom: CGFloat = 8
@@ -106,6 +113,7 @@ public struct CanvasViewport: Equatable, Sendable {
     public private(set) var backingScale: CGFloat
     public private(set) var followsFit: Bool
     public private(set) var viewportSize: CGSize
+    public private(set) var heading: Heading?
 
     public init() {
         offset = .zero
@@ -159,7 +167,13 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public var viewportToWorld: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians).translatedBy(x: -offset.x, y: -offset.y) }
 
-    private func replacing(offset: CGPoint? = nil, scale: CGFloat? = nil, rotation: Angle? = nil, backingScale: CGFloat? = nil, followsFit: Bool? = nil, viewportSize: CGSize? = nil) -> Self? {
+    var destination: Self? {
+        viewportSize.isPositiveFinite ? heading.flatMap { heading in replacing(offset: heading.offset, scale: heading.scale, rotation: heading.rotation, followsFit: heading.followsFit) } : nil
+    }
+
+    public var region: CanvasRegion { CanvasRegion(self) }
+
+    fileprivate func replacing(offset: CGPoint? = nil, scale: CGFloat? = nil, rotation: Angle? = nil, backingScale: CGFloat? = nil, followsFit: Bool? = nil, viewportSize: CGSize? = nil) -> Self? {
         Self(
             offset: offset ?? self.offset, scale: scale ?? self.scale, rotation: rotation ?? self.rotation, backingScale: backingScale ?? self.backingScale, followsFit: followsFit ?? self.followsFit,
             viewportSize: viewportSize ?? self.viewportSize, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
@@ -180,20 +194,49 @@ public struct CanvasViewport: Equatable, Sendable {
         return viewportRect.isFiniteNonEmpty && projected.origin.isFinite && projected.size.isFinite && projected.maxX.isFinite && projected.maxY.isFinite ? projected.standardized : .null
     }
 
-    public func queryVisible<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [ID] {
-        visibleEntries(in: index, bounds: bounds, viewportMargin: viewportMargin).map(\.id)
-    }
-
-    public func visibleEntries<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [SpatialIndex<ID>.Entry] {
-        let worldBounds = visibleWorldBounds(in: bounds, margin: viewportMargin)
-        return worldBounds.isNull ? [] : index.entries(intersecting: worldBounds)
-    }
-
     public func isVisible(_ content: CGRect, in bounds: CGRect? = nil, margin: CGFloat = 0) -> Bool {
         (bounds ?? self.bounds).insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport))
     }
 
+    // --- [PIXELS]
+
+    public var worldToDrawable: CGAffineTransform { worldToViewport.concatenating(CGAffineTransform(scaleX: backingScale, y: backingScale)) }
+
+    public func drawablePixels(changing world: CGRect?, since previous: Self?) -> CGRect {
+        let drawable = CGRect(x: 0, y: 0, width: (viewportSize.width * backingScale).rounded(.up), height: (viewportSize.height * backingScale).rounded(.up))
+        let changed = previous == self ? world : nil
+        let projected = changed?.applying(worldToDrawable) ?? .infinite
+        return switch projected {
+        case _ where changed?.isNull == true: .null
+        case let pixels where pixels.isFiniteNonEmpty: pixels.integral.intersection(drawable)
+        default: drawable
+        }
+    }
+
     // --- [TRANSFORMS]
+
+    public func flying(to target: Self) -> Self {
+        var next = self
+        next.heading = Heading(offset: target.offset, scale: target.scale, rotation: target.rotation, followsFit: target.followsFit)
+        return next.destination == settled ? settled : next
+    }
+
+    public var settled: Self {
+        var next = self
+        next.heading = nil
+        return next
+    }
+
+    func magnifying(at anchor: CGPoint, onto subject: CGRect?, content: CGRect?, fit: CanvasFit, style: CanvasStyle) -> Self {
+        let whole = content.flatMap { fitted(to: $0, policy: fit) }
+        let base = whole?.scale ?? min(max(1, scaleRange.lowerBound), scaleRange.upperBound)
+        let closer = base * max(1, style.smartZoomFactor)
+        return switch scale > base * max(1, style.smartZoomTolerance) {
+        case true: whole ?? transformed(to: base, anchoredAt: anchor)
+        case false:
+            subject.flatMap { fitted(to: $0, policy: CanvasFit(margin: fit.margin, maximumScale: max(fit.maximumScale, closer), followsContent: false)) } ?? transformed(to: closer, anchoredAt: anchor)
+        }
+    }
 
     public func resized(to newSize: CGSize, backingScale newBackingScale: CGFloat, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = CanvasFit()) -> Self {
         replacing(backingScale: newBackingScale, viewportSize: newSize).map { resized in
@@ -204,7 +247,11 @@ public struct CanvasViewport: Equatable, Sendable {
                 case _ where viewportSize.isPositiveFinite && newSize.isPositiveFinite: resized.translated(by: delta, followsFit: followsFit)
                 default: resized
                 }
-            return adjusted.constrained(to: limits.region(around: contentBounds))
+            let settled = adjusted.constrained(to: limits.region(around: contentBounds))
+            var underway = settled
+            underway.heading = heading
+            let refitted = heading?.followsFit == true ? contentBounds.flatMap { content in settled.fitted(to: content, policy: fit) } : nil
+            return refitted.map(settled.flying(to:)) ?? underway
         } ?? self
     }
 
@@ -273,11 +320,6 @@ public struct CanvasViewport: Equatable, Sendable {
     public func translated(by translation: CGSize, followsFit: Bool = false) -> Self {
         let next = CGPoint(x: offset.x + translation.width, y: offset.y + translation.height)
         return next == offset ? self : replacing(offset: next, followsFit: followsFit) ?? self
-    }
-
-    func fixedPoint(scalingTo target: Self) -> CGPoint {
-        let ratio = scale / (scale - target.scale)
-        return CGPoint(x: offset.x + (target.offset.x - offset.x) * ratio, y: offset.y + (target.offset.y - offset.y) * ratio)
     }
 
     func placing(_ world: CGPoint, at anchor: CGPoint, scale: CGFloat, rotation: Angle, followsFit: Bool) -> Self? {
@@ -364,46 +406,89 @@ struct CanvasCoast: Equatable, Sendable {
     }
 }
 
-struct LogZoomSpring: Equatable, Sendable {
-    let startScale: CGFloat
-    let targetScale: CGFloat
-    let anchor: CGPoint
-    let initialLogVelocity: Double
-    let spring: Spring
-    let settlingDuration: TimeInterval
-    private let logDelta: Double
+struct CanvasGlide: Equatable, Sendable {
+    private static let settledShare = 1e-4
 
-    init?(startScale: CGFloat, targetScale: CGFloat, anchor: CGPoint, initialLogVelocity: Double = 0, spring: Spring = .snappy) {
-        switch (startScale, targetScale) {
-        case (let startScale, let targetScale) where startScale.isFinite && startScale > 0 && targetScale.isFinite && targetScale > 0 && anchor.isFinite && initialLogVelocity.isFinite:
-            let delta = log(targetScale) - log(startScale)
-            self.startScale = startScale
-            self.targetScale = targetScale
-            self.anchor = anchor
-            self.initialLogVelocity = initialLogVelocity
+    let start: CanvasViewport
+    let target: CanvasViewport
+    let duration: TimeInterval
+    private let spring: Spring
+    private let launch: Double
+    private let zoom: Double
+    private let turn: Double
+    private let pivot: CGPoint?
+
+    init?(from start: CanvasViewport, to target: CanvasViewport, zoomVelocity: Double = 0, spring: Spring = .snappy) {
+        let zoom = Double(log(target.scale / start.scale))
+        let turn = (target.rotation.radians - start.rotation.radians).remainder(dividingBy: 2 * .pi)
+        let launch = abs(zoom) > 1e-6 && zoomVelocity.isFinite ? zoomVelocity / zoom : 0
+        let duration = spring.settlingDuration(target: 1, initialVelocity: launch, epsilon: Self.settledShare)
+        switch duration {
+        case 0... where start != target && duration.isFinite && duration > 0:
+            self.start = start
+            self.target = target
+            self.duration = duration
             self.spring = spring
-            logDelta = delta
-            settlingDuration = abs(delta) < 1e-6 && abs(initialLogVelocity) < 1e-4 ? 0 : spring.settlingDuration(target: delta, initialVelocity: initialLogVelocity, epsilon: 1e-4)
+            self.launch = launch
+            self.zoom = zoom
+            self.turn = turn
+            pivot = Self.pivot(from: start.offset, to: target.offset, by: Self.motion(scale: target.scale / start.scale, turn: turn))
         default: return nil
         }
     }
 
-    func scale(at elapsed: TimeInterval) -> CGFloat {
+    private static func motion(scale: CGFloat, turn: Double) -> CGAffineTransform { CGAffineTransform(rotationAngle: turn).scaledBy(x: scale, y: scale) }
+
+    private static func pivot(from start: CGPoint, to end: CGPoint, by motion: CGAffineTransform) -> CGPoint? {
+        let moved = start.applying(motion)
+        let (across, along) = (1 - motion.a, -motion.b)
+        let determinant = across * across + along * along
+        let travel = CGVector(dx: end.x - moved.x, dy: end.y - moved.y)
+        return determinant > 1e-12 ? CGPoint(x: (travel.dx * across + travel.dy * along) / determinant, y: (travel.dy * across - travel.dx * along) / determinant) : nil
+    }
+
+    func viewport(at elapsed: TimeInterval) -> CanvasViewport {
         switch elapsed {
-        case ..<settlingDuration where elapsed.isFinite && elapsed > 0: exp(log(startScale) + spring.value(target: logDelta, initialVelocity: initialLogVelocity, time: elapsed))
-        case _ where isSettled(at: elapsed): targetScale
-        default: startScale
+        case ..<duration:
+            let share = spring.value(target: 1, initialVelocity: launch, time: max(0, elapsed))
+            let growth = CGFloat(exp(zoom * share))
+            let scale = min(max(start.scale * growth, start.scaleRange.lowerBound), start.scaleRange.upperBound)
+            let anchor = pivot ?? start.offset
+            let turned = CGPoint(x: start.offset.x - anchor.x, y: start.offset.y - anchor.y).applying(Self.motion(scale: scale / start.scale, turn: turn * share))
+            let travelled = pivot == nil ? CGFloat(share) : 0
+            let drift = CGVector(dx: (target.offset.x - start.offset.x) * travelled, dy: (target.offset.y - start.offset.y) * travelled)
+            let offset = CGPoint(x: anchor.x + turned.x + drift.dx, y: anchor.y + turned.y + drift.dy)
+            return start.replacing(offset: offset, scale: scale, rotation: start.rotation + .radians(turn * share), followsFit: false) ?? target
+        default: return target
         }
     }
 
-    func logVelocity(at elapsed: TimeInterval) -> Double {
-        switch elapsed {
-        case ..<settlingDuration where elapsed.isFinite && elapsed > 0: spring.velocity(target: logDelta, initialVelocity: initialLogVelocity, time: elapsed)
-        default: 0
-        }
+    func zoomVelocity(at elapsed: TimeInterval) -> Double { elapsed < duration ? zoom * spring.velocity(target: 1, initialVelocity: launch, time: max(0, elapsed)) : 0 }
+}
+
+public struct CanvasRegion: Equatable, Sendable {
+    public let scale: CGFloat
+    public let rotation: Angle
+    public let backingScale: CGFloat
+    public let world: CGRect
+
+    init(_ viewport: CanvasViewport) {
+        scale = viewport.scale
+        rotation = viewport.rotation
+        backingScale = viewport.backingScale
+        let turned = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
+        let extent = viewport.bounds.applying(turned).size
+        let step = CGSize(width: extent.width / 2, height: extent.height / 2)
+        let visible = viewport.visibleWorldBounds()
+        let origin = CGPoint(x: floor(visible.minX / step.width) * step.width, y: floor(visible.minY / step.height) * step.height)
+        world = !visible.isNull && origin.isFinite ? CGRect(origin: origin, size: CGSize(width: step.width * 3, height: step.height * 3)) : .null
     }
 
-    func isSettled(at elapsed: TimeInterval) -> Bool { !elapsed.isFinite || elapsed >= settlingDuration }
+    public var effectiveBackingScale: CGFloat { scale * backingScale }
+
+    public func world(margin: CGFloat) -> CGRect { margin.isFinite ? world.insetBy(dx: -margin / scale, dy: -margin / scale) : world }
+
+    public func entries<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, margin: CGFloat = 0) -> [SpatialIndex<ID>.Entry] { world.isNull ? [] : index.entries(intersecting: world(margin: margin)) }
 }
 
 public struct CanvasWheelPolicy: Equatable, Sendable {

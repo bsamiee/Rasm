@@ -1,8 +1,9 @@
 internal import Algorithms
 internal import AppKit
+internal import CasePaths
 public import CoreGraphics
 internal import Desktop
-internal import Effects
+public import Effects
 internal import Foundation
 public import Interface
 internal import Pointer
@@ -10,11 +11,6 @@ internal import QuartzCore
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum CanvasViewportPresentation: Sendable {
-    case live
-    case presented(CanvasViewport?)
-}
 
 public struct CanvasNavigation: OptionSet, Sendable {
     public static let pan = Self(rawValue: 1 << 0)
@@ -72,13 +68,6 @@ private struct CanvasDrag {
     let recentVelocity: (vector: CGVector, timestamp: TimeInterval)?
 }
 
-private struct CanvasZoomFlight {
-    let spring: LogZoomSpring
-    let startedAt: TimeInterval
-    let targetViewport: CanvasViewport
-    var applied: CanvasViewport
-}
-
 private struct CanvasInertia {
     private struct Edge {
         let boundary: CGFloat
@@ -120,14 +109,12 @@ private struct CanvasInertia {
     }
 
     private let origin: CanvasViewport
-    let startedAt: TimeInterval
-    var applied: CanvasViewport
     private let coast: CanvasCoast
     private let horizontal: Edge?
     private let vertical: Edge?
     let duration: TimeInterval
 
-    init?(from viewport: CanvasViewport, at time: TimeInterval, velocity: CGVector, region: CGRect?, rubberBand: RubberBand?) {
+    init?(from viewport: CanvasViewport, velocity: CGVector, region: CGRect?, rubberBand: RubberBand?) {
         let speed = velocity.finiteOrZero
         let coast = CanvasCoast(initialVelocity: speed)
         let limits = viewport.offsetLimits(for: region)
@@ -140,8 +127,6 @@ private struct CanvasInertia {
         switch duration {
         case 0... where duration.isFinite && duration > 0:
             origin = viewport
-            startedAt = time
-            applied = viewport
             self.coast = coast
             self.horizontal = horizontal
             self.vertical = vertical
@@ -158,17 +143,68 @@ private struct CanvasInertia {
     }
 }
 
+@CasePathable @dynamicMemberLookup private enum CanvasFlight {
+    case coast(CanvasInertia)
+    case glide(CanvasGlide)
+
+    var duration: TimeInterval {
+        switch self {
+        case .coast(let coast): coast.duration
+        case .glide(let glide): glide.duration
+        }
+    }
+
+    func viewport(at elapsed: TimeInterval) -> CanvasViewport {
+        switch self {
+        case .coast(let coast): coast.viewport(at: elapsed)
+        case .glide(let glide): glide.viewport(at: elapsed)
+        }
+    }
+
+    func zoomVelocity(at elapsed: TimeInterval) -> Double {
+        switch self {
+        case .coast: 0
+        case .glide(let glide): glide.zoomVelocity(at: elapsed)
+        }
+    }
+}
+
+@CasePathable @dynamicMemberLookup private enum CanvasMotion {
+    case dragging(CanvasDrag)
+    case scrolling(CanvasWheelMode, CanvasWheelPolicy)
+    case flying(CanvasFlight, since: TimeInterval, applied: CanvasViewport)
+}
+
+private struct CanvasRegionContent<Content: View>: View {
+    let region: CanvasRegion
+    let content: (CanvasRegion) -> Content
+
+    var body: some View { content(region) }
+}
+
+private struct CanvasContentLayer<Content: View>: View {
+    let live: CanvasViewport
+    let projection: CanvasProjection
+    let layoutDirection: LayoutDirection
+    let content: (CanvasRegion) -> Content
+
+    var body: some View {
+        let viewport = projection.displayed(live)
+        CanvasPlacementLayout(viewport: viewport) { CanvasRegionContent(region: viewport.region, content: content).environment(\.layoutDirection, layoutDirection) }.environment(
+            \.canvasScale, viewport.scale
+        ).environment(\.canvasRotation, viewport.rotation).environment(\.canvasProjection, projection).onChange(of: viewport, initial: true) { _, viewport in projection.stand(at: viewport) }
+    }
+}
+
 public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Binding private var viewport: CanvasViewport
     @GestureState private var touchOwner: CanvasGesture.Source?
     @GestureState private var transformOwner: CanvasGesture.Source?
     @FocusState private var focused: Bool
-    @State private var drag: CanvasDrag?
+    @State private var motion: CanvasMotion?
     @State private var interruptedSources: Set<CanvasGesture.Source> = []
-    @State private var inertia: CanvasInertia?
-    @State private var zoomFlight: CanvasZoomFlight?
-    @State private var wheel: (mode: CanvasWheelMode, policy: CanvasWheelPolicy)?
-    @State private var wheelTravel: (position: CanvasViewport, applied: CanvasViewport)?
+    @State private var unsnapped: (position: CanvasViewport, applied: CanvasViewport)?
+    @State private var projection = CanvasProjection()
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -181,77 +217,49 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private let contentBounds: CGRect?
     private let limits: CanvasLimits
-    private let presentation: CanvasViewportPresentation
     private let fit: CanvasFit
     private let rubberBand: RubberBand?
-    private let isNavigationEnabled: Bool
     private let navigation: CanvasNavigation
-    private let requestedWheelPolicy: CanvasWheelPolicy?
     private let shortcuts: CanvasZoomShortcuts
-    private let requestedGrid: CanvasGridPolicy?
     private let snapping: CanvasSnapping
+    private let subject: ((CGPoint) -> CGRect?)?
     private let onSelection: ((CGPoint) -> Void)?
     private let onNavigation: (() -> Void)?
+    private let content: (CanvasRegion) -> Content
     private let background: (CanvasViewport) -> Background
-    private let content: (CanvasViewport) -> Content
 
     public init(
-        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free,
-        onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background,
-        @ContentBuilder content: @escaping (CanvasViewport) -> Content
-    ) {
-        self.init(
-            viewport: viewport, presentation: .live, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
-            wheelPolicy: wheelPolicy, shortcuts: shortcuts, grid: grid, snapping: snapping, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
-    }
-
-    init(
-        viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
-        rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(),
-        grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
-        @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
+        navigation: CanvasNavigation = .standard, shortcuts: CanvasZoomShortcuts = .init(), snapping: CanvasSnapping = .free, subject: ((_ world: CGPoint) -> CGRect?)? = nil,
+        onNavigation: (() -> Void)? = nil, onSelection: ((_ world: CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasRegion) -> Content,
+        @ContentBuilder background: @escaping (CanvasViewport) -> Background
     ) {
         _viewport = viewport
-        self.presentation = presentation
         self.contentBounds = contentBounds
         self.limits = limits
         self.fit = fit
         self.rubberBand = rubberBand
-        self.isNavigationEnabled = isNavigationEnabled
         self.navigation = navigation
-        requestedWheelPolicy = wheelPolicy
         self.shortcuts = shortcuts
-        requestedGrid = grid
         self.snapping = snapping
+        self.subject = subject
         self.onSelection = onSelection
         self.onNavigation = onNavigation
-        self.background = background
         self.content = content
+        self.background = background
     }
 
-    private var wheelPolicy: CanvasWheelPolicy { requestedWheelPolicy ?? canvasStyle.wheelPolicy }
+    private var enabledNavigation: CanvasNavigation { isEnabled ? navigation : [] }
 
-    private var navigable: Bool { isNavigationEnabled && isEnabled }
+    private var canNavigateWithKeyboard: Bool { enabledNavigation.contains(.keyboard) }
 
-    private var canNavigateWithKeyboard: Bool { navigable && navigation.contains(.keyboard) }
-
-    private var allowsInertia: Bool { navigable && navigation.contains(.pan) && motionPolicy == .system && !renderActivity.isPaused }
-
-    private var allowsAnimatedZoom: Bool { navigable && navigation.contains(.magnify) && motionPolicy == .system && !renderActivity.isPaused }
+    private var animates: Bool { motionPolicy == .system && !renderActivity.isPaused }
 
     private var region: CGRect? { limits.region(around: contentBounds) }
 
-    private var activeViewport: CanvasViewport { navigable && drag?.origin == viewport ? drag.map(rendered) ?? viewport : viewport }
+    private var liveViewport: CanvasViewport { motion?.dragging.flatMap { drag in drag.origin == viewport.settled ? rendered(drag) : nil } ?? viewport.settled }
 
-    private var contentViewport: CanvasViewport? {
-        switch presentation {
-        case .live: activeViewport
-        case .presented(let viewport): viewport
-        }
-    }
-
-    private func worldStep(in position: CanvasViewport) -> CGFloat? { snapping.worldStep(in: position, grid: requestedGrid ?? canvasStyle.grid) }
+    private func worldStep(in position: CanvasViewport) -> CGFloat? { snapping.worldStep(in: position, grid: canvasStyle.grid) }
 
     private func snapped(_ position: CanvasViewport) -> CanvasViewport { worldStep(in: position).map { position.snapped(to: $0, within: region) } ?? position }
 
@@ -265,52 +273,45 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     // --- [PRESENTATION]
 
     public var body: some View {
-        let animating = (inertia != nil && allowsInertia) || (zoomFlight != nil && allowsAnimatedZoom)
-        let displayed = contentViewport
-        let requested = activeViewport
-        CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map { viewport in content(viewport).environment(\.layoutDirection, layoutDirection) } }.environment(
-            \.canvasPlacementViewport, displayed
-        ).environment(\.canvasFit, fit).environment(\.canvasLimits, limits).background {
-            Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
-                .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan),
-                shouldBegin: { _ in reservedModifiers.isDisjoint(with: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }, onTransition: receivePointerDrag
-            ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
-        }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).background {
-            TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { frame in
-                Color.clear.onChange(of: frame.date) {
-                    let now = CACurrentMediaTime()
-                    advanceInertia(at: now)
-                    advanceZoomFlight(at: now)
-                }
-            }.allowsHitTesting(false).accessibilityHidden(true)
-        }.coordinateSpace(.canvasViewport).environment(\.layoutDirection, .leftToRight).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).focusable(
-            canNavigateWithKeyboard, interactions: .edit
-        ).focused($focused).onKeyPress { handleKey($0) }.accessibilityValue(Text(Double(viewport.scale), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction { direction in
+        let live = liveViewport
+        let actions = CanvasZoomAction.allCases.filter { action in target(for: action) != live }
+        let surface = CanvasContentLayer(live: live, projection: projection, layoutDirection: layoutDirection, content: content).environment(\.canvasFit, fit).environment(\.canvasLimits, limits)
+            .background {
+                Color.clear.overlay { background(live).environment(\.surfaceFrame, projection.frame(of: live)) }.contentShape(.interaction, Rectangle()).pointerDrag(
+                    .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: enabledNavigation.contains(.pan),
+                    shouldBegin: { _ in reservedModifiers.isDisjoint(with: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }, onTransition: receivePointerDrag
+                ).gesture(touchPanGesture, isEnabled: enabledNavigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: isEnabled && onSelection != nil)
+            }.simultaneousGesture(transformGesture, isEnabled: !enabledNavigation.isDisjoint(with: [.magnify, .rotate])).background {
+                TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: motion?.flying == nil || !animates)) { frame in
+                    Color.clear.onChange(of: frame.date) { advance(at: CACurrentMediaTime()) }
+                }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+        let interactive = surface.coordinateSpace(.canvasViewport).environment(\.layoutDirection, .leftToRight).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).onSmartMagnify(
+            smartZoom
+        ).focusable(canNavigateWithKeyboard, interactions: .edit).focused($focused).onKeyPress { handleKey($0) }.commands(LocalizedStringResource("Canvas", bundle: .module)) {
+            (focused ? CanvasZoomAction.allCases.filter { action in shortcuts.window[action] != nil } : []).map { action in
+                let controls = action.controls
+                return Command(
+                    controls.id, controls.title, systemImage: controls.symbol, shortcuts: shortcuts.window[action].map { shortcut in [.keyboard(shortcut)] } ?? [], isEnabled: actions.contains(action)
+                ) { zoom(action) }
+            }
+        }
+        let accessible = interactive.accessibilityValue(Text(Double(live.scale), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: triggerZoomAction(.zoomIn)
-            case .decrement: triggerZoomAction(.zoomOut)
+            case .increment: zoom(.zoomIn)
+            case .decrement: zoom(.zoomOut)
             @unknown default: break
             }
-        }.accessibilityZoomAction { gesture in triggerZoomAction(gesture.direction == .zoomIn ? .zoomIn : .zoomOut, at: gesture.point) }.accessibilityScrollAction(turnPage).accessibilityActions {
-            ForEach(navigable ? CanvasZoomAction.allCases.filter { action in target(for: action) != viewport } : [], id: \.self) { action in Button(action.controls.title) { triggerZoomAction(action) }
-            }
-        }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) { _, scale in
-            resize(to: viewport.viewportSize, backingScale: scale)
-        }.onChange(of: contentBounds) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: fit) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(
-            of: limits
-        ) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: allowsInertia) {
-            _, allowed in
-            switch inertia {
-            case .some where !allowed: cancelInertia()
-            default: break
-            }
-        }.onChange(of: allowsAnimatedZoom) { _, allowed in
-            switch (allowed, zoomFlight.take()) {
-            case (false, let flight?): viewport = flight.targetViewport
-            case (true, let flight?): zoomFlight = flight
-            case (_, nil): break
-            }
-        }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.observeWindow(onEvent: { event, state in
+        }.accessibilityZoomAction { gesture in zoom(gesture.direction == .zoomIn ? .zoomIn : .zoomOut, at: gesture.point) }.accessibilityScrollAction(turnPage).accessibilityActions {
+            ForEach(actions, id: \.self) { action in Button(action.controls.title) { zoom(action) } }
+        }
+        return accessible.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size) }.onChange(of: displayScale) { resize(to: viewport.viewportSize) }.onChange(of: contentBounds) {
+            resize(to: viewport.viewportSize)
+        }.onChange(of: fit) { resize(to: viewport.viewportSize) }.onChange(of: limits) { resize(to: viewport.viewportSize) }.onChange(of: viewport.destination, initial: true) { _, destination in
+            _ = destination.map { target in motion?.flying?.0.glide?.target == target || fly(to: target.constrained(to: region)) }
+        }.onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: animates) { _, animates in (animates ? nil : land)?() }.onChange(
+            of: enabledNavigation
+        ) { cancelNavigation() }.observeWindow(onEvent: { event, state in
             switch event {
             case .willResignActive, .resignedKey, .willClose, .willMiniaturize, .willBeginSheet: cancelNavigation()
             case .changedOcclusion where state.isOccluded: cancelNavigation()
@@ -319,7 +320,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         }).onDisappear(perform: cancelNavigation)
     }
 
-    private func resize(to size: CGSize, backingScale: CGFloat) { viewport = viewport.resized(to: size, backingScale: backingScale, contentBounds: contentBounds, limits: limits, fit: fit) }
+    private func resize(to size: CGSize) { viewport = viewport.resized(to: size, backingScale: displayScale, contentBounds: contentBounds, limits: limits, fit: fit) }
 
     // --- [GESTURES]
 
@@ -345,8 +346,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var selectionGesture: some Gesture {
         SpatialTapGesture(coordinateSpace: .canvasViewport, inputKinds: [.pointer, .directTouch]).onEnded { value in
-            switch contentViewport.map({ value.location.applying($0.viewportToWorld) }) {
-            case let point? where point.isFinite:
+            switch value.location.applying(projection.displayed(liveViewport).viewportToWorld) {
+            case let point where point.isFinite:
                 focused = canNavigateWithKeyboard
                 onSelection?(point)
             default: break
@@ -377,49 +378,36 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func update(_ input: CanvasGesture) {
-        switch (navigable && !interruptedSources.contains(input.source), drag) {
-        case (true, let current?) where current.source == input.source && current.origin == viewport: drag = tracking(input, from: current)
+        let drag = motion?.dragging
+        switch (!enabledNavigation.isEmpty && !interruptedSources.contains(input.source), drag) {
+        case (true, let current?) where current.source == input.source && current.origin == viewport: motion = .dragging(tracking(input, from: current))
         case (true, _) where drag == nil || input.source == .transform && drag?.source != .transform:
-            let starting: CanvasViewport =
-                switch drag {
-                case let previous?:
-                    {
-                        _ = interruptedSources.insert(previous.source)
-                        return rendered(previous)
-                    }()
-                case nil: viewport
-                }
+            let starting = drag.map(rendered) ?? viewport.settled
+            interruptedSources.formUnion(drag.map { previous in [previous.source] } ?? [])
             (starting == viewport ? nil : $viewport)?.wrappedValue = starting
             let base = starting.removingRubberBand(rubberBand, within: region)
-            inertia = nil
-            zoomFlight = nil
-            wheel = nil
             focused = canNavigateWithKeyboard
             onNavigation?()
             let initialAnchor = input.anchor.flatMap { $0.isFinite ? $0 : nil }
             let initialWorldAnchor = initialAnchor.map { $0.applying(base.viewportToWorld) }.flatMap { $0.isFinite ? $0 : nil }
             let started = CanvasDrag(source: input.source, origin: starting, base: base, preview: starting, anchor: initialAnchor, worldAnchor: initialWorldAnchor, recentVelocity: nil)
-            drag = tracking(input, from: started)
+            motion = .dragging(tracking(input, from: started))
         default: break
         }
     }
 
     private func finish(_ input: CanvasGesture) {
-        switch drag {
+        switch motion?.dragging {
         case let current? where current.source == input.source:
-            drag = nil
-            switch viewport {
-            case current.origin where navigable:
-                switch input {
-                case .pan(_, _, let velocity, let time):
-                    let released = effectiveReleaseVelocity(release: velocity, at: time, recent: current.recentVelocity)
-                    var coast = allowsInertia ? CanvasInertia(from: current.preview, at: time, velocity: released, region: region, rubberBand: rubberBand) : nil
-                    let destination = snapped(coast == nil ? current.preview.constrained(to: region) : current.preview)
-                    coast?.applied = destination
-                    inertia = coast
-                    viewport = destination
-                case .transform: viewport = projectTransform(input, from: current).constrained(to: region)
-                }
+            motion = nil
+            switch (viewport, input) {
+            case (current.origin, .pan(_, _, let velocity, let time)) where !enabledNavigation.isEmpty:
+                let released = effectiveReleaseVelocity(release: velocity, at: time, recent: current.recentVelocity)
+                let coast = animates ? CanvasInertia(from: current.preview, velocity: released, region: region, rubberBand: rubberBand) : nil
+                let destination = snapped(coast == nil ? current.preview.constrained(to: region) : current.preview)
+                motion = coast.map { coast in CanvasMotion.flying(.coast(coast), since: time, applied: destination) }
+                viewport = destination
+            case (current.origin, .transform) where !enabledNavigation.isEmpty: viewport = projectTransform(input, from: current).constrained(to: region)
             default: break
             }
         default: break
@@ -472,9 +460,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func endGesture(from source: CanvasGesture.Source) {
         interruptedSources.remove(source)
-        switch drag {
+        switch motion?.dragging {
         case let active? where active.source == source:
-            drag = nil
+            motion = nil
             constrainViewport(replacing: active.origin)
         default: break
         }
@@ -488,87 +476,70 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func handleScroll(_ delivery: WheelDelivery) -> Bool {
-        switch delivery {
-        case .interrupted:
-            wheel = nil
+        switch (delivery, motion) {
+        case (.interrupted, .scrolling):
+            motion = nil
             return false
-        case .packet(let sample, _, let anchor, let onset?) where navigable && drag == nil && navigation.contains(.wheel):
-            let mode = CanvasWheelMode(onset, at: anchor, policy: wheelPolicy)
-            let travel = traveled(by: sample, mode: mode, policy: wheelPolicy)
-            let accepted: CanvasWheelMode? =
-                switch mode {
-                case .pan where navigation.contains(.pan) && travel.moves: mode
-                case .zoom where navigation.contains(.magnify) && sample.hasMotion && sample.delta.dy != 0: mode
-                default: nil
-                }
-            switch accepted {
-            case let ownership?:
-                switch sample.timing.stage {
-                case .impulse: break
-                default: wheel = (ownership, wheelPolicy)
-                }
-                inertia = nil
-                zoomFlight = nil
+        case (.packet, .dragging), (.interrupted, _): return false
+        case (.packet(let sample, _, let anchor, let onset?), _) where enabledNavigation.contains(.wheel):
+            let policy = canvasStyle.wheelPolicy
+            let mode = CanvasWheelMode(onset, at: anchor, policy: policy)
+            let travel = traveled(by: sample, mode: mode, policy: policy)
+            switch (mode, travel.moves) {
+            case (.pan, true) where navigation.contains(.pan), (.zoom, _) where navigation.contains(.magnify) && sample.hasMotion && sample.delta.dy != 0:
+                motion = sample.timing.stage == .impulse ? nil : .scrolling(mode, policy)
                 focused = canNavigateWithKeyboard
                 onNavigation?()
-                wheelTravel = (travel.position, travel.applied)
+                unsnapped = (travel.position, travel.applied)
                 viewport = travel.applied
                 return true
-            case nil: return false
+            default: return false
             }
-        case .packet(let sample, _, _, nil):
-            switch wheel {
-            case let active? where navigable:
-                let travel = traveled(by: sample, mode: active.mode, policy: active.policy)
-                switch (sample.timing.stage, active.mode) {
-                case (.gesture(.cancelled), _), (.momentum(.ended), _), (.momentum(.cancelled), _), (.gesture(.ended), .zoom): wheel = nil
-                default: break
-                }
-                wheelTravel = (travel.position, travel.applied)
-                switch travel.applied == viewport ? nil : travel.applied {
-                case let updated?: viewport = updated
-                case nil: break
-                }
-                return true
-            case .some:
-                wheel = nil
-                return false
-            case nil: return false
+        case (.packet(let sample, _, _, nil), .scrolling(let mode, let policy)):
+            let travel = traveled(by: sample, mode: mode, policy: policy)
+            switch (sample.timing.stage, mode) {
+            case (.gesture(.cancelled), _), (.momentum(.ended), _), (.momentum(.cancelled), _), (.gesture(.ended), .zoom): motion = nil
+            default: break
             }
-        case .packet: return false
+            unsnapped = (travel.position, travel.applied)
+            (travel.applied == viewport ? nil : $viewport)?.wrappedValue = travel.applied
+            return true
+        case (.packet, _): return false
         }
     }
 
     private func traveled(by sample: WheelEvent, mode: CanvasWheelMode, policy: CanvasWheelPolicy) -> (position: CanvasViewport, applied: CanvasViewport, moves: Bool) {
+        let current = viewport.settled
         switch (mode, sample.unit, sample.timing.stage) {
         case (.pan, .lines, .impulse):
-            let applied = stepped(toward: mode.applying(sample, to: viewport, policy: policy))
-            return (applied, applied, applied != viewport)
+            let applied = stepped(toward: mode.applying(sample, to: current, policy: policy))
+            return (applied, applied, applied != current)
         case (.pan, _, _):
-            let origin = wheelTravel.flatMap { $0.applied == viewport ? $0.position : nil } ?? viewport
+            let origin = unsnapped.flatMap { $0.applied == current ? $0.position : nil } ?? current
             let position = mode.applying(sample, to: origin, policy: policy).constrained(to: region).keepingFit(of: origin)
             return (position, snapped(position), position != origin)
         case (.zoom, _, _):
-            let position = mode.applying(sample, to: viewport, policy: policy).constrained(to: region)
-            return (position, position, position != viewport)
+            let position = mode.applying(sample, to: current, policy: policy).constrained(to: region)
+            return (position, position, position != current)
         }
     }
 
     // --- [COMMANDS]
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
+        let isDragging = motion?.dragging != nil
         switch (canNavigateWithKeyboard, key.key, shortcuts.action(for: key.key, key.modifiers)) {
         case (true, let pressed, _) where reservedKeys.contains(pressed): return .ignored
-        case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil || zoomFlight != nil:
+        case (true, .escape, _) where motion != nil:
             cancelNavigation()
             return .handled
-        case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil: return triggerZoomAction(action) ? .handled : .ignored
-        case (true, .home, _) where drag == nil:
+        case (true, _, let action?) where action.isAvailable(in: navigation) && !isDragging: return zoom(action) ? .handled : .ignored
+        case (true, .home, _) where !isDragging:
             let homeTarget = contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
             return navigate(to: homeTarget.constrained(to: region)) ? .handled : .ignored
-        case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.chord.isSubset(of: .shift):
+        case (true, _, _) where navigation.contains(.pan) && !isDragging && key.modifiers.chord.isSubset(of: .shift):
             let multiplier: CGFloat = key.modifiers.contains(.shift) ? 5 : 1
-            let line = wheelPolicy.panPointsPerLine
+            let line = canvasStyle.wheelPolicy.panPointsPerLine
             let translation: CGSize? =
                 switch key.key {
                 case .leftArrow: CGSize(width: line.width * multiplier, height: 0)
@@ -595,138 +566,119 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func target(for action: CanvasZoomAction, at anchor: CGPoint? = nil) -> CanvasViewport {
-        action.isAvailable(in: navigation)
-            ? action.applying(to: zoomFlight?.targetViewport ?? viewport, content: contentBounds, limits: limits, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor) : viewport
+        action.isAvailable(in: enabledNavigation)
+            ? action.applying(to: viewport.destination ?? liveViewport, content: contentBounds, limits: limits, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor) : liveViewport
     }
 
-    @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction, at anchor: CGPoint? = nil) -> Bool {
-        let destination = target(for: action, at: anchor)
-        let animates = allowsAnimatedZoom && destination != viewport && destination.scale != viewport.scale
-        switch (action, animates) {
-        case (.zoomIn, true), (.zoomOut, true), (.fit, true):
-            let now = CACurrentMediaTime()
-            let inheritedVelocity: Double =
-                switch zoomFlight {
-                case let active?: active.spring.logVelocity(at: max(0, now - active.startedAt))
-                case nil: 0
-                }
-            let center = viewport.fixedPoint(scalingTo: destination)
-            switch LogZoomSpring(startScale: viewport.scale, targetScale: destination.scale, anchor: center, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) {
-            case let spring? where spring.settlingDuration > 0:
-                inertia = nil
-                wheel = nil
-                onNavigation?()
-                zoomFlight = CanvasZoomFlight(spring: spring, startedAt: now, targetViewport: destination, applied: viewport)
-                return true
-            default: return navigate(to: destination)
-            }
-        default: return navigate(to: destination)
-        }
+    @discardableResult private func zoom(_ action: CanvasZoomAction, at anchor: CGPoint? = nil) -> Bool { announce(fly(to: target(for: action, at: anchor))) }
+
+    private func smartZoom(at anchor: CGPoint) -> Bool {
+        let current = liveViewport
+        let world = anchor.applying(current.viewportToWorld)
+        return enabledNavigation.contains(.magnify) && world.isFinite
+            && announce(fly(to: current.magnifying(at: anchor, onto: subject?(world), content: contentBounds, fit: fit, style: canvasStyle).constrained(to: region)))
     }
 
     @discardableResult private func navigate(to target: CanvasViewport) -> Bool {
-        switch target {
-        case _ where navigable && target != viewport:
+        switch !enabledNavigation.isEmpty && target != viewport {
+        case true:
             cancelNavigation()
-            onNavigation?()
             viewport = target
-            return true
-        default: return false
+            return announce(true)
+        case false: return false
         }
+    }
+
+    private func announce(_ moved: Bool) -> Bool {
+        (moved ? onNavigation : nil)?()
+        return moved
     }
 
     // --- [MOTION]
 
-    private func advanceInertia(at timestamp: TimeInterval) {
-        switch inertia {
-        case var active? where allowsInertia && active.applied == viewport:
-            let elapsed = max(0, timestamp - active.startedAt)
-            let settled = elapsed >= active.duration
-            let position = active.viewport(at: elapsed)
-            active.applied = snapped(settled ? position.constrained(to: region) : position)
-            inertia = settled ? nil : active
-            viewport = active.applied
-        case .some: cancelInertia()
+    private func fly(to target: CanvasViewport) -> Bool {
+        let now = CACurrentMediaTime()
+        let start = liveViewport
+        let velocity = motion?.flying.map { flight, since, _ in flight.zoomVelocity(at: max(0, now - since)) } ?? 0
+        let glide = animates ? CanvasGlide(from: start, to: target, zoomVelocity: velocity, spring: theme.motion.snappy) : nil
+        interruptedSources.formUnion(motion?.dragging.map { drag in [drag.source] } ?? [])
+        let departing = glide == nil ? target : start.flying(to: target)
+        motion = glide.map { glide in CanvasMotion.flying(.glide(glide), since: now, applied: departing) }
+        viewport = departing
+        return target != start
+    }
+
+    private func advance(at timestamp: TimeInterval) {
+        switch motion?.flying {
+        case (let flight, let since, let applied)? where animates && applied == viewport:
+            let elapsed = max(0, timestamp - since)
+            let isSettled = elapsed >= flight.duration
+            let position = flight.viewport(at: elapsed)
+            let next =
+                switch flight {
+                case .coast: snapped(isSettled ? position.constrained(to: region) : position)
+                case .glide(let glide): isSettled ? position : position.constrained(to: region).flying(to: glide.target)
+                }
+            motion = isSettled ? nil : CanvasMotion.flying(flight, since: since, applied: next)
+            viewport = next
+        case .some: motion = nil
         case nil: break
         }
     }
 
-    private func advanceZoomFlight(at timestamp: TimeInterval) {
-        switch zoomFlight {
-        case var active? where allowsAnimatedZoom && active.applied == viewport:
-            let elapsed = max(0, timestamp - active.startedAt)
-            let settled = active.spring.isSettled(at: elapsed)
-            let next = settled ? active.targetViewport : active.targetViewport.transformed(to: active.spring.scale(at: elapsed), anchoredAt: active.spring.anchor).constrained(to: region)
-            active.applied = next
-            zoomFlight = settled ? nil : active
-            viewport = next
-        case .some: zoomFlight = nil
+    private func land() {
+        switch motion?.flying {
+        case (_, _, let applied)?:
+            motion = nil
+            (applied == viewport ? $viewport : nil)?.wrappedValue = (viewport.destination ?? applied).constrained(to: region)
         case nil: break
         }
     }
 
     private func cancelNavigation() {
-        switch drag {
-        case let active?:
-            _ = interruptedSources.insert(active.source)
+        switch motion.take() {
+        case .dragging(let active)?:
+            interruptedSources.insert(active.source)
             constrainViewport(replacing: active.origin)
-        case nil: break
-        }
-        drag = nil
-        cancelInertia()
-        zoomFlight = nil
-        wheel = nil
-    }
-
-    private func cancelInertia() {
-        switch inertia.take() {
-        case let active?: constrainViewport(replacing: active.applied)
-        default: break
+        case .flying(.coast, _, let applied)?: constrainViewport(replacing: applied)
+        case .flying(.glide, _, _)?: viewport = viewport.settled
+        case .scrolling?, nil: break
         }
     }
 
     private func constrainViewport(replacing previous: CanvasViewport) {
         let constrained = previous.constrained(to: region)
-        switch viewport == previous && constrained != previous {
-        case true: viewport = constrained
-        case false: ()
-        }
+        (viewport == previous && constrained != previous ? $viewport : nil)?.wrappedValue = constrained
     }
 }
 
 extension InfiniteCanvas where Background == CanvasDotGrid {
     public init(
-        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free,
-        onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
+        navigation: CanvasNavigation = .standard, shortcuts: CanvasZoomShortcuts = .init(), snapping: CanvasSnapping = .free, subject: ((_ world: CGPoint) -> CGRect?)? = nil,
+        onNavigation: (() -> Void)? = nil, onSelection: ((_ world: CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasRegion) -> Content
     ) {
         self.init(
-            viewport: viewport, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
-            wheelPolicy: wheelPolicy, shortcuts: shortcuts, grid: grid, snapping: snapping, onNavigation: onNavigation, onSelection: onSelection,
-            background: { CanvasDotGrid(viewport: $0, policy: grid) }, content: content)
+            viewport: viewport, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, navigation: navigation, shortcuts: shortcuts, snapping: snapping, subject: subject,
+            onNavigation: onNavigation, onSelection: onSelection, content: content, background: { viewport in CanvasDotGrid(viewport: viewport) })
     }
 }
 
 public struct CanvasDotGrid: View {
     @Environment(\.canvasStyle) private var canvasStyle
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.colors.border) private var border
     private let viewport: CanvasViewport
-    private let requestedPolicy: CanvasGridPolicy?
 
-    public init(viewport: CanvasViewport, policy: CanvasGridPolicy? = nil) {
-        self.viewport = viewport
-        requestedPolicy = policy
-    }
-
-    private var policy: CanvasGridPolicy { requestedPolicy ?? canvasStyle.grid }
+    public init(viewport: CanvasViewport) { self.viewport = viewport }
 
     public var body: some View {
-        let activePolicy = policy
+        let activePolicy = canvasStyle.grid
         let pattern: FieldEffect.GridPattern = viewport.showsPixelGrid ? .grid : activePolicy.pattern
         let worldStep = activePolicy.worldStep(in: viewport)
         let screenStep = worldStep * viewport.scale
-        let radius = min(activePolicy.diameter, screenStep) / 2
-        let tint = activePolicy.color.map { AnyShapeStyle($0.opacity(activePolicy.opacity)) } ?? AnyShapeStyle(theme.colors.border.opacity(activePolicy.opacity))
+        let radius = min(max(0, activePolicy.diameter), screenStep) / 2
+        let ink = activePolicy.color.map { color in AnyShapeStyle(color) } ?? AnyShapeStyle(border)
+        let tint = GraphicsContext.Shading.style(ink.opacity(Double(min(max(0, activePolicy.opacity), 1))))
 
         SwiftUI.Canvas(opaque: false, rendersAsynchronously: false) { graphics, size in
             let validViewport = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 && worldStep.isFinite && worldStep > 0 && screenStep.isFinite && screenStep > 0
@@ -745,9 +697,9 @@ public struct CanvasDotGrid: View {
 
     private static func drawPattern(
         _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy,
-        tint: AnyShapeStyle
+        tint: GraphicsContext.Shading
     ) {
-        let minimumPitch = max(visibleWorld.width, visibleWorld.height) / CGFloat(policy.maximumVisibleIntervals)
+        let minimumPitch = max(visibleWorld.width, visibleWorld.height) / CGFloat(max(1, policy.maximumVisibleIntervals))
         let matchedPitch = worldStep * max(1, ceil(minimumPitch / worldStep))
         let pitch = matchedPitch.isFinite ? matchedPitch : max(minimumPitch, worldStep)
         let xStep = pattern == .hexagon ? 1.5 * pitch : pitch
@@ -811,8 +763,8 @@ public struct CanvasDotGrid: View {
                 }
             }.applying(local)
             switch pattern {
-            case .dots, .checker: graphics.fill(path, with: .style(tint))
-            case .grid, .brick, .hexagon, .triangle: graphics.stroke(path, with: .style(tint), lineWidth: max(0.5, policy.strokeWidth))
+            case .dots, .checker: graphics.fill(path, with: tint)
+            case .grid, .brick, .hexagon, .triangle: graphics.stroke(path, with: tint, lineWidth: max(0.5, policy.strokeWidth))
             }
         default: ()
         }
@@ -852,6 +804,7 @@ public struct CanvasZoomControls: View {
     public var body: some View {
         let bounds = bounds ?? viewport.bounds
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let current = viewport.destination ?? viewport
         let validPresets = activePresets.filter(viewport.scaleRange.contains)
         GlassEffectContainer(spacing: theme.spacing.sm) {
             ControlGroup {
@@ -866,8 +819,10 @@ public struct CanvasZoomControls: View {
                         case nil: EmptyView()
                         }
                         ForEach(Array(validPresets.uniqued()), id: \.self) { scale in
-                            let target = viewport.transformed(to: scale, anchoredAt: center).constrained(to: (limits ?? inheritedLimits).region(around: contentBounds), in: bounds)
-                            Toggle(isOn: Binding(get: { viewport.scale == target.scale }, set: { _ in viewport = target })) { Text(Double(scale), format: .percent.precision(.fractionLength(0...1))) }
+                            let target = current.transformed(to: scale, anchoredAt: center).constrained(to: (limits ?? inheritedLimits).region(around: contentBounds), in: bounds)
+                            Toggle(isOn: Binding(get: { current.scale == target.scale }, set: { _ in viewport = viewport.flying(to: target) })) {
+                                Text(Double(scale), format: .percent.precision(.fractionLength(0...1)))
+                            }
                         }
                     } label: {
                         level
@@ -886,8 +841,9 @@ public struct CanvasZoomControls: View {
 
     private func button(_ action: CanvasZoomAction) -> some View {
         let controls = action.controls
-        let target = action.applying(to: viewport, in: bounds, content: contentBounds, limits: limits ?? inheritedLimits, fit: fit ?? inheritedFit, step: activeStepFactor)
-        return Button(controls.title, systemImage: controls.symbol) { viewport = target }.disabled(target == viewport).help(Text(controls.title))
+        let current = viewport.destination ?? viewport
+        let target = action.applying(to: current, in: bounds, content: contentBounds, limits: limits ?? inheritedLimits, fit: fit ?? inheritedFit, step: activeStepFactor)
+        return Button(controls.title, systemImage: controls.symbol) { viewport = viewport.flying(to: target) }.disabled(target == current)
     }
 
     private var level: Text {
@@ -897,6 +853,14 @@ public struct CanvasZoomControls: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MetalSurfaceConfiguration {
+    public static let canvasBackground = Self().with { settings in
+        settings.contentsGravity = .topLeft
+        settings.emptyFrame = .clear
+        settings.presentsWithTransaction = true
+    }
+}
 
 extension EnvironmentValues {
     @Entry var canvasFit = CanvasFit()

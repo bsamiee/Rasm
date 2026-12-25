@@ -238,7 +238,7 @@ public struct GraphEdge<Label: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
-    @Environment(\.canvasPlacementViewport) private var viewport
+    @Environment(\.canvasScale) private var canvasScale
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var isHovered = false
     @State private var searched = GraphRouteCache<Int>()
@@ -292,7 +292,7 @@ public struct GraphEdge<Label: View>: View {
         let lineWidth = max(edgeStyle.minimumLineWidth, requestedLineWidth ?? edgeStyle.lineWidth)
         let selectedMinimum = edgeStyle.selectedLineWidthMinimum ?? theme.controls.focusRingWidth
         let strokeWidth = isSelected ? max(selectedMinimum, lineWidth + edgeStyle.selectedLineWidthIncrement) : lineWidth
-        let viewportScale = transform.isIdentity ? viewport?.scale ?? 1 : 1
+        let viewportScale = transform.isIdentity ? canvasScale : 1
         let hitWidth = max(edgeStyle.minimumHitWidth, strokeWidth * edgeStyle.hitWidthMultiplier) / viewportScale
         let strokeDash: [CGFloat] =
             switch (resolved.failure, usesNonColorCue && isSelected && dash.isEmpty) {

@@ -141,7 +141,7 @@ struct DiagramTests {
         let viewport = try #require(CanvasViewport(viewportSize: CGSize(width: 800, height: 400)))
         let shown = [true, false].map { isCollapsed in
             graph.setCollapsed(isCollapsed, for: Self.pair.id)
-            return graph.visibleNodeIDs(in: viewport)
+            return graph.visibleNodeIDs(in: viewport.region)
         }
         expectNoDifference(shown, [["c"], ["a", "b", "c"]])
         expectNoDifference(graph.selection, ["c"])
