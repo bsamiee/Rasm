@@ -14,7 +14,7 @@ const STRICT = { onExcessProperty: 'error' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const STATED_JSON = Schema.toCodecJson(AutomationError.Json);
+const ERROR_JSON = Schema.toCodecJson(AutomationError.Json);
 const THROWN_JSON = Schema.toCodecJson(AutomationError.Thrown);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -30,23 +30,31 @@ describe(AutomationError, () => {
         { name: 'the same reason of another module', reason: { _tag: 'absent' }, domain: 'ApplicationError', json: { ...ABSENT_JSON, _tag: 'ApplicationError' } },
         { name: 'any other reason under its code', reason: { _tag: 'reported', code: 'readBack' }, json: { ...ABSENT_JSON, reason: 'readBack' } },
     ] as const)('reads and writes $name', ({ reason, domain = 'AutomationError', json }) => {
-        const decoded = Schema.decodeSync(STATED_JSON, STRICT)(json);
+        const decoded = Schema.decodeSync(ERROR_JSON, STRICT)(json);
         assert.deepStrictEqual({ domain: decoded.domain, reason: decoded.reason }, { domain, reason });
-        assert.deepStrictEqual<unknown>(Schema.encodeSync(STATED_JSON)(decoded), json);
+        assert.deepStrictEqual<unknown>(Schema.encodeSync(ERROR_JSON)(decoded), json);
     });
 
     const deepest = new Error('third');
     const deeper = Object.assign(new Error('second', { cause: deepest }), { recoverySuggestion: 'reopen' });
     const deep = Object.assign(new Error('first', { cause: deeper }), { recoverySuggestion: 'retry' });
-    const written = { name: 'Error', message: 'first', recoverySuggestion: 'retry', cause: { name: 'Error', message: 'second', recoverySuggestion: 'reopen' } };
+    deepest.cause = deep;
+    const written = { name: 'Error', message: 'first', recoverySuggestion: 'retry', cause: { name: 'Error', message: 'second', recoverySuggestion: 'reopen', cause: { name: 'Error', message: 'third' } } };
 
     it.each([
         { name: 'an automation error', error: AutomationError.of({ _tag: 'absent' }, 'window', { cause: deep }), json: { ...ABSENT_JSON, cause: written } },
         { name: 'a native error', error: AutomationError.classify(new TypeError('top', { cause: deep })), json: { name: 'TypeError', message: 'top', cause: written } },
-    ])('writes two causes beneath $name', ({ error, json }) => {
+    ])('writes every cause beneath $name down to the last, which leads back to the first', ({ error, json }) => {
         const encoded = Schema.encodeSync(THROWN_JSON)(error);
         assert.deepStrictEqual<unknown>(encoded, json);
         assert.deepStrictEqual<unknown>(Schema.encodeSync(THROWN_JSON)(Schema.decodeSync(THROWN_JSON, STRICT)(encoded)), json);
+    });
+
+    it('ends the causes of an error at the one that leads back to it', () => {
+        const refused = new Error('handler refused');
+        const error = AutomationError.of({ _tag: 'absent' }, 'window', { cause: refused });
+        refused.cause = error;
+        assert.deepStrictEqual<unknown>(Schema.encodeSync(THROWN_JSON)(error), { ...ABSENT_JSON, cause: { name: 'Error', message: 'handler refused' } });
     });
 
     it.each([
@@ -55,7 +63,7 @@ describe(AutomationError, () => {
         { name: 'an object posing as an automation error', cause: { _tag: 'AutomationError', reason: { _tag: 'absent' }, values: [], message: 'spoofed' }, json: { name: 'Defect', message: '{"_tag":"AutomationError","reason":{"_tag":"absent"},"values":[],"message":"spoofed"}' } },
         { name: 'text', cause: 'gone', json: { name: 'Defect', message: 'gone' } },
     ])('writes $name as a cause with a name and a message', ({ cause, json }) => {
-        assert.deepStrictEqual<unknown>(Schema.encodeSync(STATED_JSON)(AutomationError.of({ _tag: 'absent' }, 'window', { cause })), { ...ABSENT_JSON, cause: json });
+        assert.deepStrictEqual<unknown>(Schema.encodeSync(ERROR_JSON)(AutomationError.of({ _tag: 'absent' }, 'window', { cause })), { ...ABSENT_JSON, cause: json });
     });
 
     it('reads a search error as a search error', () => {

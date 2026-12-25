@@ -11,14 +11,12 @@ import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Handle } from '@rasm/mcp/handle';
 import { Array, Context, Data, Effect, Filter, Function, HashMap, Number, Option, Predicate, Result, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { AutomationToolsError } from '#/errors';
 import { ShownImages } from '#/shown-images';
 import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Ref = typeof InterfaceElement.Ref.Type;
-type Node = ReturnType<InterfaceOutline['recall']>[number];
 
 class ApplicationInterface extends Data.Class<{ readonly application: typeof ApplicationCatalog.Application.Type; readonly watched: typeof Instance.Watched.Type; readonly source: Effect.Effect<Option.Option<Pick<InterfaceSource<Error>, 'describe' | 'operate'>>, Error> }> {
     static readonly Current = Context.Reference<Option.Option<InterfaceOutline>>('@rasm/automation-tools/application-interface/Current', { defaultValue: Option.none });
@@ -118,12 +116,13 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     // --- [LOOKUPS]
 
     expand(read: InterfaceOutline, path: string) {
-        const isMissing = Result.match(read.resolve(path), { onFailure: Function.constTrue, onSuccess: InterfaceOutline.isUnopenedMenuItem });
+        const isMissing = Result.match(read.resolve(path), { onFailure: Function.constTrue, onSuccess: ({ live, containers: [owner] }) => !live && owner.kind === 'menu' });
+        const segments = isMissing ? Array.dropRight(InterfaceOutline.segments(path), 1) : [];
         return Effect.reduce(
-            isMissing ? Array.dropRight(InterfaceOutline.segments(path), 1) : [],
-            () => ({ outline: read, above: Array.empty<string>() }),
-            ({ outline, above }, segment) => Option.match(outline.unreadOpener(segment, above), { onNone: () => Effect.succeed(outline), onSome: ({ element: { ref } }) => this.#open({ _tag: 'menu', ref }, outline) }).pipe(Effect.map((expanded) => ({ outline: expanded, above: [...above, segment] }))),
-        ).pipe(Effect.map(Struct.get('outline')));
+            segments.map((_, index) => Array.take(segments, index + 1)),
+            () => read,
+            (outline, above) => Option.match(outline.unreadOpener(above), { onNone: () => Effect.succeed(outline), onSome: ({ element: { ref } }) => this.#open({ _tag: 'menu', ref }, outline) }),
+        );
     }
 
     resolve(at: Ref | string) {
@@ -163,7 +162,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     }
 
     resolveOrRef(at: Ref | string) {
-        const resolution = Effect.map(this.resolve(at), (node): Result.Result<Node, Ref> => Result.succeed(node));
+        const resolution = Effect.map(this.resolve(at), (node): Result.Result<Parameters<InterfaceOutline['openers']>[0], Ref> => Result.succeed(node));
         return Predicate.isNumber(at) ? Effect.catchIf(resolution, AutomationError.hasReason('absent'), () => Effect.succeed(Result.fail(at))) : resolution;
     }
 
@@ -187,34 +186,18 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
         });
     }
 
-    intern(nodes: Array.NonEmptyReadonlyArray<Node>) {
-        return Effect.gen({ self: this }, function* () {
-            const { instance } = this.watched;
-            const recalled = Array.dedupe(nodes.flatMap(({ live, element }) => (live || !('locator' in element) ? [] : [element.locator])));
-            const refs = Array.isReadonlyArrayNonEmpty(recalled) ? yield* AutomationClient.use((client) => client.intern({ instance, locators: recalled })) : [];
-            const interned = Array.zip(refs, recalled);
-            yield* Array.isReadonlyArrayNonEmpty(interned)
-                ? Handle.use((handle) =>
-                      handle.update(
-                          ApplicationInterface.Current,
-                          Option.map((outline) => (outline.instance === instance ? new InterfaceOutline({ ...outline, interned: HashMap.setMany(outline.interned, interned) }) : outline)),
-                      ),
-                  )
-                : Effect.void;
-            const refByLocator = new Map(interned.map(([ref, locator]) => [locator, ref]));
-            return yield* Effect.forEach(nodes, (node) =>
-                node.live
-                    ? Effect.succeed(node.element.ref)
-                    : Effect.fromNullishOr(refByLocator.get(node.element.locator)).pipe(
-                          Effect.mapError(() =>
-                              AutomationToolsError.of(
-                                  { _tag: 'NotInterned' },
-                                  Option.getOrElse(Option.firstSomeOf([node.uniquePath, node.path]), () => node.element.kind),
-                              ),
-                          ),
-                      ),
-            );
-        });
+    intern(locators: readonly (typeof InterfaceElement.Locator.Type)[]) {
+        const { instance } = this.watched;
+        return AutomationClient.use((client) => client.intern({ instance, locators })).pipe(
+            Effect.tap((refs) =>
+                Handle.use((handle) =>
+                    handle.update(
+                        ApplicationInterface.Current,
+                        Option.map((outline) => (outline.instance === instance ? new InterfaceOutline({ ...outline, interned: HashMap.union(outline.interned, refs) }) : outline)),
+                    ),
+                ),
+            ),
+        );
     }
 }
 

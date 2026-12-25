@@ -1,6 +1,6 @@
 import { spawn } from '@rasm/process/child/spawn';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, Cause, Chunk, Context, Effect, Fiber, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Chunk, Context, Effect, Fiber, HashMap, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import type { ChildProcess } from 'effect/process';
 import { RpcClient, type RpcClientError, RpcSerialization, RpcTest } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -19,13 +19,13 @@ type Launched = typeof AutomationRpcs.LaunchEvent.cases.launched.Type;
 
 const decodeEvent = Schema.decodeEffect(Schema.toCodecJson(AutomationRpcs.Event));
 const isOpenError = Schema.is(Socket.SocketOpenError);
-const observed = <A>(ref: SubscriptionRef.SubscriptionRef<A>) => ({ get: SubscriptionRef.get(ref), changes: SubscriptionRef.changes(ref) });
+const readOnly = <A>(ref: SubscriptionRef.SubscriptionRef<A>) => ({ get: SubscriptionRef.get(ref), changes: SubscriptionRef.changes(ref) });
 const awaitFirst = <A>(ref: SubscriptionRef.SubscriptionRef<A>, placeholder: A) =>
     SubscriptionRef.changes(ref).pipe(
         Stream.dropWhile((current) => current === placeholder),
         Stream.runHead,
     );
-const open = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: Effect.Effect<void>) => Effect.Effect<RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, never, R>) {
+const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: Effect.Effect<void>) => Effect.Effect<RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, never, R>) {
     const placeholders = { installed: Installation.Listing.make({ installations: [], unreadable: [] }), instances: new Instances({ rows: [] }) };
     const [connectionCount, installed, instances, session, changes, observations] = yield* Effect.all([
         SubscriptionRef.make(0),
@@ -69,14 +69,15 @@ const open = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: 
         );
     return {
         ...client,
+        intern: ({ instance, locators }: Parameters<typeof client.intern>[0]) => (Array.isReadonlyArrayEmpty(locators) ? Effect.succeed([]) : client.intern({ instance, locators })).pipe(Effect.map((refs) => HashMap.fromIterable(Array.zip(locators, refs)))),
         launch: Effect.fnUntraced(function* <R2 = never>(payload: Parameters<typeof client.launch>[0], onLaunched: (launched: Launched) => Effect.Effect<void, never, R2> = () => Effect.void) {
-            const { launched, failed, ...settled } = yield* client.launch(payload).pipe(
+            const { launched, failed, ...launchFacts } = yield* client.launch(payload).pipe(
                 Stream.tap(AutomationRpcs.LaunchEvent.matchOrElse({ launched: onLaunched }, () => Effect.void)),
                 Stream.runFold(
                     () => ({ launched: Option.none<Launched>(), state: Option.none<Instance['state']>(), opened: Option.none<Schema.Json>(), failed: Chunk.empty<AutomationError>() }),
                     (outcome, event) =>
                         AutomationRpcs.LaunchEvent.match(event, {
-                            launched: (begun) => ({ ...outcome, launched: Option.some(begun) }),
+                            launched: (launchedEvent) => ({ ...outcome, launched: Option.some(launchedEvent) }),
                             state: ({ state }) => ({ ...outcome, state: Option.some(state) }),
                             opened: ({ reply }) => ({ ...outcome, opened: Option.some(reply) }),
                             failed: ({ failure }) => ({ ...outcome, failed: Chunk.append(outcome.failed, failure) }),
@@ -84,7 +85,7 @@ const open = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: 
                 ),
             );
             const failures = Chunk.toReadonlyArray(failed);
-            const begun = yield* Effect.fromOption(launched, () =>
+            const launchedEvent = yield* Effect.fromOption(launched, () =>
                 Array.matchLeft(failures, {
                     onEmpty: () => AutomationError.of({ _tag: 'cancelled' }, `launch ${payload.url.href}`),
                     onNonEmpty: (first, rest) => {
@@ -98,10 +99,10 @@ const open = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: 
                     },
                 }),
             );
-            return { ...begun, ...settled, failed: failures };
+            return { ...launchedEvent, ...launchFacts, failed: failures };
         }),
-        installed: observed(installed),
-        instances: observed(instances),
+        installed: readOnly(installed),
+        instances: readOnly(instances),
         follow,
         exit: (instance: Instance['instance']) => follow(instance).pipe(Stream.dropWhile(Option.isNone), Stream.filter(Predicate.not(Option.exists(Instance.isAlive))), Stream.runHead, Effect.asVoid),
         changes: Stream.fromPubSub(changes),
@@ -112,7 +113,7 @@ const open = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: 
     };
 });
 const make = (executable: string, options: Pick<ChildProcess.CommandOptions, 'forceKillAfter'> = {}) =>
-    open(executable, (onConnect) =>
+    connectClient(executable.slice(executable.lastIndexOf('/') + 1), (onConnect) =>
         RpcClient.make(AutomationRpcs, { spanPrefix: 'AutomationClient' }).pipe(
             Effect.provideServiceEffect(RpcClient.Protocol, Subprocess.makeProtocol(spawn([executable], { stderr: 'inherit', ...options }))),
             Effect.provideService(RpcClient.ConnectionHooks, { onConnect, onDisconnect: Effect.void }),
@@ -126,7 +127,7 @@ class AutomationClient extends Context.Service<AutomationClient>()('@rasm/macos-
     static readonly layer = (...given: Parameters<typeof make>) => Layer.effect(AutomationClient, make(...given));
     static readonly layerHandlers = Layer.effect(
         AutomationClient,
-        open('handlers', () => RpcTest.makeClient(AutomationRpcs, { spanPrefix: 'AutomationClient' })),
+        connectClient('handlers', () => RpcTest.makeClient(AutomationRpcs, { spanPrefix: 'AutomationClient' })),
     );
 }
 

@@ -10,7 +10,7 @@ import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, Cause, Config, Context, Duration, Effect, Layer, Option, Path, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, String, Struct } from 'effect';
 import { type Tool, Toolkit } from 'effect/ai';
 import { type Command, Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
@@ -46,12 +46,11 @@ const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Han
 
 const clipboard = Effect.fnUntraced(function* () {
     const [client, { current, hostState }] = yield* Effect.all([AutomationClient, Target]);
-    const { watched } = yield* current;
-    const { instance } = watched;
+    const target = yield* current;
     const pasteboard = yield* client.pasteboard({ content: true });
-    const refs = yield* client.intern({ instance, locators: [pasteboard.locator] });
-    const ref = yield* Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
-    return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([instance])) };
+    const refs = yield* target.intern([pasteboard.locator]);
+    const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
+    return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
 const executeScript = (run: Script['run']) =>
     Effect.fnUntraced(function* ({ code }: Tool.Parameters<Tools['execute_script']>) {

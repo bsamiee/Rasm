@@ -51,8 +51,8 @@ const newDocument = [
     }),
 ] as const;
 
-const LayoutApplication = { BUILDS, BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, NEW_ITEM, OWNER, RECENT, RECENT_ITEM, START, UNITS, UNIT_CHOICE, WIDTH, instant, locate, newDocument, observation };
+const SampleApplication = { BUILDS, BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, NEW_ITEM, OWNER, RECENT, RECENT_ITEM, START, UNITS, UNIT_CHOICE, WIDTH, instant, locate, newDocument, observation };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { LayoutApplication };
+export { SampleApplication };

@@ -1,30 +1,17 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Action } from '@rasm/macos-automation/action';
-import { Capture } from '@rasm/macos-automation/capture';
-import { Array, Duration, Result, Schema, SchemaIssue } from 'effect';
+import { Duration, Result, Schema } from 'effect';
+import { refusedPaths } from '#/refused-paths';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStep = Schema.decodeSync(Action.Step);
 const readStep = Schema.decodeUnknownResult(Action.Step);
-const readCapture = Schema.decodeUnknownResult(Capture);
-const listIssues = SchemaIssue.makeFormatterStandardSchemaV1();
-const refusedPaths = (read: Result.Result<unknown, Schema.SchemaError>) => Array.dedupe(listIssues(read.pipe(Result.flip, Result.getOrThrow).issue).issues.map(({ path }) => path));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const KEY = { _tag: 'key', key: 'tab' } as const;
 const POINTER = { _tag: 'pointer', pointer: [13, -29] } as const;
-const RECORDING = {
-    source: {
-        _tag: 'region',
-        frame: [
-            [-3, 5],
-            [80, 40],
-        ],
-    },
-    mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 },
-} as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -84,17 +71,5 @@ describe('Action.Step', () => {
         { raw: { _tag: 'hold', modifiers: ['shift'], hold: 120_001 }, paths: [['hold']] },
     ])('refuses $raw at $paths', ({ raw, paths }) => {
         assert.deepStrictEqual(refusedPaths(readStep(raw)), paths);
-    });
-});
-
-describe(Capture, () => {
-    it.each([
-        { raw: { ...RECORDING, longestSide: 0 }, path: ['longestSide'] },
-        { raw: { ...RECORDING, source: { _tag: 'windows', numbers: [] } }, path: ['source', 'numbers', 0] },
-        { raw: { ...RECORDING, source: { _tag: 'windows', numbers: [4_294_967_296] } }, path: ['source', 'numbers', 0] },
-        { raw: { ...RECORDING, mode: { ...RECORDING.mode, keyFrameLimit: 0 } }, path: ['mode', 'keyFrameLimit'] },
-        { raw: { ...RECORDING, mode: { ...RECORDING.mode, duration: 60_001 } }, path: ['mode', 'duration'] },
-    ])('refuses $raw at $path alone', ({ raw, path }) => {
-        assert.deepStrictEqual(refusedPaths(readCapture(raw)), [path]);
     });
 });

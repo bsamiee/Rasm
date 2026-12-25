@@ -72,10 +72,10 @@ it.effect.each([
     { given: { in: 5, from: 20, wait: 1 }, expected: { in: 5, from: 20, wait: Duration.millis(1) } },
 ] as const)('takes an inspect of $given', ({ given, expected }) => inspect.succeedEffect(given, expected));
 
-it.effect('takes a recording of a rectangle left of the main display into a file', () =>
+it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () =>
     view.succeedEffect(
-        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 750, keyFrameLimit: 3, movie: '/synthetic/drawing.mov', annotations: false, text: false },
-        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.millis(750), keyFrameLimit: 3, movie: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false },
+        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 90_000, keyFrameLimit: 3, movie: '/synthetic/drawing.mov', annotations: false, text: false },
+        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.seconds(90), keyFrameLimit: 3, movie: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false },
     ),
 );
 

@@ -57,7 +57,7 @@ const nodeSource = Effect.fnUntraced(function* (target: ApplicationInterface, at
     const { state } = target.watched;
     const refusal = AutomationError.of(
         { _tag: 'notOpen' },
-        Option.getOrElse(Option.firstSomeOf([node.uniquePath, node.path]), () => `${at}`),
+        Option.getOrElse(node.path, () => `${at}`),
     );
     const { element, containers } = yield* node.live ? Effect.succeed(node) : refusal;
     const container = Array.lastNonEmpty(containers);

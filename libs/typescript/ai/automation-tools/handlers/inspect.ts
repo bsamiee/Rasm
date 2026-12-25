@@ -7,16 +7,17 @@ import type { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import type { Handle } from '@rasm/mcp/handle';
-import { Array, type Duration, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, type Duration, Effect, Function, HashMap, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
+import { AutomationToolsError } from '#/errors';
 import { Target } from '#/target';
 import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type InspectParameters = Tool.Parameters<(typeof AutomationTools)['tools']['inspect']>;
-type Node = ReturnType<InterfaceOutline['recall']>[number];
+type Node = Parameters<InterfaceOutline['openers']>[0];
 interface ReadAfterEvent {
     readonly read: InterfaceOutline;
     readonly event: Option.Option<InstanceEvent>;
@@ -146,15 +147,23 @@ const readWhole = Effect.fnUntraced(function* (target: ApplicationInterface, bef
 // --- [RESULTS]
 
 const remember = Effect.fnUntraced(function* (target: ApplicationInterface, read: InterfaceOutline, nodes: readonly Extract<Node, { readonly live: false }>[]) {
-    const refs = Array.isReadonlyArrayNonEmpty(nodes) ? yield* target.intern(nodes) : [];
-    return Array.groupBy(
-        Array.zipWith(nodes, refs, ({ above, name, containers: [owner], element, value }, ref) => {
-            const label = Array.drop([...above, ...Option.toArray(name)], owner.trail.length);
-            const within = Option.firstSomeOf([Option.flatMap(Array.head(read.locate(owner.locator)), Struct.get('uniquePath')), Option.map(Option.liftPredicate(owner.trail, Array.isReadonlyArrayNonEmpty), Array.join(' > '))]);
-            return { within: Option.getOrElse(within, () => owner.kind), item: { ref, kind: element.kind, ...(Array.isReadonlyArrayNonEmpty(label) && { label: label.join(' > ') }), ...value.pipe(Option.bindTo('value'), Option.getOrUndefined) } };
-        }),
-        Struct.get('within'),
+    const refs = yield* target.intern(Array.dedupe(nodes.map(({ element: { locator } }) => locator)));
+    const items = yield* Effect.forEach(nodes, ({ above, name, path, containers: [owner], element }) =>
+        Effect.map(
+            Effect.fromOption(HashMap.get(refs, element.locator), () =>
+                AutomationToolsError.of(
+                    { _tag: 'NotInterned' },
+                    Option.getOrElse(path, () => element.kind),
+                ),
+            ),
+            (ref) => {
+                const label = Array.drop([...above, ...Option.toArray(name)], owner.trail.length);
+                const within = Option.firstSomeOf([Option.flatMap(Array.head(read.locate(owner.locator)), Struct.get('path')), Option.map(Option.liftPredicate(owner.trail, Array.isReadonlyArrayNonEmpty), Array.join(' > '))]);
+                return { within: Option.getOrElse(within, () => owner.kind), item: { ref, kind: element.kind, ...(Array.isReadonlyArrayNonEmpty(label) && { label: label.join(' > ') }), ...(element.value !== undefined && { value: element.value }) } };
+            },
+        ),
     );
+    return Array.groupBy(items, Struct.get('within'));
 });
 
 const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, given: InspectParameters) {
@@ -174,7 +183,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
     const descendantNodes = Option.map(focus, (node) => (node.live ? Array.drop(descendants(node.element.ref), 1) : merged.recall(node.element.locator)));
     const searchedNodes = unopened ? Option.some(merged.map.unopened.flatMap(({ control }) => merged.locate(control))) : descendantNodes;
     const recalled = Option.match(focus, { onNone: Array.empty<Node>, onSome: (node) => (node.live ? [] : [node, ...merged.recall(node.element.locator)]) });
-    const items = isSearch ? merged.find({ query: find ?? '', kind: Option.fromUndefinedOr(kind), among: searchedNodes }) : recalled;
+    const items = isSearch ? merged.find({ query: find, kind, among: Option.getOrUndefined(searchedNodes) }) : recalled;
     const [live, rememberedNodes] = Array.partition(items, (node) => (node.live ? Result.succeed(node.element) : Result.fail(node)));
     const remembered = yield* remember(target, merged, rememberedNodes);
     const root = Option.flatMap(focus, (node) => (node.live ? shown.get(node.element.ref) : Option.none()));

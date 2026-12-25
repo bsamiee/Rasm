@@ -12,7 +12,7 @@ import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Chunk, Data, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Effect, Equal, Function, HashSet, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -24,13 +24,12 @@ import { AutomationTools } from '#/tools';
 
 type ActParameters = Tool.Parameters<(typeof AutomationTools)['tools']['act']>;
 type Step = typeof Action.Step.Type;
-type Node = ReturnType<InterfaceOutline['recall']>[number];
 type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: Required<Pick<typeof Action.Step.cases.pointer.Type, 'button'>>; Wheel: object }>;
 interface Entry {
     readonly index: number;
     readonly opener: boolean;
     readonly step: Step;
-    readonly routeProof: Option.Option<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>;
+    readonly routeProof: Option.Option<Omit<typeof InterfaceMap.Proof.Type, 'outcome'>>;
     readonly operation: Option.Option<typeof InterfaceDescription.Operation.Type>;
 }
 interface Pending {
@@ -64,23 +63,19 @@ const contactOf = Action.Step.matchOrElse({ key: ({ edge, ...fields }) => ({ edg
 
 // --- [RESOLVING]
 
-const proofAt = ({ element, containers }: Node) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
-const resolveTarget = Effect.fnUntraced(function* (target: ApplicationInterface, index: number, at: number | string) {
-    return yield* Result.match(yield* target.resolveOrRef(at), {
-        onFailure: (ref) => Effect.succeed({ ref, node: Option.none<Node>(), opening: Array.empty<Entry>() }),
-        onSuccess: Effect.fnUntraced(function* (node) {
-            const openers = yield* Effect.fromResult((yield* target.currentOrRead()).openers(node));
-            const [ref, ...refs] = yield* target.intern(Array.prepend(openers, node));
-            const opening = Array.zipWith(openers, refs, (opener, from) => toEntry(index, { _tag: 'press', at: from }, { opener: true, routeProof: Option.map(proofAt(opener), (place) => ({ at: place, from: 'accessibility' as const })) }));
-            return { ref, node: Option.some(node), opening };
-        }),
-    });
+const resolvePress = Effect.fnUntraced(function* ({ target, through }: Run, index: number, { at, ...fields }: Omit<Extract<Pending['step'], { readonly _tag: 'press' }>, 'at' | '_tag'> & { readonly at: number | string }) {
+    const found = yield* target.resolveOrRef(at);
+    const outline = yield* target.currentOrRead();
+    const planned = yield* outline.press(Result.merge(found), { ...fields, through, intern: (locators) => target.intern(locators) });
+    const entries = Array.map(planned, ({ step, proving, operation }, position): Entry => ({ index, step, operation, routeProof: proving, opener: position < planned.length - 1 }));
+    return { ref: Array.lastNonEmpty(planned).ref, entries, opening: Array.initNonEmpty(entries) };
 });
 
-const resolvePointer = Effect.fnUntraced(function* ({ target, through }: Run, state: Instance['state'], index: number, { in: within, space, _tag, ...fields }: Extract<Pending['step'], { readonly _tag: 'pointer' }>) {
+const resolvePointer = Effect.fnUntraced(function* (run: Run, state: Instance['state'], index: number, { in: within, space, _tag, ...fields }: Extract<Pending['step'], { readonly _tag: 'pointer' }>) {
+    const { target, through } = run;
     const toScreenPoint = yield* Effect.cached(target.screenPointOf({ state, within, space }));
     const resolvePosition = Match.type<typeof fields.pointer>().pipe(
-        Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(resolveTarget(target, index, at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
+        Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(resolvePress(run, index, { at }), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
         Match.when(isReference, (at) => Effect.succeed({ at, windows: [], opening: [] })),
         Match.orElse((sample) =>
             toScreenPoint.pipe(
@@ -103,33 +98,9 @@ const resolvePointer = Effect.fnUntraced(function* ({ target, through }: Run, st
     const windows = Array.dedupe([...positions.flatMap(Struct.get('windows')), ...Option.toArray(canvas).flatMap(({ window }) => Array.fromNullishOr(window))]);
     return [...first.opening, toEntry(index, { _tag, ...fields, pointer, path, ...(Array.isReadonlyArrayNonEmpty(windows) && { windows }) }, { operation })];
 });
-const resolvePress = Effect.fnUntraced(function* ({ target, through }: Run, index: number, { at, ...fields }: Omit<Extract<Pending['step'], { readonly _tag: 'press' }>, 'at'> & { readonly at: number | string }) {
-    const { ref, node, opening } = yield* resolveTarget(target, index, at);
-    const { map, sourcePaths } = yield* target.currentOrRead();
-    const isPlain = fields.action === undefined && fields.from === undefined && through === undefined;
-    const learned = isPlain ? Option.flatMap(node, proofAt) : Option.none();
-    const passed = Option.flatMap(learned, (place) => map.route(place));
-    return [
-        ...opening,
-        toEntry(
-            index,
-            { ...fields, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
-            {
-                routeProof: Option.map(learned, (place) => ({ at: place, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                operation:
-                    isPlain && fields.range === undefined
-                        ? sourcePaths.pipe(
-                              HashMap.get(ref),
-                              Option.map((locator) => ({ locator, ...Struct.pick(fields, ['_tag', 'to']) })),
-                          )
-                        : Option.none(),
-            },
-        ),
-    ];
-});
-const resolveKey = Effect.fnUntraced(function* ({ target }: Run, index: number, { at, ...fields }: Extract<Pending['step'], { readonly _tag: 'key' }>) {
+const resolveKey = Effect.fnUntraced(function* (run: Run, index: number, { at, ...fields }: Extract<Pending['step'], { readonly _tag: 'key' }>) {
     const hasElement = Predicate.isNumber(at) || Predicate.isString(at);
-    const { ref, opening } = yield* hasElement ? resolveTarget(target, index, at) : Effect.succeed({ ref: at, opening: [] });
+    const { ref, opening } = yield* hasElement ? resolvePress(run, index, { at }) : Effect.succeed({ ref: at, opening: [] });
     return [...opening, toEntry(index, { ...fields, ...(ref !== undefined && { at: ref }) })];
 });
 const resolveBatch = Effect.fnUntraced(function* (run: Run, state: Instance['state'], rest: readonly Pending[]) {
@@ -141,7 +112,7 @@ const resolveBatch = Effect.fnUntraced(function* (run: Run, state: Instance['sta
                     hold: (fields) => Effect.succeed([toEntry(index, fields)]),
                     key: (fields) => resolveKey(run, index, fields),
                     pointer: (fields) => resolvePointer(run, state, index, fields),
-                    press: ({ at, ...fields }) => (isReference(at) ? Effect.succeed([toEntry(index, { ...fields, at })]) : resolvePress(run, index, { ...fields, at })),
+                    press: ({ at, ...fields }) => (isReference(at) ? Effect.succeed([toEntry(index, { ...fields, at })]) : Effect.map(resolvePress(run, index, { ...fields, at }), Struct.get('entries'))),
                 }).pipe(
                     Effect.mapError(AutomationError.classify),
                     Effect.result,

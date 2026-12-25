@@ -11,7 +11,7 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { DateTime, Deferred, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
-import { LayoutApplication } from '#/interface/layout-application';
+import { SampleApplication } from '#/interface/sample-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const observing = (read: InterfaceSnapshot) => (map: InterfaceMap) => map.observ
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = LayoutApplication;
+const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = SampleApplication;
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
 const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, exit: () => Effect.never };
 
@@ -151,18 +151,19 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
     );
 
     suite.effect(
-        'opens the map of an instance again after an open that failed',
+        'opens a map again after an open that failed in the database its caller gave',
         Effect.fnUntraced(function* () {
-            const [folder, path, instance] = yield* Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path, Schema.decodeEffect(Instance.fields.instance)('101@1001')]);
-            const database = InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') }));
-            const watched = { instance, identifier: BUNDLE, language: 'en' };
+            const watched = { instance: yield* Schema.decodeEffect(Instance.fields.instance)('101@1001'), identifier: BUNDLE, language: 'en' };
+            const maps = InterfaceMaps.layerNoDeps({ user: OWNER }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })), Layer.provideMerge(yield* storageLayer));
             yield* Effect.gen(function* () {
-                const store = yield* InterfaceMaps;
-                yield* SqlClient.SqlClient.use((sql) => sql`ALTER TABLE containers RENAME TO hidden`).pipe(Effect.provide(Layer.fresh(database)));
+                const [store, sql] = yield* Effect.all([InterfaceMaps, SqlClient.SqlClient]);
+                yield* sql`ALTER TABLE containers RENAME TO hidden`;
                 yield* Effect.flip(store.use(watched, Struct.get('present')));
-                yield* SqlClient.SqlClient.use((sql) => sql`ALTER TABLE hidden RENAME TO containers`).pipe(Effect.provide(Layer.fresh(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') }))));
+                yield* sql`ALTER TABLE hidden RENAME TO containers`;
                 assert.deepStrictEqual(yield* store.use(watched, Struct.get('present')), InterfaceMap.empty);
-            }).pipe(Effect.provide(InterfaceMaps.layer({ folder, user: OWNER }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })))));
+                yield* store.use(watched, ({ modify }) => modify(observing(observation({ controls: { [BUTTON]: BUTTON_SHAPE } }))));
+                assert.deepStrictEqual(yield* storedReads, [{ locator: DOCUMENT, last: instant(0) }]);
+            }).pipe(Effect.provide(maps));
         }),
     );
 });

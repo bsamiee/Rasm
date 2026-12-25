@@ -92,10 +92,10 @@ class Instance extends Schema.Opaque<Instance>()(
     static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'instance with language' }));
     static readonly windows = State.matchOrElse({ running: Struct.get('windows') }, Array.empty);
     static readonly frontWindow = (state: typeof State.Type) => {
-        const shown = Instance.windows(state).filter(({ presented, kind }) => presented && kind !== 'menu');
+        const presentedWindows = Instance.windows(state).filter(({ presented, kind }) => presented && kind !== 'menu');
         return Option.orElse(
-            Array.findFirst(shown, ({ prompting, kind }) => prompting || kind === 'window'),
-            () => Array.head(shown),
+            Array.findFirst(presentedWindows, ({ prompting, kind }) => prompting || kind === 'window'),
+            () => Array.head(presentedWindows),
         );
     };
     static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';

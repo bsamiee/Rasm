@@ -110,7 +110,7 @@ describe('@rasm/macos-automation/interface/outline', () => {
             }),
             (workload) => [
                 workload('interfaceOutline.find elements', {
-                    work: ({ sought, captured }) => new InterfaceOutline(captured).find({ query: `Object inspector > ${sought.section} > ${sought.label?.text}`, kind: Option.none(), among: Option.none() }),
+                    work: ({ sought, captured }) => new InterfaceOutline(captured).find({ query: `Object inspector > ${sought.section} > ${sought.label?.text}` }),
                     verify: (nodes, { sought }) =>
                         assert.deepStrictEqual(
                             nodes.map(({ live, element, path }) => [live, element, Option.getOrNull(path)]),

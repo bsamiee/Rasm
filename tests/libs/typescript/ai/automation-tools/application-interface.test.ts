@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
-import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
@@ -9,12 +8,12 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Handle } from '@rasm/mcp/handle';
-import { Array, Effect, Function, Match, Option, Predicate, Ref, Result } from 'effect';
+import { Array, Effect, Function, HashMap, Match, Option, Predicate, Ref, Result } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locator = (element: ReturnType<InterfaceOutline['recall']>[number]['element']) => ('locator' in element ? element.locator : undefined);
+const locator = (element: Parameters<InterfaceOutline['openers']>[0]['element']) => ('locator' in element ? element.locator : undefined);
 const resolved = (held: InterfaceOutline, at: number | string) => Effect.fromResult(held.resolve(at));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -22,7 +21,6 @@ const resolved = (held: InterfaceOutline, at: number | string) => Effect.fromRes
 const { container, control, entry, instance, open, storedControl, target } = FakeApplication;
 const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceOutline.make({ instance: instance.instance, tree: { sequence: 0, elements }, map });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
-const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: storedControl('Past') }) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -205,29 +203,18 @@ it.effect('aims at a number no read printed as it stands, and refuses a label no
     }),
 );
 
-it.effect('registers remembered controls in one batch and keeps shown references', () =>
+it.effect('registers remembered controls in one batch, each found again by the reference the server gave it', () =>
     Effect.gen(function* () {
         const asked = yield* Ref.make<readonly (readonly string[])[]>([]);
-        const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88])) } });
-        const [shown, past] = yield* Effect.all([resolved(gallery, 12), resolved(gallery, 'Gallery > Past')]);
+        const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88, 61])) } });
+        const gallery = index([], mapOf({ closed: entry('Gallery', { past: storedControl('Past'), older: storedControl('Older') }) }));
         yield* run(Handle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(gallery))));
-        assert.deepStrictEqual([(yield* run(target.intern([shown]))).value, yield* Ref.get(asked)], [[12], []]);
-        assert.deepStrictEqual([(yield* run(target.intern([past, shown, past]))).value, yield* Ref.get(asked)], [[88, 12, 88], [['past']]]);
-        const { value } = yield* run(Handle.use((handle) => handle.get(ApplicationInterface.Current)));
-        assert.deepStrictEqual(
-            Option.map(value, (held) => held.resolve(88)),
-            Option.some(Result.succeed(past)),
-        );
-    }),
-);
-
-it.effect('refuses a remembered control the server gives no reference', () =>
-    Effect.gen(function* () {
-        const { run } = yield* open({ client: { intern: () => Effect.succeed([]) } });
-        const past = yield* resolved(gallery, 'Gallery > Past');
-        const { value } = yield* run(Effect.flip(target.intern([past])));
-        assertInstanceOf(value, AutomationToolsError);
-        assert.deepStrictEqual([value.reason, value.subject], [{ _tag: 'NotInterned' }, 'Gallery > Past']);
+        const { value } = yield* run(target.intern(['past', 'older']));
+        const { value: current } = yield* run(Handle.use((handle) => handle.get(ApplicationInterface.Current)));
+        const known = yield* Effect.fromOption(current);
+        assert.deepStrictEqual(yield* Ref.get(asked), [['past', 'older']]);
+        assert.deepStrictEqual(value, HashMap.make(['past', 88], ['older', 61]));
+        assert.deepStrictEqual([yield* resolved(known, 88), yield* resolved(known, 61)], [yield* resolved(gallery, 'Gallery > Past'), yield* resolved(gallery, 'Gallery > Older')]);
     }),
 );
 

@@ -184,6 +184,14 @@ it.effect('names the other tools seen with the cursor shown, the active tool lef
     }),
 );
 
+it.effect('refuses a remembered match the server gives no reference, naming its path', () =>
+    Effect.gen(function* () {
+        const { call } = yield* open({ map: new InterfaceMap({ application: InterfaceMap.empty.application, containers: { closed: entry('Gallery', { past: storedControl('Past') }) } }), client: { intern: () => Effect.succeed([]) } });
+        yield* call('applications', opening);
+        assert.strictEqual((yield* Effect.flip(call('inspect', { find: 'Past' }))).message, 'Gallery > Past: not interned');
+    }),
+);
+
 it.effect('groups remembered search matches under their container path with interned refs that act drives through openers', () =>
     Effect.gen(function* () {
         const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
