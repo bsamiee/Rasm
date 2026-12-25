@@ -120,6 +120,14 @@
       }
     },
     {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PrivacyUITests",
+        "name": "PrivacyUITests"
+      }
+    },
+    {
       "target": {
         "containerPath": "container:../..",
         "identifier": "VisionRecognitionTests",

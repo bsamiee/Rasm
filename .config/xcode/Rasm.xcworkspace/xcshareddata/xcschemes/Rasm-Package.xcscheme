@@ -45,6 +45,9 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Privacy" BuildableName="Privacy" BlueprintName="Privacy" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="PrivacyUI" BuildableName="PrivacyUI" BlueprintName="PrivacyUI" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="VisionRecognition" BuildableName="VisionRecognition" BlueprintName="VisionRecognition" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">

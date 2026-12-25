@@ -1,0 +1,18 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "Allowed": {
+      "comment": "Row of a permission list: the app has this access."
+    },
+    "Managed by a profile": {
+      "comment": "Row of a permission list: a configuration profile decides, and no person can change it here."
+    },
+    "Open System Settings": {
+      "comment": "Button of a permission list for access a person refused, or macOS shows no question for."
+    },
+    "Request Access": {
+      "comment": "Button of a permission list that makes macOS ask the person."
+    }
+  }
+}

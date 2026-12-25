@@ -234,7 +234,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Subprocess"],
             swift: resourceSwiftSettings), ["Processes", "CasePathsCore"]
-    ),
+    ), (library("PrivacyUI", "libs/swift/macos/PrivacyUI", ["Concurrency", "Interface", "Privacy", "MemberwiseInit"], swift: resourceSwiftSettings), ["Privacy"]),
     (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths"]), []),
     (
         library(
