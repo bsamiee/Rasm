@@ -1,0 +1,91 @@
+import { Rendition } from '@rasm/web-media/rendition';
+import { Alt } from '@rasm/web-media/view/alt';
+import { Picture } from '@rasm/web-media/view/picture';
+import { Effect, Match, Schema, Stream, Struct } from 'effect';
+import { Component, Mount, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { MediaStatus } from '#/media/status';
+import { Asset } from '#/model/asset';
+import { Placement } from '#/model/placement';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const presentations = {
+    expandable: { decorative: false, expands: true, priority: 'visible', still: false, whole: false },
+    expanded: { decorative: false, expands: false, priority: 'visible', still: false, whole: true },
+    full: { decorative: false, expands: false, priority: 'deferred', still: false, whole: false },
+    preview: { decorative: false, expands: false, priority: 'deferred', still: true, whole: false },
+    thumbnail: { decorative: true, expands: false, priority: 'deferred', still: true, whole: false },
+} as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Presentation = Schema.Literals(Struct.keys(presentations));
+
+const PlacementMediaProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.optionalKey(Schema.Boolean), presentation: Presentation });
+
+const PlacementMediaMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry: {} });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const pictured = (image: typeof Asset.cases.image.Type) => ({ image, src: Asset.href(image), sources: (image.renditions ?? []).map(({ width, mime }) => ({ width, mime, src: Asset.href(image, width) })) });
+
+const focalPoint = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
+    Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focalPoint: Rendition.FocalPoint.make({ x: x / Placement.focalPointRange.maximum, y: y / Placement.focalPointRange.maximum }) })),
+    Match.orElse(() => ({})),
+);
+
+const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
+
+const PauseInactive = Mount.make('PauseInactive', { args: Struct.pick(PlacementMediaProps.fields, ['active']) }, (node: HTMLVideoElement, _, changes) =>
+    changes.pipe(
+        Stream.runForEach(({ active }) => (active ? Effect.void : Effect.sync(() => node.pause()))),
+        Effect.as(Component.noop),
+    ),
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const PlacementMedia = Object.assign(
+    Html.component({ name: 'PlacementMedia', props: PlacementMediaProps, model: Schema.Struct({ attempt: Schema.Int, failed: Schema.Boolean }), message: PlacementMediaMessage }).make({
+        init: () => ({ attempt: 0, failed: false }),
+        update: { FailedLoad: ($) => $.evolve({ failed: true }), ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }) },
+        view: (h, model) => {
+            const { placement, active, priority = false, presentation } = h.props;
+            const shown = presentations[presentation];
+            const load = active ? shown.priority : 'hidden';
+            const label = shown.decorative ? '' : Placement.describe(placement);
+            const alt = shown.decorative ? Alt.cases.Decorative.make({}) : Alt.cases.Described.make({ text: label });
+            return model.failed
+                ? MediaStatus.failure(h, { asset: placement.asset, message: 'Video failed to play', onRetry: PlacementMediaMessage.ClickedRetry() })
+                : Match.value(placement).pipe(
+                      Match.discriminatorsExhaustive('kind')({
+                          pdf: ({ asset, page }) => LazyPdfSheet(h, { key: `${asset.id}-${page.number}-${shown.whole}`, props: { asset, page, expanded: shown.whole }, fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load' }) : MediaStatus.loading(h)) }),
+                          video: ({ poster, asset }) =>
+                              shown.still && poster !== undefined
+                                  ? Picture(h, { key: poster.id, props: { ...pictured(poster), alt, sizes: '100vw', priority: 'deferred' } })
+                                  : h.video
+                                        .key(`${model.attempt}`)
+                                        .attrs({
+                                            ...(shown.decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
+                                            controls: shown.still ? undefined : '',
+                                            height: `${asset.height}`,
+                                            playsinline: '',
+                                            poster: poster && Asset.href(poster),
+                                            preload: active || shown.still || priority || shown.expands ? 'metadata' : 'none',
+                                            src: Asset.href(asset),
+                                            width: `${asset.width}`,
+                                        })
+                                        .on('error', PlacementMediaMessage.FailedLoad())
+                                        .onMount(PauseInactive({ active })),
+                          image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(shown.whole && { sources: [] }), ...focalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
+                      }),
+                  );
+        },
+    }),
+    { Presentation, presentations },
+);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { PlacementMedia };

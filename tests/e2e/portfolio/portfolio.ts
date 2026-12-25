@@ -8,16 +8,15 @@ import { builtApp } from '@rasm/testing/built-app';
 import { appTest } from '@rasm/testing/playwright/app-test';
 import { startApp } from '@rasm/testing/web/start-app';
 import { App } from '@rasm/web-hosting/app';
+import { startBucket } from '@rasm/testing/web/start-bucket';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Effect, FileSystem, Layer, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { CorePaths, Miniflare } from 'miniflare';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FORWARDED = { id: 'x-forwarded-user', email: 'x-forwarded-email' } as const;
 const identities = { owner: { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' }, signedIn: { [FORWARDED.id]: 'signed-in', [FORWARDED.email]: 'signed-in@portfolio.test' }, sameOrigin: { 'sec-fetch-site': 'same-origin' } } as const;
-const STORAGE = { binding: 'BUCKET', bucket: 'portfolio', accessKeyId: 'portfolio', secretAccessKey: 'portfolio' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +33,7 @@ const publish = Effect.fnUntraced(function* (client: HttpClient.HttpClient, { fi
         files,
         Effect.fnUntraced(function* ({ asset, bytes }) {
             const { attempt, objects } = yield* Effect.flatMap(owner.post('/api/assets', { body: HttpBody.jsonUnsafe(asset) }), HttpClientResponse.schemaBodyJson(Upload));
-            const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post('/api/assets/signatures', { body: HttpBody.jsonUnsafe(PresignedUrl.Upload.cases.PutObject.make({ key })) }), HttpClientResponse.schemaBodyJson(PresignedUrl)));
+            const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post(`/api/assets/${asset.id}/uploads/${attempt}/signatures`, { body: HttpBody.jsonUnsafe(PresignedUrl.Upload.cases.PutObject.make({ key })) }), HttpClientResponse.schemaBodyJson(PresignedUrl)));
             yield* Effect.forEach(signed, ({ url, headers }) => storage.put(url, { headers, body: HttpBody.uint8Array(bytes, asset.mime) }), { discard: true });
             yield* owner.post(`/api/assets/${asset.id}/uploads/${attempt}`);
         }),
@@ -46,35 +45,11 @@ const publish = Effect.fnUntraced(function* (client: HttpClient.HttpClient, { fi
 const serve = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
-    const emulated: ConstructorParameters<typeof Miniflare>[0] = {
-        host: '127.0.0.1',
-        port: 0,
-        resourcePersistencePath: join(state, 'storage'),
-        enableDevRegistry: false,
-        telemetry: { enabled: false },
-        workers: [
-            {
-                config: {
-                    name: STORAGE.bucket,
-                    compatibilityDate: '2026-11-27',
-                    manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: 'export default { fetch: () => new Response(null, { status: 404 }) }' } } },
-                    env: { [STORAGE.binding]: { type: 'r2', name: STORAGE.bucket, dev: { experimentalS3Credentials: { accessKeyId: STORAGE.accessKeyId, secretAccessKey: STORAGE.secretAccessKey } } } },
-                },
-                dev: {},
-            },
-        ],
-    };
-    const storage = yield* Effect.acquireRelease(
-        Effect.sync(() => new Miniflare(emulated)),
-        (held) => Effect.promise(() => held.dispose()),
-    );
-    const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [identities.owner[FORWARDED.email]])]);
+    const [{ env }, identityEnv] = yield* Effect.all([startBucket({ name: 'portfolio', state }), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [identities.owner[FORWARDED.email]])]);
     const database = join(state, 'portfolio.sqlite');
     const { client, ...app } = yield* startApp({
         outDir: builtApp(import.meta.resolve('@rasm/portfolio/package.json')).outDir,
-        bundle: App.bundle,
-        env: { LOG_LEVEL: 'warning', DB: database, BUCKET: STORAGE.bucket, AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: STORAGE.accessKeyId, AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey, ...identityEnv },
-    });
+        bundle: App.bundle, env: { LOG_LEVEL: 'warning', DB: database, BUCKET: 'portfolio', ...env, ...identityEnv } });
     yield* publish(client, content);
     const rows = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
     const published = join(state, 'published.sqlite');

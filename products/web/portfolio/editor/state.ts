@@ -5,10 +5,10 @@ import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
 import { KeyValueStore } from 'effect/persistence';
 import { Command, Component, Mount, UiSchema } from 'effect/ui';
-import { Api, type PlacementConflictError, type PreconditionFailedError, type UploadRefusedError } from '#/model/api';
+import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,9 +18,9 @@ const EDITS = 'portfolio/draft';
 
 const RequestError = Schema.TaggedUnion({
     SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },
-    PlacementConflictError: { placements: Api.PlacementConflictError.fields.placements },
-    PreconditionFailedError: { revision: Api.PreconditionFailedError.fields.revision },
-    UploadRefusedError: { message: Schema.String },
+    PlacementConflict: { placements: Api.Refusal.cases.PlacementConflict.fields.placements },
+    PreconditionFailed: { revision: Api.Refusal.cases.PreconditionFailed.fields.revision },
+    UploadRefused: {},
     Unauthorized: {},
     Forbidden: {},
     NotFound: {},
@@ -38,7 +38,7 @@ const UploadStatus = Schema.TaggedUnion({
     Reading: {},
     Uploading: { asset: Asset.Id, uploaded: Schema.ByteSize, total: Schema.ByteSize },
     Saving: { asset: Asset.Id },
-    Done: { asset: Asset.Id, compositions: Schema.Array(PortfolioComposition.fields.id) },
+    Done: { asset: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
     Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
 });
 
@@ -51,7 +51,7 @@ const Draft = Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, 
 
 const DraftLoad = Remote({ draft: Draft });
 
-const RecoveryLoad = Remote({ uploads: Schema.Array(Api.Recovery) });
+const RecoveryLoad = Remote({ uploads: Schema.Array(Api.IncompleteUpload) });
 
 const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { portfolio: portfolioCodec, assets: assetsCodec, revision: Schema.Natural, publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
 
@@ -61,7 +61,7 @@ const RestoredEdits = Schema.Struct({ draft: Draft, conflict: Schema.NullOr(Requ
 
 const UnsavedEdits = Schema.Struct({ portfolio: Portfolio.Stored, revision: Schema.Natural });
 
-const DiscardUploadOutcome = Schema.TaggedUnion({ Discarded: { upload: Api.Recovery }, Failed: { upload: Api.Recovery, error: RequestError } });
+const DiscardUploadOutcome = Schema.TaggedUnion({ Discarded: { upload: Api.IncompleteUpload }, Failed: { upload: Api.IncompleteUpload, error: RequestError } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,9 +69,7 @@ const client = HttpApiClient.make(Api);
 
 const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>().pipe(
     Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
-    Match.tag('PlacementConflictError', ({ placements }: PlacementConflictError) => RequestError.cases.PlacementConflictError.make({ placements })),
-    Match.tag('PreconditionFailedError', ({ revision }: PreconditionFailedError) => RequestError.cases.PreconditionFailedError.make({ revision })),
-    Match.tag('UploadRefusedError', ({ message }: UploadRefusedError) => RequestError.cases.UploadRefusedError.make({ message })),
+    Match.tag('PlacementConflict', 'PreconditionFailed', (refusal) => refusal),
     Match.orElse(({ _tag }) => ({ _tag })),
 );
 
@@ -107,7 +105,7 @@ const EditorState = {
     Tab: Schema.Literals(['entries', 'files', 'profile']),
     EntryField: Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']),
     ProfileField: Schema.Literals(['name', 'introduction', 'email']),
-    Workspace: Schema.TaggedUnion({ Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(PortfolioComposition.fields.id) }, Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) } }),
+    Workspace: Schema.TaggedUnion({ Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) }, Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) } }),
     RequestError,
     Draft,
     DraftLoad,
@@ -158,7 +156,7 @@ const EditorState = {
             const edited = yield* Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets).pipe(Effect.result);
             return Result.match(edited, {
                 onFailure: ({ issue }) => RestoredEdits.make({ draft, conflict: RequestError.cases.SchemaError.make({ issue }) }),
-                onSuccess: (restored) => (Equal.equals(restored, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restored, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailedError.make({ revision: draft.revision }) })),
+                onSuccess: (restored) => (Equal.equals(restored, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restored, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailed.make({ revision: draft.revision }) })),
             });
         }).pipe(Effect.orElseSucceed(() => null)),
     ),
@@ -179,11 +177,11 @@ const EditorState = {
     ),
     LoadRecovery: Command.make('Editor.LoadRecovery', { args: {} }, () =>
         request(
-            (api) => Effect.map(api.assets.recovery({}), (uploads) => RecoveryLoad.Loaded({ uploads })),
+            (api) => Effect.map(api.assets.incomplete({}), (uploads) => RecoveryLoad.Loaded({ uploads })),
             (error) => RecoveryLoad.Failed({ error }),
         ),
     ),
-    DiscardUpload: Command.make('Editor.DiscardUpload', { args: { upload: Api.Recovery } }, ({ upload }) =>
+    DiscardUpload: Command.make('Editor.DiscardUpload', { args: { upload: Api.IncompleteUpload } }, ({ upload }) =>
         request(
             (api) => Effect.as(api.assets.discard({ params: { id: upload.id } }), DiscardUploadOutcome.cases.Discarded.make({ upload })),
             (error) => DiscardUploadOutcome.cases.Failed.make({ upload, error }),

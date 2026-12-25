@@ -12,9 +12,9 @@ import { Labels } from '#/model/labels';
 
 const actions = {
     incomplete: { label: 'Discard incomplete upload', description: 'Deletes partial upload data. Add original file again to upload it' },
-    cleanup: { label: 'Remove leftover upload data', description: 'Uploaded file and its placements stay' },
+    leftover: { label: 'Remove leftover upload data', description: 'Uploaded file and its placements stay' },
     removing: { label: 'Finish removal', description: 'Deletes remaining upload data of removed file' },
-} as const satisfies Record<(typeof Api.Recovery.Type)['status'], { readonly label: string; readonly description: string }>;
+} as const satisfies Record<(typeof Api.IncompleteUpload.Type)['status'], { readonly label: string; readonly description: string }>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const UploadRecovery = <Msg>(
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
-        readonly onDiscard: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, upload: typeof Api.Recovery.Type) => Msg;
+        readonly onDiscard: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, upload: typeof Api.IncompleteUpload.Type) => Msg;
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;

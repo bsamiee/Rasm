@@ -7,11 +7,11 @@ import { Asset } from '#/model/asset';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPdf = Schema.is(Asset.Stored.cases.pdf.fields.mime);
-const decodeAsset = Schema.decodeUnknownEffect(Asset.Stored);
+const isPdf = Schema.is(Asset.cases.pdf.fields.mime);
+const decodeAsset = Schema.decodeUnknownEffect(Asset);
 
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
-    const { mime } = Asset.Stored.cases.image.fields.renditions.schema.value.fields;
+    const { mime } = Asset.cases.image.fields.renditions.schema.value.fields;
     const { asset, encoded, original } = yield* isPdf(file.type)
         ? Effect.tryPromise({ try: () => import('@rasm/pdf/viewer/pdfjs'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
               Effect.flatMap(({ Pdfjs }) => Pdfjs.pages(file, { concurrency: 8 })),

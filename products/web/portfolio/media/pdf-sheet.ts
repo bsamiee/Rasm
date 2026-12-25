@@ -47,19 +47,19 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
         const { asset, expanded } = h.props;
         const reader = Reader(h, {
             key: `reader-${model.attempt}`,
-            props: { source: { url: asset.href }, page: model.start, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
+            props: { source: { url: Asset.href(asset) }, page: model.start, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
             onEmit: (event) => PdfSheetMessage.Received({ event }),
             slots: {
                 actions: expanded
                     ? h.a
                           .class('quiet-link')
-                          .attrs({ href: `${asset.href}#page=${model.page}`, rel: 'noreferrer', target: '_blank' })
+                          .attrs({ href: `${Asset.href(asset)}#page=${model.page}`, rel: 'noreferrer', target: '_blank' })
                           .children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } }))
                     : undefined,
             },
         });
         return h.div
-            .class(expanded ? 'pdf-sheet' : 'sheet-preview-host')
+            .class(expanded ? 'pdf-sheet' : 'pdf-sheet-preview')
             .children(SheetState.match(model.state, { Loading: () => MediaStatus.loading(h), Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: copy(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }), reader);
     },
 });

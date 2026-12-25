@@ -9,12 +9,12 @@ import { Command, Component, Head, Renderer, Router, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import { MediaStatus } from '#/media/status';
-import type { ImageAsset } from '#/model/asset';
+import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
-import type { Placement } from '#/model/placement';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Placement } from '#/model/placement';
+import { Portfolio } from '#/model/portfolio';
 import { Chapter } from '#/site/chapter';
 import { SiteRoute } from '#/site/route';
 import { WorkIndex } from '#/site/work-index';
@@ -35,13 +35,13 @@ const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventS
 
 const { project, composition } = SiteRoute.routes.Work.search;
 
-const SiteProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Data, route: SiteRoute, session: Session.State });
+const SiteProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Document, route: SiteRoute, session: Session.State });
 
 const SiteModel = Schema.Struct({
     route: SiteRoute,
-    selections: Schema.Record(Portfolio.Entry.fields.id, PortfolioComposition.fields.id),
-    revised: Schema.NullOr(Portfolio.Data),
-    preview: Schema.NullOr(Portfolio.Data),
+    selections: Schema.Record(Portfolio.Entry.fields.id, Portfolio.Composition.fields.id),
+    revised: Schema.NullOr(Portfolio.Document),
+    preview: Schema.NullOr(Portfolio.Document),
     editor: Schema.Struct({ loaded: Schema.Boolean, attempt: Schema.Int }),
     overviewed: Schema.NullOr(Portfolio.Entry.fields.id),
     pushed: Schema.Boolean,
@@ -58,8 +58,8 @@ const SiteMessage = UiSchema.TaggedEnum({
     OpenedEditor: {},
     RetriedEditor: {},
     ClosedLayer: {},
-    Published: { published: Portfolio.Data },
-    Previewed: { preview: Portfolio.Data },
+    Published: { published: Portfolio.Document },
+    Previewed: { preview: Portfolio.Document },
     ReturnedToPublished: {},
 });
 
@@ -117,7 +117,7 @@ const Rest = Command.make('Site.Rest', { args: { current: project, rested: proje
 );
 
 const pictured = Match.type<typeof Placement.Type>().pipe(
-    Match.when({ kind: 'image' }, ({ asset }): readonly ImageAsset[] => [asset]),
+    Match.when({ kind: 'image' }, ({ asset }): readonly (typeof Asset.cases.image.Type)[] => [asset]),
     Match.when({ kind: 'video' }, ({ poster }) => Array.fromNullishOr(poster)),
     Match.orElse(() => []),
 );
@@ -125,8 +125,9 @@ const pictured = Match.type<typeof Placement.Type>().pipe(
 const card = (placement: typeof Placement.Type) =>
     pictured(placement).map((image) => {
         const sizes = [...(image.renditions ?? []), image].toSorted((a, b) => a.width - b.width);
-        const { href, width } = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? sizes.at(-1) ?? image;
-        return { href, width, height: Math.round((width * image.height) / image.width), alt: Labels.placementAlt(placement) };
+        const shown = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? image;
+        const { width } = shown;
+        return { href: Asset.href(image, shown === image ? undefined : width), width, height: Math.round((width * image.height) / image.width), alt: Placement.describe(placement) };
     });
 
 const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: string) => {
@@ -136,7 +137,7 @@ const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: st
         NotFound: () => [Head.title(Labels.joinDetails(['Page not found', site])), HtmlHead.meta({ name: 'description', content: introduction })],
         Work: ({ search }) => {
             const entry = portfolio.entries.find(({ id }) => id === search.project);
-            const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Labels.entryTitle(entry), site]);
+            const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Portfolio.Entry.label(entry), site]);
             const description = entry?.description ?? introduction;
             const address = new URL(SiteRoute.Work.href({ search: { project: entry?.id } }), origin).href;
             const [picture] = [...Array.fromNullishOr(entry?.cover), ...(entry?.compositions.flatMap(({ items }) => items) ?? []), ...Array.fromNullishOr(portfolio.hero)].flatMap(card);
@@ -303,7 +304,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                         : h.div
                                               .class('hero-media')
                                               .attr('data-center', '')
-                                              .children(MediaFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, renderMedia: true } })),
+                                              .children(PlacementFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true } })),
                                 ),
                                 workSection.attr('data-populated', hasEntries ? '' : undefined).children(
                                     h.div(
@@ -325,7 +326,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                                         h.h3
                                                             .class('chapter-title')
                                                             .attrs({ id: SiteRoute.heading(entry), tabindex: '-1' })
-                                                            .children(Labels.entryTitle(entry)),
+                                                            .children(Portfolio.Entry.label(entry)),
                                                         h.p.attr('role', 'alert').children('This entry could not be shown'),
                                                     ),
                                         }),

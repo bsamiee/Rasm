@@ -2,7 +2,7 @@ import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
 import { Array, Option, UndefinedOr } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Labels } from '#/model/labels';
-import type { Portfolio } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 import { SiteRoute } from '#/site/route';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,7 +28,7 @@ const WorkIndex = <Msg>(
                     onNonEmpty: (entries) =>
                         SectionNav(h, {
                             key: 'sections',
-                            props: { sections: Array.map(entries, (entry) => ({ id: SiteRoute.anchor(entry), label: Labels.entryTitle(entry), href: options.href(entry) })), orientation: 'vertical' },
+                            props: { sections: Array.map(entries, (entry) => ({ id: SiteRoute.anchor(entry), label: Portfolio.Entry.label(entry), href: options.href(entry) })), orientation: 'vertical' },
                             onEmit: { Navigated: ({ id }) => options.onRest(entries.find((entry) => Option.contains(id, SiteRoute.anchor(entry)))?.id) },
                         }),
                 }),
@@ -51,7 +51,7 @@ const WorkIndex = <Msg>(
                               h.option
                                   .key(entry.id)
                                   .attr('value', entry.id)
-                                  .children(`[${Labels.format.paddedNumber(index + 1, options.entries.length)}] ${Labels.entryTitle(entry)}`),
+                                  .children(`[${Labels.format.paddedNumber(index + 1, options.entries.length)}] ${Portfolio.Entry.label(entry)}`),
                           ),
                       ),
               )

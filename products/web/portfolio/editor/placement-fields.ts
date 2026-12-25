@@ -8,14 +8,14 @@ import { Button, Slider } from 'effect/ui/kit';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import type { PortfolioComposition } from '#/model/portfolio';
+import type { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const roles = [
     { value: 'drawing', label: 'Drawing (full sheet)' },
     { value: 'photograph', label: 'Photograph' },
-] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<PortfolioComposition['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
+] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<(typeof Portfolio.Composition)['Type']['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
 
 const framings = [
     { value: 'contain', label: 'Fit whole image', framing: { mode: 'contain' } },
@@ -34,16 +34,15 @@ const RoleChoice = Choice.of(Schema.Literals(Array.map(roles, Struct.get('value'
 
 const FramingChoice = Choice.of(Schema.Literals(Array.map(framings, Struct.get('value'))));
 
-const PlacementFields = <Msg, R = never>(h: Html.H<Msg>, options: { readonly prefix: string; readonly value: PortfolioComposition['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: PortfolioComposition['items'][number]) => Msg; readonly children?: View.Content<Msg, R> }) => {
+const PlacementFields = <Msg, R = never>(
+    h: Html.H<Msg>,
+    options: { readonly prefix: string; readonly value: (typeof Portfolio.Composition)['Type']['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg; readonly children?: View.Content<Msg, R> },
+) => {
     const { prefix, value, assets, onChange, children } = options;
     const specific = Match.value(value).pipe(
         Match.discriminatorsExhaustive('kind')({
             pdf: (pdf) =>
-                SheetMenu(h, {
-                    key: `${prefix}-sheet`,
-                    props: { label: Labels.sheetLabel(pdf.page, pdf.asset.pages.length), ariaLabel: 'Sheet', items: Array.map(pdf.asset.sheets, (page) => ({ value: page, label: Labels.sheetLabel(page, pdf.asset.pages.length) })) },
-                    onEmit: { Picked: ({ value: page }) => onChange({ ...pdf, page }) },
-                }),
+                SheetMenu(h, { key: `${prefix}-sheet`, props: { label: Asset.sheetLabel(pdf.page, pdf.asset), ariaLabel: 'Sheet', items: Array.map(Asset.sheets(pdf.asset), (page) => ({ value: page, label: Asset.sheetLabel(page, pdf.asset) })) }, onEmit: { Picked: ({ value: page }) => onChange({ ...pdf, page }) } }),
             image: (image) => {
                 const cover = image.role === 'photograph' && image.framing.mode === 'cover' ? image.framing : undefined;
                 return [
@@ -74,7 +73,7 @@ const PlacementFields = <Msg, R = never>(h: Html.H<Msg>, options: { readonly pre
                                                 Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
                                                     Slider(h, {
                                                         key: `${prefix}-focus-${axis}`,
-                                                        props: { value: cover[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
+                                                        props: { value: cover[axis], min: Placement.focalPointRange.minimum, max: Placement.focalPointRange.maximum },
                                                         onEmit: {
                                                             Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
                                                             Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
@@ -147,7 +146,7 @@ const PlacementFields = <Msg, R = never>(h: Html.H<Msg>, options: { readonly pre
             }),
             FormField(h, {
                 key: `${prefix}-description`,
-                props: { label: Labels.descriptionLabel(value), type: 'textarea', value: value.description ?? '' },
+                props: { label: Placement.descriptionLabel(value), type: 'textarea', value: value.description ?? '' },
                 onEmit: {
                     Edited: ({ value: description }) => {
                         const { description: _, ...rest } = value;

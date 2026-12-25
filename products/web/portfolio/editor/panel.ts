@@ -24,7 +24,7 @@ import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -48,7 +48,7 @@ const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
 
 const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, published: Schema.toType(Portfolio) });
 
-const EditorEvents = UiSchema.TaggedEnum({ Published: { published: Portfolio.Data }, Previewed: { preview: Portfolio.Data }, RequestedClose: {} });
+const EditorEvents = UiSchema.TaggedEnum({ Published: { published: Portfolio.Document }, Previewed: { preview: Portfolio.Document }, RequestedClose: {} });
 
 const EditorModel = Schema.Struct({
     document: EditorState.DraftLoad,
@@ -80,9 +80,9 @@ const confirmedCases = {
     ConfirmedReloadDraft: {},
     ConfirmedSignOut: {},
     RemovedEntries: { keys: Schema.Array(Schema.String) },
-    UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
+    UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
     ConfirmedDeleteAsset: { id: Asset.Id },
-    ConfirmedDiscardUpload: { upload: Api.Recovery },
+    ConfirmedDiscardUpload: { upload: Api.IncompleteUpload },
 };
 
 const ConfirmedAction = UiSchema.TaggedEnum(confirmedCases);
@@ -102,22 +102,22 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedSaveDraft: { outcome: EditorState.SaveDraftOutcome },
     ClickedPreview: {},
     SelectedTab: { tab: EditorState.Tab },
-    OpenedEntry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(PortfolioComposition.fields.id) },
+    OpenedEntry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
     ReturnedToEntries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
     OpenedPlace: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
     ChangedPlaceAsset: { asset: Schema.NullOr(Asset.Id) },
-    AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
+    AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
     RequestedEntry: { kind: Portfolio.Entry.fields.kind },
     CreatedEntry: Struct.pick(Portfolio.Entry.fields, ['id', 'kind']),
     ReorderedEntries: { entries: Portfolio.Entry.pipe(Schema.toType, Schema.Array) },
     ToggledEntryDetails: { open: Schema.Boolean },
     UpdatedEntryField: { entry: Portfolio.Entry.fields.id, key: EditorState.EntryField, value: Schema.String },
-    RequestedUnpair: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id },
-    UnpairedComposition: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id, second: PortfolioComposition.fields.id },
+    RequestedUnpair: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id },
+    UnpairedComposition: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id, second: Portfolio.Composition.fields.id },
     UpdatedEntryKind: { entry: Portfolio.Entry.fields.id, kind: Portfolio.Entry.fields.kind },
     ClearedEntryCover: { entry: Portfolio.Entry.fields.id },
     ToggledChoosingComposition: {},
-    SelectedComposition: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id },
+    SelectedComposition: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id },
     SetHero: { placement: Placement.pipe(Schema.toType, Schema.NullOr) },
     SetEntryCover: { entry: Portfolio.Entry.fields.id, placement: Schema.toType(Placement) },
     UpdatedProfileField: { name: EditorState.ProfileField, value: Schema.String },
@@ -284,9 +284,9 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         ClearedEntryCover: ($, { entry }) => editDraft($.model, EditorState.updateEntry(entry, Struct.omit(['cover']))),
         ToggledChoosingComposition: ($) => $.evolve({ choosingComposition: (choosing) => !choosing }),
         SelectedComposition: ($, { entry, composition }) => $.evolve({ workspace: EditorState.Workspace.cases.Entry.make({ entry, composition }), choosingComposition: false }),
-        RequestedUnpair: ($, { entry, composition }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.UnpairedComposition({ entry, composition, second: PortfolioComposition.fields.id.make(id) }))),
+        RequestedUnpair: ($, { entry, composition }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.UnpairedComposition({ entry, composition, second: Portfolio.Composition.fields.id.make(id) }))),
         UnpairedComposition: ($, { entry, composition, second }) =>
-            editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: PortfolioComposition) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) }))),
+            editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: (typeof Portfolio.Composition)['Type']) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) }))),
         UpdatedCompositions: ($, { entry, compositions }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ compositions }))),
         SetHero: ($, { placement }) => editDraft($.model, EditorState.updateHero(placement ?? undefined)),
         SetEntryCover: ($, { entry, placement }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ cover: placement }))),
@@ -322,7 +322,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             });
         },
         RejectedUploadFiles: ($, { reason, names }) =>
-            $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(Asset.limit)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
+            $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(Asset.maxSize)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
         StartedAllUploads: ($) => {
             const queued = $.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status));
             return Array.isReadonlyArrayEmpty(queued) ? $.model : $.evolve({ uploadNotices: [], uploads: Array.map((item) => (EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, status: EditorState.UploadStatus.cases.Reading.make({}) } : item)) }).run(...queued.map(uploadFileCommand));
@@ -500,7 +500,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                     EditorState.RequestError.matchOrElse(
                                                         error,
                                                         {
-                                                            PreconditionFailedError: ({ revision }) => {
+                                                            PreconditionFailed: ({ revision }) => {
                                                                 const replaceConfirmation = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
                                                                 return h.div.attr('data-row', '').children(
                                                                     Button(h, { props: { disabled: isBusy || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: ConfirmedAction.ConfirmedReloadDraft() }) })
@@ -541,7 +541,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                             Option.match({
                                                                 onNone: () => entriesList(draft, null),
                                                                 onSome: (entry) => {
-                                                                    const title = Labels.entryTitle(entry);
+                                                                    const title = Portfolio.Entry.label(entry);
                                                                     return EditorState.Workspace.guards.Place(opened)
                                                                         ? [
                                                                               heading(

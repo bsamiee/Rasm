@@ -16,8 +16,7 @@
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
-        "effect": "catalog:",
-        "miniflare": "catalog:"
+        "effect": "catalog:"
     },
     "nx": {
         "metadata": {

@@ -54,7 +54,7 @@ const Uploads = <Msg>(
     const targets = Array.make(
         { value: EditorState.UploadDestination.cases.Library.make({}), label: 'Library' },
         { value: EditorState.UploadDestination.cases.Hero.make({}), label: 'Hero (one file)' },
-        ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Labels.entryTitle(entry), String.capitalize(entry.kind)]) })),
+        ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Portfolio.Entry.label(entry), String.capitalize(entry.kind)]) })),
     );
     const control = targets.length > 3 ? 'select' : 'radios';
     const byId = Record.fromIterableWith(targets, (option) => [EditorState.destinationKey(option.value), option]);
@@ -63,7 +63,7 @@ const Uploads = <Msg>(
     const documents = Array.filterMap(files, ({ status, destination: target }) => {
         const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
         const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);
-        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Labels.entryTitle(entry)]) }) : Result.failVoid;
+        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]) }) : Result.failVoid;
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
@@ -85,10 +85,10 @@ const Uploads = <Msg>(
             .class('uploads')
             .attr('data-stack', 'xs')
             .children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.maxSize)} per file`])),
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
-                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },
+                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.maxSize },
                     onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected) },
                     view: (drop) =>
                         drop

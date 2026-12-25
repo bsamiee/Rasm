@@ -2,12 +2,12 @@ import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/display/icon';
 import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
-import { Array, ByteSize, Option, Record, Schema } from 'effect';
+import { Array, Option, Record, Schema } from 'effect';
 import { type Command, Component, Mount, type Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { FileText, Film } from 'lucide';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
@@ -19,7 +19,7 @@ const deleteConfirmation = Labels.confirm('Delete file', 'Deletion is permanent'
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(ByteSize.bytes(size)), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(ByteSize.bytes(size))]);
+const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(size), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(size)]);
 
 const EntryMenu = ActionMenu.of(Schema.toType(Portfolio.Entry));
 
@@ -79,7 +79,7 @@ const Library = <Msg>(
                                             Asset.match(asset, {
                                                 pdf: () => Icon(h, { key: `library-${asset.id}`, props: { icon: FileText } }),
                                                 video: () => Icon(h, { key: `library-${asset.id}`, props: { icon: Film } }),
-                                                image: (image) => MediaFigure(h, { key: `lib-${image.id}`, props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail', priority: false, renderMedia: true } }),
+                                                image: (image) => PlacementFigure(h, { key: `lib-${image.id}`, props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail' } }),
                                             }),
                                         ),
                                     h.span.class('asset-name', 'caption').children(asset.name),
@@ -103,10 +103,10 @@ const Library = <Msg>(
                                 h.div
                                     .class('library-preview')
                                     .attrs({ 'data-center': '', 'data-surface': 'panel' })
-                                    .children(MediaFigure(h, { key: `detail-${asset.id}`, props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true } })),
+                                    .children(PlacementFigure(h, { key: `detail-${asset.id}`, props: { active: true, placement, presentation: 'expandable' } })),
                                 h.div.attr('data-row', '').children(
                                     Array.isReadonlyArrayNonEmpty(portfolio.entries) &&
-                                        EntryMenu(h, { key: `add-entry-${asset.id}`, props: { label: 'Add to entry', items: Array.map(portfolio.entries, (entry) => ({ value: entry, label: Labels.entryTitle(entry) })) }, onEmit: { Picked: ({ value }) => onPlace(value.id, asset.id) } }),
+                                        EntryMenu(h, { key: `add-entry-${asset.id}`, props: { label: 'Add to entry', items: Array.map(portfolio.entries, (entry) => ({ value: entry, label: Portfolio.Entry.label(entry) })) }, onEmit: { Picked: ({ value }) => onPlace(value.id, asset.id) } }),
                                     Button(h, { onPress: onUseHero(placement) })
                                         .class('button', 'button-ghost')
                                         .children('Use as hero'),

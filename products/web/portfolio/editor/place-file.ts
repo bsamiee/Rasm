@@ -6,11 +6,11 @@ import { Html } from 'effect/ui/html';
 import { Button, Checkbox, CheckboxGroup } from 'effect/ui/kit';
 import { Check } from 'lucide';
 import { EditorState } from '#/editor/state';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const PlaceFileModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
 const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
 
-const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) } });
+const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
         ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: readPlacements($.props, $.model.order).placements.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
-        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, readPlacements($.props, $.model.order).placements, (id, placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(id), items: [placement] })) })),
+        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, readPlacements($.props, $.model.order).placements, (id, placement) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;
@@ -83,7 +83,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                                   return h.div
                                       .key(number)
                                       .children(
-                                          MediaFigure(h, { key: `sheet-${placement.asset.id}-${placement.page.number}`, props: { active: true, placement, presentation: 'thumbnail', priority: false, renderMedia: true } }),
+                                          PlacementFigure(h, { key: `sheet-${placement.asset.id}-${placement.page.number}`, props: { active: true, placement, presentation: 'thumbnail' } }),
                                           Checkbox(h, {
                                               key: `check-${number}`,
                                               props: { value: number },
@@ -92,7 +92,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                                                       .root(h.button.class('editor-checkbox').attr('data-row', ''))
                                                       .children(
                                                           checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
-                                                          h.span.class('caption').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
+                                                          h.span.class('caption').children(Asset.sheetLabel(placement.page, placement.asset), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
                                                       ),
                                           }),
                                       );
@@ -103,7 +103,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                       h.div
                           .key(placement.asset.id)
                           .class('place-preview')
-                          .children(MediaFigure(h, { key: `preview-${placement.asset.id}`, props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true } })),
+                          .children(PlacementFigure(h, { key: `preview-${placement.asset.id}`, props: { active: true, placement, presentation: 'expandable' } })),
                   ),
         );
     },

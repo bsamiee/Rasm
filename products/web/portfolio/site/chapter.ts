@@ -6,23 +6,22 @@ import { Html, HtmlMount } from 'effect/ui/html';
 import { Button, DialogTrigger, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft, ArrowRight, Grid2x2 } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import { MediaStatus } from '#/media/status';
-import { Labels } from '#/model/labels';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 import { SiteRoute } from '#/site/route';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
 
-const ChapterProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(PortfolioComposition.fields.id), overview: Schema.Literals(['idle', 'open', 'closed']) });
+const ChapterProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(Portfolio.Composition.fields.id), overview: Schema.Literals(['idle', 'open', 'closed']) });
 
 const ChapterModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, attempt: Schema.Int });
 
 const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { slide: Schema.Int }, PressedOverview: {}, RequestedClose: {}, PickedOverviewSlide: { slide: Schema.Int }, ClickedRetry: {} });
 
-const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) }, OpenedOverview: { project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) }, ClosedOverview: {} });
+const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) }, OpenedOverview: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) }, ClosedOverview: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,13 +49,13 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
         const selected = findSlide(h.props);
         const headingId = SiteRoute.heading(entry);
         const overviewId = `overview-${entry.id}`;
-        const title = Labels.entryTitle(entry);
+        const title = Portfolio.Entry.label(entry);
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
         const meta = [entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / ');
         return h.section
             .class('chapter')
             .attrs({ id: SiteRoute.anchor(entry), 'aria-labelledby': headingId })
-            .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
+            .onMount(HtmlMount.OnScreen({ rootMargin: '100% 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(
                     h.div
@@ -64,7 +63,7 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                         .attr('data-stack', '2xs')
                         .children(h.span.class('ordinal').children(String.capitalize(entry.kind)), String.isNonEmpty(meta) ? h.span(meta) : undefined),
                     h.h3.class('chapter-title').attrs({ id: headingId, tabindex: '-1' }).children(title),
-                    entry.cover === undefined ? undefined : h.div.class('chapter-cover').children(MediaFigure(h, { key: `cover-${entry.cover.asset.id}`, props: { active: false, placement: entry.cover, presentation: 'thumbnail', priority: false, renderMedia: true } })),
+                    entry.cover === undefined ? undefined : h.div.class('chapter-cover').children(PlacementFigure(h, { key: `cover-${entry.cover.asset.id}`, props: { active: false, placement: entry.cover, presentation: 'thumbnail', priority: false, renderMedia: true } })),
                     entry.description === undefined ? undefined : h.p.class('chapter-lead', 'lead').children(entry.description),
                 ),
                 Array.match(entry.compositions, {

@@ -18,7 +18,7 @@ const removeConfirmation = Labels.confirm('Remove entry');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Labels.entryTitle });
+const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Portfolio.Entry.label });
 
 const KindChoice = Choice.of(Portfolio.Entry.fields.kind);
 
@@ -70,7 +70,7 @@ const Entries = {
                                             Button(h, { element: h.button.ref(rowRef.at(item.id)), onPress: onSelect(item.id) })
                                                 .class('entry-open')
                                                 .attr('aria-pressed', `${last === item.id}`)
-                                                .children(Labels.entryTitle(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
+                                                .children(Portfolio.Entry.label(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
                                             Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(removeConfirmation, [item.id]) })
                                                 .class('button', 'button-ghost')
                                                 .children(removeConfirmation.title),

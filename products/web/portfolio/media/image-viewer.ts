@@ -4,10 +4,11 @@ import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { ArrowUpRight, Minus, Plus } from 'lucide';
+import { Asset } from '#/model/asset';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Panzoom = Html.component({ name: 'Panzoom', props: Schema.Struct({ href: Schema.String }), model: Schema.Null, message: Schema.Never, slots: ['content'] as const }).make({
+const ImageViewer = Html.component({ name: 'ImageViewer', props: Schema.Struct({ asset: Asset.cases.image }), model: Schema.Null, message: Schema.Never, slots: ['content'] as const }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
@@ -37,14 +38,14 @@ const Panzoom = Html.component({ name: 'Panzoom', props: Schema.Struct({ href: S
                                     ),
                                 h.a
                                     .class('quiet-link')
-                                    .attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' })
+                                    .attrs({ href: Asset.href(h.props.asset), rel: 'noreferrer', target: '_blank' })
                                     .children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
                             ),
-                        viewport.frame(h.div.class('viewer-stage').attr('data-center', '')).children(viewport.surface(h.div.class('viewer-surface')).children(h.slots.content)),
+                        viewport.frame(h.div.class('viewer-stage').attr('data-center', '')).children(viewport.surface(h.div).children(h.slots.content)),
                     ),
         }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Panzoom };
+export { ImageViewer };

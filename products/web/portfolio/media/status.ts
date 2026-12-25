@@ -16,7 +16,7 @@ const MediaStatus = {
                 onRetry === undefined ? undefined : Button(h, { onPress: onRetry }).class('button', 'button-outline').children('Retry'),
                 h.a
                     .class('quiet-link')
-                    .attrs({ href: asset.href, rel: 'noreferrer', target: '_blank' })
+                    .attrs({ href: Asset.href(asset), rel: 'noreferrer', target: '_blank' })
                     .children(Asset.match(asset, { image: () => 'Open original image', video: () => 'Open original video', pdf: () => 'Open original PDF' })),
             ),
 } as const;

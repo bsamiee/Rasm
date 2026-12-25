@@ -457,7 +457,7 @@
         }
     }
 
-    .media-figure {
+    .placement-figure {
         inline-size: min(100%, var(--media-height) * var(--media-ratio));
         min-inline-size: 0;
 
@@ -474,11 +474,11 @@
         }
     }
 
-    .viewer-trigger-host { grid-area: 1 / 2; color: var(--color-neutral-text); }
+    .viewer-trigger { grid-area: 1 / 2; color: var(--color-neutral-text); }
 
-    :is(.media-frame, .viewer-stage) { position: relative; inline-size: 100%; overflow: clip; background: var(--frame-bg, var(--color-panel)); }
+    :is(.placement-frame, .viewer-stage) { position: relative; inline-size: 100%; overflow: clip; background: var(--frame-bg, var(--color-panel)); }
 
-    .media-frame {
+    .placement-frame {
         aspect-ratio: var(--media-ratio);
 
         > video, > picture > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: var(--fit, contain); }

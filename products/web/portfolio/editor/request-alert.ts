@@ -15,7 +15,7 @@ const RequestAlert = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof Edi
               .attrs({ 'data-surface': 'panel', role: 'alert' })
               .children(
                   Match.valueTags(error, {
-                      PlacementConflictError: ({ placements }) => [
+                      PlacementConflict: ({ placements }) => [
                           h.p('Draft places files missing from library or of another type. Remove each placement or upload its file again'),
                           h.ul(
                               placements.map(({ path, assetId }) =>
@@ -29,8 +29,8 @@ const RequestAlert = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof Edi
                               ),
                           ),
                       ],
-                      PreconditionFailedError: ({ revision }) => h.p(`Draft revision ${revision} saved in another tab. Edits stay here until reload replaces them or replacing keeps them`),
-                      UploadRefusedError: ({ message }) => h.p(message),
+                      PreconditionFailed: ({ revision }) => h.p(`Draft revision ${revision} saved in another tab. Edits stay here until reload replaces them or replacing keeps them`),
+                      UploadRefused: () => h.p('Action conflicts with current state'),
                       Unauthorized: () => h.p('Sign in as owner to edit'),
                       Forbidden: () => h.p('Sign in as owner to edit'),
                       NotFound: () => h.p('Upload data already removed. Refresh list'),
