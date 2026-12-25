@@ -102,9 +102,9 @@ const CatalogRoutes = Layer.mergeAll(Layer.provide(HttpApiBuilder.layer(CatalogA
 
 class Catalog extends Context.Service<Catalog>()('@app/Catalog', {
     make: HttpApiClient.make(CatalogApi, { baseUrl: 'https://catalog.example' }),
-}) {}
-
-const CatalogClient = Layer.effect(Catalog, Catalog.make);
+}) {
+    static readonly layer = Layer.effect(this, this.make);
+}
 ```
 
 - `HttpRouter.serve(CatalogRoutes)` hosts the routes
