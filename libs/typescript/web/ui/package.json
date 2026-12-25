@@ -45,6 +45,8 @@
         "./display/prose": "./display/prose.ts",
         "./display/shortcut": "./display/shortcut.ts",
         "./errors": "./errors.ts",
+        "./feedback/fallback": "./feedback/fallback.ts",
+        "./feedback/notice": "./feedback/notice.ts",
         "./feedback/page-badge": "./feedback/page-badge.ts",
         "./feedback/progress": "./feedback/progress.ts",
         "./feedback/steps": "./feedback/steps.ts",

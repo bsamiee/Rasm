@@ -9,6 +9,21 @@ import { FeedbackCases } from '#/feedback/feedback.cases';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
+    'says how grave a notice is, offers what to do, and keeps still about what is no news',
+    Effect.fnUntraced(function* () {
+        yield* openCase(FeedbackCases.notice);
+        const alert = page.getByRole('alert');
+        yield* Effect.promise(() => expect.element(alert).toBeVisible());
+        assert.match(alert.element().textContent, /^Error: Draft not published/v);
+        yield* Effect.promise(() => alert.getByRole('button', { name: 'Retry' }).click());
+
+        yield* Effect.promise(() => expect.element(page.getByLabelText('Pressed')).toHaveTextContent('retry'));
+        assert.strictEqual(alert.getByRole('link', { name: 'Show original' }).element().getAttribute('href'), '#original');
+        assert.strictEqual(page.getByText('Read aloud on arrival alone').element().closest('[part~=Notice]')?.getAttribute('role'), null);
+    }),
+);
+
+it.effect(
     'reads a share, a threshold and parts that add up, and moves while a share is unknown',
     Effect.fnUntraced(function* () {
         yield* openCase(FeedbackCases.progress);
@@ -49,5 +64,28 @@ it.effect(
 
         assert.include(container.textContent, 'ناموفق: ');
         assert.match(container.querySelector('time')?.textContent ?? '', /[۰-۹]/v);
+    }),
+);
+
+it.effect.each([
+    { state: 'covers a sample until the first value comes', fallback: FeedbackCases.first, busy: 'true', message: 'Loading Orders', visible: [], absent: ['Harbour Library'] },
+    { state: 'gives the reason and a way out where nothing came', fallback: FeedbackCases.failed, busy: null, message: 'Error: Orders could not be loaded', visible: ['Retry'], absent: ['Sample order'] },
+    { state: 'draws the value', fallback: FeedbackCases.loaded, busy: null, message: '', visible: ['Harbour Library'], absent: ['Sample order', 'Retry'] },
+    { state: 'keeps the value while it loads again', fallback: FeedbackCases.refreshing, busy: 'true', message: '', visible: ['Harbour Library'], absent: ['Sample order'] },
+    { state: 'keeps the old value beside the reason once a refresh fails', fallback: FeedbackCases.stale, busy: null, message: 'Warning: Orders could not be loaded', visible: ['Harbour Library', 'Retry'], absent: [] },
+    { state: 'says that there is nothing, and what to do', fallback: FeedbackCases.empty, busy: null, message: '', visible: ['No orders', 'Place an order'], absent: ['Retry'] },
+])(
+    '$state',
+    Effect.fnUntraced(function* ({ fallback, busy, message, visible, absent }) {
+        const { container } = yield* openCase(fallback);
+        const region = container.querySelector('[part=Fallback]');
+
+        assert.strictEqual(region?.getAttribute('aria-busy'), busy);
+        assert.include(container.querySelector('[role=status], [role=alert]')?.textContent ?? '', message);
+        yield* Effect.forEach(visible, (text) => Effect.promise(() => expect.element(page.getByText(text, { exact: true })).toBeVisible()));
+        assert.deepStrictEqual(
+            absent.filter((name) => region?.textContent.includes(name) && region.querySelector('[inert]') === null),
+            [],
+        );
     }),
 );
