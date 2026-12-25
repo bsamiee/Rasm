@@ -1,4 +1,5 @@
 import Carbon.OpenScripting
+import CasePathsCore
 import CoreServices.AE
 import CustomDump
 internal import Encoding
@@ -107,6 +108,21 @@ struct AppleEventValueTests {
         case .opaque(type, data, _): expectNoDifference(nil, number)
         default: Issue.record("Read \(String(customDumping: read))")
         }
+    }
+
+    @Test(arguments: [(7.0, typeSInt32), (4_294_967_296.0, typeSInt64), (-0x1p53, typeSInt64), (2.5, typeIEEE64BitFloatingPoint)]) func sendsAnIdentifierAsTheWholeNumberItIs(
+        number: Double, type: Int
+    ) throws {
+        let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary.get())
+        let key = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
+        expectNoDifference(key.descriptorType, DescType(type))
+        expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
+    }
+
+    @Test func endsAReplyThatNestsWithoutEnd() throws {
+        let nested = (0..<512).reduce(NSAppleEventDescriptor.null()) { inner, _ in NSAppleEventDescriptor.list([inner]) }
+        let depth = sequence(first: AppleEventValue(nested, in: try dictionary.get())) { value in value.list?.first }.reduce(0) { count, _ in count + 1 }
+        #expect(depth < 256)
     }
 
     @Test(arguments: texts) func sendsTextAsAnEnumeratorOnlyWhenItsParameterTypeDeclaresIt(text: String, type: DescType) throws {

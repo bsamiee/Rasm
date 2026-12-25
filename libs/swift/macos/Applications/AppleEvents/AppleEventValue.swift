@@ -76,6 +76,18 @@ internal import Search
     case opaque(type: DescType, data: Data, value: String?)
 }
 
+extension AppleEventValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, ExpressibleByArrayLiteral {
+    public init(stringLiteral value: String) { self = .text(value) }
+
+    public init(booleanLiteral value: Bool) { self = .bool(value) }
+
+    public init(integerLiteral value: Int) { self = .number(Double(value)) }
+
+    public init(floatLiteral value: Double) { self = .number(value) }
+
+    public init(arrayLiteral elements: Self...) { self = .list(elements) }
+}
+
 extension AppleEventValue: Codable {
     private enum Tag: String, Codable {
         case record
@@ -172,10 +184,13 @@ extension AppleEventValue {
 
     // --- [DECODING]
 
-    init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) {
+    private static let maximumDepth = 128
+
+    init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int = 0) {
         let decoded: Self? =
             switch descriptor.descriptorType {
-            case DescType(typeObjectSpecifier): Self.specifierValue(of: descriptor, in: dictionary)
+            case _ where depth > Self.maximumDepth: nil
+            case DescType(typeObjectSpecifier): Self.specifierValue(of: descriptor, in: dictionary, depth: depth)
             case DescType(typeNull): .null
             case DescType(typeType) where descriptor.typeCodeValue == FourCharCode(cMissingValue): .null
             case DescType(typeTrue): .bool(true)
@@ -189,13 +204,13 @@ extension AppleEventValue {
             case DescType(typeChar), DescType(typeCString), DescType(typePString), DescType(typeUnicodeText), DescType(typeUTF8Text), DescType(typeUTF16ExternalRepresentation),
                 DescType(typeStyledText), DescType(typeIntlText):
                 descriptor.stringValue.map(Self.text)
-            case DescType(typeAEList): .list((1..<descriptor.numberOfItems + 1).compactMap(descriptor.atIndex).map { item in Self(item, in: dictionary) })
+            case DescType(typeAEList): .list((1..<descriptor.numberOfItems + 1).compactMap(descriptor.atIndex).map { item in Self(item, in: dictionary, depth: depth + 1) })
             case DescType(typeType), DescType(typeKeyword): .type(ScriptingDictionary.name(of: descriptor.typeCodeValue, in: [dictionary.types, dictionary.properties]))
             case DescType(typeEnumerated): .enumerator(ScriptingDictionary.name(of: descriptor.enumCodeValue, in: [dictionary.enumerators]))
             case DescType(typeAbsoluteOrdinal): Self.ordinal(descriptor)
             case DescType(typeFileURL), DescType(typeBookmarkData), DescType(typeAlias), DescType(typeFSRef): descriptor.fileURLValue.map(Self.file)
             case DescType(typeLongDateTime), DescType(typeISO8601DateTime), DescType(typeCFAbsoluteTime): descriptor.dateValue.map(Self.date)
-            case _ where descriptor.isRecordDescriptor: Self.recordValue(of: descriptor, in: dictionary)
+            case _ where descriptor.isRecordDescriptor: Self.recordValue(of: descriptor, in: dictionary, depth: depth)
             default: nil
             }
         self =
@@ -209,7 +224,7 @@ extension AppleEventValue {
         Ordinal.allCases.first { ordinal in ordinal.traits.type == descriptor.descriptorType && ordinal.traits.code == descriptor.enumCodeValue }.map { ordinal in .text(ordinal.rawValue) }
     }
 
-    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) -> Self {
+    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self {
         let desired = descriptor.forKeyword(AEKeyword(keyAEDesiredClass)).map { desired in ScriptingDictionary.name(of: desired.typeCodeValue, in: [dictionary.types, dictionary.properties]) }
         let form = descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm.allCases.first { form in form.code == code.enumCodeValue } }
         return switch (desired, form, descriptor.forKeyword(AEKeyword(keyAEKeyData)), descriptor.forKeyword(AEKeyword(keyAEContainer))) {
@@ -217,9 +232,10 @@ extension AppleEventValue {
             .specifier(
                 class: desired, form: .property,
                 key: .type(ScriptingDictionary.name(of: key.typeCodeValue, in: dictionary.scope(container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication)))),
-                container: Self(container, in: dictionary))
-        case (let desired?, let form?, let key?, let container?): .specifier(class: desired, form: form, key: ordinal(key) ?? Self(key, in: dictionary), container: Self(container, in: dictionary))
-        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): recordValue(of: descriptor, in: dictionary)
+                container: Self(container, in: dictionary, depth: depth + 1))
+        case (let desired?, let form?, let key?, let container?):
+            .specifier(class: desired, form: form, key: ordinal(key) ?? Self(key, in: dictionary, depth: depth + 1), container: Self(container, in: dictionary, depth: depth + 1))
+        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): recordValue(of: descriptor, in: dictionary, depth: depth)
         }
     }
 
@@ -228,14 +244,14 @@ extension AppleEventValue {
         return data.bytes.loadUnaligned(fromByteOffset: data.count == MemoryLayout<Value>.size ? 0 : nil, as: Value.self).flatMap { integer in Double(exactly: integer) }.map(Self.number)
     }
 
-    private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) -> Self {
+    private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self {
         let scope = dictionary.scope(descriptor.forKeyword(AEKeyword(pClass))?.typeCodeValue ?? descriptor.descriptorType)
         let user = descriptor.forKeyword(AEKeyword(keyASUserRecordFields))
         let keyed: [(String, Self)] = (1..<descriptor.numberOfItems + 1).filter { index in descriptor.keywordForDescriptor(at: index) != AEKeyword(keyASUserRecordFields) }.compactMap { index in
-            descriptor.atIndex(index).map { value in (ScriptingDictionary.name(of: descriptor.keywordForDescriptor(at: index), in: scope), Self(value, in: dictionary)) }
+            descriptor.atIndex(index).map { value in (ScriptingDictionary.name(of: descriptor.keywordForDescriptor(at: index), in: scope), Self(value, in: dictionary, depth: depth + 1)) }
         }
         let labelled: [(String, Self)] = stride(from: 1, to: user?.numberOfItems ?? 0, by: 2).compactMap { index in
-            (user?.atIndex(index)?.stringValue).flatMap { label in user?.atIndex(index + 1).map { value in (label, Self(value, in: dictionary)) } }
+            (user?.atIndex(index)?.stringValue).flatMap { label in user?.atIndex(index + 1).map { value in (label, Self(value, in: dictionary, depth: depth + 1)) } }
         }
         return .record(type: descriptor.descriptorType, fields: Dictionary(keyed + labelled) { first, _ in first })
     }
@@ -246,7 +262,7 @@ extension AppleEventValue {
         switch self {
         case .null: .null()
         case .bool(let value): NSAppleEventDescriptor(boolean: value)
-        case .number(let value): (types.contains(.primitive(.integer)) ? Int32(exactly: value) : nil).map(NSAppleEventDescriptor.init(int32:)) ?? NSAppleEventDescriptor(double: value)
+        case .number(let value): try Self.numberDescriptor(value, whole: types.contains(.primitive(.integer))).get()
         case .text(let text): try Self.textDescriptor(text, as: types, in: dictionary)
         case .list(let items): try NSAppleEventDescriptor.list(items.mapCollectingErrors { item throws(ApplicationError) in try item.descriptor(as: types, in: dictionary) })
         case .record(let type, let fields): try Self.recordDescriptor(type, fields, in: dictionary)
@@ -260,6 +276,14 @@ extension AppleEventValue {
     }
 
     private static func encoded(_ descriptor: NSAppleEventDescriptor?) -> Result<NSAppleEventDescriptor, ApplicationError> { descriptor.map(Result.success) ?? .failure(.encodingFailed) }
+
+    private static func numberDescriptor(_ value: Double, whole: Bool) -> Result<NSAppleEventDescriptor, ApplicationError> {
+        switch whole ? (Int32(exactly: value), Int64(exactly: value)) : (nil, nil) {
+        case (let short?, _): .success(NSAppleEventDescriptor(int32: short))
+        case (nil, let long?): encoded(withUnsafeBytes(of: long) { bytes in unsafe NSAppleEventDescriptor(descriptorType: DescType(typeSInt64), data: Data(bytes)) })
+        case (nil, nil): .success(NSAppleEventDescriptor(double: value))
+        }
+    }
 
     private static func textDescriptor(_ text: String, as types: Set<ScriptingDictionary.TypeName>, in dictionary: ScriptingDictionary) throws(ApplicationError) -> NSAppleEventDescriptor {
         let enumerators = dictionary.enumerators(of: types)
