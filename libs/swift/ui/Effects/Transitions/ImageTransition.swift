@@ -355,7 +355,7 @@ public enum ImageTransition: Sendable {
         public var start: Angle = .degrees(-180)
         public var clockwise: Bool = true
 
-        public func draw(in stage: TransitionStage) -> TransitionDraw {
+        public func draw(in _: TransitionStage) -> TransitionDraw {
             TransitionDraw { (record: inout OrderTransition) in
                 record.order.center = center.normalized
                 record.order.angle = heading(start)
