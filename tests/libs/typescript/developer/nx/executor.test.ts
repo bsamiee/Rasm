@@ -1,6 +1,8 @@
+import process from 'node:process';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, MutableRef, Option, Schema, Stream, Effect } from 'effect';
+import { Array, Effect, Formatter, MutableRef, Option, Record, Schema, Stream, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -54,5 +56,23 @@ describe('executor.batch', () => {
         expect(single).toMatchObject({ success: true, task: 'a:check', result: { success: true, terminalOutput: 'a alpha' } });
         expect(batch).toStrictEqual({ 'a:check': { success: true, terminalOutput: 'a alpha' }, 'b:check': { success: false, terminalOutput: 'b refused' } });
         expect(printed.mock.calls).toStrictEqual([['a alpha']]);
+    });
+
+    test('runs a task in one shard alone, a task its runner splits in every shard, and a task of another system in none, keeping the word from each tool', async ({ workspace }) => {
+        const splitting = executor.batch(Schema.Struct({ splits: Schema.Boolean }), (tasks) => Stream.fromIterable(tasks.map(({ id, launch, options }) => ({ task: id, result: { success: true, terminalOutput: `ran ${launch.shard.join('')} ${options.__unparsed__.join(' ')}` } }))), Struct.get('splits'));
+        const whole = Array.makeBy(8, (index) => `whole${index}`);
+        const stated = { ...Record.fromIterableWith(whole, (name) => [name, {}]), split: { options: { splits: true } }, elsewhere: { metadata: { platforms: NxWorkspace.Platform.literals.filter((system) => system !== process.platform) } } };
+        const graph = await workspace.write(Record.mapEntries(stated, (target, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { check: { executor: 'nx:noop', options: { splits: false }, ...target } } })])).graph({});
+
+        const shards = await globalThis.Array.fromAsync(['1/3', '2/3', '3/3'], (shard) => workspace.batch(splitting, { graph, projects: ['split', 'elsewhere', ...whole], target: 'check' }, { shard, __unparsed__: [`--shard=${shard}`, '--bail'] }));
+        const ran = (name: string) => shards.flatMap((results) => [results[`${name}:check`]?.terminalOutput ?? 'absent']).filter((output) => !output.startsWith('row: '));
+
+        expect({ whole: whole.map((name) => ran(name).length), shared: new Set(whole.flatMap(ran)).size > 1, split: ran('split'), elsewhere: ran('elsewhere') }).toStrictEqual({ whole: whole.map(() => 1), shared: true, split: ['ran 1/3 --bail', 'ran 2/3 --bail', 'ran 3/3 --bail'], elsewhere: [] });
+    });
+
+    test('refuses a shard past the count it states', async ({ workspace }) => {
+        const graph = await workspace.write(labelled('a', 'alpha')).graph({});
+
+        await expect(workspace.batch(batched, { graph, projects: ['a'], target: 'check' }, { shard: '3/2' })).rejects.toThrow('a shard among those it counts');
     });
 });

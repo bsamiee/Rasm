@@ -12,7 +12,11 @@ import { NxWorkspace } from '#/workspace';
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
-const Shard = Schema.Struct({ shard: Schema.TemplateLiteralParser([Positive, '/', Positive]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('1/1'))) });
+const Shard = Schema.Struct({
+    shard: Schema.TemplateLiteralParser([Positive, '/', Positive])
+        .check(Schema.makeFilter(([index, , count]) => index <= count, { expected: 'a shard among those it counts' }))
+        .pipe(Schema.withDecodingDefaultKey(Effect.succeed('1/1'))),
+});
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined } & typeof Shard.Type;
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
 type Stated = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined };
