@@ -368,7 +368,8 @@ public struct CodeEditor: View {
                 findBinding: findQuery, breakpoints: breakpoints, scrollToken: scrollToken, onFind: onFind, onSelectionChange: onSelectionChange
             ).accessibilityTextContentType(.sourceCode)
         }.windowFocusScope().onChange(of: text?.wrappedValue, initial: true) { _, text in text.map { text in held.document.replace(with: .source(text)) } }.onChange(of: held.document.revision) {
-            text?.wrappedValue = held.document.content.string
+            let edited = held.document.content.string
+            text.flatMap { text in text.wrappedValue == edited ? nil : text }?.wrappedValue = edited
         }
     }
 }
