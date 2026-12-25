@@ -1,13 +1,12 @@
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { Array, Cause, Config, Context, Effect, ErrorReporter, Filter, Formatter, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, type Scope, String, Struct, Tracer, Trie, Tuple, pipe } from 'effect';
+import { HttpTraceContext } from 'effect/http';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
 const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
-const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
-const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,12 +50,9 @@ const LogRecord = {
                     Option.getOrUndefined,
                 ),
                 ...span.pipe(
-                    ancestors,
-                    Iterable.findFirst((candidate) => {
-                        const trace_id = candidate.traceId.padStart(32, '0');
-                        const span_id = candidate.spanId;
-                        return !Context.get(candidate.annotations, Tracer.DisablePropagation) && VALID_TRACE_ID.test(trace_id) && VALID_SPAN_ID.test(span_id) ? Option.some({ trace_id, span_id, trace_flags: candidate.sampled ? '01' : '00' }) : Option.none();
-                    }),
+                    Option.map(HttpTraceContext.toHeaders),
+                    Option.flatMap(HttpTraceContext.w3c),
+                    Option.map(({ traceId, spanId, sampled }) => ({ trace_id: traceId, span_id: spanId, trace_flags: sampled ? '01' : '00' })),
                     Option.getOrUndefined,
                 ),
                 attributes: {
