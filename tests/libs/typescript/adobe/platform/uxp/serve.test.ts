@@ -6,7 +6,7 @@ import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { serveUxp } from '@rasm/uxp/serve.node';
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Path, Queue, Schema, Stream } from 'effect';
+import { Array, Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Path, Queue, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
@@ -97,13 +97,15 @@ it.layer(layer, { excludeTestServices: true })('serveUxp', (suite) => {
     );
 
     suite.effect(
-        'debugs the session a load assigns, naming its debugger by WebSocket URL, and unloads it when stopped',
+        'debugs the session a load assigns, naming its debugger by WebSocket URL, passes on an error of the host as one, and unloads it when stopped',
         Effect.fnUntraced(function* () {
             const tools = yield* developerTools();
             yield* tools.send({ command: 'didCompleteConnection' });
             const { load, debug } = yield* tools.loaded(39, 'session-one');
             assert.deepStrictEqual([debug.clientId, debug.message], [39, { command: 'Plugin', action: 'debug', pluginSessionId: 'session-one' }]);
             yield* tools.logged('ws://127.0.0.1:9999/debug');
+            yield* tools.send({ command: 'hostAppLog', details: { level: 'error', message: 'no document is open', appInfo: PHOTOSHOP } });
+            assert.include(yield* tools.logged('no document is open'), 'ERROR');
             yield* tools.stop;
             const unload = yield* tools.next;
             assert.deepStrictEqual([unload.clientId, unload.message], [39, { command: 'Plugin', action: 'unload', pluginSessionId: 'session-one' }]);
@@ -112,7 +114,7 @@ it.layer(layer, { excludeTestServices: true })('serveUxp', (suite) => {
     );
 
     suite.effect(
-        'reloads the latest session on each change to the manifest, and on no other change',
+        'reloads the session of the load once per build, whatever session a reload answers, and on no other change',
         Effect.fnUntraced(function* () {
             const tools = yield* developerTools();
             const path = yield* Path.Path;
@@ -120,18 +122,17 @@ it.layer(layer, { excludeTestServices: true })('serveUxp', (suite) => {
             yield* tools.loaded(39, 'session-one');
             yield* tools.change({ _tag: 'Update', path: path.join(tools.plugin, 'main.js') });
             yield* tools.change({ _tag: 'Remove', path: path.join(tools.plugin, UxpManifest.file) });
-            yield* tools.change({ _tag: 'Update', path: path.join(tools.plugin, UxpManifest.file) });
-            const first = yield* tools.next;
-            yield* tools.send({ command: 'reply', requestId: first.requestId, pluginSessionId: 'session-two' });
-            yield* tools.change({ _tag: 'Update', path: path.join(tools.plugin, UxpManifest.file) });
-            const second = yield* tools.next;
-            assert.deepStrictEqual(
-                [first.message, second.message],
-                [
-                    { command: 'Plugin', action: 'reload', pluginSessionId: 'session-one' },
-                    { command: 'Plugin', action: 'reload', pluginSessionId: 'session-two' },
-                ],
+            const built = { _tag: 'Update', path: path.join(tools.plugin, UxpManifest.file) } as const;
+            const reloads = yield* Effect.forEach([{}, { pluginSessionId: 'session-two' }, {}], (answer) =>
+                Effect.gen(function* () {
+                    yield* Effect.all([tools.change(built), tools.change(built)]);
+                    const { requestId, message } = yield* tools.next;
+                    yield* tools.send({ command: 'reply', requestId, ...answer });
+                    yield* tools.logged('reloaded in Photoshop');
+                    return message;
+                }),
             );
+            assert.deepStrictEqual(reloads, Array.replicate({ command: 'Plugin', action: 'reload', pluginSessionId: 'session-one' }, 3));
         }),
     );
 

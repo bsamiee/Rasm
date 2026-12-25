@@ -17,6 +17,7 @@ const Json = Schema.fromJsonString(Schema.Json);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeNames = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ name: Schema.String })) })));
 const registryFile = (app: UxpManifest['host']['app']) => `${ADOBE}/UXP/PluginsInfo/v1/${app}.json`;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -60,6 +61,18 @@ it.layer(layer)('UxpPackage.planInstall', (suite) => {
                 },
                 [at(registryFile('ID'))]: { plugins: [{ ...installed, status: 'enabled', hostMinVersion: '20.0.0' }] },
             });
+        }),
+    );
+
+    suite.effect(
+        'registers a plug-in with a name in several languages by its default one',
+        Effect.fnUntraced(function* () {
+            const home = yield* temporaryFolder({});
+            const { registries } = yield* UxpPackage.planInstall({ ...manifest, name: { default: 'Tones', de: 'Töne' } }).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }));
+            assert.deepStrictEqual(
+                registries.map(({ text }) => decodeNames(text)),
+                [{ plugins: [{ name: 'Tones' }] }, { plugins: [{ name: 'Tones' }] }],
+            );
         }),
     );
 
