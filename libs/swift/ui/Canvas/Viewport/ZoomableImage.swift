@@ -155,7 +155,7 @@ public struct ZoomableImage: View {
         let schedule: AnimationTimelineSchedule = .animation(minimumInterval: renderActivity.frameInterval, paused: zoom == nil || !animates)
         let canvas = TimelineView(schedule) { timeline in
             InfiniteCanvas(
-                viewport: Binding(get: { viewport }, set: receiveCanvasViewport), contentBounds: imageBounds, fit: fit, rubberBand: .standard,
+                viewport: Binding(get: { viewport }, set: receiveCanvasViewport), contentBounds: imageBounds, fit: fit, rubberBand: .standard, navigation: .pointer,
                 onNavigation: {
                     focused = true
                     zoom = nil
@@ -179,20 +179,14 @@ public struct ZoomableImage: View {
                 return Command(controls.id, controls.title, systemImage: controls.symbol, shortcut: shortcuts.window[action], isEnabled: canPerform(action)) { perform(action) }
             }
         }.onKeyPress { event in
-            switch shortcuts.action(for: event) {
+            switch shortcuts.action(for: event.key, event.modifiers) {
             case let action? where canPerform(action):
                 perform(action)
                 return .handled
             default: return .ignored
             }
         }
-        return keyboard.accessibilityValue(Text(Double(viewport.scale), format: .percent)).accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: perform(.zoomIn)
-            case .decrement: perform(.zoomOut)
-            @unknown default: break
-            }
-        }.accessibilityAction(named: Text("Zoom to Fit", bundle: .module)) { perform(.fit) }.onChange(of: input, initial: true, reconcile).onChange(of: animates) { _, animated in
+        return keyboard.environment(\.canvasStyle.zoomStepFactor, stepFactor).onChange(of: input, initial: true, reconcile).onChange(of: animates) { _, animated in
             switch (isEnabled, animated, zoom.take()) {
             case (true, false, let active?): applyZoom(active.spring.targetScale, at: active.spring.anchor, fits: active.fits)
             case (true, true, let active?): zoom = active

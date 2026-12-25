@@ -129,4 +129,9 @@ struct CanvasViewportTests {
         expectNoDifference(snapping.target(near: CGPoint(x: 109, y: 100), in: .identity, retaining: firstID)?.key, firstID)
         expectNoDifference(snapping.target(near: CGPoint(x: 113, y: 100), in: .identity, retaining: firstID)?.key, secondID)
     }
+
+    @Test(
+        arguments: [("+", .numericPad, .zoomIn), ("-", [.numericPad, .capsLock], .zoomOut), ("0", .numericPad, .fit), ("=", .capsLock, .zoomIn), ("0", .command, nil)]
+            as [(Character, EventModifiers, CanvasZoomAction?)]) func zoomKeysWorkOnTheKeypadAndWithCapsLock(_ key: Character, _ modifiers: EventModifiers, _ action: CanvasZoomAction?)
+    { expectNoDifference(CanvasZoomShortcuts().action(for: KeyEquivalent(key), modifiers), action) }
 }

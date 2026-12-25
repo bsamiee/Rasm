@@ -330,6 +330,7 @@ public struct GraphEdge<Label: View>: View {
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
     @Environment(\.canvasPlacementViewport) private var viewport
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var isHovered = false
 
     private let source: Source
@@ -413,9 +414,9 @@ public struct GraphEdge<Label: View>: View {
             case (nil, true): edgeStyle.selectedDash(at: strokeWidth)
             case (nil, false): dash
             }
-        let interactivePath = resolved.path.stroke(ink, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(resolved.path.stroke(style: StrokeStyle(lineWidth: hitWidth))).onHoverIntent {
-            admitted in isHovered = admitted
-        }.pointerStyle(isEnabled && !suppressesPointerHover && action != nil ? .link : nil)
+        let interactivePath = resolved.path.stroke(ink, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(
+            resolved.path.stroke(style: StrokeStyle(lineWidth: hitWidth))
+        ).onHoverIntent { admitted in isHovered = admitted }.pointerStyle(isEnabled && !suppressesPointerHover && action != nil ? .link : nil)
 
         ZStack {
             switch action {
@@ -425,8 +426,8 @@ public struct GraphEdge<Label: View>: View {
                 ).accessibilityAddTraits(isSelected ? .isSelected : [])
             case nil: interactivePath.allowsHitTesting(false).accessibilityHidden(resolved.failure == nil).accessibilityLabel(resolved.failure.map { Text($0.label) } ?? Text(verbatim: ""))
             }
-            resolved.anchor.map { label.position($0) }
-        }.layoutDirectionBehavior(.fixed)
+            resolved.anchor.map { label.environment(\.layoutDirection, layoutDirection).position($0) }
+        }.environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -525,7 +526,8 @@ public enum GraphEdgeRouter: Sendable {
             do throws(GraphRouteFailure) {
                 let completed = try legs.map { leg throws(GraphRouteFailure) in
                     try shortestOrthogonalLeg(
-                        from: leg.0, to: leg.1, obstacles: inflated, searchMargin: request.edgeStyle.routingMargin, bendPenalty: clearance * 2, steps: max(1, request.edgeStyle.maximumRouteSteps / legs.count))
+                        from: leg.0, to: leg.1, obstacles: inflated, searchMargin: request.edgeStyle.routingMargin, bendPenalty: clearance * 2,
+                        steps: max(1, request.edgeStyle.maximumRouteSteps / legs.count))
                 }
                 let waypoints = collapseCollinear([request.start] + completed.joined() + [request.end], preserving: Set(request.relays + [exit, entry]))
                 let styled = buildRoute(waypoints: waypoints, request: request, cornerRadius: cornerRadius, curvature: 0, smooth: smooth)
@@ -549,8 +551,7 @@ public enum GraphEdgeRouter: Sendable {
         return obstacles.contains { obstacle in obstacle.intersects(overlap) && region.intersects(Path(obstacle).cgPath) }
     }
 
-    private static func shortestOrthogonalLeg(from start: CGPoint, to end: CGPoint, obstacles: [CGRect], searchMargin: CGFloat, bendPenalty: CGFloat, steps: Int) throws(GraphRouteFailure)
-        -> [CGPoint]
+    private static func shortestOrthogonalLeg(from start: CGPoint, to end: CGPoint, obstacles: [CGRect], searchMargin: CGFloat, bendPenalty: CGFloat, steps: Int) throws(GraphRouteFailure) -> [CGPoint]
     {
         let search = GraphRouteRequest.bounds(of: [start, end]).insetBy(dx: -searchMargin, dy: -searchMargin)
         let nearby = obstacles.filter { $0.intersects(search) }
@@ -569,9 +570,9 @@ public enum GraphEdgeRouter: Sendable {
         }
     }
 
-    private static func runOrthogonalSearch(xs: [CGFloat], ys: [CGFloat], start: (Int, Int), goal: (Int, Int), obstacles: [CGRect], bendPenalty: CGFloat, steps: Int) -> Result<
-        [CGPoint], GraphRouteFailure
-    > {
+    private static func runOrthogonalSearch(
+        xs: [CGFloat], ys: [CGFloat], start: (Int, Int), goal: (Int, Int), obstacles: [CGRect], bendPenalty: CGFloat, steps: Int
+    ) -> Result<[CGPoint], GraphRouteFailure> {
         let origin = GridState(ix: start.0, iy: start.1, direction: .unspecified)
         let first = FrontierNode(state: origin, gCost: 0, fCost: manhattan(xs[start.0], ys[start.1], xs[goal.0], ys[goal.1]), bends: 0)
         let seed = (open: Heap([first]), best: [origin: CGFloat.zero], parent: [GridState: GridState]())

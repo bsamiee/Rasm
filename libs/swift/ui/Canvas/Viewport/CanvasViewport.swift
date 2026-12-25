@@ -92,7 +92,9 @@ public struct CanvasZoomShortcuts: Sendable {
         self.focused = focused
     }
 
-    func action(for press: KeyPress) -> CanvasZoomAction? { CanvasZoomAction.allCases.first { action in focused[action]?.contains { $0.key == press.key && $0.modifiers == press.modifiers } == true } }
+    func action(for key: KeyEquivalent, _ modifiers: EventModifiers) -> CanvasZoomAction? {
+        CanvasZoomAction.allCases.first { action in focused[action]?.contains { shortcut in shortcut.key == key && [modifiers, modifiers.chord].contains(shortcut.modifiers) } == true }
+    }
 }
 
 public struct CanvasViewport: Equatable, Sendable {
@@ -469,5 +471,7 @@ enum CanvasWheelMode: Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EventModifiers { var chord: Self { intersection([.shift, .control, .option, .command]) } }
 
 extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace { public static var canvasViewport: Self { .named(CanvasCoordinateSpace.viewport) } }

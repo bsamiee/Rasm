@@ -111,7 +111,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
 
         ZStack(alignment: .bottomTrailing) {
             InfiniteCanvas(
-                viewport: $viewport, contentBounds: contentBounds, limits: limits, fit: requestedFit ?? CanvasFit(margin: theme.spacing.lg, followsContent: false), navigation: .all,
+                viewport: $viewport, contentBounds: contentBounds, limits: limits, fit: requestedFit ?? CanvasFit(margin: theme.spacing.lg, followsContent: false),
                 onSelection: { _ in
                     model.setSelection([])
                     model.setSelectedEdges([])

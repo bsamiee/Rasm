@@ -21,8 +21,8 @@ public struct CanvasNavigation: OptionSet, Sendable {
     public static let rotate = Self(rawValue: 1 << 2)
     public static let wheel = Self(rawValue: 1 << 3)
     public static let keyboard = Self(rawValue: 1 << 4)
-    public static let standard: Self = [.pan, .magnify, .rotate, .wheel]
-    public static let all: Self = [.standard, .keyboard]
+    public static let pointer: Self = [.pan, .magnify, .rotate, .wheel]
+    public static let standard: Self = [.pointer, .keyboard]
 
     public let rawValue: UInt8
 
@@ -174,6 +174,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private let contentBounds: CGRect?
     private let limits: CanvasLimits
@@ -265,9 +266,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { timeline in
             let displayed = contentViewport
             let requested = activeViewport
-            CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map(content) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).environment(
-                \.canvasLimits, limits
-            ).background {
+            CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map { viewport in content(viewport).environment(\.layoutDirection, layoutDirection) } }.environment(
+                \.canvasPlacementViewport, displayed
+            ).environment(\.canvasFit, fit).environment(\.canvasLimits, limits).background {
                 Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
                     .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
                 ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
@@ -276,39 +277,40 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 advanceInertia(at: now)
                 advanceZoomFlight(at: now)
             }
-        }.coordinateSpace(.canvasViewport).layoutDirectionBehavior(.fixed).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).focusable(canNavigateWithKeyboard, interactions: .edit)
-            .focused($focused).onKeyPress { handleKey($0) }.accessibilityValue(Text(Double(viewport.scale), format: .percent)).accessibilityAdjustableAction { direction in
-                switch (canNavigateWithKeyboard && navigation.contains(.magnify), direction) {
-                case (true, .increment): triggerZoomAction(.zoomIn)
-                case (true, .decrement): triggerZoomAction(.zoomOut)
-                default: break
-                }
-            }.accessibilityActions {
-                ForEach(canNavigateWithKeyboard ? CanvasZoomAction.allCases.filter { action in action.isAvailable(in: navigation) && target(for: action) != viewport } : [], id: \.self) { action in
-                    Button(action.controls.title) { triggerZoomAction(action) }
-                }
-            }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) { _, scale in
-                resize(to: viewport.viewportSize, backingScale: scale)
-            }.onChange(of: contentBounds) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: fit) { resize(to: viewport.viewportSize, backingScale: displayScale) }
-            .onChange(of: limits) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture)
-            .onChange(of: allowsInertia) { _, allowed in
-                switch inertia {
-                case .some where !allowed: cancelInertia()
-                default: break
-                }
-            }.onChange(of: allowsAnimatedZoom) { _, allowed in
-                switch (allowed, zoomFlight.take()) {
-                case (false, let flight?): viewport = flight.targetViewport
-                case (true, let flight?): zoomFlight = flight
-                case (_, nil): break
-                }
-            }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.observeWindow(onEvent: { event, state in
-                switch event {
-                case .willResignActive, .resignedKey, .willClose, .willMiniaturize, .willBeginSheet: cancelNavigation()
-                case .changedOcclusion where state.isOccluded: cancelNavigation()
-                default: break
-                }
-            }).onDisappear(perform: cancelNavigation)
+        }.coordinateSpace(.canvasViewport).environment(\.layoutDirection, .leftToRight).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).focusable(
+            canNavigateWithKeyboard, interactions: .edit
+        ).focused($focused).onKeyPress { handleKey($0) }.accessibilityValue(Text(Double(viewport.scale), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: triggerZoomAction(.zoomIn)
+            case .decrement: triggerZoomAction(.zoomOut)
+            @unknown default: break
+            }
+        }.accessibilityZoomAction { gesture in triggerZoomAction(gesture.direction == .zoomIn ? .zoomIn : .zoomOut, at: gesture.point) }.accessibilityScrollAction(turnPage).accessibilityActions {
+            ForEach(navigable ? CanvasZoomAction.allCases.filter { action in target(for: action) != viewport } : [], id: \.self) { action in Button(action.controls.title) { triggerZoomAction(action) }
+            }
+        }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) { _, scale in
+            resize(to: viewport.viewportSize, backingScale: scale)
+        }.onChange(of: contentBounds) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: fit) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(
+            of: limits
+        ) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: allowsInertia) {
+            _, allowed in
+            switch inertia {
+            case .some where !allowed: cancelInertia()
+            default: break
+            }
+        }.onChange(of: allowsAnimatedZoom) { _, allowed in
+            switch (allowed, zoomFlight.take()) {
+            case (false, let flight?): viewport = flight.targetViewport
+            case (true, let flight?): zoomFlight = flight
+            case (_, nil): break
+            }
+        }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.observeWindow(onEvent: { event, state in
+            switch event {
+            case .willResignActive, .resignedKey, .willClose, .willMiniaturize, .willBeginSheet: cancelNavigation()
+            case .changedOcclusion where state.isOccluded: cancelNavigation()
+            default: break
+            }
+        }).onDisappear(perform: cancelNavigation)
     }
 
     private func resize(to size: CGSize, backingScale: CGFloat) { viewport = viewport.resized(to: size, backingScale: backingScale, contentBounds: contentBounds, limits: limits, fit: fit) }
@@ -549,7 +551,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     // --- [COMMANDS]
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
-        switch (canNavigateWithKeyboard, key.key, shortcuts.action(for: key)) {
+        switch (canNavigateWithKeyboard, key.key, shortcuts.action(for: key.key, key.modifiers)) {
         case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil || zoomFlight != nil:
             cancelNavigation()
             return .handled
@@ -557,7 +559,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         case (true, .home, _) where drag == nil:
             let homeTarget = contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
             return navigate(to: homeTarget.constrained(to: region)) ? .handled : .ignored
-        case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: [.shift, .numericPad]):
+        case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.chord.isSubset(of: .shift):
             let multiplier: CGFloat = key.modifiers.contains(.shift) ? 5 : 1
             let line = wheelPolicy.panPointsPerLine
             let translation: CGSize? =
@@ -573,12 +575,25 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         }
     }
 
-    private func target(for action: CanvasZoomAction) -> CanvasViewport {
-        action.applying(to: zoomFlight?.targetViewport ?? viewport, content: contentBounds, limits: limits, fit: fit, step: canvasStyle.zoomStepFactor)
+    private func turnPage(toward edge: SwiftUI.Edge) {
+        let page = viewport.viewportSize
+        let travel: CGSize =
+            switch edge {
+            case .top: CGSize(width: 0, height: page.height)
+            case .bottom: CGSize(width: 0, height: -page.height)
+            case .leading: CGSize(width: page.width, height: 0)
+            case .trailing: CGSize(width: -page.width, height: 0)
+            }
+        navigate(to: navigation.contains(.pan) ? stepped(toward: viewport.translated(by: travel)) : viewport)
     }
 
-    @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction) -> Bool {
-        let destination = target(for: action)
+    private func target(for action: CanvasZoomAction, at anchor: CGPoint? = nil) -> CanvasViewport {
+        action.isAvailable(in: navigation)
+            ? action.applying(to: zoomFlight?.targetViewport ?? viewport, content: contentBounds, limits: limits, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor) : viewport
+    }
+
+    @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction, at anchor: CGPoint? = nil) -> Bool {
+        let destination = target(for: action, at: anchor)
         let animates = allowsAnimatedZoom && destination != viewport && destination.scale != viewport.scale
         switch (action, animates) {
         case (.zoomIn, true), (.zoomOut, true), (.fit, true):
@@ -588,8 +603,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 case let active?: active.spring.logVelocity(at: max(0, now - active.startedAt))
                 case nil: 0
                 }
-            let anchor = viewport.fixedPoint(scalingTo: destination)
-            switch LogZoomSpring(startScale: viewport.scale, targetScale: destination.scale, anchor: anchor, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) {
+            let center = viewport.fixedPoint(scalingTo: destination)
+            switch LogZoomSpring(startScale: viewport.scale, targetScale: destination.scale, anchor: center, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) {
             case let spring? where spring.settlingDuration > 0:
                 inertia = nil
                 wheel = nil
@@ -846,11 +861,8 @@ public struct CanvasZoomControls: View {
                         case nil: EmptyView()
                         }
                         ForEach(Array(validPresets.uniqued()), id: \.self) { scale in
-                            Button {
-                                viewport = viewport.transformed(to: scale, anchoredAt: center).constrained(to: (limits ?? inheritedLimits).region(around: contentBounds), in: bounds)
-                            } label: {
-                                Text(Double(scale), format: .percent)
-                            }
+                            let target = viewport.transformed(to: scale, anchoredAt: center).constrained(to: (limits ?? inheritedLimits).region(around: contentBounds), in: bounds)
+                            Toggle(isOn: Binding(get: { viewport.scale == target.scale }, set: { _ in viewport = target })) { Text(Double(scale), format: .percent.precision(.fractionLength(0...1))) }
                         }
                     } label: {
                         level

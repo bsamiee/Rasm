@@ -271,10 +271,10 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     // --- [PRESENTATION]
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: handleAlignment) { movementHandle }.layoutDirectionBehavior(.fixed).canvasPlacement(.point(displayedPosition, anchor: anchor)).onChange(of: canMove ? position : nil)
-        { movement = activeDrag.map(Movement.dragging) ?? movement.cancelled }.onChange(of: placementContext) { _, updated in
-            movement = updated.flatMap { context in activeDrag.map { .dragging($0.projecting(at: $0.pointer, in: context)) } } ?? movement.cancelled
-        }.onChange(of: handleFocused) { _, focused in movement = focused ? movement : movement.cancelled }.onDisappear { movement = .idle }
+        content.overlay(alignment: handleAlignment) { movementHandle }.canvasPlacement(.point(displayedPosition, anchor: anchor)).onChange(of: canMove ? position : nil) {
+            movement = activeDrag.map(Movement.dragging) ?? movement.cancelled
+        }.onChange(of: placementContext) { _, updated in movement = updated.flatMap { context in activeDrag.map { .dragging($0.projecting(at: $0.pointer, in: context)) } } ?? movement.cancelled }
+            .onChange(of: handleFocused) { _, focused in movement = focused ? movement : movement.cancelled }.onDisappear { movement = .idle }
     }
 
     private var movementHandle: some View {
@@ -282,11 +282,11 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
             Drag.Configuration(minimumDistance: canvasStyle.handleDragMinimumDistance, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove,
             onTransition: handleDragTransition
         ).onKeyPress(keys: Set(Self.nudges.map(\.key)).union([.escape])) { press in
-            switch (press.key, press.modifiers, Self.nudges.first { nudge in nudge.key == press.key }) {
+            switch (press.key, press.modifiers.chord, Self.nudges.first { nudge in nudge.key == press.key }) {
             case (.escape, _, _) where activeDrag != nil:
                 movement = movement.cancelled
                 return .handled
-            case (_, let modifiers, let command?) where modifiers.isSubset(of: [.shift, .numericPad]):
+            case (_, let modifiers, let command?) where modifiers.isSubset(of: .shift):
                 let multiplier: CGFloat = modifiers.contains(.shift) ? 10 : 1
                 return nudge(by: command.direction, multiplier: multiplier) ? .handled : .ignored
             default: return .ignored
