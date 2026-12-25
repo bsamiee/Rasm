@@ -2,6 +2,7 @@ import { join, posix, resolve } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
+import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, Semaphore, SemVer, Struct, UndefinedOr } from 'effect';
@@ -131,7 +132,7 @@ const upgrade = executor(
                     const candidates = Option.match(bounds, { onNone: () => Record.toEntries(distTags), onSome: (held) => (held[registry] ?? []).map((text) => ['supported', text] as const) });
                     const newer = candidates
                         .flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })))
-                        .filter((head) => releaseOrder(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published))
+                        .filter((head) => releaseOrder(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published) && (Option.isSome(bounds) || Option.isSome(newestRelease([{ version, published }, head], version))))
                         .toSorted(Order.flip(releaseOrder));
                     const head = yield* Effect.findFirst(
                         newer,

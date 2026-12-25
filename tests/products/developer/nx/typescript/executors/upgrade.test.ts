@@ -31,6 +31,7 @@ const it = Workspace.it.extend('upgraded', ({ workspace }) => async (file: typeo
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
+    { held: 'stable pin against a later build named by its commit', name: 'next', pin: '4.0.0', tags: { latest: '4.0.0', canary: '4.1.0-canary.a2d21d2' }, time: { '4.0.0': '2026-10-09T20:23:49.939Z', '4.1.0-canary.a2d21d2': '2026-11-20T08:21:41.941Z' } },
     { held: 'stable pin against prerelease head of higher release published before it', name: 'embla-carousel', pin: '1.22.1', tags: { latest: '1.22.1', nightly: '3.0.0-nightly-2691598d3-261008' }, time: { '1.22.1': '2026-10-09T20:23:49.939Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:47.605Z' } },
     { held: 'prerelease pin against stable head of lower release published after it', name: 'vitest', pin: '11.0.0-beta.3', tags: { latest: '10.6.8', next: '11.0.0-beta.3' }, time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' } },
 ])('holds $name at $pin, a $held, touching neither the catalog nor the lockfile', async ({ name, pin, tags, time }, { workspace, upgraded }) => {
