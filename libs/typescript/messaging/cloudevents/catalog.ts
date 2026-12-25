@@ -1,4 +1,4 @@
-import { Data, Effect, type JsonSchema, Option, Record, Result, Schema, type SchemaAST, UndefinedOr } from 'effect';
+import { Data, Effect, flow, type JsonSchema, Option, Record, Result, Schema, type SchemaAST } from 'effect';
 import type { SecureRandom } from 'effect/crypto';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
@@ -13,17 +13,16 @@ interface Definition {
     readonly datacontenttype?: string;
     readonly dataschema?: string;
 }
-
 type Payload<D extends Definition> = D extends { readonly data: infer S extends Schema.Top } ? S['Type'] : unknown;
 type Decoded<D extends Definition> = D extends Definition ? { readonly event: CloudEvent<Payload<D>>; readonly data: Payload<D>; readonly extensions: D extends { readonly extensions: Extension<infer S> } ? S['Type'] : CloudEvent['extensions'] } : never;
-type Input = Omit<Parameters<typeof CloudEvent.of>[0], 'id' | 'source' | 'data' | 'extensions'> & { readonly id?: string | undefined; readonly source?: string | undefined; readonly data?: unknown; readonly extensions?: unknown };
+type Input = Omit<Parameters<typeof CloudEvent.create>[0], 'source' | 'data' | 'extensions'> & { readonly source?: string | undefined; readonly data?: unknown; readonly extensions?: unknown };
 type CatalogInput<D extends Record.ReadonlyRecord<string, Definition>> = Omit<Input, 'type' | 'data' | 'extensions'> &
     {
         readonly [K in keyof D & string]: { readonly type: K; readonly extensions?: Decoded<D[K]>['extensions'] | undefined } & (undefined extends Payload<D[K]> ? { readonly data?: Payload<D[K]> } : Pick<Decoded<D[K]>, 'data'>);
     }[keyof D & string];
 
 class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Definition>> extends Data.Class<{ readonly definitions: Definitions }> {
-    readonly #codecs = Record.map(this.definitions, ({ data = Schema.Unknown, extensions, ...defaults }: Definition) => ({ defaults, extensions, schema: data, construct: Schema.decodeUnknownResult(Schema.toType(data)), decode: Schema.decodeUnknownResult(data), encode: Schema.encodeUnknownResult(data) }));
+    readonly #codecs = Record.map(this.definitions, ({ data = Schema.Unknown, extensions, ...defaults }: Definition) => ({ defaults, data: codec('data', data), extensions: codec('extensions', extensions?.schema ?? CloudEvent.fields.extensions) }));
 
     #codec(type: string) {
         return Result.fromOption(Record.get(this.#codecs, type), unknownType(type));
@@ -31,20 +30,16 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
 
     #fields(input: Input) {
         return Result.gen(this, function* () {
-            const { construct, extensions, defaults } = yield* this.#codec(input.type);
-            const source = yield* Result.fromOption(Option.fromUndefinedOr(input.source ?? defaults.source), CloudEventError.from({ _tag: 'Malformed' }, 'source'));
-            return {
-                ...defaults,
-                ...input,
-                source,
-                data: Option.fromUndefinedOr(yield* Result.mapError(construct(input.data), malformedData)),
-                extensions: yield* UndefinedOr.match(extensions, { onUndefined: () => Result.mapError(decodeExtensions(input.extensions ?? {}), CloudEventError.from({ _tag: 'Malformed' }, 'extensions')), onDefined: (extension) => extension.encode(input.extensions ?? {}) }),
-            };
+            const { defaults, data, extensions } = yield* this.#codec(input.type);
+            const source = yield* Result.fromNullishOr(input.source ?? defaults.source, CloudEventError.from({ _tag: 'Malformed' }, 'source'));
+            return { ...defaults, ...input, source, data: Option.fromUndefinedOr(yield* data.make(input.data)), extensions: yield* extensions.encode(input.extensions ?? {}) };
         });
     }
 
-    make<const Event extends CatalogInput<Definitions> & { readonly id: string }>(input: Event): Result.Result<CloudEvent<Payload<Definitions[Event['type']]>>, CloudEventError>;
-    make(input: Input & { readonly id: string }): Result.Result<CloudEvent, CloudEventError> {
+    // --- [CONSTRUCTION]
+
+    of<const Event extends CatalogInput<Definitions> & { readonly id: string }>(input: Event): Result.Result<CloudEvent<Payload<Definitions[Event['type']]>>, CloudEventError>;
+    of(input: Input & { readonly id: string }): Result.Result<CloudEvent, CloudEventError> {
         return Result.flatMap(this.#fields(input), (fields) => CloudEvent.of({ ...fields, id: input.id }));
     }
 
@@ -53,26 +48,27 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
         return this.#fields(input).pipe(Effect.fromResult, Effect.flatMap(CloudEvent.create));
     }
 
+    // --- [EVENTS]
+
+    is(event: CloudEvent): event is CloudEvent<Payload<Definitions[keyof Definitions]>> {
+        return Option.exists(Record.get(this.#codecs, event.type), ({ data, extensions }) => data.is(Option.getOrUndefined(event.data)) && Result.isSuccess(extensions.decode(event.extensions)));
+    }
+
     decode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<Decoded<Definitions[keyof Definitions]>, CloudEventError>;
     decode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<{ readonly event: CloudEvent; readonly data: unknown; readonly extensions: unknown }, CloudEventError> {
         return Result.gen(this, function* () {
-            const { decode, extensions } = yield* this.#codec(event.type);
-            const data = yield* Result.mapError(decode(Option.getOrUndefined(event.data), options), malformedData);
-            return { event: yield* event.with({ data: Option.fromUndefinedOr(data) }), data, extensions: yield* extensions?.read(event) ?? Result.succeed(event.extensions) };
+            const codecs = yield* this.#codec(event.type);
+            const data = yield* codecs.data.decode(Option.getOrUndefined(event.data), options);
+            return { event: yield* event.with({ data: Option.fromUndefinedOr(data) }), data, extensions: yield* codecs.extensions.decode(event.extensions, options) };
         });
     }
 
     encode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<CloudEvent, CloudEventError> {
         return Result.gen(this, function* () {
-            const { encode, extensions } = yield* this.#codec(event.type);
-            const value = yield* Result.mapError(encode(Option.getOrUndefined(event.data), options), malformedData);
-            const encoded = yield* event.with({ data: Option.fromUndefinedOr(value) });
-            return yield* extensions?.read(encoded).pipe(Result.flatMap((values) => extensions.write(values)(encoded))) ?? Result.succeed(encoded);
+            const { data, extensions } = yield* this.#codec(event.type);
+            const written = yield* Result.flatMap(extensions.decode(event.extensions, options), (values) => extensions.encode(values, options));
+            return yield* event.with({ data: Option.fromUndefinedOr(yield* data.encode(Option.getOrUndefined(event.data), options)), extensions: { ...event.extensions, ...written } });
         });
-    }
-
-    is(event: CloudEvent): event is CloudEvent<Payload<Definitions[keyof Definitions]>> {
-        return Option.exists(Record.get(this.#codecs, event.type), ({ construct, extensions }) => Result.isSuccess(construct(Option.getOrUndefined(event.data))) && (extensions === undefined || Result.isSuccess(extensions.read(event))));
     }
 
     handle<Handlers extends { readonly [K in keyof Definitions & string]: (decoded: Decoded<Definitions[K]>) => Effect.Effect<unknown, unknown, unknown> }>(
@@ -80,24 +76,27 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
         options?: SchemaAST.ParseOptions,
     ): (event: CloudEvent) => Effect.Effect<Effect.Success<ReturnType<Handlers[keyof Definitions & string]>>, Effect.Error<ReturnType<Handlers[keyof Definitions & string]>> | CloudEventError, Effect.Services<ReturnType<Handlers[keyof Definitions & string]>>>;
     handle<A, E, R>(handlers: Record.ReadonlyRecord<string, (decoded: unknown) => Effect.Effect<A, E, R>>, options?: SchemaAST.ParseOptions): (event: CloudEvent) => Effect.Effect<A, E | CloudEventError, R> {
-        return (event) =>
-            this.decode(event, options).pipe(
-                Effect.fromResult,
-                Effect.flatMap((decoded) => Effect.fromOption(Record.get(handlers, event.type), unknownType(event.type)).pipe(Effect.flatMap((handle) => handle(decoded)))),
-            );
+        return Effect.fnUntraced({ self: this }, function* (event) {
+            const decoded = yield* Effect.fromResult(this.decode(event, options));
+            const handler = yield* Effect.fromOption(Record.get(handlers, event.type), unknownType(event.type));
+            return yield* handler(decoded);
+        });
     }
 
     jsonSchemas(options?: Schema.ToJsonSchemaOptions): Record.ReadonlyRecord<keyof Definitions & string, JsonSchema.Document<'draft-2020-12'>>;
     jsonSchemas(options?: Schema.ToJsonSchemaOptions): Record.ReadonlyRecord<string, JsonSchema.Document<'draft-2020-12'>> {
-        return Record.map(this.#codecs, ({ schema }) => Schema.toJsonSchemaDocument(schema, options));
+        return Record.map(this.definitions, ({ data = Schema.Unknown }: Definition) => Schema.toJsonSchemaDocument(data, options));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeExtensions = Schema.decodeUnknownResult(CloudEvent.fields.extensions);
-const malformedData = CloudEventError.from({ _tag: 'Malformed' }, 'data');
 const unknownType = (type: string) => CloudEventError.from({ _tag: 'UnknownEventType' }, type);
+
+const codec = <I>(subject: string, schema: Schema.ConstraintCodec<unknown, I, never, never>) => {
+    const checked = <Arguments extends readonly unknown[], A>(run: (...input: Arguments) => Result.Result<A, unknown>) => flow(run, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, subject)));
+    return { is: Schema.is(schema), make: checked(Schema.decodeUnknownResult(Schema.toType(schema))), decode: checked(Schema.decodeUnknownResult(schema)), encode: checked(Schema.encodeUnknownResult(schema)) };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

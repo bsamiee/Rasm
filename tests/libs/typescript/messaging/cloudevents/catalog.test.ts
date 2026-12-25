@@ -18,8 +18,8 @@ const catalog = new EventCatalog({ definitions: { 'order.placed': { source: '/or
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.prop('applies catalog defaults, validates typed data, and encodes it to the declared wire schema', { quantity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) }, ({ quantity }) => {
-    const event = Result.getOrThrow(catalog.make({ type: 'order.placed', id: 'order-17', data: { quantity, sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' } }));
-    assert.deepStrictEqual(event.attributes, { specversion: '1.0', type: 'order.placed', id: 'order-17', source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', partitionkey: 'region-7' });
+    const event = Result.getOrThrow(catalog.of({ type: 'order.placed', id: 'order-17', data: { quantity, sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' } }));
+    assert.deepStrictEqual(event.attributes(), { specversion: '1.0', type: 'order.placed', id: 'order-17', source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', partitionkey: 'region-7' });
     assertSome(event.data, { quantity, sku: 'SKU-39' });
     assert.strictEqual(catalog.is(event), true);
     const wire = Result.getOrThrow(catalog.encode(event));
@@ -38,12 +38,12 @@ it.effect(
 );
 
 it('explicit source overrides catalog defaults', () => {
-    const event = Result.getOrThrow(catalog.make({ type: 'order.placed', id: 'order-17', source: '/orders/import', data: { quantity: 3, sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' } }));
+    const event = Result.getOrThrow(catalog.of({ type: 'order.placed', id: 'order-17', source: '/orders/import', data: { quantity: 3, sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' } }));
     assert.strictEqual(event.source, '/orders/import');
 });
 
 it('requires explicit source when the definition omits it', () => {
-    const failure = catalog.make({ type: 'order.cancelled', id: 'order-17', data: { reason: 'out of stock' } }).pipe(Result.getFailure, Option.getOrThrow);
+    const failure = catalog.of({ type: 'order.cancelled', id: 'order-17', data: { reason: 'out of stock' } }).pipe(Result.getFailure, Option.getOrThrow);
     assert.strictEqual(failure.reason._tag, 'Malformed');
     assert.strictEqual(failure.subject, 'source');
 });
@@ -51,7 +51,7 @@ it('requires explicit source when the definition omits it', () => {
 it.each([
     { type: 'order.unknown', data: { quantity: '3', sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' }, reason: 'UnknownEventType', subject: 'order.unknown' },
     { type: 'order.placed', data: { quantity: 'wrong', sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' }, reason: 'Malformed', subject: 'data' },
-    { type: 'order.placed', data: { quantity: '3', sku: 'SKU-39' }, extensions: {}, reason: 'Malformed', subject: 'partitionkey' },
+    { type: 'order.placed', data: { quantity: '3', sku: 'SKU-39' }, extensions: {}, reason: 'Malformed', subject: 'extensions' },
 ])('refuses $reason in $subject during catalog decode', ({ type, data, extensions, reason, subject }) => {
     const event = CloudEvent.make({ id: 'order-17', source: '/orders', type, data: Option.some(data), extensions });
     const failure = catalog.decode(event).pipe(Result.getFailure, Option.getOrThrow);

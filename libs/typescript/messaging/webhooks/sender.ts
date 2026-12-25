@@ -1,5 +1,4 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_SEND, METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { Egress } from '@rasm/http/policy/egress';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { type Array, Cause, Context, Duration, Effect, Metric, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
@@ -9,6 +8,7 @@ import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClie
 import type { CircuitBreaker } from 'effect/persistence';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
+import { Validation } from '#/validation';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,10 +49,10 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
 }
 
 const Timeout = Schema.Duration.check(Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero));
-const Settings = Schema.Struct({ timeout: Timeout.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(HttpBinding.Origin) });
+const Settings = Schema.Struct({ timeout: Timeout.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(Validation.Origin) });
 const Overrides = Schema.Struct({ timeout: Schema.optional(Timeout) });
 const Verification = Schema.Struct({ ...Overrides.fields, challenge: Schema.optional(Schema.NonEmptyString) });
-const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(HttpBinding.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
+const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(Validation.Origin), rate: Schema.optional(Validation.RequestRate), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
 
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
@@ -238,7 +238,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     }
 
     #post(url: string | URL, body: Uint8Array, headers?: Record.ReadonlyRecord<string, string>) {
-        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...({ 'webhook-request-origin': this.#config.origin } satisfies (typeof HttpBinding.ValidationRequest)['Encoded']), ...headers } });
+        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...({ 'webhook-request-origin': this.#config.origin } satisfies (typeof Validation.Request)['Encoded']), ...headers } });
     }
 }
 
@@ -249,9 +249,9 @@ const decodeOverrides = Schema.decodeEffect(Overrides);
 const decodePreflight = Schema.decodeEffect(Preflight);
 const decodeVerification = Schema.decodeEffect(Verification);
 const decodeBroadcast = Schema.decodeEffect(Broadcast);
-const encodeValidationRequest = Schema.encodeEffect(HttpBinding.ValidationRequest);
-const decodeValidationResponse = Schema.decodeUnknownEffect(HttpBinding.ValidationResponse);
-const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
+const encodeValidationRequest = Schema.encodeEffect(Validation.Request);
+const decodeValidationResponse = Schema.decodeUnknownEffect(Validation);
+const decodeOrigin = Schema.decodeOption(Validation.Origin);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

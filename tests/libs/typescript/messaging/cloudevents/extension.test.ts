@@ -1,9 +1,10 @@
 import { assert, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
+import { assertSome } from '@effect/vitest/utils';
+import { ProtocolBinding } from '@rasm/cloudevents/bindings/protocol';
 import type { CloudEventError } from '@rasm/cloudevents/errors';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { Extension } from '@rasm/cloudevents/extension';
-import { DateTime, Option, Result } from 'effect';
+import { Array, DateTime, Option, Result, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -12,29 +13,25 @@ const event = CloudEvent.make({ id: 'evt-17', source: '/orders', type: 'com.exam
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { extension: Extension.DistributedTracing, values: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', tracestate: 'vendor=value' } },
-    { extension: Extension.Partitioning, values: { partitionkey: 'tenant-9' } },
-    { extension: Extension.Sequence, values: { sequence: '12', sequencetype: 'Integer' } },
-    { extension: Extension.Sampling, values: { sampledrate: 1 } },
-    { extension: Extension.Dataref, values: { dataref: 'https://storage.example/payloads/9' } },
-    { extension: Extension.ExpiryTime, values: { expirytime: DateTime.makeUnsafe('2026-06-01T12:00:00.000Z') } },
-    { extension: Extension.RecordedTime, values: { recordedtime: DateTime.makeUnsafe('2026-06-01T11:59:59.500Z') } },
-    { extension: Extension.Correlation, values: { correlationid: 'request-9', causationid: 'evt-2' } },
-    { extension: Extension.Severity, values: { severitynumber: 0, severitytext: 'INFO' } },
-    { extension: Extension.AuthContext, values: { authtype: 'bearer', authid: 'svc-1' } },
-])('adds, reads and strips $values beside an unrelated attribute', ({ extension, values }) => {
-    const additions = Result.getOrThrow(extension.encode(values));
-    assert.deepStrictEqual(additions, values);
-    const enriched = Result.getOrThrow(event.with({ extensions: { ...event.extensions, ...additions } }));
-    assert.deepStrictEqual(Result.getOrThrow<unknown, CloudEventError>(extension.read(enriched)), values);
-    assertSome(Result.getOrThrow<Option.Option<unknown>, CloudEventError>(extension.readOptional(enriched)), values);
-    assert.deepStrictEqual(Result.getOrThrow(extension.strip(enriched)).extensions, { region: 'west' });
-    extension.readOptional(event).pipe(Result.getOrThrow<Option.Option<unknown>, CloudEventError>, assertNone);
+    [Extension.DistributedTracing, Extension.DistributedTracing.write({ traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', tracestate: 'vendor=value' })],
+    [Extension.Sampling, Extension.Sampling.write({ sampledrate: 1 })],
+    [Extension.Dataref, Extension.Dataref.write({ dataref: 'https://storage.example/payloads/9' })],
+    [Extension.RecordedTime, Extension.RecordedTime.write({ recordedtime: DateTime.makeUnsafe('2026-06-01T11:59:59.500Z') })],
+    [Extension.Correlation, Extension.Correlation.write({ correlationid: 'request-9', causationid: 'evt-2' })],
+    [Extension.Severity, Extension.Severity.write({ severitynumber: 0, severitytext: 'INFO' })],
+    [Extension.Deprecation, Extension.Deprecation.write({ deprecated: true, deprecationsunset: DateTime.makeUnsafe('2027-01-01T00:00:00.000Z') })],
+    [Extension.OpcUa, Extension.OpcUa.write({ opcuastatus: -2_147_483_648 })],
+    [Extension.Verifiability, Extension.Verifiability.write({ dssematerial: Uint8Array.of(0, 255, 16) })],
+] as const)('reads extension %# back from typed and from text attributes, then omits it alone', (extension, write) => {
+    const written = Result.getOrThrow(write(event));
+    const received = Result.flatMap(ProtocolBinding.http.encode(written), ({ headers }) => ProtocolBinding.http.decode(headers)).pipe(Result.getOrThrow, Array.getUnsafe(0));
+    assert.notDeepEqual(written.extensions, event.extensions);
+    [written, received].map((carrier) => assertSome(Result.getOrThrow<Option.Option<unknown>, CloudEventError>(extension.read(carrier)), Struct.omit(written.extensions, ['region'])));
+    assert.deepStrictEqual(Result.getOrThrow(extension.omit(received)).extensions, event.extensions);
 });
 
-it('reads an extension timestamp carried as RFC 3339 text', () => {
-    const received = Result.getOrThrow(event.with({ extensions: { expirytime: '2026-06-01T14:00:00+02:00' } }));
-    assert.deepStrictEqual(Result.getOrThrow(Extension.ExpiryTime.read(received)), { expirytime: DateTime.makeUnsafe('2026-06-01T12:00:00.000Z') });
+it('reads an event without an extension as absent', () => {
+    assert.deepStrictEqual(Extension.Sampling.read(event), Result.succeedNone);
 });
 
 it.each([
@@ -45,7 +42,7 @@ it.each([
     { extension: Extension.AuthContext, extensions: { authid: 'principal' }, subject: 'authtype,authid,authclaims' },
 ])('refuses malformed or partial $subject rather than treating it as absent', ({ extension, extensions, subject }) => {
     const malformed = Result.getOrThrow(event.with({ extensions }));
-    const failure = extension.readOptional(malformed).pipe(Result.getFailure<unknown, CloudEventError>, Option.getOrThrow);
+    const failure = extension.read(malformed).pipe(Result.getFailure<unknown, CloudEventError>, Option.getOrThrow);
     assert.strictEqual(failure.reason._tag, 'Malformed');
     assert.strictEqual(failure.subject, subject);
 });
@@ -57,8 +54,7 @@ it('replaces a whole extension, dropping an optional attribute the new value lea
     assert.deepStrictEqual(original.extensions, { region: 'west', sequence: '14', sequencetype: 'Integer' });
 });
 
-it('requires at least one correlation attribute when encoding the extension', () => {
-    const failure = Extension.Correlation.encode({}).pipe(Result.getFailure, Option.getOrThrow);
-    assert.strictEqual(failure.reason._tag, 'Malformed');
-    assert.strictEqual(failure.subject, 'correlationid,causationid');
+it('refuses to write a correlation without an identifier', () => {
+    const failure = Extension.Correlation.write({})(event).pipe(Result.getFailure, Option.getOrThrow);
+    assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Malformed', 'correlationid,causationid']);
 });

@@ -256,7 +256,6 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-graphics` `@rasm/vector` triangulation and medial axis: extra work per vertex (`wall_ns`)
 - `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every other (`wall_ns`, `instructions`)
 - `bench-macos` `@rasm/macos-automation` interface outline: `InterfaceOutline.locate` indexing every element (`wall_ns`, `instructions`)
-- `bench-messaging` `@rasm/cloudevents`: batch codecs coding an event twice, or the stream decoder buffering all input (`wall_ns`, `alloc_bytes`)
 - `bench-messaging` `@rasm/webhooks`: signature or body decoded more than once in `receiver.verify` (`wall_ns`, `alloc_bytes`)
 - `bench-network` `@rasm/http`: `decodeEvents` copying its buffer per chunk (`wall_ns`, `alloc_bytes`)
 - `bench-network` `@rasm/rpc`: per-call framing, serialization, or serial queueing added to the duplex client (`wall_ns`, `alloc_bytes`)

@@ -32,7 +32,7 @@ it.effect(
         const { id, event } = yield* receiver.verify(HttpServerRequest.fromClientRequest(post('application/cloudevents+json')));
         assert.strictEqual(id, 'ce-2');
         assertSome(CloudEvents.eventTypeOf(event), 'com.example.order.shipped');
-        assert.deepStrictEqual(event.attributes, { ...Struct.omit(delivered, ['data']), time: DateTime.makeUnsafe(delivered.time) });
+        assert.deepStrictEqual(event.attributes(), { ...Struct.omit(delivered, ['data']), time: DateTime.makeUnsafe(delivered.time) });
         assertSome(event.data, { tracking: 'TRK-1' });
     }, Effect.provide(layer)),
 );

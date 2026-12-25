@@ -1,5 +1,4 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_RECEIVE, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { HttpError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Egress } from '@rasm/http/policy/egress';
@@ -9,6 +8,7 @@ import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
+import { Validation } from '#/validation';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -50,8 +50,8 @@ interface ReceiverConfig<E, R> {
 }
 
 const AbuseProtection = Schema.Struct({
-    allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(HttpBinding.Origin)]),
-    allowedRate: HttpBinding.AllowedRate.pipe(Schema.toType, Schema.optional),
+    allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(Validation.Origin)]),
+    allowedRate: Schema.optional(Validation.AllowedRate),
     requireOriginHeader: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
     callbacks: Egress.pipe(Schema.toType, Schema.optional),
 });
@@ -165,7 +165,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
     ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | WebhookError | HttpError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
-            const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(HttpBinding.ValidationRequest)]);
+            const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(Validation.Request)]);
             const { abuseProtection, respondChallenge } = this.#config;
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
             const methodResponse = incoming.method !== 'POST' && !preflight ? Option.some(HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } })) : Option.none<HttpServerResponse.HttpServerResponse>();
@@ -233,8 +233,8 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeAbuseProtection = Schema.decodeEffect(AbuseProtection);
-const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
-const encodeValidationResponse = Schema.encodeEffect(HttpBinding.ValidationResponse);
+const decodeOrigin = Schema.decodeOption(Validation.Origin);
+const encodeValidationResponse = Schema.encodeEffect(Validation);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

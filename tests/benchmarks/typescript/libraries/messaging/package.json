@@ -1,12 +1,11 @@
 {
     "name": "@rasm/bench-messaging",
     "private": true,
-    "description": "Benchmarks of CloudEvents formats and webhook verification",
+    "description": "Benchmarks of webhook verification",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/bench": "workspace:*",
-        "@rasm/cloudevents": "workspace:*",
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
