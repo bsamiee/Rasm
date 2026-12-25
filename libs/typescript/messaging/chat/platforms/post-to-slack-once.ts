@@ -14,7 +14,7 @@ interface PostOnceOptions<R> extends SlackChat.SlackPostOptions {
 
 const isAttachFailure = Schema.is(SlackChat.SlackAttachFailed);
 
-const slackPostOnce = Effect.fn('slackPostOnce')(function* <R = never>(thread: ChatThread.ChatThread, content: Parameters<ChatAdapter.Ops['post']>[1], { after, onDiscard = () => Effect.void, ...options }: PostOnceOptions<R> = {}) {
+const postToSlackOnce = Effect.fn('postToSlackOnce')(function* <R = never>(thread: ChatThread.ChatThread, content: Parameters<ChatAdapter.Ops['post']>[1], { after, onDiscard = () => Effect.void, ...options }: PostOnceOptions<R> = {}) {
     const [chat, slack] = yield* Effect.all([Chat.Chat, SlackChat.SlackChat]);
     const recover = Effect.fnUntraced(function* (error: ChatError.ChatError) {
         const { cause } = error.reason;
@@ -37,4 +37,4 @@ const slackPostOnce = Effect.fn('slackPostOnce')(function* <R = never>(thread: C
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { slackPostOnce };
+export { postToSlackOnce };

@@ -1,6 +1,6 @@
 import { SlackChat } from '@effect/chat-slack';
 import { assert, it } from '@effect/vitest';
-import { slackPostOnce } from '@rasm/chat/platforms/slack-post-once';
+import { postToSlackOnce } from '@rasm/chat/platforms/post-to-slack-once';
 import { Array, Effect, Formatter, Layer, Logger, MutableHashMap, MutableRef, Option, Redacted, Ref, Result, Schema } from 'effect';
 import { Chat } from 'effect/chat';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -44,7 +44,7 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
             MutableHashMap.remove(messages, field('ts'));
             return isPosted ? {} : { ok: false, error: 'message_not_found' };
         },
-        'conversations.history': () => ({ messages: Array.fromIterable(messages).map(([ts, held]) => ({ type: 'message', ts, user: 'UBOT', bot_id: 'BBOT', text: held.text, metadata: held.metadata })) }),
+        'conversations.history': () => ({ messages: Array.fromIterable(messages).map(([ts, message]) => ({ type: 'message', ts, user: 'UBOT', bot_id: 'BBOT', text: message.text, metadata: message.metadata })) }),
     };
     const answer = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
         const web = yield* Effect.orDie(HttpClientRequest.toWeb(request));
@@ -57,7 +57,7 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
     });
     const http = HttpClient.make((request) => Effect.map(answer(request), (response) => HttpClientResponse.fromWeb(request, response)));
     return {
-        state: Effect.sync(() => ({ messages: Array.fromIterable(MutableHashMap.values(messages)).map((held) => [held.text, held.files]), uploads: MutableRef.get(uploads) })),
+        state: Effect.sync(() => ({ messages: Array.fromIterable(MutableHashMap.values(messages)).map((message) => [message.text, message.files]), uploads: MutableRef.get(uploads) })),
         slack: SlackChat.layer({ botToken: Redacted.make('xoxb-1'), teamId: 'T1' }).pipe(Layer.provideMerge(Chat.layer), Layer.provide(Layer.succeed(HttpClient.HttpClient, http))),
     };
 };
@@ -100,7 +100,7 @@ it.effect.each<{ readonly label: string; readonly failures: Parameters<typeof op
     Effect.fnUntraced(function* ({ failures, content, options = { metadata }, outcome, messages, uploads = [], warned, discarded }) {
         const { slack, state } = openSlack(failures);
         const reports = yield* Ref.make(Array.empty<object>());
-        const posted = yield* slackPostOnce(thread, { markdown: 'done', ...content }, { ...options, onDiscard: (report) => Ref.update(reports, Array.append(report)) }).pipe(Effect.provide([slack, Logger.layer([Logger.consoleLogFmt])]), Effect.result);
+        const posted = yield* postToSlackOnce(thread, { markdown: 'done', ...content }, { ...options, onDiscard: (report) => Ref.update(reports, Array.append(report)) }).pipe(Effect.provide([slack, Logger.layer([Logger.consoleLogFmt])]), Effect.result);
         assert.deepStrictEqual(Result.match(posted, { onSuccess: ({ recovered }): unknown => recovered, onFailure: ({ retry }) => retry }), outcome);
         assert.deepStrictEqual(yield* state, { messages: messages.map((message) => [...message]), uploads: [...uploads] });
         assert.deepStrictEqual(yield* Ref.get(reports), discarded === undefined ? [] : [{ thread, messageId: '1700000000.000100', ...discarded }]);

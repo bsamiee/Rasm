@@ -7,7 +7,7 @@ import { Persistable, Persistence } from 'effect/persistence';
 
 interface CustomersOptions {
     readonly storeId?: string | undefined;
-    readonly requireRecorded?: boolean | undefined;
+    readonly requireOpenWindow?: boolean | undefined;
 }
 
 const Claim = Schema.Struct({ thread: ChatThread.ChatThread, at: Schema.DateTimeUtc });
@@ -15,11 +15,11 @@ const Customer = Schema.Struct({ ...Claim.fields, ...Struct.pick(WhatsAppUpdate.
 const Window = Schema.Struct({ isOpen: Schema.Boolean, at: Schema.DateTimeUtc });
 
 class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat/platforms/whatsapp-customers/WhatsAppCustomers', {
-    make: Effect.fnUntraced(function* ({ storeId = 'chat/whatsapp-customers', requireRecorded = false }: CustomersOptions = {}) {
+    make: Effect.fnUntraced(function* ({ storeId = 'chat/whatsapp-customers', requireOpenWindow = false }: CustomersOptions = {}) {
         const [chat, whatsApp, customers, windows, writing] = yield* Effect.all([Chat.Chat, WhatsAppChat.WhatsAppChat, latestByThread(storeId, Customer), latestByThread(`${storeId}/windows`, Window, windowDuration), Semaphore.make(1)]);
 
         const resolve = (thread: ChatThread.ChatThread) => Effect.map(customers.get(thread), Option.match({ onNone: () => thread, onSome: Struct.get('thread') }));
-        const remaining = Effect.fnUntraced(function* (thread: ChatThread.ChatThread) {
+        const timeRemaining = Effect.fnUntraced(function* (thread: ChatThread.ChatThread) {
             const [window, now] = yield* Effect.all([Effect.flatMap(resolve(thread), windows.get), DateTime.now]);
             return window.pipe(
                 Option.filter(Struct.get('isOpen')),
@@ -67,7 +67,7 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
         return {
             find: customers.get,
             resolve,
-            remaining,
+            timeRemaining,
             closeWindow,
 
             update: Effect.fnUntraced(
@@ -90,9 +90,9 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
             }, writing.withPermit),
 
             post: Effect.fn('WhatsAppCustomers.post')(function* (address: ChatThread.ChatThread, content: Parameters<ChatAdapter.Ops['post']>[1], template?: WhatsAppChat.Template) {
-                const [thread, open] = yield* Effect.all([resolve(address), remaining(address)]);
+                const [thread, open] = yield* Effect.all([resolve(address), timeRemaining(address)]);
                 const outsideWindowError = new ChatError.ChatError({ platform: thread.platform, op: 'post', reason: new ChatError.Forbidden({ detail: WhatsAppChat.outsideWindow }) });
-                const isWindowClosed = requireRecorded && Option.isNone(open);
+                const isWindowClosed = requireOpenWindow && Option.isNone(open);
                 return yield* (isWindowClosed ? Effect.fail(outsideWindowError) : chat.post(thread, content)).pipe(
                     Effect.map((posted) => ({ posted, transport: 'message' as const })),
                     Effect.catchIf(

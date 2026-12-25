@@ -6,7 +6,7 @@ import { Chat, type ChatAdapter, ChatError, ChatInteraction } from 'effect/chat'
 const Deferred = ChatInteraction.Defer.mapFields(Struct.evolve({ command: (command) => command.mapFields(Struct.evolve({ text: (text) => Schema.RedactedFromValue(text), raw: (raw) => Schema.RedactedFromValue(raw) })) }));
 
 class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>('FollowUp')({ deferred: Deferred, expiresAt: Schema.DateTimeUtc }) {
-    static readonly of = Effect.fn('FollowUp.of')(function* (deferred: ChatInteraction.Defer) {
+    static readonly create = Effect.fn('FollowUp.create')(function* (deferred: ChatInteraction.Defer) {
         const { platform } = deferred.command.thread;
         const { limits } = yield* Chat.Chat.use((chat) => chat.descriptor(platform));
         const age = yield* Effect.fromOption(Option.fromUndefinedOr(limits.followUpAge), () => new ChatError.ChatError({ platform, op: 'followUp', reason: new ChatError.Unsupported({ capability: 'commands' }) }));
@@ -15,7 +15,7 @@ class FollowUp extends Schema.Class<FollowUp, { readonly brand: unique symbol }>
 
     readonly #sent = Ref.makeUnsafe(false);
 
-    remaining() {
+    timeRemaining() {
         return Effect.map(DateTime.now, (now) => Duration.max(DateTime.distance(now, this.expiresAt), Duration.zero));
     }
 

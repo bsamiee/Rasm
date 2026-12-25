@@ -1,7 +1,7 @@
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { layerWebSocketConstructor } from '@effect/platform-node/NodeWS';
 import { assert, it } from '@effect/vitest';
-import { discordLaunch } from '@rasm/chat/platforms/discord-launch';
+import { launchDiscord } from '@rasm/chat/platforms/launch-discord';
 import { DiscordConfig } from 'dfx';
 import { DiscordLive } from 'dfx/gateway';
 import { Array, Effect, Layer, Number, Redacted, Ref } from 'effect';
@@ -42,7 +42,7 @@ it.live(
         const { connections, local } = yield* openGateway([4000, 4004]);
         const isReleased = yield* Ref.make(false);
         const bot = Layer.effectDiscard(Effect.addFinalizer(() => Ref.set(isReleased, true))).pipe(Layer.provideMerge(DiscordLive), Layer.provide([DiscordConfig.layer({ token: Redacted.make('revoked') }), refused]));
-        const { platform, op, reason } = yield* discordLaunch(bot).pipe(Effect.provide(local), Effect.flip);
+        const { platform, op, reason } = yield* launchDiscord(bot).pipe(Effect.provide(local), Effect.flip);
         assert.deepStrictEqual([platform, op, reason._tag, 'detail' in reason && reason.detail], ['discord', 'gateway', 'Unauthenticated', 'gateway_4004']);
         assert.deepStrictEqual([yield* connections, yield* Ref.get(isReleased)], [2, true]);
     }, Effect.provide(layerTest)),

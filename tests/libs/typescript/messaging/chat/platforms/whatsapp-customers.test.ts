@@ -133,7 +133,7 @@ const writesToPresentAddresses = Effect.fnUntraced(function* ({ steps, delays, o
         );
         yield* Effect.forEach(Object.values(eras), (told) => Effect.forEach(told, deliver, { concurrency: 'unbounded', discard: true }), { discard: true });
         yield* writeToAll;
-    }).pipe(Effect.provide(WhatsAppCustomers.layer({ requireRecorded: true }).pipe(Layer.provide(graph), Layer.provide(store))));
+    }).pipe(Effect.provide(WhatsAppCustomers.layer({ requireOpenWindow: true }).pipe(Layer.provide(graph), Layer.provide(store))));
     const expected = Array.fromIterable(holders.values()).map((index) => {
         const { wrote, refused, ...person } = Array.getUnsafe(people, index);
         return [person.userId ?? person.phone, wrote > refused && now + 1 - wrote < 24 ? 'text' : 'template'] as const;
@@ -146,28 +146,28 @@ const writesToPresentAddresses = Effect.fnUntraced(function* ({ steps, delays, o
 it.effect(
     'keeps a window open for 24 hours after the latest message, whatever arrives late',
     Effect.fnUntraced(function* () {
-        const { record, remaining } = yield* WhatsAppCustomers;
+        const { record, timeRemaining } = yield* WhatsAppCustomers;
         const thread = threadOf('15551234567');
         yield* TestClock.adjust('2 days');
-        assert.deepStrictEqual(yield* remaining(thread), Option.none());
+        assert.deepStrictEqual(yield* timeRemaining(thread), Option.none());
         yield* record({ thread });
         yield* record({ thread, timestamp: DateTime.subtractDuration(yield* DateTime.now, '20 hours') });
         yield* TestClock.adjust('86399 seconds');
-        assert.deepStrictEqual([yield* remaining(thread), yield* remaining(threadOf('other'))], [Option.some(Duration.seconds(1)), Option.none()]);
+        assert.deepStrictEqual([yield* timeRemaining(thread), yield* timeRemaining(threadOf('other'))], [Option.some(Duration.seconds(1)), Option.none()]);
         yield* TestClock.adjust('1 second');
-        assert.deepStrictEqual(yield* remaining(thread), Option.none());
+        assert.deepStrictEqual(yield* timeRemaining(thread), Option.none());
     }, Effect.provide(customers())),
 );
 
 it.effect(
     'finds a customer at the newest address by each earlier one, with the window and phone that go with it',
     Effect.fnUntraced(function* () {
-        const { find, resolve, record, remaining, update } = yield* WhatsAppCustomers;
+        const { find, resolve, record, timeRemaining, update } = yield* WhatsAppCustomers;
         yield* record({ thread: threadOf('US.1') });
         yield* Effect.forEach([known('US.1', '15551234567'), userIdChanged('US.2', { previousUserId: 'US.1', phone: '15551234567' }), userIdChanged('US.3', { previousUserId: 'US.2', phone: '15557654321', previousPhone: '15551234567' })], update);
         assert.deepStrictEqual(yield* Effect.forEach([threadOf('US.1'), threadOf('US.2'), threadOf('US.3'), threadOf('15551234567'), threadOf('15557654321'), threadOf('US.9')], resolve), [threadOf('US.3'), threadOf('US.3'), threadOf('US.3'), threadOf('US.3'), threadOf('US.3'), threadOf('US.9')]);
         assert.deepStrictEqual(Option.map(yield* find(threadOf('US.1')), Struct.pick(['thread', 'phone', 'userId'])), Option.some({ thread: threadOf('US.3'), phone: '15557654321', userId: 'US.3' }));
-        assert.deepStrictEqual(yield* remaining(threadOf('15551234567')), Option.some(Duration.hours(24)));
+        assert.deepStrictEqual(yield* timeRemaining(threadOf('15551234567')), Option.some(Duration.hours(24)));
     }, Effect.provide(customers())),
 );
 
@@ -196,32 +196,32 @@ it.effect(
 );
 
 it.effect.each([
-    { label: 'a message inside the window', recorded: true, requireRecorded: true, outcome: 'message', sent: ['text'], open: true },
-    { label: 'a message where no window is required', recorded: false, requireRecorded: false, outcome: 'message', sent: ['text'], open: false },
-    { label: 'a template where a required window is closed', recorded: false, requireRecorded: true, outcome: 'template', sent: ['template'], open: false },
-    { label: 'a template once WhatsApp says the window closed', recorded: true, requireRecorded: false, refusal: 131_047, outcome: 'template', sent: ['text', 'template'], open: false },
-    { label: 'the refusal, without a template', recorded: true, requireRecorded: false, refusal: 131_047, template: undefined, outcome: WhatsAppChat.outsideWindow, sent: ['text'], open: false },
-    { label: 'any other refusal, the window kept', recorded: true, requireRecorded: false, refusal: 131_031, outcome: 'graph_131031', sent: ['text'], open: true },
+    { label: 'a message inside the window', recorded: true, requireOpenWindow: true, outcome: 'message', sent: ['text'], open: true },
+    { label: 'a message where no window is required', recorded: false, requireOpenWindow: false, outcome: 'message', sent: ['text'], open: false },
+    { label: 'a template where a required window is closed', recorded: false, requireOpenWindow: true, outcome: 'template', sent: ['template'], open: false },
+    { label: 'a template once WhatsApp says the window closed', recorded: true, requireOpenWindow: false, refusal: 131_047, outcome: 'template', sent: ['text', 'template'], open: false },
+    { label: 'the refusal, without a template', recorded: true, requireOpenWindow: false, refusal: 131_047, template: undefined, outcome: WhatsAppChat.outsideWindow, sent: ['text'], open: false },
+    { label: 'any other refusal, the window kept', recorded: true, requireOpenWindow: false, refusal: 131_031, outcome: 'graph_131031', sent: ['text'], open: true },
 ])(
     'answers a post with $label',
-    Effect.fnUntraced(function* ({ recorded, requireRecorded, outcome, sent: expected, open, refusal, ...options }) {
+    Effect.fnUntraced(function* ({ recorded, requireOpenWindow, outcome, sent: expected, open, refusal, ...options }) {
         const { sent, graph } = yield* openGraph(refusal === undefined ? {} : { refusal });
         const thread = threadOf('15551234567');
         yield* Effect.gen(function* () {
-            const { record, remaining, post } = yield* WhatsAppCustomers;
+            const { record, timeRemaining, post } = yield* WhatsAppCustomers;
             yield* recorded ? record({ thread }) : Effect.void;
             const answered = yield* post(thread, { markdown: 'status' }, 'template' in options ? options.template : template).pipe(Effect.match({ onSuccess: ({ transport }): unknown => transport, onFailure: (error) => (error._tag === 'ChatError' && 'detail' in error.reason ? error.reason.detail : error) }));
-            assert.deepStrictEqual([answered, (yield* Ref.get(sent)).map(([, type]) => type), Option.isSome(yield* remaining(thread))], [outcome, expected, open]);
-        }).pipe(Effect.provide(WhatsAppCustomers.layer({ requireRecorded }).pipe(Layer.provide(graph), Layer.provide(Persistence.layerMemory))));
+            assert.deepStrictEqual([answered, (yield* Ref.get(sent)).map(([, type]) => type), Option.isSome(yield* timeRemaining(thread))], [outcome, expected, open]);
+        }).pipe(Effect.provide(WhatsAppCustomers.layer({ requireOpenWindow }).pipe(Layer.provide(graph), Layer.provide(Persistence.layerMemory))));
     }),
 );
 
 it.effect(
     'closes the window of the one customer a message fails for later, and leaves that of a delivered one open',
     Effect.fnUntraced(function* () {
-        const { record, remaining, update } = yield* WhatsAppCustomers;
+        const { record, timeRemaining, update } = yield* WhatsAppCustomers;
         const isOpen = Effect.map(
-            Effect.forEach(['US.1', 'US.2'], (user) => remaining(threadOf(user))),
+            Effect.forEach(['US.1', 'US.2'], (user) => timeRemaining(threadOf(user))),
             Array.map(Option.isSome),
         );
         yield* Effect.forEach(['US.1', 'US.2'], (user) => record({ thread: threadOf(user) }));
@@ -237,12 +237,12 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { graph } = yield* openGraph({ refusal: 131_047 });
         yield* Effect.gen(function* () {
-            const { closeWindow, record, remaining } = yield* WhatsAppCustomers;
+            const { closeWindow, record, timeRemaining } = yield* WhatsAppCustomers;
             const thread = threadOf('US.1');
             yield* record({ thread });
             const refusal = yield* Effect.flip(Chat.Chat.use((chat) => chat.post(thread, { markdown: 'status' })));
             yield* Effect.when(closeWindow(thread), Effect.succeed(WhatsAppCustomers.isOutsideWindow(refusal)));
-            assert.deepStrictEqual(yield* remaining(thread), Option.none());
+            assert.deepStrictEqual(yield* timeRemaining(thread), Option.none());
             assert.isFalse(WhatsAppCustomers.isOutsideWindow(new ChatError.ChatError({ platform: 'whatsapp', op: 'post', reason: new ChatError.Forbidden({ detail: 'graph_131031' }) })));
         }).pipe(Effect.provide(WhatsAppCustomers.layer().pipe(Layer.provideMerge(graph), Layer.provide(Persistence.layerMemory))));
     }),

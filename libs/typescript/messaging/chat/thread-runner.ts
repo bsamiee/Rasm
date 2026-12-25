@@ -8,7 +8,7 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-ru
         const threads = yield* RcMap.make({ lookup: (_: ChatThread.ChatThread) => Effect.all({ semaphore: Semaphore.make(1), turns: Ref.make(Array.empty<Latch.Latch>()) }) });
         const readCurrentTurn = (thread: ChatThread.ChatThread) => RcMap.getOption(threads, thread).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: ({ turns }) => Effect.map(Ref.get(turns), Array.head) })), Effect.scoped);
         return {
-            run: <A, E, R>(thread: ChatThread.ChatThread, work: (turn: { readonly stopSignal: Effect.Effect<void>; readonly isStopped: Effect.Effect<boolean> }) => Effect.Effect<A, E, R>, { cancelPrevious = false }: { readonly cancelPrevious?: boolean | undefined } = {}): Effect.Effect<Option.Option<A>, E, R> =>
+            run: <A, E, R>(thread: ChatThread.ChatThread, work: (turn: { readonly stopSignal: Effect.Effect<void>; readonly isStopped: Effect.Effect<boolean> }) => Effect.Effect<A, E, R>, { stopPrevious = false }: { readonly stopPrevious?: boolean | undefined } = {}): Effect.Effect<Option.Option<A>, E, R> =>
                 Effect.scopedWith((scope) =>
                     Effect.gen(function* () {
                         const { semaphore, turns } = yield* RcMap.get(threads, thread);
@@ -19,7 +19,7 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-ru
                                 Array.filter((queuedTurn) => queuedTurn !== turn),
                             ),
                         );
-                        yield* Effect.forEach(cancelPrevious ? previous : [], Latch.open, { discard: true });
+                        yield* Effect.forEach(stopPrevious ? previous : [], Latch.open, { discard: true });
                         yield* Semaphore.takeScoped(semaphore, 1);
                         return turn;
                     }).pipe(

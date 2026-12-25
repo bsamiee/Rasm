@@ -16,7 +16,7 @@ const refusals = new Map<number | undefined, typeof ChatError.Unauthenticated | 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const discordLaunch = Effect.fn('discordLaunch')(function* <A, E, R>(gateway: Layer.Layer<A, E, R>) {
+const launchDiscord = Effect.fn('launchDiscord')(function* <A, E, R>(gateway: Layer.Layer<A, E, R>) {
     const [open, refusal] = yield* Effect.all([Socket.WebSocketConstructor, Deferred.make<never, ChatError.ChatError>()]);
     const constructorLayer = Layer.succeed(Socket.WebSocketConstructor, (...request) => {
         const socket = open(...request);
@@ -30,4 +30,4 @@ const discordLaunch = Effect.fn('discordLaunch')(function* <A, E, R>(gateway: La
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { discordLaunch };
+export { launchDiscord };
