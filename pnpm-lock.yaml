@@ -2243,18 +2243,9 @@ importers:
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
-      '@rasm/vite':
-        specifier: workspace:*
-        version: link:../../developer/vite
       '@rasm/web-interaction':
         specifier: workspace:*
         version: link:../../web/interaction
-      '@rasm/web-motion':
-        specifier: workspace:*
-        version: link:../../web/motion
-      '@rasm/web-ui':
-        specifier: workspace:*
-        version: link:../../web/ui
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -2267,18 +2258,12 @@ importers:
       kura-pdf:
         specifier: 'catalog:'
         version: 1.4.1
-      lucide:
-        specifier: 'catalog:'
-        version: 1.96.0
       onnxruntime-node:
         specifier: 'catalog:'
         version: 1.33.0-dev.20261112-74f861c52
       onnxruntime-web:
         specifier: 'catalog:'
         version: 1.33.0-dev.20261112-74f861c52
-      pdfjs-dist:
-        specifier: 'catalog:'
-        version: 6.5.438
       playwright-core:
         specifier: 'catalog:'
         version: 1.67.0-alpha-2026-12-24(patch_hash=af129b26cbcaad0ec7ecc313d65d2c7c1e6f0a02b19dc1a8d5260ef61f1bb9e7)
@@ -2288,9 +2273,6 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
-      vite:
-        specifier: 'catalog:'
-        version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   libs/typescript/graphics/color:
     dependencies:
@@ -3197,6 +3179,9 @@ importers:
       '@rasm/vector':
         specifier: workspace:*
         version: link:../../graphics/vector
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:../../developer/vite
       '@rasm/web-effects':
         specifier: workspace:*
         version: link:../effects
@@ -3230,6 +3215,9 @@ importers:
       mediabunny:
         specifier: 'catalog:'
         version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
+      pdfjs-dist:
+        specifier: 'catalog:'
+        version: 6.5.438
       three:
         specifier: 'catalog:'
         version: 0.188.0
@@ -4552,9 +4540,6 @@ importers:
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../../libs/typescript/data/object-storage
-      '@rasm/pdf':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/documents/pdf
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../libs/typescript/observability/telemetry
@@ -6785,6 +6770,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=2b03faf303c56d107437dee6ac83ed38f1803ecc3c9d4eeee3fe01d0b270db95))(vitest@5.2.0-beta.3)
+      '@libpdf/core':
+        specifier: 'catalog:'
+        version: 0.5.4(patch_hash=e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@mediabunny/mp3-encoder':
         specifier: 'catalog:'
         version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
@@ -6833,6 +6821,9 @@ importers:
       mediabunny:
         specifier: 'catalog:'
         version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
+      pdfjs-dist:
+        specifier: 'catalog:'
+        version: 6.5.438
       three:
         specifier: 'catalog:'
         version: 0.188.0

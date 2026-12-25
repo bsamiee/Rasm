@@ -1,6 +1,6 @@
 import { emitFiles } from '@rasm/vite/emit-files';
 import { Record } from 'effect';
-import { PdfjsAssets } from '#/viewer/pdfjs-assets';
+import { PdfjsAssets } from '#/view/pdf/pdfjs-assets';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

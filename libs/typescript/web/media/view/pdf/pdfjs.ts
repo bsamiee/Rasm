@@ -1,13 +1,15 @@
+import { Digits } from '@rasm/intl/digits';
 import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { HtmlMount } from 'effect/ui/html';
 import { AnnotationEditorType, getDocument, InvalidPDFException, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
+import type { FindState } from 'pdfjs-dist/types/web/pdf_find_controller.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
-import { PdfError } from '#/errors';
-import { PdfjsAssets } from '#/viewer/pdfjs-assets';
+import { WebMediaError } from '#/errors';
+import { PdfjsAssets } from '#/view/pdf/pdfjs-assets';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,7 +17,16 @@ const DEFAULTS = { scale: 'auto', bounds: { minimum: 0.1, maximum: 25 } } as con
 
 const TEXT_LAYER = { Off: 0, Selectable: 1, SelectableByPermission: 2 } as const satisfies Record<string, (typeof TextLayerMode)[keyof typeof TextLayerMode]>;
 
-const FIND_TYPES = { Find: '', Again: 'again', HighlightAll: 'highlightallchange' } as const;
+const FIND_TYPES = { Find: '', Again: 'again', Refine: 'refine', HighlightAll: 'highlightallchange' } as const;
+
+const FIND_STATUSES = { FOUND: 'Found', NOT_FOUND: 'NotFound', WRAPPED: 'Wrapped', PENDING: 'Pending' } as const satisfies Record<keyof typeof FindState, string>;
+
+const KAF_AND_YEH = [
+    ['ک', 'ی'],
+    ['ك', 'ي'],
+] as const;
+
+const arabicDigits = ['arabext', 'arab'].flatMap((system) => Option.toArray(Digits.of(system)));
 
 const EDITORS = { DISABLE: 'Disabled', NONE: 'None', FREETEXT: 'Text', HIGHLIGHT: 'Highlight', STAMP: 'Image', INK: 'Drawing', POPUP: 'Popup', SIGNATURE: 'Signature', COMMENT: 'Comment' } as const satisfies Record<keyof typeof AnnotationEditorType, string>;
 
@@ -39,6 +50,8 @@ const worker = Atom.make(
 const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
 const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
+const FindOptions = Schema.Struct({ caseSensitive: Schema.Boolean, entireWord: Schema.Boolean, matchDiacritics: Schema.Boolean });
+const FindStatus = Schema.Literals(Record.values(FIND_STATUSES));
 const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
 const Gestures = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
 const Action = Schema.TaggedUnion({
@@ -49,15 +62,15 @@ const Action = Schema.TaggedUnion({
     Rotate: {},
     SetPan: { pan: Schema.Boolean },
     SetEditor: { editor: Editor },
-    Find: { query: Schema.String, kind: Schema.Literals(Struct.keys(FIND_TYPES)), previous: Schema.optional(Schema.Boolean) },
+    Find: { query: Schema.String, options: Schema.optionalKey(FindOptions), kind: Schema.Literals(Struct.keys(FIND_TYPES)), previous: Schema.optional(Schema.Boolean) },
     CloseFind: {},
 });
 const Event = Schema.TaggedUnion({
     Ready: { pageLabels: Schema.NonEmptyArray(Schema.String), snapshot: Snapshot },
     ViewChanged: { snapshot: Snapshot },
-    FindUpdated: { matchesCount: MatchesCount },
+    FindUpdated: { matchesCount: MatchesCount, progress: Schema.optionalKey(Schema.Struct({ query: Schema.String, status: FindStatus })) },
     PageRendered: { pageNumber: Schema.Int, failed: Schema.Boolean },
-    Failed: { reason: PdfError.fields.reason, message: Schema.String },
+    Failed: { reason: WebMediaError.fields.reason, message: Schema.String },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,9 +88,18 @@ const classifyOpenError = Match.type<unknown>().pipe(
         (cause: unknown) => cause instanceof ResponseException && cause.missing === true,
         () => ({ _tag: 'Missing' }) as const,
     ),
-    Match.when(Match.instanceOf(InvalidPDFException), () => ({ _tag: 'Malformed' }) as const),
+    Match.when(Match.instanceOf(InvalidPDFException), () => ({ _tag: 'Unreadable' }) as const),
     Match.orElse(() => ({ _tag: 'Unavailable' }) as const),
 );
+
+const spellings = (query: string) =>
+    Array.dedupe([
+        query,
+        ...KAF_AND_YEH.flatMap(([kaf, yeh]) => {
+            const written = query.replaceAll(/[كک]/gv, kaf).replaceAll(/[ىيی]/gv, yeh);
+            return [Digits.fold(written), ...arabicDigits.map((digits) => digits.format(written))];
+        }),
+    ]);
 
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
 
@@ -85,25 +107,25 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
     const pool = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
         Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: pool })),
-        (loading) => Effect.promise(() => loading.destroy()),
+        (loading) => Effect.forkDetach(Effect.promise(() => loading.destroy())),
     );
-    return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => PdfError.from(classifyOpenError(cause), subject)(cause) });
+    return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => WebMediaError.from(classifyOpenError(cause), subject)(cause) });
 });
 
 const Pdfjs = {
     document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),
     open,
     readPages: Effect.fn('Pdfjs.readPages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
-        const malformed = PdfError.from({ _tag: 'Malformed' }, file.name);
-        const fetches = yield* FiberSet.make<void, PdfError>();
+        const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
+        const fetches = yield* FiberSet.make<void, WebMediaError>();
         const fetchRange = yield* FiberSet.runtime(fetches)();
         const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
-            requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: PdfError.from({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
+            requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
         });
         const failed = fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt));
         const document = yield* Effect.raceFirst(open({ range, disableAutoFetch: true, disableStream: true }, file.name), failed);
         const [labels, proxies] = yield* Effect.raceFirst(
-            Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: malformed }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: malformed }), { concurrency })], { concurrency: 'unbounded' }),
+            Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: unreadable }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: unreadable }), { concurrency })], { concurrency: 'unbounded' }),
             failed,
         );
         return Array.map(proxies, (page, index) => ({
@@ -128,10 +150,10 @@ const Pdfjs = {
             },
     ) {
         const { url, initialPage, initialScale = DEFAULTS.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
-        const unavailable = PdfError.from({ _tag: 'Unavailable' }, 'PDF viewer');
+        const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, 'PDF viewer');
         const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
         const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/legacy/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
-        const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.from({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(
+        const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: WebMediaError.from({ _tag: 'Unreadable' }, 'PDF page labels') }).pipe(
             Effect.tapError(Effect.logWarning),
             Effect.orElseSucceed(() => null),
         );
@@ -213,7 +235,7 @@ const Pdfjs = {
                             Deferred.doneUnsafe(ready, Exit.void);
                             return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                         },
-                        catch: PdfError.from({ _tag: 'Failed', engine: 'pdfjs' }, 'PDF viewer view'),
+                        catch: WebMediaError.from({ _tag: 'Unsupported' }, 'PDF viewer view'),
                     }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
                 ),
             { signal },
@@ -234,7 +256,23 @@ const Pdfjs = {
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(FIND_EVENTS, (name) => Effect.sync(() => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: typeof MatchesCount.Type }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal })), { discard: true });
+        const statuses = new Map(Struct.keys(FIND_STATUSES).map((key) => [components.FindState[key], FIND_STATUSES[key]] as const));
+        yield* Effect.forEach(
+            FIND_EVENTS,
+            (name) =>
+                Effect.sync(() =>
+                    eventBus.on(
+                        name,
+                        ({ matchesCount, state, rawQuery }: { readonly matchesCount: typeof MatchesCount.Type; readonly state?: number; readonly rawQuery?: string | readonly string[] | null }) => {
+                            const [query = ''] = Array.ensure(rawQuery ?? '');
+                            const status = statuses.get(state ?? -1);
+                            Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount, ...(status !== undefined && { progress: { query, status } }) })));
+                        },
+                        { signal },
+                    ),
+                ),
+            { discard: true },
+        );
         eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
         linkService.setViewer(viewer);
         linkService.setDocument(document);
@@ -254,18 +292,24 @@ const Pdfjs = {
                             Effect.orDie,
                             Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
                         ),
-                    Find: ({ query, kind, previous }) => Effect.sync(() => viewer.eventBus.dispatch('find', { source: viewer, query, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous })),
+                    Find: ({ query, options: conditions, kind, previous }) =>
+                        Effect.sync(() => {
+                            const written = spellings(query);
+                            viewer.eventBus.dispatch('find', { source: viewer, query: written.length === 1 ? query : written, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous, ...conditions });
+                        }),
                     CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
                 }),
                 Effect.asVoid,
             ),
-            save: Effect.tryPromise({ try: () => document.saveDocument(), catch: PdfError.from({ _tag: 'Failed', engine: 'pdfjs' }, url) }),
+            save: Effect.tryPromise({ try: () => (document.annotationStorage.size > 0 ? document.saveDocument() : document.getData()).then((bytes) => new Uint8Array(bytes)), catch: WebMediaError.from({ _tag: 'Unavailable' }, url) }),
         };
     }),
     Action,
     Event,
     Snapshot,
     MatchesCount,
+    FindOptions,
+    FindStatus,
     ScaleValue,
     Editor,
     Gestures,

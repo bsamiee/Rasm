@@ -1,5 +1,5 @@
-import { PdfError } from '@rasm/pdf/errors';
-import { PdfReader } from '@rasm/pdf/viewer/reader';
+import { WebMediaError } from '@rasm/web-media/errors';
+import { PdfReader } from '@rasm/web-media/view/pdf/reader';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Duration, Match, Predicate, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -11,7 +11,7 @@ import { Asset } from '#/model/asset';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, Failed: { reason: Schema.Union([PdfError.fields.reason, Schema.TaggedStruct('Render', {})]) } });
+const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, Failed: { reason: Schema.Union([WebMediaError.fields.reason, Schema.TaggedStruct('Render', {})]) } });
 
 const PdfSheetProps = Schema.Struct({ asset: Asset.cases.pdf, page: Asset.Sheet, expanded: Schema.Boolean });
 
@@ -25,6 +25,8 @@ const failureText = Match.type<(typeof SheetState.cases.Failed.Type)['reason']>(
     Match.tags({ Missing: () => 'PDF not found', Unavailable: () => 'PDF failed to load', PasswordRequired: () => 'PDF is password protected', PasswordRejected: () => 'PDF is password protected', Render: () => 'Sheet failed to render' }),
     Match.orElse(() => 'Browser cannot read PDF'),
 );
+
+const canRetry = Predicate.or(Predicate.isTagged('Unavailable'), Predicate.or(Predicate.isTagged('PasswordRequired'), Predicate.isTagged('PasswordRejected')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,10 +63,13 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
         return h.div
             .class(expanded ? 'pdf-sheet' : 'pdf-sheet-preview')
             .children(
-                SheetState.match(model.state, { Loading: () => undefined, Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }),
+                SheetState.match(model.state, {
+                    Loading: () => undefined,
+                    Ready: () => undefined,
+                    Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: (expanded ? canRetry : Predicate.isTagged('Unavailable'))(reason) ? PdfSheetMessage.ClickedRetry() : undefined }),
+                }),
                 reader,
-                SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined,
-            );
+                SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined,);
     },
 });
 

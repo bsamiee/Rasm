@@ -1,11 +1,11 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [data-pdf-reader] { display: flex; flex: 1; flex-direction: column; gap: var(--space-3xs); min-block-size: 0; }
+    [part~='PdfReader-root'] { display: flex; flex: 1; flex-direction: column; gap: var(--space-3xs); min-block-size: 0; }
 
-    [data-pdf-reader-frame] { position: relative; flex: 1; min-block-size: 0; }
+    [part~='PdfReader-body'] { position: relative; flex: 1; min-block-size: 0; }
 
-    [data-pdf-reader-stage] {
+    [part~='PdfReader-viewport'] {
         position: absolute;
         inset: 0;
         overflow: auto;
@@ -19,12 +19,12 @@
             .textLayer { pointer-events: none; }
         }
 
-        [data-pdf-reader][data-mode='preview'] & { overflow: clip; }
+        [part~='PdfReader-root'][data-mode='preview'] & { overflow: clip; }
     }
 
-    [data-pdf-reader-header] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }
+    [part~='PdfReader-header'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }
 
-    [data-pdf-reader-toolbar] {
+    [part~='PdfReader-toolbar'] {
         flex-wrap: wrap;
         max-inline-size: 100%;
 
@@ -52,7 +52,7 @@
         }
     }
 
-    [data-pdf-reader-page] {
+    [part~='PdfReader-page'] {
         display: inline-flex;
         gap: var(--space-3xs);
         align-items: center;
@@ -62,7 +62,7 @@
         > input { inline-size: auto; padding-block: var(--space-3xs); padding-inline: var(--space-2xs); text-align: center; }
     }
 
-    [data-pdf-reader-find] {
+    [part~='PdfReader-find'] {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3xs) var(--space-2xs);
@@ -70,10 +70,10 @@
         align-self: center;
         max-inline-size: min(100%, var(--measure));
 
-        > [data-pdf-reader-query] { flex: 1; }
+        > [part~='PdfReader-query'] { flex: 1; }
 
         > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-neutral-border); border-radius: var(--radius-control); }
     }
 
-    [data-pdf-reader-matches] { flex-basis: 100%; color: var(--color-muted); }
+    [part~='PdfReader-matches'] { flex-basis: 100%; color: var(--color-muted); }
 }

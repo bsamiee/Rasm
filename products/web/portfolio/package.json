@@ -32,7 +32,6 @@
         "@rasm/http": "workspace:*",
         "@rasm/intl": "workspace:*",
         "@rasm/object-storage": "workspace:*",
-        "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-interaction": "workspace:*",

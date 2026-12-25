@@ -1,5 +1,5 @@
 @import 'pdfjs-dist/web/pdf_viewer.css' layer(vendor);
-@import '@rasm/pdf/viewer/reader.css';
+@import '@rasm/web-media/view/pdf/reader.css';
 
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
@@ -19,6 +19,6 @@
         position: absolute;
         inset: 0;
 
-        > [data-pdf-reader] { position: absolute; inset: 0; }
+        > [part~='PdfReader-root'] { position: absolute; inset: 0; }
     }
 }

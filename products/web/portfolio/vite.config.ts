@@ -1,11 +1,11 @@
 import { DevToolsVite } from '@effect/ui-devtools/node';
-import { pdfVite } from '@rasm/pdf/viewer/vite.node';
 import { buildDefaults } from '@rasm/vite/build-defaults';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
 import { ingestVite } from '@rasm/web-media/ingest/vite.node';
+import { pdfVite } from '@rasm/web-media/view/pdf/vite.node';
 import { uiVite } from '@rasm/web-ui/vite.node';
 import { Result } from 'effect';
 import { defineConfig, type PluginOption } from 'vite';

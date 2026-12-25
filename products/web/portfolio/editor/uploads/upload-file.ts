@@ -1,4 +1,4 @@
-import { PdfError } from '@rasm/pdf/errors';
+
 import { WebMediaError } from '@rasm/web-media/errors';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Array, ByteSize, Effect, Layer, Match, Schedule, Schema, Semaphore, Stream, Struct } from 'effect';
@@ -73,8 +73,7 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                             Stream.make(
                                 Event.cases.Failed.make({
                                     message: Match.valueTags(error, {
-                                        WebMediaError: ({ reason }) => ({ Unsupported: 'Browser cannot encode image. Add it in another browser', Unreadable: unreadableMessage(file.type), Unavailable: 'Browser cannot read file. Retry or add it again' })[reason._tag],
-                                        PdfError: ({ reason }) => (PdfError.fields.reason.isAnyOf(['PasswordRequired', 'PasswordRejected'])(reason) ? 'PDF is password protected. Remove it and add unlocked export' : unreadableMessage(file.type)),
+                                        WebMediaError: ({ reason }) => ({ Unsupported: 'Browser cannot encode image. Add it in another browser', Unreadable: unreadableMessage(file.type), Unavailable: 'Browser cannot read file. Retry or add it again', Missing: 'Browser cannot read file. Retry or add it again', PasswordRequired: 'PDF is password protected. Remove it and add unlocked export', PasswordRejected: 'PDF is password protected. Remove it and add unlocked export' })[reason._tag],
                                         SchemaError: ({ message }) => `${message}. Remove it and add new export`,
                                         UploadRefused: ({ reason }) => ({ Unknown: 'Upload was discarded in another tab. Retry', Missing: 'Storage did not receive whole file. Retry', Mismatch: 'Storage received another file. Retry' })[reason],
                                         HttpClientError: () => 'Upload could not reach storage. Retry',

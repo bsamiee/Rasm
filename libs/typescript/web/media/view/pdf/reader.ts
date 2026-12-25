@@ -1,19 +1,21 @@
+import { Digits } from '@rasm/intl/digits';
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
+import { decorate } from '@rasm/web-ui/decorate';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
 import { LocaleProvider } from '@rasm/web-ui/localization';
-import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
-import { Array, Effect, Filter, Function, Match, Number, Option, Predicate, Queue, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
-import { Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlKeyboard } from 'effect/ui/html';
+import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
+import { Array, Effect, Function, flow, Match, Number, Option, Predicate, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
+import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand, HtmlFiles, HtmlKeyboard } from 'effect/ui/html';
 import { Button, Dismissal, Input, Toggle, ToggleGroup, Toolbar } from 'effect/ui/kit';
-import { ChevronDown, ChevronUp, Download, Hand, Highlighter, type IconNode, Minus, PenLine, Plus, RotateCw, Search, Type } from 'lucide';
+import { CaseSensitive, ChevronDown, ChevronUp, Download, Hand, Highlighter, type IconNode, Minus, PenLine, Plus, RotateCw, Search, Type, WholeWord } from 'lucide';
 import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
-import { PdfError } from '#/errors';
-import { Pdfjs } from '#/viewer/pdfjs';
+import { ScrollMode, SpreadMode } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
+import { WebMediaError } from '#/errors';
+import { Pdfjs } from '#/view/pdf/pdfjs';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,9 +25,21 @@ const fits = ['page-fit', 'page-width'] as const satisfies readonly (typeof Pdfj
 
 const tools = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const satisfies Partial<Record<typeof Pdfjs.Editor.Type, IconNode>>;
 
+const conditions = { caseSensitive: CaseSensitive, entireWord: WholeWord } as const satisfies Partial<Record<keyof typeof Pdfjs.FindOptions.Type, IconNode>>;
+
 const steps = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 } as const;
 
 const preview = { disableStream: true, disableAutoFetch: true, removePageBorders: true, annotationEditorMode: AnnotationEditorType.DISABLE, annotationMode: AnnotationMode.ENABLE, text: 'Off', scrollMode: ScrollMode.PAGE, spreadMode: SpreadMode.NONE } as const;
+
+const ViewportRef = Html.ref('PdfReaderViewport', 'div');
+
+const QueryRef = Html.ref('PdfReaderQuery', 'input');
+
+const PageRef = Html.ref('PdfReaderPage', 'input');
+
+const readNumber = Schema.decodeOption(Digits.Numeral);
+
+const label = (written: string, format: Format) => Option.match(readNumber(written), { onNone: () => written, onSome: (page) => format.number(page, { useGrouping: false }) });
 
 const messages = translate(
     'en',
@@ -50,7 +64,14 @@ const messages = translate(
         previousMatch: 'Previous match',
         nextMatch: 'Next match',
         match: ({ current, total }: Record<'current' | 'total', number>, format: Format) => `Match ${format.number(current)} of ${format.number(total)}`,
-        matches: (count: number, format: Format) => format.count(count, { one: 'match', other: 'matches' }),
+        wrapped: 'continued from the other end',
+        searching: 'Searching…',
+        noMatches: 'No matches',
+        caseSensitive: 'Match case',
+        entireWord: 'Whole words',
+        label,
+        missingPage: 'No such page',
+        saveFailed: 'Download failed',
         document: 'Document',
         locked: 'Password required',
         unlock: 'Enter the password to open this document.',
@@ -62,7 +83,7 @@ const messages = translate(
         fa: {
             tools: 'ابزارهای سند',
             zoomOut: 'کوچک‌نمایی',
-            zoomIn: 'بزرگ‌نمایی',
+            zoomIn: 'بزرگ‌نمایی بیشتر',
             fit: 'اندازه',
             'page-fit': 'اندازهٔ صفحه',
             'page-width': 'اندازهٔ عرض',
@@ -80,7 +101,14 @@ const messages = translate(
             previousMatch: 'مورد قبلی',
             nextMatch: 'مورد بعدی',
             match: ({ current, total }, format) => `مورد ${format.number(current)} از ${format.number(total)}`,
-            matches: (count, format) => format.count(count, { other: 'مورد' }),
+            wrapped: 'ادامه از سوی دیگر سند',
+            searching: 'در حال جست‌وجو…',
+            noMatches: 'موردی یافت نشد',
+            caseSensitive: 'تطبیق حروف بزرگ و کوچک',
+            entireWord: 'کلمهٔ کامل',
+            label,
+            missingPage: 'چنین صفحه‌ای نیست',
+            saveFailed: 'بارگیری انجام نشد',
             document: 'سند',
             locked: 'گذرواژه لازم است',
             unlock: 'برای باز کردن این سند گذرواژه را وارد کنید.',
@@ -109,7 +137,14 @@ const messages = translate(
             previousMatch: 'التطابق السابق',
             nextMatch: 'التطابق التالي',
             match: ({ current, total }, format) => `التطابق ${format.number(current)} من ${format.number(total)}`,
-            matches: (count, format) => format.plural(count, { zero: 'لا توجد تطابقات', one: 'تطابق واحد', two: 'تطابقان', few: `${format.number(count)} تطابقات`, many: `${format.number(count)} تطابقًا`, other: `${format.number(count)} تطابق` }),
+            wrapped: 'تابع من الطرف الآخر',
+            searching: 'جارٍ البحث…',
+            noMatches: 'لا توجد تطابقات',
+            caseSensitive: 'مطابقة حالة الأحرف',
+            entireWord: 'كلمات كاملة',
+            label,
+            missingPage: 'لا توجد صفحة كهذه',
+            saveFailed: 'تعذّر التنزيل',
             document: 'المستند',
             locked: 'كلمة المرور مطلوبة',
             unlock: 'أدخل كلمة المرور لفتح هذا المستند.',
@@ -125,22 +160,25 @@ const messages = translate(
 const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
 const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures) } });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
-const Events = Schema.Union([Pdfjs.Event, Saved]);
-const ReaderAction = Schema.Union([Pdfjs.Action, Schema.TaggedStruct('Save', {})]);
+const SaveFailed = Schema.TaggedStruct('SaveFailed', { reason: WebMediaError.fields.reason, message: Schema.String });
+const Events = Schema.Union([Pdfjs.Event, Saved, SaveFailed]);
 const Secret = Schema.String.pipe(Schema.Redacted);
-const Request = Schema.Struct({ seq: Schema.Int, order: ReaderAction });
-const FindState = Schema.Struct({ query: Schema.String, matches: Pdfjs.MatchesCount });
+const FindState = Schema.Struct({ query: Schema.String, options: Pdfjs.FindOptions, status: Pdfjs.FindStatus, matches: Pdfjs.MatchesCount });
 const State = Schema.TaggedUnion({ Opening: {}, Locked: { failure: Pdfjs.Event.cases.Failed, draft: Secret }, Unlocking: { failure: Pdfjs.Event.cases.Failed }, Showing: { pageLabels: Pdfjs.Event.cases.Ready.fields.pageLabels, snapshot: Pdfjs.Snapshot } });
-const Model = Schema.Struct({ attempt: Schema.Int, password: Schema.Option(Secret), state: State, pageText: Schema.Option(Schema.String), pan: Schema.Boolean, find: Schema.Option(FindState), request: Schema.Option(Request) });
+const Model = Schema.Struct({ attempt: Schema.Int, password: Schema.Option(Secret), state: State, pageText: Schema.Option(Schema.Struct({ text: Schema.String, missing: Schema.Boolean })), pan: Schema.Boolean, find: Schema.Option(FindState), saveFailed: Schema.Boolean });
 const Message = UiSchema.TaggedEnum({
     Received: { event: Events },
-    Requested: { order: ReaderAction },
+    SourceChanged: {},
+    Requested: { action: Pdfjs.Action },
     Panned: { pan: Schema.Boolean },
+    DownloadPressed: {},
+    PageEntered: {},
     PageTyped: { text: Schema.String },
     PageLeft: {},
     PageCommitted: { page: Schema.Option(Schema.Int) },
     FindToggled: { open: Schema.Boolean },
-    QueryEdited: { query: Schema.String },
+    FindEscaped: {},
+    FindChanged: Struct.pick(FindState.fields, ['query', 'options']),
     FindStepped: { previous: Schema.Boolean },
     PasswordEdited: { draft: Schema.String },
     PasswordSubmitted: {},
@@ -154,11 +192,19 @@ const isTool = Schema.is(Schema.Literals(Struct.keys(tools)));
 
 const collator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' }));
 
-const requested = (request: Option.Option<typeof Request.Type>, order: typeof ReaderAction.Type) => Option.some(Request.make({ seq: Option.match(request, { onNone: () => 1, onSome: ({ seq }) => seq + 1 }), order }));
+const findPage = (pageLabels: readonly string[], typed: string, locale: Intl.Locale) =>
+    Array.findFirstIndex(pageLabels, (candidate) => collator(locale).compare(Digits.fold(candidate), Digits.fold(typed.trim())) === 0).pipe(
+        Option.map(Number.increment),
+        Option.orElse(() => Option.filter(readNumber(typed), Number.between({ minimum: 1, maximum: pageLabels.length }))),
+    );
 
-const order = (value: typeof ReaderAction.Type) => Message.Requested({ order: value });
+const request = (action: typeof Pdfjs.Action.Type) => Message.Requested({ action });
 
-const asksPassword = Predicate.or(PdfError.fields.reason.guards.PasswordRequired, PdfError.fields.reason.guards.PasswordRejected);
+const opening = (attempt: number): typeof Model.Type => ({ attempt, password: Option.none(), state: State.cases.Opening.make({}), pageText: Option.none(), pan: false, find: Option.none(), saveFailed: false });
+
+const unasked: typeof FindState.Type = { query: '', options: { caseSensitive: false, entireWord: false, matchDiacritics: false }, status: 'Pending', matches: { current: 0, total: 0 } };
+
+const asksPassword = Predicate.or(WebMediaError.fields.reason.guards.PasswordRequired, WebMediaError.fields.reason.guards.PasswordRejected);
 
 const prompting = Predicate.or(State.guards.Locked, State.guards.Unlocking);
 
@@ -182,59 +228,105 @@ const FindScope = Mount.makeStream('PdfReaderFind', {}, (node: HTMLElement) =>
     ),
 );
 
-const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Schema.Int, mode: Mode, password: Model.fields.password, request: Model.fields.request } }, (container: HTMLDivElement, { source, page, mode, password, request }, changes) =>
+const engines = new WeakMap<Element, Effect.Success<ReturnType<typeof Pdfjs.mount>>>();
+
+const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Schema.Int, mode: Mode, password: Model.fields.password } }, (container: HTMLDivElement, { source, page, mode, password }) =>
     Stream.unwrap(
-        Effect.gen(function* () {
-            const handle = yield* Pdfjs.mount(container, { ...source, initialPage: page, initialScale: 'page-fit', password: password.pipe(Option.map(Redacted.value), Option.getOrUndefined), ...Mode.match(mode, { Preview: () => preview, Full: ({ gestures }) => ({ gestures }) }) });
-            const outcomes = yield* Effect.acquireRelease(Queue.unbounded<typeof Events.Type>(), Queue.shutdown);
-            const seen = Option.match(request, { onNone: () => 0, onSome: ({ seq }) => seq });
-            yield* changes.pipe(
-                Stream.filterMap(Filter.fromPredicateOption((args: { readonly request: Option.Option<typeof Request.Type> }) => Option.filter(args.request, ({ seq }) => seq > seen))),
-                Stream.changesWith((left, right) => left.seq === right.seq),
-                Stream.runForEach(({ order: next }) =>
-                    next._tag === 'Save'
-                        ? handle.save.pipe(
-                              Effect.tap((document) => Effect.sync(() => new DownloadManager().download(document, source.url, getPdfFilenameFromUrl(source.url)))),
-                              Effect.map((document) => Saved.make({ document })),
-                              Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Pdfjs.Event.cases.Failed.make({ reason, message }))),
-                              Effect.flatMap((outcome) => Queue.offer(outcomes, outcome)),
-                          )
-                        : handle.dispatch(next),
+        Pdfjs.mount(container, { ...source, initialPage: page, initialScale: 'page-fit', password: password.pipe(Option.map(Redacted.value), Option.getOrUndefined), ...Mode.match(mode, { Preview: () => preview, Full: ({ gestures }) => ({ gestures }) }) }).pipe(
+            Effect.tap((engine) =>
+                Effect.acquireRelease(
+                    Effect.sync(() => engines.set(container, engine)),
+                    () => Effect.sync(() => engines.delete(container)),
                 ),
-                Effect.forkScoped,
-            );
-            return Stream.merge(handle.events, Stream.fromQueue(outcomes));
-        }).pipe(Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Stream.make(Pdfjs.Event.cases.Failed.make({ reason, message }))))),
+            ),
+            Effect.map(({ events }) => events),
+            Effect.catchTag('WebMediaError', ({ reason, message }) => Effect.succeed(Stream.make(Pdfjs.Event.cases.Failed.make({ reason, message })))),
+        ),
     ),
 );
+
+const withEngine = <A, E>(run: (engine: Effect.Success<ReturnType<typeof Pdfjs.mount>>) => Effect.Effect<A, E>) =>
+    Renderer.Refs.use((refs) => refs.lookup(ViewportRef)).pipe(
+        Effect.flatMap(
+            flow(
+                Option.flatMapNullishOr((node) => engines.get(node)),
+                Option.map(run),
+                Effect.transposeOption,
+            ),
+        ),
+    );
+
+const Dispatch = Command.make('PdfReader.Dispatch', { args: { action: Pdfjs.Action }, mode: 'queue' }, ({ action }) => withEngine(({ dispatch }) => dispatch(action)).pipe(Effect.as(Component.noop)));
+
+const Save = Command.make('PdfReader.Save', { args: { url: Schema.String } }, ({ url }) =>
+    withEngine(({ save }) => Effect.tap(save, (bytes) => HtmlFiles.download(new File([bytes], getPdfFilenameFromUrl(url), { type: 'application/pdf' })))).pipe(
+        Effect.map(Option.match({ onNone: () => Component.noop, onSome: (document) => Message.Received({ event: Saved.make({ document }) }) })),
+        Effect.catchTag('WebMediaError', ({ reason, message }) => Effect.succeed(Message.Received({ event: SaveFailed.make({ reason, message }) }))),
+    ),
+);
+
+const editQuery = [HtmlCommand.Focus.make({ ref: QueryRef }).pipe(Command.asNoop), HtmlCommand.Select.make({ ref: QueryRef }).pipe(Command.asNoop)] as const;
+
+const selectPage = HtmlCommand.Select.make({ ref: PageRef }).pipe(Command.asNoop);
 
 const findShortcuts = HtmlKeyboard.shortcuts([
     { key: 'Enter', shift: true, whileTyping: true, message: Message.FindStepped({ previous: true }) },
     { key: 'Enter', whileTyping: true, message: Message.FindStepped({ previous: false }) },
 ]);
 
+const answer = ({ query, status, matches }: typeof FindState.Type, text: ReturnType<typeof messages>) => (String.isEmpty(query) ? undefined : { Pending: () => text.searching, NotFound: () => text.noMatches, Found: () => text.match(matches), Wrapped: () => `${text.match(matches)}, ${text.wrapped}` }[status]());
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const PdfReader = Object.assign(
     Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Events, slots: ['actions'], reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
-        init: () => ({ attempt: 0, password: Option.none(), state: State.cases.Opening.make({}), pageText: Option.none(), pan: false, find: Option.none(), request: Option.none() }),
+        init: () => opening(0),
+        onPropsChange: (props, previous) =>
+            Match.value(props).pipe(
+                Match.when(
+                    ({ source }) => source.url !== previous.source.url,
+                    () => Message.SourceChanged(),
+                ),
+                Match.when(
+                    ({ page }) => page !== previous.page,
+                    ({ page }) => request(Pdfjs.Action.cases.GoToPage.make({ page })),
+                ),
+                Match.orElse(() => undefined),
+            ),
         update: {
             Received: ($, { event }) =>
                 Match.valueTags(event, {
                     Ready: ({ pageLabels, snapshot }) => $.evolve({ state: State.cases.Showing.make({ pageLabels, snapshot }) }).emit(event),
                     ViewChanged: ({ snapshot }) => $.evolve({ state: (state) => (State.guards.Showing(state) ? State.cases.Showing.make({ pageLabels: state.pageLabels, snapshot }) : state) }).emit(event),
-                    FindUpdated: ({ matchesCount }) => $.evolve({ find: Option.map((finding) => FindState.make({ query: finding.query, matches: matchesCount })) }).emit(event),
+                    FindUpdated: ({ matchesCount, progress }) => $.evolve({ find: Option.map((find) => (progress === undefined || progress.query === find.query ? { ...find, matches: matchesCount, status: progress?.status ?? find.status } : find)) }).emit(event),
                     PageRendered: () => $.emit(event),
                     Saved: () => $.emit(event),
+                    SaveFailed: () => $.evolve({ saveFailed: true }).emit(event),
                     Failed: (failure) => (Mode.guards.Full($.props.mode) && asksPassword(failure.reason) ? $.evolve({ state: State.cases.Locked.make({ failure, draft: Redacted.make('') }) }) : $.evolve({ state: State.cases.Opening.make({}) }).emit(event)),
                 }),
-            Requested: ($, { order: next }) => $.evolve({ pageText: Option.none(), request: requested($.model.request, next) }),
-            Panned: ($, { pan }) => $.evolve({ pan, request: requested($.model.request, Pdfjs.Action.cases.SetPan.make({ pan })) }),
-            PageTyped: ($, { text }) => $.evolve({ pageText: Option.some(text) }),
+            SourceChanged: ($) => $.set(opening($.model.attempt + 1)),
+            Requested: ($, { action }) => $.evolve({ pageText: Option.none() }).run(Dispatch.make({ action })),
+            Panned: ($, { pan }) => $.evolve({ pan }).run(Dispatch.make({ action: Pdfjs.Action.cases.SetPan.make({ pan }) })),
+            DownloadPressed: ($) => $.evolve({ saveFailed: false }).run(Save.make({ url: $.props.source.url })),
+            PageEntered: ($) => $.run(selectPage),
+            PageTyped: ($, { text }) => $.evolve({ pageText: Option.some({ text, missing: false }) }),
             PageLeft: ($) => $.evolve({ pageText: Option.none() }),
-            PageCommitted: ($, { page }) => $.evolve({ pageText: Option.none(), request: Option.match(page, { onNone: () => $.model.request, onSome: (target) => requested($.model.request, Pdfjs.Action.cases.GoToPage.make({ page: target })) }) }),
+            PageCommitted: ($, { page }) => Option.match(page, { onNone: () => $.evolve({ pageText: Option.map(({ text }) => ({ text, missing: true })) }).run(selectPage), onSome: (target) => $.evolve({ pageText: Option.none() }).run(Dispatch.make({ action: Pdfjs.Action.cases.GoToPage.make({ page: target }) })) }),
             FindToggled: ($, { open }) =>
-                open ? $.evolve({ find: (find) => Option.orElse(find, () => Option.some(FindState.make({ query: '', matches: Pdfjs.MatchesCount.make({ current: 0, total: 0 }) }))) }) : $.evolve({ find: Option.none(), request: requested($.model.request, Pdfjs.Action.cases.CloseFind.make({})) }),
-            QueryEdited: ($, { query }) => $.evolve({ find: Option.map((finding) => FindState.make({ query, matches: finding.matches })), request: requested($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Find' })) }),
-            FindStepped: ($, { previous }) => Option.match($.model.find, { onNone: () => $.model, onSome: ({ query }) => $.evolve({ request: requested($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Again', previous })) }) }),
+                Match.value({ open, shown: Option.isSome($.model.find) }).pipe(
+                    Match.when({ open: false }, () => $.evolve({ find: Option.none() }).run(Dispatch.make({ action: Pdfjs.Action.cases.CloseFind.make({}) }))),
+                    Match.when({ shown: true }, () => $.run(...editQuery)),
+                    Match.orElse(() => $.evolve({ find: Option.some(unasked) })),
+                ),
+            FindEscaped: ($) =>
+                $.evolve({
+                    find: flow(
+                        Option.filter(({ query }) => String.isNonEmpty(query)),
+                        Option.map(({ options }) => ({ ...unasked, options })),
+                    ),
+                }).run(Dispatch.make({ action: Pdfjs.Action.cases.CloseFind.make({}) })),
+            FindChanged: ($, { query, options }) => $.evolve({ find: Option.map((find) => ({ ...find, query, options, status: 'Pending' as const })) }).run(Dispatch.make({ action: Pdfjs.Action.cases.Find.make({ query, options, kind: Option.exists($.model.find, (find) => find.query === query) ? 'Refine' : 'Find' }) })),
+            FindStepped: ($, { previous }) => Option.match($.model.find, { onNone: () => $.model, onSome: ({ query, options }) => $.run(Dispatch.make({ action: Pdfjs.Action.cases.Find.make({ query, options, kind: 'Again', previous }) })) }),
             PasswordEdited: ($, { draft }) => $.evolve({ state: (state) => (State.guards.Locked(state) ? State.cases.Locked.make({ failure: state.failure, draft: Redacted.make(draft) }) : state) }),
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Unlocking.make({ failure }) }) }, () => $.model),
             PasswordDismissed: ($) => (prompting($.model.state) ? $.evolve({ state: State.cases.Opening.make({}) }).emit($.model.state.failure) : $.model),
@@ -245,47 +337,50 @@ const PdfReader = Object.assign(
             const locale = h.reads.locale ?? undetermined;
             const text = messages(locale);
             const full = Mode.guards.Full(mode);
-            const locked = State.matchOrElse(model.state, { Locked: ({ failure, draft }) => Option.some({ rejected: PdfError.fields.reason.guards.PasswordRejected(failure.reason), draft: Redacted.value(draft) }), Unlocking: () => Option.some({ rejected: false, draft: '' }) }, () => Option.none());
-            return h.div.attrs({ 'data-pdf-reader': '', 'data-mode': Mode.match(mode, { Preview: () => 'preview', Full: () => 'full' }), inert: full ? undefined : '' }).children(
+            const locked = State.matchOrElse(model.state, { Locked: ({ failure, draft }) => Option.some({ rejected: WebMediaError.fields.reason.guards.PasswordRejected(failure.reason), draft: Redacted.value(draft) }), Unlocking: () => Option.some({ rejected: false, draft: '' }) }, () => Option.none());
+            const missing = Option.exists(model.pageText, (typed) => typed.missing);
+            const saving = h.isRunning(Save);
+            const refused = [...(model.saveFailed ? [text.saveFailed] : []), ...(missing ? [text.missingPage] : [])];
+            return h.div.attrs({ part: 'PdfReader-root', 'data-mode': Mode.match(mode, { Preview: () => 'preview', Full: () => 'full' }), inert: full ? undefined : '' }).children(
                 full
                     ? [
-                          h.div.attr('data-pdf-reader-header', '').children(
+                          h.div.attr('part', 'PdfReader-header').children(
                               State.matchOrElse(
                                   model.state,
                                   {
                                       Showing: ({ pageLabels, snapshot }) => {
                                           const count = pageLabels.length;
                                           const current = snapshot.currentPageNumber;
-                                          const shown = Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`);
-                                          const typed = Option.getOrElse(model.pageText, () => shown);
-                                          const go = (target: number) => order(Pdfjs.Action.cases.GoToPage.make({ page: Number.clamp(target, { minimum: 1, maximum: count }) }));
+                                          const shown = text.label(Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`));
+                                          const typed = Option.match(model.pageText, { onNone: () => shown, onSome: (entry) => entry.text });
+                                          const go = (target: number) => request(Pdfjs.Action.cases.GoToPage.make({ page: Number.clamp(target, { minimum: 1, maximum: count }) }));
                                           const editing = snapshot.annotationEditorMode !== 'Disabled';
                                           return Toolbar(h, {
                                               key: 'toolbar',
                                               props: { items: ['zoom-out', ...fits, 'zoom-in', 'rotate', 'pan', ...(editing ? Struct.keys(tools) : []), 'find', 'download', 'page'].map((value) => ({ value })) },
                                               view: (toolbar) => {
-                                                  const pressing = ({ value, name, icon, action }: { readonly value: string; readonly name: string; readonly icon: IconNode; readonly action: typeof ReaderAction.Type }) =>
-                                                      Button(h, { element: toolbar.button({ element: h.button.key(value), value }), onPress: order(action) })
-                                                          .attrs({ 'aria-label': name, title: name })
+                                                  const pressing = ({ value, name, icon, message, busy = false }: { readonly value: string; readonly name: string; readonly icon: IconNode; readonly message: typeof Message.Type; readonly busy?: boolean }) =>
+                                                      Button(h, { element: toolbar.button({ element: h.button.key(value), value }), props: { disabled: busy, focusableWhenDisabled: true }, onPress: message })
+                                                          .attrs({ 'aria-label': name, title: name, 'aria-busy': busy ? 'true' : undefined })
                                                           .children(Icon(h, icon));
                                                   return toolbar
                                                       .root(h.div)
-                                                      .attrs({ 'aria-label': text.tools, 'data-pdf-reader-toolbar': '' })
+                                                      .attrs({ 'aria-label': text.tools, part: 'PdfReader-toolbar' })
                                                       .children(
-                                                          pressing({ value: 'zoom-out', name: text.zoomOut, icon: Minus, action: Pdfjs.Action.cases.StepScale.make({ delta: -1 }) }),
+                                                          pressing({ value: 'zoom-out', name: text.zoomOut, icon: Minus, message: request(Pdfjs.Action.cases.StepScale.make({ delta: -1 })) }),
                                                           ToggleGroup(h, {
                                                               key: 'fit',
                                                               props: { value: fits.filter((fit) => fit === snapshot.currentScaleValue), items: fits.map((value) => ({ value })) },
                                                               onEmit: ({ value }) =>
                                                                   Array.head(value).pipe(
                                                                       Option.filter(isFit),
-                                                                      Option.map((fit) => order(Pdfjs.Action.cases.SetScale.make({ value: fit }))),
+                                                                      Option.map((fit) => request(Pdfjs.Action.cases.SetScale.make({ value: fit }))),
                                                                       Option.getOrUndefined,
                                                                   ),
                                                               view: (group) => group.root(h.div.attr('aria-label', text.fit)).children(fits.map((fit) => toolbar.button({ element: group.item({ element: h.button.key(fit), value: fit }), value: fit }).children(text[fit]))),
                                                           }),
-                                                          pressing({ value: 'zoom-in', name: text.zoomIn, icon: Plus, action: Pdfjs.Action.cases.StepScale.make({ delta: 1 }) }),
-                                                          pressing({ value: 'rotate', name: text.rotate, icon: RotateCw, action: Pdfjs.Action.cases.Rotate.make({}) }),
+                                                          pressing({ value: 'zoom-in', name: text.zoomIn, icon: Plus, message: request(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) }),
+                                                          pressing({ value: 'rotate', name: text.rotate, icon: RotateCw, message: request(Pdfjs.Action.cases.Rotate.make({})) }),
                                                           Toggle(h, { element: toolbar.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => Message.Panned({ pan: pressed }) })
                                                               .attrs({ 'aria-label': text.pan, title: text.pan })
                                                               .children(Icon(h, Hand)),
@@ -294,7 +389,7 @@ const PdfReader = Object.assign(
                                                                     key: 'annotate',
                                                                     props: { value: Struct.keys(tools).filter((tool) => tool === snapshot.annotationEditorMode), items: Struct.keys(tools).map((value) => ({ value })) },
                                                                     onEmit: ({ value }) =>
-                                                                        order(
+                                                                        request(
                                                                             Pdfjs.Action.cases.SetEditor.make({
                                                                                 editor: Array.head(value).pipe(
                                                                                     Option.filter(isTool),
@@ -316,13 +411,14 @@ const PdfReader = Object.assign(
                                                           Toggle(h, { element: toolbar.button({ element: h.button.key('find'), value: 'find' }), props: { pressed: Option.isSome(model.find) }, onToggle: ({ pressed }) => Message.FindToggled({ open: pressed }) })
                                                               .attrs({ 'aria-label': text.find, title: text.find, 'aria-keyshortcuts': 'Control+F Meta+F' })
                                                               .children(Icon(h, Search)),
-                                                          pressing({ value: 'download', name: text.download, icon: Download, action: { _tag: 'Save' } }),
-                                                          h.label.attr('data-pdf-reader-page', '').children(
+                                                          pressing({ value: 'download', name: text.download, icon: Download, message: Message.DownloadPressed(), busy: saving }),
+                                                          h.label.attr('part', 'PdfReader-page').children(
                                                               h.span(text.page),
                                                               Input(h, {
                                                                   element: toolbar.input({
                                                                       element: h.input
                                                                           .key('page')
+                                                                          .ref(PageRef)
                                                                           .attrs({
                                                                               'data-field-control': '',
                                                                               role: 'spinbutton',
@@ -330,6 +426,7 @@ const PdfReader = Object.assign(
                                                                               'aria-valuemin': '1',
                                                                               'aria-valuemax': `${count}`,
                                                                               'aria-valuetext': shown,
+                                                                              'aria-invalid': missing ? 'true' : undefined,
                                                                               size: `${Array.max(Array.map(pageLabels, String.length), Number.Order)}`,
                                                                               autocomplete: 'off',
                                                                               enterkeyhint: 'go',
@@ -339,6 +436,8 @@ const PdfReader = Object.assign(
                                                                   props: { value: typed },
                                                                   onUpdate: ({ value }) => Message.PageTyped({ text: value }),
                                                               })
+                                                                  .on('focus', Message.PageEntered())
+                                                                  .on('mouseup', () => (Option.isNone(model.pageText) ? Message.PageEntered() : undefined), { preventDefault: true })
                                                                   .on('blur', Message.PageLeft())
                                                                   .on(
                                                                       'keydown',
@@ -346,16 +445,8 @@ const PdfReader = Object.assign(
                                                                           ...Record.collect(steps, (key, delta) => ({ key, whileTyping: true, message: go(current + delta) })),
                                                                           { key: 'Home', whileTyping: true, message: go(1) },
                                                                           { key: 'End', whileTyping: true, message: go(count) },
-                                                                          {
-                                                                              key: 'Enter',
-                                                                              whileTyping: true,
-                                                                              message: Message.PageCommitted({
-                                                                                  page: Option.map(
-                                                                                      Array.findFirstIndex(pageLabels, (candidate) => collator(locale).compare(candidate, typed) === 0),
-                                                                                      Number.increment,
-                                                                                  ),
-                                                                              }),
-                                                                          },
+                                                                          { key: 'Enter', whileTyping: true, message: Message.PageCommitted({ page: findPage(pageLabels, typed, locale) }) },
+                                                                          ...(Option.isSome(model.pageText) ? [{ key: 'Escape', whileTyping: true, message: Message.PageLeft() }] : []),
                                                                       ]),
                                                                       { preventDefault: true },
                                                                   ),
@@ -370,52 +461,64 @@ const PdfReader = Object.assign(
                               ),
                               h.slots.actions,
                           ),
+                          h.div.attrs({ role: 'alert', part: 'PdfReader-alert' }).children(refused.map((reason) => h.p.key(reason).children(reason))),
                           model.find.pipe(
-                              Option.map((finding) =>
+                              Option.map((find) =>
                                   h.search
                                       .key('find')
-                                      .attrs({ 'data-pdf-reader-find': '' })
-                                      .onMount(FindScope().pipe(Mount.map(() => Message.FindToggled({ open: false }))))
+                                      .attr('part', 'PdfReader-find')
+                                      .onMount(FindScope().pipe(Mount.map(() => Message.FindEscaped())))
                                       .children(
-                                          h.div
-                                              .attr('data-pdf-reader-query', '')
-                                              .on('keydown', findShortcuts, { preventDefault: true })
-                                              .children(FormField(h, { key: 'query', props: { label: text.search, type: 'search', value: finding.query }, onEmit: { Edited: ({ value }) => Message.QueryEdited({ query: value }), Left: () => undefined } })),
+                                          FormField.Parts(h, {
+                                              key: 'query',
+                                              props: { label: text.search, filled: String.isNonEmpty(find.query) },
+                                              view: (field) =>
+                                                  field
+                                                      .root(h.div.attr('part', 'PdfReader-query'))
+                                                      .on('keydown', findShortcuts, { preventDefault: true })
+                                                      .children(
+                                                          field.label(h.label),
+                                                          Input(h, { element: field.control(h.input.ref(QueryRef)).attrs({ type: 'search', autocomplete: 'off', enterkeyhint: 'search' }), props: { value: find.query }, onUpdate: ({ value }) => Message.FindChanged({ query: value, options: find.options }) }),
+                                                      ),
+                                          }),
+                                          Struct.keys(conditions).map((condition) =>
+                                              Toggle(h, { element: h.button.key(condition), props: { pressed: find.options[condition] }, onToggle: ({ pressed }) => Message.FindChanged({ query: find.query, options: { ...find.options, [condition]: pressed } }) })
+                                                  .attrs({ 'aria-label': text[condition], title: text[condition] })
+                                                  .children(Icon(h, conditions[condition])),
+                                          ),
                                           [
                                               { key: 'previous', name: text.previousMatch, icon: ChevronUp, previous: true },
                                               { key: 'next', name: text.nextMatch, icon: ChevronDown, previous: false },
                                           ].map(({ key, name, icon, previous }) =>
-                                              Button(h, { element: h.button.key(key), props: { disabled: finding.matches.total === 0 }, onPress: Message.FindStepped({ previous }) })
+                                              Button(h, { element: h.button.key(key), props: { disabled: String.isEmpty(find.query) || find.status === 'NotFound', focusableWhenDisabled: true }, onPress: Message.FindStepped({ previous }) })
                                                   .attrs({ 'aria-label': name, title: name })
                                                   .children(Icon(h, icon)),
                                           ),
-                                          h.p.attrs({ role: 'status', 'data-pdf-reader-matches': '' }).children(
-                                              Option.liftPredicate(finding, ({ query }) => String.isNonEmpty(query)).pipe(
-                                                  Option.map(({ matches }) => (matches.current > 0 ? text.match(matches) : text.matches(matches.total))),
-                                                  Option.getOrUndefined,
-                                              ),
-                                          ),
+                                          h.p.attrs({ role: 'status', part: 'PdfReader-matches' }).children(answer(find, text)),
                                       ),
                               ),
                               Option.getOrUndefined,
                           ),
                       ]
                     : undefined,
-                h.div.attr('data-pdf-reader-frame', '').children(
+                h.div.attr('part', 'PdfReader-body').children(
                     h.div
-                        .key(`stage-${model.attempt}`)
-                        .attrs({ 'data-pdf-reader-stage': '', 'data-pan': model.pan ? '' : undefined, role: full ? 'region' : undefined, 'aria-label': full ? text.document : undefined, tabindex: full ? '0' : undefined })
-                        .on('dblclick', () => (model.pan ? order(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) : undefined))
-                        .onMount(Viewing({ source, page, mode, password: model.password, request: model.request }).pipe(Mount.map((event) => Message.Received({ event }))))
+                        .key(`viewport-${model.attempt}`)
+                        .ref(ViewportRef)
+                        .attrs({ part: 'PdfReader-viewport', 'data-pan': model.pan ? '' : undefined, role: full ? 'region' : undefined, 'aria-label': full ? text.document : undefined, tabindex: full ? '0' : undefined })
+                        .on('dblclick', () => (model.pan ? request(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) : undefined))
+                        .onMount(Viewing({ source, page, mode, password: model.password }).pipe(Mount.map((event) => Message.Received({ event }))))
                         .children(h.div.class('pdfViewer')),
                 ),
                 full
                     ? OverlayDialog(h, {
                           key: 'password',
-                          props: { open: Option.isSome(locked), title: text.locked, description: text.unlock },
-                          onEmit: { RequestedClose: () => Message.PasswordDismissed(), Settled: () => undefined },
-                          slots: {
-                              body: h.form
+                          open: Option.isSome(locked),
+                          title: text.locked,
+                          description: text.unlock,
+                          onOpen: () => Message.PasswordDismissed(),
+                          children: () =>
+                              h.form
                                   .on('submit', Message.PasswordSubmitted(), { preventDefault: true })
                                   .children(
                                       FormField(h, {
@@ -423,15 +526,14 @@ const PdfReader = Object.assign(
                                           props: { label: text.password, type: 'password', required: true, value: Option.match(locked, { onNone: () => '', onSome: ({ draft }) => draft }), errors: Option.exists(locked, ({ rejected }) => rejected) ? [text.rejected] : [] },
                                           onEmit: { Edited: ({ value }) => Message.PasswordEdited({ draft: value }), Left: () => undefined },
                                       }),
-                                      h.div.attr('data-overlay-actions', '').children(h.button.attrs({ type: 'submit', 'data-overlay-accept': '' }).children(text.open)),
+                                      decorate(h.div, 'stack', { axis: 'inline', justify: 'end' }).children(decorate(h.button, 'button', { tone: 'accent', variant: 'solid' }).attr('type', 'submit').children(text.open)),
                                   ),
-                          },
                       })
                     : undefined,
             );
         },
     }),
-    { Mode, Source, Saved, Events },
+    { Mode, Source, Saved, SaveFailed, Events },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

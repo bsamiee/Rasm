@@ -1,18 +1,18 @@
 {
     "name": "@rasm/web-media",
     "version": "0.1.0",
-    "description": "Image, video, audio, and 3D model assets for the browser: ingest, conversion, renditions, placeholders, metadata, and viewers",
+    "description": "Image, video, audio, 3D model and PDF assets for the browser: probing, renditions, placeholders, metadata and viewers",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "view/*.css",
+        "view/**/*.css",
         "viewport/*.css"
     ],
     "type": "module",
     "sideEffects": [
         "./dist/ingest/runner.worker.js",
         "./ingest/runner.worker.ts",
-        "./view/*.css",
+        "./view/**/*.css",
         "./viewport/*.css"
     ],
     "imports": {
@@ -50,6 +50,10 @@
         "./view/lightbox.css": "./view/lightbox.css",
         "./view/model-viewer": "./view/model-viewer.ts",
         "./view/model-viewer.css": "./view/model-viewer.css",
+        "./view/pdf/pdfjs": "./view/pdf/pdfjs.ts",
+        "./view/pdf/reader": "./view/pdf/reader.ts",
+        "./view/pdf/reader.css": "./view/pdf/reader.css",
+        "./view/pdf/vite.node": "./view/pdf/vite.node.ts",
         "./view/picture": "./view/picture.ts",
         "./view/picture.css": "./view/picture.css",
         "./view/playback": "./view/playback.ts",
@@ -89,6 +93,8 @@
         "hls.js": "catalog:",
         "lucide": "catalog:",
         "mediabunny": "catalog:",
+        "@rasm/vite": "workspace:*",
+        "pdfjs-dist": "catalog:",
         "three": "catalog:",
         "vite": "catalog:"
     },
@@ -113,6 +119,8 @@
         "hls.js": "catalog:peers",
         "lucide": "catalog:peers",
         "mediabunny": "catalog:peers",
+        "@rasm/vite": "workspace:^",
+        "pdfjs-dist": "catalog:peers",
         "three": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -172,6 +180,12 @@
             "optional": true
         },
         "mediabunny": {
+            "optional": true
+        },
+        "@rasm/vite": {
+            "optional": true
+        },
+        "pdfjs-dist": {
             "optional": true
         },
         "three": {

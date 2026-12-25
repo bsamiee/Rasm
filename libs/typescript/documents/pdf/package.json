@@ -1,17 +1,15 @@
 {
     "name": "@rasm/pdf",
     "version": "0.1.0",
-    "description": "PDF reading, rendering, recognition, writing, security, conformance, and prepress across Node and the browser, with the PDF.js viewer and its Vite asset plugin",
+    "description": "PDF reading, rendering, recognition, writing, security, conformance, and prepress across Node and the browser",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "conformance/page-validation",
-        "viewer/*.css"
+        "conformance/page-validation"
     ],
     "type": "module",
     "sideEffects": [
         "./conformance/page-validation/dist/*.js",
-        "./viewer/*.css",
         "./worker/runner.worker.ts",
         "./dist/worker/runner.worker.js"
     ],
@@ -63,10 +61,6 @@
         "./prepress/separation": "./prepress/separation.ts",
         "./protection/hidden-information": "./protection/hidden-information.ts",
         "./protection/signature": "./protection/signature.ts",
-        "./viewer/pdfjs": "./viewer/pdfjs.ts",
-        "./viewer/reader": "./viewer/reader.ts",
-        "./viewer/reader.css": "./viewer/reader.css",
-        "./viewer/vite.node": "./viewer/vite.node.ts",
         "./worker/document": "./worker/document.ts",
         "./worker/runner.node": "./worker/runner.node.ts",
         "./worker/runner.worker": "./worker/runner.worker.ts",
@@ -95,41 +89,29 @@
         "@effect/platform-browser": "catalog:",
         "@effect/platform-node": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
-        "@rasm/vite": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
-        "@rasm/web-motion": "workspace:*",
-        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
         "effect": "catalog:",
         "kura-pdf": "catalog:",
-        "lucide": "catalog:",
         "onnxruntime-node": "catalog:",
         "onnxruntime-web": "catalog:",
-        "pdfjs-dist": "catalog:",
         "playwright-core": "catalog:",
         "ppu-paddle-ocr": "catalog:",
-        "typescript": "catalog:",
-        "vite": "catalog:"
+        "typescript": "catalog:"
     },
     "peerDependencies": {
         "@effect/platform-browser": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
-        "@rasm/vite": "workspace:^",
         "@rasm/web-interaction": "workspace:^",
-        "@rasm/web-motion": "workspace:^",
-        "@rasm/web-ui": "workspace:^",
         "@types/node": "catalog:peers",
         "effect": "catalog:peers",
         "kura-pdf": "catalog:peers",
-        "lucide": "catalog:peers",
         "onnxruntime-node": "catalog:peers",
         "onnxruntime-web": "catalog:peers",
-        "pdfjs-dist": "catalog:peers",
         "playwright-core": "catalog:peers",
-        "ppu-paddle-ocr": "catalog:peers",
-        "vite": "catalog:peers"
+        "ppu-paddle-ocr": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@effect/platform-browser": {
@@ -141,16 +123,7 @@
         "@myriaddreamin/typst-ts-node-compiler": {
             "optional": true
         },
-        "@rasm/vite": {
-            "optional": true
-        },
         "@rasm/web-interaction": {
-            "optional": true
-        },
-        "@rasm/web-motion": {
-            "optional": true
-        },
-        "@rasm/web-ui": {
             "optional": true
         },
         "@types/node": {
@@ -159,25 +132,16 @@
         "kura-pdf": {
             "optional": true
         },
-        "lucide": {
-            "optional": true
-        },
         "onnxruntime-node": {
             "optional": true
         },
         "onnxruntime-web": {
             "optional": true
         },
-        "pdfjs-dist": {
-            "optional": true
-        },
         "playwright-core": {
             "optional": true
         },
         "ppu-paddle-ocr": {
-            "optional": true
-        },
-        "vite": {
             "optional": true
         }
     }
