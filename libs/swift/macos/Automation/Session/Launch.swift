@@ -21,6 +21,15 @@ internal import WindowServer
     case failed(failure: AutomationError)
 }
 
+struct LaunchReveal: Sendable {
+    let ends: ContinuousClock.Instant
+
+    func next(hidden: Bool, active: Bool, at now: ContinuousClock.Instant) -> (unhides: Bool, watching: Self?) {
+        let watches = now < ends
+        return (watches && hidden, watches && !hidden && !active ? self : nil)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SessionRegistry {

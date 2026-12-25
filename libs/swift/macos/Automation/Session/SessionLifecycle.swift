@@ -489,11 +489,12 @@ extension ApplicationSession {
                         (now.active != activation.active, .frontmost(active: now.active)), (now.hidden != activation.hidden, .hidden(hidden: now.hidden))
                     ]
                     chain(announcements, toggled.filter(\.changed).map(\.change)).forEach(emit)
-                    switch revealing && now.hidden ? instance : nil {
-                    case let app?: _ = app.application.unhide()
-                    case nil: ()
+                    let reveal = revealing?.next(hidden: now.hidden, active: now.active, at: .now)
+                    revealing = reveal?.watching
+                    switch reveal?.unhides {
+                    case true?: _ = instance.application.unhide()
+                    case false?, nil: ()
                     }
-                    revealing = revealing && !now.hidden && !now.active
                     activation = now
                     switch marked.values.first(where: { held in !held.names.isDisjoint(with: windowNamingNotifications.union(passiveSessionNotifications).union([.uiElementDestroyed])) }) {
                     case .some: windowUpdates.continuation.yield()

@@ -555,9 +555,8 @@ extension ApplicationSession {
     }
 
     func reveal() -> Bool? {
-        let hidden: Bool = instance.isHidden
-        revealing = revealing || hidden
-        return hidden ? instance.application.unhide() : nil
+        revealing = LaunchReveal(ends: .now.advanced(by: policy.launchRevealLimit))
+        return instance.isHidden ? instance.application.unhide() : nil
     }
 
     // --- [EXECUTION]

@@ -55,6 +55,7 @@ public struct SessionPolicy: Sendable {
     public var messagingTimeout: Duration = .seconds(1)
     public var recordingTimeout: Duration = .seconds(2)
     public var foregroundHoldLimit: Duration = .seconds(30)
+    public var launchRevealLimit: Duration = .seconds(60)
     public var foregroundRecovery: (executable: FilePath, arguments: [String])?
     public var observationRest = 4.0
     public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
@@ -197,7 +198,7 @@ public actor ApplicationSession {
     let stepped = Broadcast<Void>()
     let stopping = Broadcast<Void>()
     var closed = false
-    var revealing = false
+    var revealing: LaunchReveal?
     var quitSent = false
     var reconciliation = ReconciliationState()
     var arrangement = ArrangementState()
