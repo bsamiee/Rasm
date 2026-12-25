@@ -83,7 +83,7 @@ package final class AXObserverSession: Sendable {
                 case (.success, let observer?): observer
                 case (let status, _): throw WindowServerError(status)
                 }
-            let loop = runLoop ?? RunLoopPool.accessibilityObservers.runLoop
+            let loop = runLoop ?? DedicatedRunLoopThread.accessibilityObservers.runLoop
             registrations = Registrations(observer: observer, process: process)
             source = RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: loop)
         }

@@ -56,8 +56,8 @@ struct WindowServerSession: Sendable {
             case .presentRadialMenu, .presentZonePreview, .presentFocusBorder:
                 try await hud.perform(effect, policy: settings.policy, connection: connection, accent: accent(settings.overlays.accent, on: display))
             case .flashToast(_, _, let displayID):
-                let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.refresh() : []
-                try await hud.perform(effect, policy: settings.policy, connection: connection, clearance: clearance.first { area in area.displayID == (displayID ?? display?.id)?.rawValue })
+                let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
+                try await hud.perform(effect, policy: settings.policy, connection: connection, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
             case .hideRadialMenu, .hideZonePreview, .hideFocusBorder, .hideWorkspaceNavigation, .presentSwitcher, .hideSwitcher, .presentZoneEditor, .hideZoneEditor, .presentWorkspaceCapture,
                 .hideWorkspaceCapture:
                 try await hud.perform(effect, policy: settings.policy, connection: connection)
@@ -119,8 +119,8 @@ struct WindowServerSession: Sendable {
     }
 
     func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, settings: WindowSettings) async {
-        let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.refresh() : []
-        await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID?.rawValue })
+        let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
+        await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID })
     }
 
     private func accent(_ source: WindowAccent, on display: Display?) async -> PerceptualColor? {

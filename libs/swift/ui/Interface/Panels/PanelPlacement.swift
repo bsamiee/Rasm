@@ -44,7 +44,7 @@ public struct NotchGeometry: Equatable, Sendable {
 
     @MainActor public static func resolve(for screen: NSScreen, expandedSize: CGSize = Self.defaultExpandedSize, clearance: MenuBarClearance? = nil) -> Self {
         let (frame, id) = (screen.frame, screen.cgDirectDisplayID)
-        let available = clearance.flatMap { $0.displayID == id ? $0 : nil }
+        let available = clearance.flatMap { $0.displayID.rawValue == id ? $0 : nil }
         let notchHeight = screen.safeAreaInsets.top
         let barHeight = max(notchHeight, available?.menuBarHeight ?? max(Self.defaultMenuBarHeight, frame.maxY - screen.visibleFrame.maxY))
         let fallbackHalfWidth = min(collapsedFallbackMinimumWidth, frame.width) * 0.5

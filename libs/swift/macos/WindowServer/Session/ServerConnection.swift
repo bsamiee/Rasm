@@ -24,13 +24,13 @@ extension CGEventType {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum WindowOrderPlacement: Int32, Hashable, Sendable {
+public enum WindowOrderPlacement: Int32, Hashable, Sendable {
     case above = 1
     case below = -1
     case out = 0
 }
 
-package enum WindowTransactionOperation: Sendable {
+public enum WindowTransactionOperation: Sendable {
     case alpha(CGWindowID, Float)
     case transform(CGWindowID, CGAffineTransform, flags: Int32 = 0)
     case order(CGWindowID, relativeTo: CGWindowID = kCGNullWindowID, placement: WindowOrderPlacement)
@@ -362,7 +362,7 @@ public final class ServerConnection: Sendable {
 
     public convenience init() throws(WindowServerError) { try self.init(transport: .live) }
 
-    package init(transport: ServerTransport, eventThread: DedicatedRunLoopThread = RunLoopPool.notifications) throws(WindowServerError) {
+    package init(transport: ServerTransport, eventThread: DedicatedRunLoopThread = .notifications) throws(WindowServerError) {
         self.transport = transport
         self.eventThread = eventThread
         let mainConnection = try transport.mainConnectionID()
@@ -421,7 +421,7 @@ public final class ServerConnection: Sendable {
         return result
     }
 
-    package func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
+    public func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
         switch (operations.isEmpty, Self.activeTransactions[ObjectIdentifier(self)]) {
         case (true, _): ()
         case (false, let scope?): scope.stage(operations, synchronous: synchronous)
@@ -429,7 +429,7 @@ public final class ServerConnection: Sendable {
         }
     }
 
-    package func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
+    public func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
         try WindowServerError.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID))
     }
 

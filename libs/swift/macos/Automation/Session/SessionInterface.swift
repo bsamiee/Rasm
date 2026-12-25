@@ -475,7 +475,7 @@ extension ApplicationSession {
                 of: app, full: Set(windows(of: app)).subtracting(kept).union(unverified ? app.menuBars.keys.elements : []), recognizing: cached?.labels ?? [])
             try requireOpen()
             let tree: InterfaceTree = try await merged(read)
-            let cursor: DesktopCursor? = instance.isActive ? await CursorController(connection: connection).currentCursor(windows: connection.windows()) : nil
+            let cursor: DesktopCursor? = instance.isActive ? await connection.desktopCursor() : nil
             let pointer: InterfaceTree.Pointer? =
                 switch (cursor?.shape, cursor?.draggingFrame ?? read.windows.first(where: { row in row.layer == DesktopCursor.draggingWindowLevel && row.onScreen })?.frame) {
                 case (nil, nil): nil

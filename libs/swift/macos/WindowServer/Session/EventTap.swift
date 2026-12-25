@@ -1,6 +1,6 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
-package import CoreGraphics
+public import CoreGraphics
 internal import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,7 +9,7 @@ private let tapHandlers = CallbackRegistry<@Sendable (CGEventType, CGEvent) -> C
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package final class EventTap: Sendable {
+public final class EventTap: Sendable {
     private struct Live: ~Copyable {
         let port: CFMachPort
         let source: RunLoopSource
@@ -21,9 +21,9 @@ package final class EventTap: Sendable {
 
     private let live: Mutex<Live?>
 
-    package init(
+    public init(
         location: CGEventTapLocation, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap,
-        thread: DedicatedRunLoopThread = RunLoopPool.eventTap, handler: @escaping @Sendable (CGEventType, CGEvent) -> CGEvent?
+        thread: DedicatedRunLoopThread = .eventTaps, handler: @escaping @Sendable (CGEventType, CGEvent) -> CGEvent?
     ) throws(WindowServerError) {
         let registration = tapHandlers.register(handler)
         let port: CFMachPort =
@@ -48,7 +48,7 @@ package final class EventTap: Sendable {
         live = Mutex(Live(port: port, source: source, registration: registration, thread: thread))
     }
 
-    package var isEnabled: Bool {
+    public var isEnabled: Bool {
         get { live.withLock { live in (live?.port).map(CGEvent.tapIsEnabled(tap:)) ?? false } }
         set {
             live.withLock { live in
@@ -60,5 +60,5 @@ package final class EventTap: Sendable {
         }
     }
 
-    package func invalidate() { _ = live.withLock { live in live.take() } }
+    public func invalidate() { _ = live.withLock { live in live.take() } }
 }

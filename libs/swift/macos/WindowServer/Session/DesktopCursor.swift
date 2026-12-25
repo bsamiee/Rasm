@@ -1,6 +1,6 @@
 internal import AppKit
-package import CasePaths
-package import CoreGraphics
+public import CasePaths
+public import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
 internal import Encoding
@@ -39,31 +39,23 @@ private enum CursorImage {
     }
 }
 
-package struct DesktopCursor: Hashable, Sendable {
-    @CasePathable @TaggedCodable package enum Shape: Hashable, Sendable {
+public struct DesktopCursor: Hashable, Sendable {
+    @CasePathable @TaggedCodable public enum Shape: Hashable, Sendable {
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
     }
 
-    package static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
+    public static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
 
-    package let location: CGPoint
-    package internal(set) var scale: Double = 1
-    package internal(set) var seed: Int32 = 0
-    package internal(set) var shape: Shape?
-    package internal(set) var draggingFrame: CGRect?
-}
+    public let location: CGPoint
+    public internal(set) var scale: Double = 1
+    public internal(set) var seed: Int32 = 0
+    public internal(set) var shape: Shape?
+    public internal(set) var draggingFrame: CGRect?
 
-package struct CursorController: Sendable {
-    let current: @Sendable (CGRect?) async -> DesktopCursor?
-
-    package func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
-        await current(windows.first { window in window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds)
+    public static func draggedFrame(in windows: some Sequence<WindowRecord>) -> CGRect? {
+        windows.first { window in window.level == draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds
     }
-}
-
-extension CursorController {
-    package init(connection: ServerConnection) { self.init(current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) }) }
 }
 
 private actor SystemCursors {
@@ -126,6 +118,12 @@ private actor SystemCursors {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ServerConnection {
+    public func desktopCursor(among windows: [WindowRecord]? = nil) async -> DesktopCursor? {
+        await SystemCursors.shared.current(connection: self, draggingFrame: DesktopCursor.draggedFrame(in: windows ?? self.windows()))
+    }
+}
 
 private func readCursorLocation(connectionID id: Int32) -> CGPoint? {
     var location = CGPoint.zero

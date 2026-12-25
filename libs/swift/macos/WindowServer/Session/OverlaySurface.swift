@@ -1,12 +1,12 @@
-package import AppKit
-package import CoreGraphics
-package import Desktop
+public import AppKit
+public import CoreGraphics
+public import Desktop
 internal import MacOSSPI
-package import QuartzCore
+public import QuartzCore
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum OverlayCapability: CaseIterable, Sendable {
+public enum OverlayCapability: CaseIterable, Sendable {
     case layerRim
     case layerContext
     case glassVariant
@@ -27,17 +27,17 @@ package enum OverlayCapability: CaseIterable, Sendable {
     }
 }
 
-@MainActor package final class OverlaySurface {
-    package nonisolated static let capabilities = Set(OverlayCapability.allCases.filter(\.isPresent))
+@MainActor public final class OverlaySurface {
+    public nonisolated static let capabilities = Set(OverlayCapability.allCases.filter(\.isPresent))
 
-    package let windowID: CGWindowID
-    package let layer: CALayer
-    package private(set) var frame: CGRect
+    public let windowID: CGWindowID
+    public let layer: CALayer
+    public private(set) var frame: CGRect
     private let connectionID: Int32
     private let context: CAContext
     private let releaseWindow: (Int32, CGWindowID) -> Void
 
-    package init(
+    public init(
         frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
         let connection = try SkyLightRegistry.connectionID(connectionID)
@@ -82,7 +82,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
         releaseWindow(connectionID, windowID)
     }
 
-    package func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
+    public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
         switch (frame, layer.contentsScale) == (nextFrame, scale) ? nil : nextFrame {
         case let updated?:
@@ -95,9 +95,9 @@ package enum OverlayCapability: CaseIterable, Sendable {
         }
     }
 
-    package func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID)) }
+    public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID)) }
 
-    package func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
+    public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
         try SkyLightRegistry.commit(operations, on: connectionID, synchronous: synchronous)
     }
 }
@@ -105,7 +105,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
-    @discardableResult package func applyRim(cornerRadii radii: BezelRadii, color: CGColor?, width: Double, opacity: Float = 1, softRim: Bool = false) -> Bool {
+    @discardableResult public func applyRim(cornerRadii radii: BezelRadii, color: CGColor?, width: Double, opacity: Float = 1, softRim: Bool = false) -> Bool {
         let corner = { (radius: Double) in CGSize(width: radius, height: radius) }
         switch OverlaySurface.capabilities.contains(.layerRim) ? self : nil {
         case let layer?:
@@ -122,9 +122,9 @@ extension CALayer {
 extension NSGlassEffectView {
     private static let variantRange = 0...21
 
-    package var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
+    public var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
 
-    @discardableResult package func applyVariant(_ variant: Int) -> Bool {
+    @discardableResult public func applyVariant(_ variant: Int) -> Bool {
         let clamped = min(max(variant, Self.variantRange.lowerBound), Self.variantRange.upperBound)
         let varied = OverlaySurface.capabilities.contains(.glassVariant) ? self : nil
         varied?._variant = clamped

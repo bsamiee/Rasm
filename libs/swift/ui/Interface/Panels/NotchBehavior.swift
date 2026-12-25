@@ -222,7 +222,7 @@ public struct NotchBehaviorState: Equatable, Sendable {
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
         screen.display().map { display in
             MenuBarClearance(
-                displayID: display.id.rawValue, menuBarHeight: max(display.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY, NotchGeometry.defaultMenuBarHeight),
+                displayID: display.id, menuBarHeight: max(display.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY, NotchGeometry.defaultMenuBarHeight),
                 leftOccupiedMaxX: display.bounds.minX, rightOccupiedMinX: display.bounds.maxX, notch: display.notch.map { $0.minX..<$0.maxX })
         }
     }
@@ -260,7 +260,7 @@ public struct NotchBehaviorState: Equatable, Sendable {
         let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: screens, fallback: attachment?.fallback)
         let geometry =
             screen.map { screen in
-                let supplied = source.clearance.flatMap { $0.displayID == screen.cgDirectDisplayID && source.screenFrame == screen.frame ? $0 : nil }
+                let supplied = source.clearance.flatMap { $0.displayID.rawValue == screen.cgDirectDisplayID && source.screenFrame == screen.frame ? $0 : nil }
                 return NotchGeometry.resolve(for: screen, expandedSize: size, clearance: supplied ?? clearanceProvider(screen))
             } ?? source.sized(size)
         let hitRect = Self.hoverHitRect(for: geometry, isExpanded: isExpanded, bleed: attachment?.bleed ?? 0)

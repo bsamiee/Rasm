@@ -11,13 +11,13 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MenuBarClearance: Hashable, Sendable {
-    public let displayID: CGDirectDisplayID
+    public let displayID: Display.ID
     public let menuBarHeight: Double
     public let leftOccupiedMaxX: Double
     public let rightOccupiedMinX: Double
     public let notch: Range<Double>?
 
-    public init(displayID: CGDirectDisplayID, menuBarHeight: Double, leftOccupiedMaxX: Double, rightOccupiedMinX: Double, notch: Range<Double>? = nil) {
+    public init(displayID: Display.ID, menuBarHeight: Double, leftOccupiedMaxX: Double, rightOccupiedMinX: Double, notch: Range<Double>? = nil) {
         self.displayID = displayID
         self.menuBarHeight = max(0, menuBarHeight)
         self.leftOccupiedMaxX = leftOccupiedMaxX

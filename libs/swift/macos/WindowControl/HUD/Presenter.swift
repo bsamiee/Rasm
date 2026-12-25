@@ -79,7 +79,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
     private var menuSample: MenuBarClearance?
     private lazy var notchBehavior = NotchBehavior { [weak self] screen in
-        self?.menuSample.flatMap { $0.displayID == screen.cgDirectDisplayID ? $0 : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen)
+        self?.menuSample.flatMap { $0.displayID.rawValue == screen.cgDirectDisplayID ? $0 : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen)
     }
     private lazy var notchToast: SurfacePanel<FlashToast?> = {
         var profile = PanelProfile.notch

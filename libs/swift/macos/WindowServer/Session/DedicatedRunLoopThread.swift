@@ -1,14 +1,6 @@
 internal import Concurrency
-@unsafe @preconcurrency package import CoreFoundation
-package import Foundation
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-package enum RunLoopPool {
-    package static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
-    package static let eventTap = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
-    package static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
-}
+@unsafe @preconcurrency public import CoreFoundation
+public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,10 +26,14 @@ package enum RunLoopPool {
     }
 }
 
-package final class DedicatedRunLoopThread: Sendable {
-    package let runLoop: CFRunLoop
+public final class DedicatedRunLoopThread: Sendable {
+    public static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
+    public static let eventTaps = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
+    public static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
 
-    package init(name: String, qualityOfService: QualityOfService = .userInitiated) {
+    public let runLoop: CFRunLoop
+
+    public init(name: String, qualityOfService: QualityOfService = .userInitiated) {
         let started = Deferred<CFRunLoop, Never>()
         let thread = Thread {
             var context = unsafe CFRunLoopSourceContext()
@@ -52,18 +48,18 @@ package final class DedicatedRunLoopThread: Sendable {
 
     deinit { stop() }
 
-    package func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+    public func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CFRunLoop {
-    package func perform(_ work: @escaping @Sendable () -> Void) {
+    public func perform(_ work: @escaping @Sendable () -> Void) {
         CFRunLoopPerformBlock(self, CFRunLoopMode.commonModes.rawValue, work)
         CFRunLoopWakeUp(self)
     }
 
-    package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
+    public func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
         let finished = Deferred<Value, Failure>()
         let run: @Sendable () -> Void = { finished.resolve(with: Result(catching: work)) }
         CFRunLoopGetCurrent() === self ? run() : perform(run)
