@@ -131,6 +131,25 @@ it.effect.each([
     ),
 );
 
+it.effect('asks nothing more of a process that ended while its watch was unanswered, and reports no failure of that watch', () =>
+    supervised((settle) =>
+        Effect.gen(function* () {
+            const asked = yield* Ref.make<readonly string[]>([]);
+            const reply = yield* Deferred.make<typeof instance, AutomationError>();
+            const { run, list } = yield* open({ client: { watch: ({ mode }) => Effect.andThen(Ref.update(asked, Array.append(mode)), Deferred.await(reply)) } });
+            yield* run(Target.use(({ find }) => find('Sketchbook')));
+            yield* settle;
+            yield* run(Effect.scoped(Effect.andThen(using(instance.instance), settle)));
+            yield* list([]);
+            yield* settle;
+            yield* Deferred.fail(reply, AutomationError.of({ _tag: 'absent' }, 'process'));
+            yield* settle;
+            const { notices } = yield* run(Effect.void);
+            assert.deepStrictEqual([yield* Ref.get(asked), notices], [['passive'], []]);
+        }),
+    ),
+);
+
 it.effect('asks for no further watch as a watched application changes', () =>
     supervised((settle) =>
         Effect.gen(function* () {

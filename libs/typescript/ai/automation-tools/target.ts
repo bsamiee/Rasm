@@ -68,8 +68,9 @@ const watchAttached = Effect.gen(function* () {
         RcMap.get(turns, instance).pipe(
             Effect.flatMap((turn) => turn.withPermit(request)),
             Effect.scoped,
-            Effect.forkIn(scope),
+            Effect.forkIn(scope, { startImmediately: true }),
         );
+    const isRunning = (instance: Id) => Effect.map(client.instances.get, (now) => now.isRunning(instance));
     yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, context) => (Context.get(context, Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()));
     yield* Stream.zipLatestAll(server.states(Current), client.instances.changes, client.connections).pipe(
         Stream.mapAccum(
@@ -86,7 +87,7 @@ const watchAttached = Effect.gen(function* () {
                 return [watches, requests] as const;
             },
         ),
-        Stream.runForEach(([instance, request]) => requestInTurn(instance, request)),
+        Stream.runForEach(([instance, request]) => requestInTurn(instance, request.pipe(Effect.raceFirst(client.exit(instance)), Effect.when(isRunning(instance))))),
         Effect.forkScoped,
     );
     return (instance: Id) => Effect.flatMap(requestInTurn(instance, client.watch({ instance, mode: 'active' })), Fiber.join);
