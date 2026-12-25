@@ -5,7 +5,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import type { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Effect, HashMap, Match, Number, Option, Predicate, Result, Struct, UndefinedOr } from 'effect';
+import { Array, Duration, Effect, HashMap, Match, Number, Option, Predicate, Result, Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -28,6 +28,14 @@ const { source: Source } = Capture.fields;
 const windowSource = (number: number): Capture['source'] => Source.cases.windows.make({ numbers: [number] });
 const isElementTarget = Predicate.or(Predicate.isNumber, Predicate.isString);
 const addImage = (data: Uint8Array) => ToolCall.use(({ add }) => add(McpSchema.ImageContent.make({ data, mimeType: 'image/png' })));
+const reportElapsed = (duration: Duration.Duration) => {
+    const total = Duration.toSeconds(duration);
+    return Stream.tick('1 second').pipe(
+        Stream.take(Math.ceil(total)),
+        ToolCall.progress((_, progress) => ({ progress, total, message: `recorded ${progress} of ${total} s` })),
+        Stream.runDrain,
+    );
+};
 
 // --- [SOURCES]
 
@@ -141,6 +149,7 @@ const view = (render?: (application: ApplicationInterface['application'], id: st
             Match.orElse(rectangle),
         );
         const { shots = [], captures = [], opened = Effect.succeed([]), ...drawn } = subject;
+        yield* Effect.forkScoped(duration === undefined ? Effect.void : reportElapsed(duration));
         const captured = yield* Effect.forEach(
             shots,
             Effect.fnUntraced(function* ({ snapshot: { instance, state: before }, source }, index) {

@@ -245,14 +245,20 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Gi
     const { current, condition } = yield* Target;
     const target = yield* current;
     const { live } = target;
-    const [client, maps, { awaitRunning }, seen, limits] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), AutomationTools.Limits]);
+    const [client, maps, { awaitRunning, progress }, seen, limits] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), AutomationTools.Limits]);
     const run: Run = { ...given, ...Struct.pick(limits, ['longestSide', 'keyFrames']), target, record: record || given.into !== undefined };
     yield* client.changes.pipe(
         Stream.filter(({ instance }) => instance === live.instance),
         Stream.runForEach((event) => Ref.update(seen, Chunk.append(event))),
         Effect.forkScoped({ startImmediately: true }),
     );
-    const batches = yield* Stream.runCollect(Stream.paginate({ state: live.state, rest: steps.map((step, index): Pending => ({ index, step })) }, (batch) => runBatch(run, batch)));
+    const total = steps.length;
+    const batches = yield* Stream.runCollect(
+        Stream.paginate({ state: live.state, rest: steps.map((step, index): Pending => ({ index, step })) }, (batch) => {
+            const done = total - batch.rest.length;
+            return Effect.andThen(progress({ progress: done, total, message: `step ${done + 1} of ${total}` }), runBatch(run, batch));
+        }),
+    );
     const sent = batches.flatMap(Struct.get('sent'));
     const numbered = (entries: readonly Entry[]) => (at: number) => entries[at]?.index ?? at;
     const ran = sent.flatMap(({ entries, outcomes }) => Array.zipWith(entries, outcomes, (entry, outcome) => ({ ...entry, outcome: Result.map(outcome, (step) => (step.blockedBy === undefined ? step : { ...step, blockedBy: numbered(entries)(step.blockedBy) })) })));

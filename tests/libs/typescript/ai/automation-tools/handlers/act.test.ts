@@ -5,7 +5,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceSource } from '@rasm/macos-automation/interface/source';
-import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, Number, Option, Queue, Ref, Result, Schema, Struct } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,6 +82,18 @@ it.effect('keeps the files and frames of the batches that could be read beside t
         assert.deepStrictEqual(value['written'], [saved.href]);
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
         assert.deepStrictEqual(value['unread'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
+    }),
+);
+
+it.effect('reports the step it is about to run to a client that asks for progress', () =>
+    Effect.gen(function* () {
+        const { call, client } = yield* open({ client: { act: ({ steps }) => Effect.succeed(proved(steps, { proof: 'delivered' })) } });
+        const { handle } = yield* call('applications', opening);
+        yield* client.callTool({ name: 'act', arguments: { handle, steps: [{ key: 'a' }, { key: 'return' }, { key: 'b' }] }, _meta: { progressToken: 'run' } });
+        assert.deepStrictEqual(Array.map(yield* Queue.clear(client.notifications), Struct.pick(['method', 'payload'])), [
+            { method: 'notifications/progress', payload: { progressToken: 'run', progress: 0, total: 3, message: 'step 1 of 3' } },
+            { method: 'notifications/progress', payload: { progressToken: 'run', progress: 2, total: 3, message: 'step 3 of 3' } },
+        ]);
     }),
 );
 
