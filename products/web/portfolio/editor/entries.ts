@@ -74,7 +74,7 @@ const Entries = {
         const { entry, detailsOpen, onToggleDetails, onField, onKind, onClearCover } = options;
         const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => InputText(h, { key: `entry-${entry.id}-${key}`, label, value: entry[key] ?? '', path: [key], onUpdate: (value) => onField(key, value) });
         return h.details
-            .class('entry-details')
+            .class('entry-fields')
             .attr('open', detailsOpen ? '' : undefined)
             .on('toggle', ({ open }) => onToggleDetails(open))
             .children(

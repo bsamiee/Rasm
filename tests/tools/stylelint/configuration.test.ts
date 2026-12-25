@@ -40,7 +40,7 @@ it.for([
 });
 
 it('reads the generated theme of the package that owns a sheet', async () => {
-    const { results } = await stylelint.lint({ code: '@layer components { .known { background: var(--glass-fill); }\n\n.unknown { background: var(--missing); } }', codeFilename: fileURLToPath(new URL('../../../products/web/portfolio/site/theme.css', import.meta.url)), configFile: CONFIG });
+    const { results } = await stylelint.lint({ code: '@layer components { .known { background: var(--glass-fill); }\n\n.unknown { background: var(--missing); } }', codeFilename: fileURLToPath(new URL('../../../products/web/portfolio/site/page.css', import.meta.url)), configFile: CONFIG });
 
     expect(results[0]?.warnings).toMatchObject([{ rule: 'taraz/no-unknown-references', line: 3 }]);
 });

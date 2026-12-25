@@ -270,7 +270,7 @@ it('closes the contact sheet on Back, opens it from its address, and leaves no s
 });
 
 it('loads the contact sheet again on Retry, and offers the whole page once that fails too', ENGINES, async ({ page, problems }) => {
-    const chunk = /\/assets\/overview-[^\/]+\.js/v;
+    const chunk = /\/assets\/contact-sheet-[^\/]+\.js/v;
     problems.expect(chunk);
     await page.goto(`/?project=${projects.harbour}`);
     await page.route(chunk, (route) => route.abort());
