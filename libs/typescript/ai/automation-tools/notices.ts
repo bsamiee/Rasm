@@ -2,6 +2,7 @@ import type { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Data, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
@@ -15,7 +16,6 @@ interface Application {
     readonly unresponsive: Option.Option<InstanceEvent['at']>;
 }
 const { change: Change } = InstanceEvent.fields;
-const ContainerKind = InterfaceElement.cases.container.fields.kind;
 const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 
 class NoticeFacts extends Data.Class<{ readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] }> {
@@ -37,8 +37,7 @@ class NoticeFacts extends Data.Class<{ readonly applications: HashMap.HashMap<In
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isWindow = Schema.is(ContainerKind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt']));
-const isDialog = Schema.is(ContainerKind.pick(['dialog', 'sheet', 'prompt']));
+const isDialog = Schema.is(InterfaceElement.cases.container.fields.kind.pick(['dialog', 'sheet', 'prompt']));
 const encodeNotice = Schema.encodeEffect(Notice);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -89,11 +88,11 @@ const notices = Layer.effectDiscard(
             const whenUnresponsive = () => (wasUnresponsive ? notify() : Option.none());
             const changed = Change.matchOrElse(
                 {
-                    opened: ({ container, kind }) => (isDialog(kind) || (isWindow(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
+                    opened: ({ container, kind }) => (isDialog(kind) || (InterfaceOutline.Kinds.windows(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
                     closed: ({ _tag, container, kind, front }) => {
                         const facts = [_tag, DateTime.formatIso(at), ...Array.fromNullishOr(front)];
                         const next = Option.match(outline, { onNone: () => state, onSome: (current) => Context.add(state, ApplicationInterface.Current, Option.some(current.close({ sequence, ref: container, facts }))) });
-                        const isShown = (isDialog(kind) || (isTarget && (isWindow(kind) || front !== undefined))) && !isRead(container);
+                        const isShown = (isDialog(kind) || (isTarget && (InterfaceOutline.Kinds.windows(kind) || front !== undefined))) && !isRead(container);
                         const drivesFront = ({ leases }: TargetState) => leases.some((each) => applications.pipe(HashMap.get(each.instance), Option.flatMap(Struct.get('name')), Option.contains(front)));
                         const otherAgent = front !== undefined && Array.countBy(targets, drivesFront) > (drivesFront(target) ? 1 : 0);
                         return isShown ? notify({ state: next, otherAgent }) : Option.some({ state: next });

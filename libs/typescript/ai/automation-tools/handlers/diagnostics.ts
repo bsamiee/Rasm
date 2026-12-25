@@ -2,6 +2,7 @@ import type { ApplicationCatalog } from '@rasm/macos-automation/application/cata
 import { AutomationClient } from '@rasm/macos-automation/client';
 import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
+import { LogFile } from '@rasm/telemetry/logs/log-file';
 import { Array, Effect, Option, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
@@ -19,7 +20,7 @@ const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders =
         const [client, handle, { findUnclaimed }, { logEntries }] = yield* Effect.all([AutomationClient, Handle, Target, AutomationTools.Limits]);
         const named = yield* Option.fromUndefinedOr(application).pipe(Option.map(findUnclaimed), Effect.transposeOption);
         const subject = yield* Option.match(named, {
-            onNone: () => Effect.succeed({ folders: serverLogFolders }),
+            onNone: () => Effect.succeed({ folders: serverLogFolders.map((folder) => ({ glob: LogFile.glob, ...folder })) }),
             onSome: Effect.fnUntraced(function* (row) {
                 const [instances, state, folders] = yield* Effect.all([client.instances.get, handle.get(TargetState.Current), logFolders(row)]);
                 return { application: { url: row.url, ...Array.head(state.matching(instances, row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };

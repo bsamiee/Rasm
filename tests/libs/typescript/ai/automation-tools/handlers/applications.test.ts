@@ -214,7 +214,10 @@ it.effect.each([
 
 // --- [LISTING]
 
-it.effect('counts top-level installations and lists unregistered helpers only while they present a window', () =>
+it.effect.each([
+    { presented: 'a titled window', shape: { title: 'Error reporting' } },
+    { presented: 'an open popover', shape: { kind: 'popover' } },
+] as const)('counts top-level installations and lists unregistered helpers only while they present $presented', ({ shape }) =>
     Effect.gen(function* () {
         const reportWindow = Struct.assign(Struct.omit(FakeApplication.window, ['kind', 'container']), { title: 'Error reporting' });
         const reporter = Instance.make(
@@ -223,7 +226,7 @@ it.effect('counts top-level installations and lists unregistered helpers only wh
                 identifier: 'test.reporter',
                 name: 'Reporter',
                 url: new URL('Contents/Helpers/Reporter.app/', installation.url),
-                state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [reportWindow] }),
+                state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [Struct.assign(Struct.omit(FakeApplication.window, ['kind', 'container']), shape)] }),
             }),
         );
         const idle = Instance.make(
