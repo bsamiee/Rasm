@@ -10,7 +10,7 @@ import { Tool, Toolkit } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', { make: SubscriptionRef.make(Record.empty<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>()) }) {
+class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/agent-tool/Runs', { make: SubscriptionRef.make(Record.empty<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>()) }) {
     static readonly layer = Layer.effect(this, this.make);
 }
 

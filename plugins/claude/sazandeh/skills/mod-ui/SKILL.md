@@ -28,7 +28,7 @@ Rules binding every mod this skill builds:
 - [02]-[ABOVE_PROMPT](templates/above-prompt.ts): Band row fitted to its width, a press opening its pane at that row, `+N` overflow, a hint tail
 - [03]-[ASK](templates/ask.ts): One decision before a tool call, an answer remembered per host, its refusal text, and evidence above the dialog
 - [04]-[TRANSCRIPT](templates/transcript.ts): Call-row line, turn total with a placed row where no surface draws it, and fenced report table
-- [05]-[RUNNER_TOOL](templates/runner-tool.ts): Model-callable tool and slash command starting the mod's own hidden agent type
+- [05]-[AGENT_TOOL](templates/agent-tool.ts): Model-callable tool and slash command starting the mod's own hidden agent type
 
 [SCRIPTS]:
 - [01]-[PREVIEW](scripts/preview.py): Validates a built mod, paints it in both terminal layouts, mounts its sites on every surface, and reports
@@ -166,7 +166,7 @@ Build from the smallest site that carries the fact, and add a site only when the
    - Band row (`references/prompt.md`, `templates/above-prompt.ts`)
 5. Move a list that outgrows one row into a pane opened by a band press (`references/panes.md`, `templates/pane.ts`)
 6. Ask a decision only the person holds with `Ui.ask`, and answer the hook with it (`references/model.md`, `templates/ask.ts`)
-7. Declare tools, commands and agent types the mod serves (`references/events.md`, `templates/runner-tool.ts`)
+7. Declare tools, commands and agent types the mod serves (`references/events.md`, `templates/agent-tool.ts`)
 8. Set a theme only on the person's ask, previewed before it stays (`references/themes.md`)
 9. Preview the built mod on every surface (`references/preview.md`)
 
