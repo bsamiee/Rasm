@@ -63,13 +63,13 @@ struct CapturePlan: Sendable {
                 }
             case .regions(let parts, let displays):
                 do throws(WindowServerError) { return (try await native.capture(parts, in: frame, options: CaptureOptions(longestSide: side), fallbackDisplays: displays), frame, false) } catch {
-                    switch error.canRetryBackingStore && !Task.isCancelled ? backingStoreWindow : nil {
-                    case let number?:
+                    switch (error.canRetryBackingStore && !Task.isCancelled, backingStoreWindow) {
+                    case (true, let number?):
                         do throws(WindowServerError) {
                             let captured = try await backingStore.captureWindow(number, region: frame, options: CaptureOptions(longestSide: side), ownerPID: ownerPID)
                             return (captured.image, captured.bounds, true)
                         } catch let fallback { throw error.adding([fallback]) }
-                    case nil: throw error
+                    default: throw error
                     }
                 }
             }

@@ -197,9 +197,9 @@ extension ApplicationSession {
 
 extension ClosedRange {
     func admitting(_ value: Bound, at codingPath: [any CodingKey] = []) throws(DecodingError) -> Bound {
-        switch contains(value) ? value : nil {
-        case let admitted?: admitted
-        case nil: throw .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "\(value) lies outside \(self)"))
+        switch contains(value) {
+        case true: value
+        case false: throw .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "\(value) lies outside \(self)"))
         }
     }
 }

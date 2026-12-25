@@ -497,9 +497,9 @@ enum WindowCommandAdmission: Equatable {
                 inserted
                 && (handleTextSelection(event, responder: responder)
                     || submit(in: centers) { inventory in physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: responder) })
-            switch accepted ? code : nil {
-            case let key?: _ = consumedKeys.insert(key)
-            case nil: break
+            switch accepted {
+            case true: _ = consumedKeys.insert(code)
+            case false: ()
             }
             return accepted
         }
@@ -570,9 +570,9 @@ enum WindowCommandAdmission: Equatable {
 
     private func reconcile(_ center: CommandCenter) {
         let next: WindowCommands? =
-            switch isMounted ? window : nil {
-            case let attached?: WindowCommands.mounted(in: attached)
-            case nil: nil
+            switch (isMounted, window) {
+            case (true, let attached?): WindowCommands.mounted(in: attached)
+            default: nil
             }
         switch next {
         case let updated where updated !== routing:

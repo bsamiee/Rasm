@@ -105,9 +105,9 @@ extension ApplicationSession {
             _ = try tree.containers.map { container throws(AutomationError) in
                 let held: Container? = open.updateValue(container, forKey: container.ref)
                 openedBy[container.ref] = opener
-                switch !container.closed && (held?.closed ?? true) ? container : nil {
-                case let container?: emit(InstanceEvent.Change(opened: container, active: instance.isActive))
-                case nil: ()
+                switch !container.closed && (held?.closed ?? true) {
+                case true: emit(InstanceEvent.Change(opened: container, active: instance.isActive))
+                case false: ()
                 }
                 try observe(container)
             }
@@ -141,9 +141,8 @@ extension ApplicationSession {
 
     func restoreFront(to back: RunningApplication, clock: some Clock<Duration>) async throws(AutomationError) -> ActivationState? {
         let process = instance.process.pid
-        switch try ProcessSerial.frontPID == process ? back : nil {
-        case nil: return nil
-        case let back?:
+        switch try ProcessSerial.frontPID {
+        case process:
             activation.active = true
             let activations = messages()
             let frontChanges = try AutomationError.catching { try connection.notifications(for: [.frontmostApplicationChanged]) }
@@ -153,11 +152,11 @@ extension ApplicationSession {
                 case .success?: true
                 case .failure?, nil: back.application.activate()
                 }
-            switch restored ? activations : nil {
-            case nil: return .restored(back: false)
-            case let activations?:
-                updates.continuation.yield()
-                return switch try ProcessSerial.frontPID != process ? ActivationState.restored(back: true) : nil {
+            updates.continuation.yield()
+            return switch restored {
+            case false: .restored(back: false)
+            case true:
+                switch try ProcessSerial.frontPID != process ? ActivationState.restored(back: true) : nil {
                 case let restored?: restored
                 case nil:
                     switch try await Task.race(
@@ -180,6 +179,7 @@ extension ApplicationSession {
                     }
                 }
             }
+        default: return nil
         }
     }
 
@@ -206,9 +206,9 @@ extension ApplicationSession {
         let standing: Bool = kept || appeared || transientOpen || containers.contains { container in container.kind != .menu }
         let restoring: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> ActivationState? in
-                switch standing ? nil : previous {
-                case let back?: try await self.restoreFront(to: back, clock: clock)
-                case nil: nil
+                switch (standing, previous) {
+                case (false, let back?): try await self.restoreFront(to: back, clock: clock)
+                default: nil
                 }
             }
         }

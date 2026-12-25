@@ -132,11 +132,11 @@ public final class FilePromiseDropReceiver: NSView {
 
     public var policy = FileDropPolicy() {
         didSet {
-            switch oldValue == policy ? nil : policy {
-            case .some:
+            switch oldValue == policy {
+            case false:
                 clearTarget()
                 activeReceives.removeAll()
-            case nil: break
+            case true: ()
             }
         }
     }
@@ -416,18 +416,18 @@ extension NSScrollView {
         let document = clip.documentRect
         let duration = elapsed.isFinite ? min(max(elapsed, 0), 0.1) : 0
         let trackingRegion = visible.insetBy(dx: -visible.width / 4, dy: -visible.height / 4)
-        switch !document.isNull && !document.isInfinite && trackingRegion.contains(point) ? point : nil {
-        case let point?:
+        switch !document.isNull && !document.isInfinite && trackingRegion.contains(point) {
+        case true:
             let origin = CGPoint(
                 x: dragOrigin(at: point.x, visible: visible.minX...visible.maxX, available: document.minX...document.maxX, elapsed: duration),
                 y: dragOrigin(at: point.y, visible: visible.minY...visible.maxY, available: document.minY...document.maxY, elapsed: duration))
-            switch origin == visible.origin ? nil : origin {
-            case let target?:
-                clip.scroll(to: target)
+            switch origin == visible.origin {
+            case false:
+                clip.scroll(to: origin)
                 reflectScrolledClipView(clip)
-            case nil: break
+            case true: ()
             }
-        case nil: break
+        case false: ()
         }
     }
 

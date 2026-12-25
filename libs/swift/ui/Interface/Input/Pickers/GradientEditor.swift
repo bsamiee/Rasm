@@ -155,12 +155,12 @@ public struct GradientEditor: View {
             set: { kind, transaction in
                 let previous = fill.geometry
                 let previousKind = GradientGeometryKind(from: previous)
-                switch kind == previousKind ? nil : kind {
-                case let nextKind?:
+                switch kind == previousKind {
+                case false:
                     retainedGeometries[previousKind] = previous
-                    let restored = retainedGeometries[nextKind] ?? defaultGeometry(for: nextKind, fallback: previous)
+                    let restored = retainedGeometries[kind] ?? defaultGeometry(for: kind, fallback: previous)
                     $fill.transaction(transaction).wrappedValue.geometry = restored
-                case nil: ()
+                case true: ()
                 }
             })
         let interpolationSpaces = PerceptualColor.Interpolation.Hue.allCases.map(PerceptualColor.Interpolation.oklch) + [.oklab, .linear, .encoded(.sRGB)]
@@ -274,9 +274,9 @@ public struct GradientEditor: View {
                     ColorCheckerboard().overlay(
                         LinearGradient(stops: stopsCache.sampledStops(for: fill.gradient), startPoint: reversed ? .trailing : .leading, endPoint: reversed ? .leading : .trailing)
                     ).clipShape(barShape).hairlineBorder(theme.colors.border, in: barShape).frame(width: geometry.travel, height: metrics.barHeight).onTapGesture { location in
-                        switch isEnabled && geometry.travel > 0 ? location : nil {
-                        case let point?: insertStop(at: geometry.fraction(at: point.x + geometry.thumbDiameter / 2))
-                        case nil: ()
+                        switch isEnabled && geometry.travel > 0 {
+                        case true: insertStop(at: geometry.fraction(at: location.x + geometry.thumbDiameter / 2))
+                        case false: ()
                         }
                     }.accessibilityAddTraits(.isButton).accessibilityLabel(Text("Add Stop", bundle: .module)).accessibilityAction { (isEnabled ? insertStop : nil)?(0.5) }
 

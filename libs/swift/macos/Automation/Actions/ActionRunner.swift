@@ -227,15 +227,15 @@ extension ApplicationSession {
             let stalled = (state[case: \.running]?.status ?? .responding) != .responding
             let missed = outcomes.contains { outcome in (outcome[case: \.success]?.proof ?? .unanswered) == .unanswered }
             let diagnosis: PerformedAction.Diagnosis? =
-                switch stalled || missed ? started : nil {
-                case let started?:
+                switch (stalled || missed, started) {
+                case (true, let started?):
                     PerformedAction.Diagnosis(
                         usage: EncodedResult(started.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
                         powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
                         load: EncodedResult(started.load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
                         faults: EncodedResult(
                             await Result { () async throws(ProcessError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, matching: .matching(levels: [.fault])) }))
-                case nil: nil
+                default: nil
                 }
             return BatchReport(outcomes: outcomes, state: state, diagnosis: diagnosis, released: released)
         }
@@ -261,9 +261,9 @@ extension ApplicationSession {
                         let landed = Result { () throws(AutomationError) in try Standing() }
                         let surfaced = before.map { held in !connection.transientWindows(of: process).isSubset(of: held) } ?? true
                         let returned = await Result { () async throws(AutomationError) -> ActivationState? in
-                            switch surfaced || ran[case: \.success]?.activation != nil ? nil : previous {
-                            case let back?: try await restoreFront(to: back, clock: environment.clock)
-                            case nil: nil
+                            switch (surfaced || ran[case: \.success]?.activation != nil, previous) {
+                            case (false, let back?): try await restoreFront(to: back, clock: environment.clock)
+                            default: nil
                             }
                         }
                         let consented: Set<ActionStep.StepOutcome.Disturbance.Invariant> = environment.policy.foreground == nil ? [] : .foreground

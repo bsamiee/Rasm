@@ -341,13 +341,13 @@ extension ActionStep {
 
         func choose(_ item: String, listing menus: [AXUIElement], opening action: NSAccessibility.Action?) async throws(AutomationError) -> Planned {
             let listed = try await menus.items(using: session.accessibility)
-            return switch listed.isEmpty && !presented ? action : nil {
-            case let opening? where opening == .showMenu || read.opensPopup: planned(.opening(action: opening))
-            case let opening?:
+            return switch (listed.isEmpty && !presented, action) {
+            case (true, let opening?) where opening == .showMenu || read.opensPopup: planned(.opening(action: opening))
+            case (true, let opening?):
                 try await pick(
                     item, among: listed,
                     revealed: opened(element, by: opening) { () async throws(AutomationError) in try await element.menus(maxDepth: policy.menuDepth, using: session.accessibility) })
-            case nil: try await pick(item, among: listed, revealed: nil)
+            default: try await pick(item, among: listed, revealed: nil)
             }
         }
 

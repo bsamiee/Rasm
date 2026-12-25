@@ -72,8 +72,8 @@ public import SwiftUI
     isolated deinit { focusTask?.cancel() }
 
     fileprivate func mount(_ next: WorkbenchTabMounts.Mount, onFocus: (@MainActor () -> Void)?) {
-        switch host === next ? nil : next {
-        case let next?:
+        switch host === next {
+        case false:
             let hadFocus = FocusTrap.containsResponder((unsafe window)?.firstResponder, inside: self)
             detach()
             next.slot?.detach()
@@ -87,7 +87,7 @@ public import SwiftUI
                 child.bottomAnchor.constraint(equalTo: bottomAnchor)
             ]
             NSLayoutConstraint.activate(constraintsToHost)
-        case nil: break
+        case true: ()
         }
         requestFocus(onFocus)
     }
@@ -439,17 +439,17 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     private func move(_ id: UUID, to target: WorkbenchTabLayout<Pane, Document>.Destination) {
         let next = layout.moving(id, to: target, allowsSplit: permitsSplit)
-        switch next == layout ? nil : next {
-        case let updated?:
+        switch next == layout {
+        case false:
             switch (target, layout.owner(of: id)) {
             case (.split(let destination, _, _), let origin?):
                 let anchor = layout.groups[origin]?.tabs.drop(while: { $0.id != id }).dropFirst().first?.id
-                tabSplits[destination] = updated.window.tree.enclosingSplitID(of: destination).map { TabSplit(tab: id, origin: origin, anchor: anchor, divider: $0) }
+                tabSplits[destination] = next.window.tree.enclosingSplitID(of: destination).map { TabSplit(tab: id, origin: origin, anchor: anchor, divider: $0) }
             default: break
             }
             mounts.requestFocus(id)
-            layout = updated
-        case nil: break
+            layout = next
+        case true: ()
         }
     }
 

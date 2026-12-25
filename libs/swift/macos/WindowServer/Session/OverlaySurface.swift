@@ -86,14 +86,14 @@ public enum OverlayCapability: CaseIterable, Sendable {
 
     public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
-        switch (frame, layer.contentsScale) == (nextFrame, scale) ? nil : nextFrame {
-        case let updated?:
-            try commit([.shape(windowID, updated)], synchronous: synchronous)
+        switch (frame, layer.contentsScale) == (nextFrame, scale) {
+        case false:
+            try commit([.shape(windowID, nextFrame)], synchronous: synchronous)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: updated.size), scale, updated)
+            (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: nextFrame.size), scale, nextFrame)
             CATransaction.commit()
-        case nil: ()
+        case true: ()
         }
     }
 

@@ -154,9 +154,9 @@ struct SwitcherPanelView: View {
                 switch edit {
                 case let draft? where draft.session == state.id && draft.text == text:
                     edit = nil
-                    switch draft.submit ? selected : nil {
-                    case let candidate?: dispatch(.activate(candidate.target))
-                    case nil: ()
+                    switch (draft.submit, selected) {
+                    case (true, let candidate?): dispatch(.activate(candidate.target))
+                    default: ()
                     }
                 default: ()
                 }

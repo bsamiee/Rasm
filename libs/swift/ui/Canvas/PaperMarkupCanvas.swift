@@ -190,15 +190,15 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
                 paper = replacePaper(with: markup, using: nativeToolbar, options: options)
             }
             let selected = options.selection?.wrappedValue ?? paper.selection
-            switch paper.markup == markup ? nil : markup {
-            case let next?: paper.markup = next
-            case nil: break
+            switch paper.markup == markup {
+            case false: paper.markup = markup
+            case true: ()
             }
             session?.accepted = markup
             let selection = selected.filter { markup.subelements[$0] != nil }
-            switch paper.selection == selection ? nil : selection {
-            case let next?: paper.selection = next
-            case nil: break
+            switch paper.selection == selection {
+            case false: paper.selection = selection
+            case true: ()
             }
             switch options.validZoomRange ?? session?.defaultZoomRange {
             case let range? where range != paper.zoomRange: paper.zoomRange = range
@@ -215,9 +215,9 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
             default: break
             }
             let adornments = options.adornments?.wrappedValue ?? []
-            switch paper.adornments == adornments ? nil : adornments {
-            case let next?: paper.adornments = next
-            case nil: break
+            switch paper.adornments == adornments {
+            case false: paper.adornments = adornments
+            case true: ()
             }
             nativeToolbar.delegate = editingEnabled ? paper : nil
             nativeToolbar.view.isHidden = !editingEnabled
@@ -317,9 +317,9 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         switch (!synchronizing && session?.paper === paper, configuration?.visibleFrame, paper.contentVisibleFrame) {
         case (true, let binding?, let frame) where frame.isFiniteNonEmpty:
             session?.requestedFrame = frame
-            switch binding.wrappedValue == frame ? nil : frame {
-            case let next?: binding.wrappedValue = next
-            case nil: break
+            switch binding.wrappedValue == frame {
+            case false: binding.wrappedValue = frame
+            case true: ()
             }
         default: break
         }

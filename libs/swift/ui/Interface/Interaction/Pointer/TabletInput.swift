@@ -127,9 +127,9 @@ public struct TabletSample: Equatable, Sendable {
         self.location = location
         self.timestamp = timestamp
         self.pressure = source == .primaryMouse ? 1 : min(max(pressure, 0), 1)
-        switch isValid ? source : nil {
-        case nil: return nil
-        case .some(.primaryMouse), .some(.forceTouch):
+        switch source {
+        case _ where !isValid: return nil
+        case .primaryMouse, .forceTouch:
             self.tool = nil
             self.tilt = .zero
             azimuth = nil
@@ -138,7 +138,7 @@ public struct TabletSample: Equatable, Sendable {
             self.tangentialPressure = 0
             self.tabletPosition = nil
             self.penButtons = []
-        case .some(.tablet):
+        case .tablet:
             self.tool = tool
             self.tilt = tilt
             let angle = azimuthVector == .zero ? nil : atan2(azimuthVector.y, azimuthVector.x)
@@ -523,11 +523,11 @@ public struct TabletSample: Equatable, Sendable {
     }
 
     private func updateStroke(from previous: TabletSample, to sample: TabletSample) {
-        switch sample == previous ? nil : sample {
-        case let updated?:
-            lastSample = updated
-            onSample?(.changed, updated)
-        case nil: break
+        switch sample == previous {
+        case false:
+            lastSample = sample
+            onSample?(.changed, sample)
+        case true: ()
         }
     }
 

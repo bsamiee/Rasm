@@ -279,21 +279,21 @@ public struct DateControl: View {
                 switch next.flatMap({ isSelectable($0) ? $0 : nil }) {
                 case let day?:
                     let target = CalendarMonth(containing: day, calendar: calendar)
-                    switch target == month ? nil : target {
-                    case let nextMonth?:
+                    switch target {
+                    case month: focusedDate = day
+                    default:
                         pendingDayFocus = day
-                        displayedMonth = nextMonth
-                    case nil: focusedDate = day
+                        displayedMonth = target
                     }
                     return true
                 case nil: return false
                 }
             }.onKeyPress(.return) {
-                switch isEnabled ? focusedDate : nil {
-                case let target?:
+                switch (isEnabled, focusedDate) {
+                case (true, let target?):
                     select(day: target)
                     return .handled
-                case nil: return .ignored
+                default: return .ignored
                 }
             }
         }.onChange(of: month) {
@@ -383,27 +383,28 @@ public struct DateControl: View {
 
     private func select(day: Date) {
         let normalized = calendar.startOfDay(for: day)
-        switch isSelectable(normalized) ? normalized : nil {
-        case let selected?:
-            focusedDate = selected
+        switch isSelectable(normalized) {
+        case true:
+            focusedDate = normalized
             switch selection {
             case .single(let binding):
                 let clockTime = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: binding.wrappedValue)
-                let date = calendar.date(bySettingHour: clockTime.hour ?? 0, minute: clockTime.minute ?? 0, second: clockTime.second ?? 0, of: selected)
-                let sameDay = date.flatMap { candidate in calendar.isDate(candidate, inSameDayAs: selected) ? candidate.addingTimeInterval(Double(clockTime.nanosecond ?? 0) * 1e-9) : nil } ?? selected
+                let date = calendar.date(bySettingHour: clockTime.hour ?? 0, minute: clockTime.minute ?? 0, second: clockTime.second ?? 0, of: normalized)
+                let sameDay =
+                    date.flatMap { candidate in calendar.isDate(candidate, inSameDayAs: normalized) ? candidate.addingTimeInterval(Double(clockTime.nanosecond ?? 0) * 1e-9) : nil } ?? normalized
                 binding.wrappedValue = bounds.map { limits in min(max(sameDay, limits.lowerBound), limits.upperBound) } ?? sameDay
                 rangeAnchor = nil
             case .range(let binding):
                 let anchor = rangeAnchor.flatMap { binding.wrappedValue == $0...$0 ? $0 : nil }
-                let result = DateSelectionMath.applyRangeTap(selected, anchor: anchor, calendar: calendar)
+                let result = DateSelectionMath.applyRangeTap(normalized, anchor: anchor, calendar: calendar)
                 binding.wrappedValue = result.range
                 rangeAnchor = result.nextAnchor
             }
             lastLocalSelection = activeRange
-            let target = CalendarMonth(containing: selected, calendar: calendar)
-            pendingDayFocus = target == currentMonth ? nil : selected
+            let target = CalendarMonth(containing: normalized, calendar: calendar)
+            pendingDayFocus = target == currentMonth ? nil : normalized
             displayedMonth = target
-        case nil: ()
+        case false: ()
         }
     }
 }

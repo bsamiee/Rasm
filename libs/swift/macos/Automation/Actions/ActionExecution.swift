@@ -71,9 +71,9 @@ extension ActionStep {
             }
         }
         let attempt = { () async throws(AutomationError) in try await execute(on: session, environment: environment) }
-        switch closed.isEmpty ? nil : closed {
-        case nil: return try await attempt()
-        case let closed?:
+        switch closed {
+        case []: return try await attempt()
+        default:
             let scoped = try await session.presenting(
                 closed, foreground: environment.policy.foreground, retained: { outcome in outcome.openedContainer != nil }, clock: environment.clock,
                 { _ async throws(AutomationError) in try await attempt() })

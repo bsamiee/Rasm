@@ -103,26 +103,26 @@ private enum ShortcutDestination {
 
     func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
         stop()
-        switch canMonitor ? windowNumber : nil {
-        case let targetWindow?:
+        switch canMonitor {
+        case true:
             let monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
                 switch self {
                 case let session? where !session.canMonitor:
                     session.stop()
                     return event
-                case let session? where event.windowNumber == targetWindow: return session.receive(event, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) ? nil : event
+                case let session? where event.windowNumber == windowNumber: return session.receive(event, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) ? nil : event
                 default: return event
                 }
             }
-            switch monitor.isActive ? monitor : nil {
-            case let installed?:
+            switch monitor.isActive {
+            case true:
                 commandCenter?.setShortcutSuspended(true, by: self)
-                monitors = (installed, GlobalHotKey.Suspension(), commandCenter)
+                monitors = (monitor, GlobalHotKey.Suspension(), commandCenter)
                 capture = Capture(keys: PhysicalKeys(modifiers: PhysicalKeys.heldModifiers))
                 validation = .valid
-            case nil: ()
+            case false: ()
             }
-        case nil: ()
+        case false: ()
         }
     }
 

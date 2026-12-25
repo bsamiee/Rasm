@@ -15,15 +15,15 @@ public enum GPUCapture: Sendable {
     public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(RenderingError) {
         let manager = MTLCaptureManager.shared()
         let destination = MTLCaptureDestination.gpuTraceDocument
-        switch manager.supportsDestination(destination) ? destination : nil {
-        case let supported?:
-            let descriptor = MTLCaptureDescriptor()
-            descriptor.captureObject = scope
-            descriptor.destination = supported
-            descriptor.outputURL = outputURL
-            try RenderingError.bridging(as: RenderingError.captureFailed) { try manager.startCapture(with: descriptor) }
-        case nil: throw .captureUnsupported(destination)
+        switch manager.supportsDestination(destination) {
+        case true: ()
+        case false: throw .captureUnsupported(destination)
         }
+        let descriptor = MTLCaptureDescriptor()
+        descriptor.captureObject = scope
+        descriptor.destination = destination
+        descriptor.outputURL = outputURL
+        try RenderingError.bridging(as: RenderingError.captureFailed) { try manager.startCapture(with: descriptor) }
     }
 
     public static func stopTrace() {

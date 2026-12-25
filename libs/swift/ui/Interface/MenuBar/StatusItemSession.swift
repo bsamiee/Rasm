@@ -68,9 +68,9 @@ enum SessionAnswer: Equatable {
 
     public var isEnabled = true {
         didSet {
-            switch isEnabled == oldValue ? nil : isEnabled {
-            case .some: applyEnabledState()
-            case nil: break
+            switch isEnabled == oldValue {
+            case false: applyEnabledState()
+            case true: ()
             }
         }
     }

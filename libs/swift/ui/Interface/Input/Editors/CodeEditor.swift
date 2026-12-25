@@ -242,19 +242,19 @@ final class CodeLineGutterView: NSView {
                             let gutterPoint = convert(event.locationInWindow, from: nil)
                             let disclosure = isRightToLeft ? gutterPoint.x <= bounds.minX + 24 : gutterPoint.x >= bounds.maxX - 24
                             let fold = foldStarts[end]
-                            switch disclosure ? fold : nil {
-                            case let fold?:
+                            switch (disclosure, fold) {
+                            case (true, let fold?):
                                 unfold?(fold)
                                 return true
-                            case nil: return toggleBreakpoint(atLine: line)
+                            default: return toggleBreakpoint(atLine: line)
                             }
                         }
                     }
                 }
             } ?? false
-        switch toggled ? nil : event {
-        case let event?: super.mouseDown(with: event)
-        case nil: break
+        switch toggled {
+        case false: super.mouseDown(with: event)
+        case true: ()
         }
     }
 

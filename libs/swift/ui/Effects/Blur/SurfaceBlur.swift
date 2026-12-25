@@ -221,8 +221,8 @@ extension BlurEffect {
             case .dualKawase, .gaussian, .backdrop, .directional, .spectralRainbow: false
             }
         try RenderingError.require(!active || acceptsRadiusField || raster == nil, .parameters)
-        switch active ? self : nil {
-        case nil: return SurfaceBlurRecipe(passes: .copy)
+        switch self {
+        case _ where !active: return SurfaceBlurRecipe(passes: .copy)
         case .progressive(let number, let edge):
             let radius = number.record(at: context.time, scale: budget.sampleScale)
             let (reach, coverage) = (abs(radius.value), radius.coverage)

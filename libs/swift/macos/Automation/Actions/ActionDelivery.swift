@@ -263,9 +263,9 @@ extension ActionStep {
                     switch await Result(catching: { () async throws(AutomationError) -> ApplicationSession.ActivationState? in
                         let shown = try hosted()
                         let receded: Bool? =
-                            switch shown.isStrictSubset(of: listed) ? fronts : nil {
-                            case let fronts?: try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock)
-                            case nil: nil
+                            switch (shown.isStrictSubset(of: listed), fronts) {
+                            case (true, let fronts?): try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock)
+                            default: nil
                             }
                         return switch receded {
                         case .some: .restored(back: true)

@@ -149,15 +149,15 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     public func synchronize(emitting event: WindowEvent? = nil) {
-        switch isClosed ? nil : window {
-        case let window?:
+        switch (isClosed, window) {
+        case (false, let window?):
             trackContentView(of: window)
             let updated = WindowState(window: window)
             switch isParkedRedundant(event: event, updated: updated) ? nil as WindowState? : updated {
             case let next?: receive(event, state: next)
             case nil: break
             }
-        case nil: break
+        default: ()
         }
     }
 

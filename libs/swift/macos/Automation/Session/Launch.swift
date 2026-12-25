@@ -128,9 +128,9 @@ extension SessionRegistry {
                     case .success?, nil: ()
                     }
                     let final: InstanceState? = await created || activate ? session.update(reconciling: created) : settled
-                    switch final != settled ? final : nil {
-                    case let refreshed?: emit(.state(state: refreshed))
-                    case nil: ()
+                    switch (final != settled, final) {
+                    case (true, let refreshed?): emit(.state(state: refreshed))
+                    default: ()
                     }
                     return final?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
                 }

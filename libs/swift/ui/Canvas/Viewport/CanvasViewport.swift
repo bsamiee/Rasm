@@ -199,10 +199,10 @@ public struct CanvasViewport: Equatable, Sendable {
         replacing(backingScale: newBackingScale, viewportSize: newSize).map { resized in
             let delta = CGSize(width: resized.center.x - center.x, height: resized.center.y - center.y)
             let adjusted =
-                switch followsFit ? contentBounds : nil {
-                case let content?: resized.fitted(to: content, policy: fit) ?? resized
-                case nil where viewportSize.isPositiveFinite && newSize.isPositiveFinite: resized.translated(by: delta, followsFit: followsFit)
-                case nil: resized
+                switch (followsFit, contentBounds) {
+                case (true, let content?): resized.fitted(to: content, policy: fit) ?? resized
+                case _ where viewportSize.isPositiveFinite && newSize.isPositiveFinite: resized.translated(by: delta, followsFit: followsFit)
+                default: resized
                 }
             return adjusted.constrained(to: limits.region(around: contentBounds))
         } ?? self

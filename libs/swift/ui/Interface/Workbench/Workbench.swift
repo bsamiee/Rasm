@@ -252,9 +252,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             let admitted = history.admitting(input.apply)
             let next = admitted.committing(tree)
             let needsPublish = next != history || active != activePane || external.map { $0.tree != tree } == true
-            switch needsPublish ? next : nil {
-            case let next?: publish(next, activating: input.desired.activePane)
-            case nil: break
+            switch needsPublish {
+            case true: publish(next, activating: input.desired.activePane)
+            case false: ()
             }
         }.onChange(of: pinned, initial: true) { _, current in self.pinned = current }.task(id: closeRequest) {
             switch closeRequest {
@@ -417,9 +417,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             defer { closing.remove(pane) }
             let permitted = await window.permitsClose(descriptor, overlays: overlays)
             let canRemove = permitted && !Task.isCancelled && !pinned.contains(pane) && history.current.contains(pane)
-            switch canRemove ? pane : nil {
-            case let target?: commit(history.current.removing(target))
-            case nil: break
+            switch canRemove {
+            case true: commit(history.current.removing(pane))
+            case false: ()
             }
         default: break
         }

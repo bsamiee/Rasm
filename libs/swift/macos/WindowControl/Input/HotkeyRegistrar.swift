@@ -383,9 +383,9 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         let prior = try pending()
         var next = prior
         next[keyPath: field] = entries
-        switch next == prior ? nil : journal {
-        case let journal?: try WindowControlError.catching { try journal.write(next) }
-        case nil: ()
+        switch (next == prior, journal) {
+        case (false, let journal?): try WindowControlError.catching { try journal.write(next) }
+        default: ()
         }
         overrides = next
     }

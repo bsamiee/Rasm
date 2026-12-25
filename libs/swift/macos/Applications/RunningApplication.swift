@@ -92,17 +92,17 @@ extension RunningApplication {
         }
         _ = unhide && application.isHidden ? application.unhide() : nil
         let yielded: Bool =
-            switch NSRunningApplication.current.isActive && !application.isEqual(NSRunningApplication.current) ? application : nil {
-            case let target?:
+            switch NSRunningApplication.current.isActive && !application.isEqual(NSRunningApplication.current) {
+            case true:
                 await MainActor.run {
                     switch NSApp {
                     case let current?:
-                        current.yieldActivation(to: target)
+                        current.yieldActivation(to: application)
                         return true
                     case nil: return false
                     }
                 }
-            case nil: false
+            case false: false
             }
         switch yielded ? application.activate(from: .current, options: options) : application.activate(options: options) {
         case true: ()

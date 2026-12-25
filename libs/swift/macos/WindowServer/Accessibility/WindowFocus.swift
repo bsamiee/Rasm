@@ -121,9 +121,9 @@ extension ServerConnection {
         let target = try currentWindow(matching: window)
         let (id, pid) = (target.id, target.ownerPID)
         try NSRunningApplication.request(pid) { application in !application.isHidden || application.unhide() }
-        switch target.tags.contains(.minimized) ? id : nil {
-        case let minimized?: try await windowAccess.perform(pid: pid) { [windowAccess] () throws(WindowServerError) in try windowAccess.writeFrameAttribute(.minimized, .bool(false), minimized, pid) }
-        case nil: ()
+        switch target.tags.contains(.minimized) {
+        case true: try await windowAccess.perform(pid: pid) { [windowAccess] () throws(WindowServerError) in try windowAccess.writeFrameAttribute(.minimized, .bool(false), id, pid) }
+        case false: ()
         }
         let previous = handoffDelay == nil ? nil : try? await focusedWindow(of: pid, within: nil)
         try await FocusDriver.skyLight.focus(

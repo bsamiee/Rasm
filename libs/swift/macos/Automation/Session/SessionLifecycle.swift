@@ -521,13 +521,9 @@ extension ApplicationSession {
                     }
                     let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
                         switch await Result(catching: { () async throws(AutomationError) -> ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) in
-                            let left: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]
-                            switch !reconciling || (instance.activationPolicy == .prohibited && marked.isEmpty) ? nil : marked {
-                            case let active?: left = try await reconcile(active)
-                            case nil:
-                                reconciliation.windowsChanged = reconciling ? false : reconciliation.windowsChanged
-                                left = [:]
-                            }
+                            let isUnseen = instance.activationPolicy == .prohibited && marked.isEmpty
+                            reconciliation.windowsChanged = reconciliation.windowsChanged && !(reconciling && isUnseen)
+                            let left: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] = try await reconciling && !isUnseen ? reconcile(marked) : [:]
                             switch tracking == .active && switches[.manualAccessibility]?.isSettled == false ? await turn(.manualAccessibility, on: true) : nil {
                             case .unanswered?: throw .unanswered
                             case .unansweredMayHaveRun?: throw .unansweredMayHaveRun

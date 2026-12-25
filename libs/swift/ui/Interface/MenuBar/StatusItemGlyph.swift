@@ -150,9 +150,9 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         case nil: break
         }
 
-        switch spec.hasStatusDot ? StatusItemGlyphBadge.dot : nil {
-        case let dot?: drawBadge(dot, atBottom: true, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context)
-        case nil: break
+        switch spec.hasStatusDot {
+        case true: drawBadge(StatusItemGlyphBadge.dot, atBottom: true, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context)
+        case false: ()
         }
         switch spec.badge {
         case let badge?: drawBadge(badge, atBottom: false, ink: ink, in: bounds, proportion: proportion, scale: scale, context: context)

@@ -457,9 +457,9 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
             }
         case nil:
             let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
-            switch differentiate ? series : nil {
-            case let style?: plot.lineStyle(by: style).interpolationMethod(interpolation)
-            case nil: plot.interpolationMethod(interpolation)
+            switch differentiate {
+            case true: plot.lineStyle(by: series).interpolationMethod(interpolation)
+            case false: plot.interpolationMethod(interpolation)
             }
         }
     }

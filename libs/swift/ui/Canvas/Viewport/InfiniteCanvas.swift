@@ -682,9 +682,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func constrainViewport(replacing previous: CanvasViewport) {
         let constrained = previous.constrained(to: region)
-        switch viewport == previous && constrained != previous ? constrained : nil {
-        case let updated?: viewport = updated
-        case nil: break
+        switch viewport == previous && constrained != previous {
+        case true: viewport = constrained
+        case false: ()
         }
     }
 }

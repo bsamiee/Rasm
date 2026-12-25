@@ -127,9 +127,9 @@ final class EditorTextView: NSTextView {
                     }
                 }
             } ?? false
-        switch opened ? nil : event {
-        case let event?: super.mouseDown(with: event)
-        case nil: break
+        switch opened {
+        case false: super.mouseDown(with: event)
+        case true: ()
         }
     }
 

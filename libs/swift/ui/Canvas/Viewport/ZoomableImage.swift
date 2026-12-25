@@ -265,9 +265,9 @@ public struct ZoomableImage: View {
         case nil: break
         }
         let nextViewport = request.map { configured.transformed(to: $0, anchoredAt: configured.center).constrained(to: next.geometry.imageBounds) } ?? configured
-        switch viewport == nextViewport ? nil : nextViewport {
-        case let updated?: viewport = updated
-        case nil: break
+        switch viewport == nextViewport {
+        case false: viewport = nextViewport
+        case true: ()
         }
         switch scale == nextViewport.scale ? nil : nextViewport.scale {
         case let updated?: scale = updated

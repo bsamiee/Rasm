@@ -191,9 +191,9 @@ public struct ValueSlider: View {
                         set: { proposed, transaction in
                             let current = binding.wrappedValue
                             let next = RangeSliderMath.updatedRange(current, moving: handle, to: proposed, scale: scale, minimumSpan: minimumSpan, snapping: false)
-                            switch next == current ? nil : next {
-                            case let updated?: binding.transaction(transaction).wrappedValue = updated
-                            case nil: ()
+                            switch next == current {
+                            case false: binding.transaction(transaction).wrappedValue = next
+                            case true: ()
                             }
                         })
                     NumberField(handle.title, value: endpoint, scale: input ?? scale, format: format, unit: unit) { editingChanged($0, from: .endpoint(handle)) }.environment(\.fieldChrome, .inset)

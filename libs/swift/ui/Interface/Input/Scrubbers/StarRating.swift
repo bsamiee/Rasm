@@ -177,11 +177,11 @@ public struct StarRating: View {
 
     private func write(_ next: Double) {
         let previous = rating.bitPattern
-        switch next.bitPattern == previous ? nil : next {
-        case let updated?:
-            rating = updated
+        switch next.bitPattern == previous {
+        case false:
+            rating = next
             feedback &+= rating.bitPattern == previous ? 0 : 1
-        case nil: ()
+        case true: ()
         }
     }
 

@@ -500,18 +500,18 @@ extension ApplicationSession {
         try await foregroundGrant.permit(pid, consent)
         let isFront: () throws(AutomationError) -> Bool = { try AutomationError.catching { try ProcessSerial.frontProcess() } == pid }
         let alreadyFront = try isFront()
-        switch alreadyFront && !instance.isHidden ? ActivationState.foreground : nil {
-        case let ready?:
+        switch (alreadyFront, instance.isHidden) {
+        case (true, false):
             _ = await update(reconciling: false)
-            return ready
-        case nil:
+            return .foreground
+        case (false, _), (true, true):
             activation.active = alreadyFront
             let activations = messages()
             let frontChanges = try AutomationError.catching { try connection.notifications(for: [.frontmostApplicationChanged]) }
             let hidden = instance.isHidden
-            switch hidden && !instance.application.unhide() ? AutomationError.refused : nil {
-            case let refusal?: throw refusal
-            case nil: ()
+            switch hidden && !instance.application.unhide() {
+            case true: throw AutomationError.refused
+            case false: ()
             }
             _ = hidden ? await Task.withDeadline(in: policy.messagingTimeout, clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) } : nil
             refresh()
@@ -581,9 +581,9 @@ extension ApplicationSession {
         updates.continuation.yield()
         let result = await Self.$stepping.withValue(true) { await Result(catching: body) }
         steps -= 1
-        switch closed ? nil : mode {
-        case let active?: await watch(active)
-        case nil: ()
+        switch closed {
+        case false: await watch(mode)
+        case true: ()
         }
         stepped.yield(())
         return try result.get()

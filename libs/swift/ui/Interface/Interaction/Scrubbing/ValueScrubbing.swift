@@ -77,9 +77,9 @@ private struct ValueScrubbingModifier: ViewModifier {
         @MainActor var current: Double { value.wrappedValue }
 
         @MainActor func write(_ next: Double) {
-            switch next.bitPattern == current.bitPattern ? nil : next {
-            case let updated?: value.wrappedValue = updated
-            case nil: break
+            switch next.bitPattern == current.bitPattern {
+            case false: value.wrappedValue = next
+            case true: ()
             }
         }
     }
@@ -192,15 +192,15 @@ private struct ValueScrubbingModifier: ViewModifier {
         finishWheel()
         let current = channel.current
         let next = channel.scale.advance(current, steps: 1, scaleMultiplier: offset)
-        switch next.bitPattern == current.bitPattern ? nil : next {
-        case let next?:
+        switch next.bitPattern == current.bitPattern {
+        case false:
             onEditingChanged?(true)
-            switch channel.current.bitPattern == current.bitPattern ? next : nil {
-            case let value?: channel.write(value)
-            case nil: break
+            switch channel.current.bitPattern == current.bitPattern {
+            case true: channel.write(next)
+            case false: ()
             }
             onEditingChanged?(false)
-        case nil: break
+        case true: ()
         }
     }
 
@@ -274,8 +274,8 @@ private struct ValueScrubbingModifier: ViewModifier {
     private func updateDrag(_ active: DragEdit, from sample: Drag.Sample) {
         let displayed = values
         let stillEditing = active.values.current.mapValues(\.bitPattern) == displayed.mapValues(\.bitPattern)
-        switch stillEditing ? active : nil {
-        case let active?:
+        switch stillEditing {
+        case true:
             let precision = ScrubPrecision(modifiers: sample.modifiers)
             let samePrecision = active.precision == precision
             let base = samePrecision ? active.base : displayed
@@ -293,7 +293,7 @@ private struct ValueScrubbingModifier: ViewModifier {
                 }
             }
             session = DragEdit(values: active.values.updating(values), base: base, translation: anchor, precision: precision)
-        case nil: break
+        case false: ()
         }
     }
 

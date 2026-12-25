@@ -278,9 +278,9 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     public func retainRestoration(windowID: CGWindowID, process: ProcessInstance, originalFrame: CGRect, expectedFrame: CGRect) throws(WindowServerError) {
         try state.withLock { current throws(WindowServerError) in
-            switch originalFrame.isFiniteNonEmpty ? nil : originalFrame {
-            case let invalid?: throw .invalidValue(.rect(invalid))
-            case nil: ()
+            switch originalFrame.isFiniteNonEmpty {
+            case false: throw .invalidValue(.rect(originalFrame))
+            case true: ()
             }
             let session = try client.session()
             let window: UnmanagedSpaceClient.Window
@@ -485,12 +485,12 @@ public final class UnmanagedSpaceRegistry: Sendable {
     // --- [JOURNAL]
 
     private func loadPendingJournal(in state: inout State, reloading: Bool = false) throws(WindowServerError) {
-        switch reloading || !state.journalLoaded ? journal : nil {
-        case let journal?:
+        switch (reloading || !state.journalLoaded, journal) {
+        case (true, let journal?):
             let pending = try WindowServerError.catching { try journal.read() ?? [] }
             state.entries = IdentifiedArray(state.entries.elements + pending) { existing, _ in existing }
             state.journalLoaded = true
-        case nil: ()
+        default: ()
         }
     }
 
@@ -499,9 +499,9 @@ public final class UnmanagedSpaceRegistry: Sendable {
     private func update(in state: inout State, _ change: (inout IdentifiedArrayOf<ParkedWindowEntry>) -> Void) throws(WindowServerError) {
         var updated = state.entries
         change(&updated)
-        switch updated == state.entries ? nil : journal {
-        case let journal?: try WindowServerError.catching { try journal.write(updated.elements) }
-        case nil: ()
+        switch (updated == state.entries, journal) {
+        case (false, let journal?): try WindowServerError.catching { try journal.write(updated.elements) }
+        default: ()
         }
         state.entries = updated
     }

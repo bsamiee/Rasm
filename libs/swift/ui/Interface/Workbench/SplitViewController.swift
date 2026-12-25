@@ -240,9 +240,9 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         accessories = (top, bottom)
         self.motion = motion
         self.metrics = metrics
-        switch reordered ? stack : nil {
-        case .some: updateAccessories()
-        case nil: break
+        switch (reordered, stack) {
+        case (true, .some): updateAccessories()
+        default: ()
         }
         switch (rootSplit, resized, chromeChanged) {
         case (let split?, true, _), (let split?, false, true):
@@ -507,11 +507,11 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
 
     func equalizeSplitSizes(animated: Bool = true) {
         let next = tree.equalized()
-        switch next == tree ? nil : next {
-        case let updated?:
-            applyTree(updated, motionPolicy: motionPolicy, animated: animated)
-            onTreeChanged?(updated)
-        case nil: break
+        switch next == tree {
+        case false:
+            applyTree(next, motionPolicy: motionPolicy, animated: animated)
+            onTreeChanged?(next)
+        case true: ()
         }
     }
 
@@ -632,16 +632,16 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         case (0..., false, false) where available > 0:
             let ratio = state.extent / available
             let next = tree.resizing(splitID: splitID, ratio: ratio, collapsedBranch: collapsed)
-            switch next == tree ? nil : next {
-            case let updated?:
+            switch next == tree {
+            case false:
                 stopAnimation()
-                tree = updated
+                tree = next
                 switch collapsed {
                 case nil where !SplitTree<Pane>.ratioLimits.contains(ratio): applySplitPositions()
                 default: break
                 }
-                onTreeChanged?(updated)
-            case nil: break
+                onTreeChanged?(next)
+            case true: ()
             }
         default: break
         }

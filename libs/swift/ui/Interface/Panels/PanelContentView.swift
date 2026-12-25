@@ -100,9 +100,9 @@ final class SurfaceGlassView: NSGlassEffectView {
         switch effectiveCornerRadii {
         case let radii?:
             let radius = max(0, min(radii.topLeft, radii.topRight, radii.bottomLeft, radii.bottomRight))
-            switch cornerRadius == radius ? nil : radius {
-            case let next?: cornerRadius = next
-            case nil: break
+            switch cornerRadius == radius {
+            case false: cornerRadius = radius
+            case true: ()
             }
             let corners = RectangleCornerRadii(
                 topLeading: isFlipped ? radii.topLeft : radii.bottomLeft, bottomLeading: isFlipped ? radii.bottomLeft : radii.topLeft, bottomTrailing: isFlipped ? radii.bottomRight : radii.topRight,

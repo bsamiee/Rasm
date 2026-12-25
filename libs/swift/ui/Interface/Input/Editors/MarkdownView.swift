@@ -112,11 +112,11 @@ public struct MarkdownView: View {
             theme.typography.body
         ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
             let parsed = await MarkdownNode.parse(source)
-            switch Task.isCancelled ? nil : parsed {
-            case let current?:
-                nodes = current
+            switch Task.isCancelled {
+            case false:
+                nodes = parsed
                 renderedSource = source
-            case nil: break
+            case true: ()
             }
         }
     }

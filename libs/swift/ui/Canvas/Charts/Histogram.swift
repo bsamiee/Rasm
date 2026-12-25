@@ -168,12 +168,12 @@ public struct Histogram: View {
                                 }
                             }
                         })
-                    switch isEnabled ? inspectedBin : nil {
-                    case let bin?:
+                    switch (isEnabled, inspectedBin) {
+                    case (true, let bin?):
                         ChartInspectionRuleOverlay(axis: .horizontal, plotCoordinate: proxy.position(forX: bin.midpoint), frames: plotFrames) {
                             ChartInspectionCallout(heading: Text(verbatim: model.rangeLabel(for: bin, locale: locale))) { Text(bin.count, format: .number) }
                         }
-                    case nil: EmptyView()
+                    default: EmptyView()
                     }
                 }
             }.accessibilityChartDescriptor(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartPlotHover(showsHover).focusable(isEnabled).onKeyPress(
