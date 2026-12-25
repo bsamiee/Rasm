@@ -35,21 +35,21 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
             ),
         catch: resolutionError,
     }).pipe(
-        Effect.map((resolved) => {
-            const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, projects, resolvedProjects } = resolved.test;
-            const declared = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
-            const parents = new Map(declared.flatMap(({ hidden, viteConfig, projectConfig }) => (hidden === true ? [[viteConfig, projectConfig.name] as const] : [])));
-            const keyed: Record.ReadonlyRecord<string, unknown> = Predicate.isObject(outputFile) ? outputFile : {};
+        Effect.map((vitestConfig) => {
+            const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, projects, resolvedProjects } = vitestConfig.test;
+            const ownProjects = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
+            const parents = new Map(ownProjects.flatMap(({ hidden, viteConfig, projectConfig }) => (hidden === true ? [[viteConfig, projectConfig.name] as const] : [])));
+            const outputFiles: Record.ReadonlyRecord<string, unknown> = Predicate.isObject(outputFile) ? outputFile : {};
             return {
-                loaded: resolved.configFileDependencies,
+                loaded: vitestConfig.configFileDependencies,
                 suite: {
                     attachmentsDir,
-                    seedFlag: Object.hasOwn(resolved.test, 'seed') ? '--seed' : '--sequence.seed',
+                    seedFlag: Object.hasOwn(vitestConfig.test, 'seed') ? '--seed' : '--sequence.seed',
                     reports: reporters.flatMap((reporter) => {
-                        const [named, options] = Array.isArray(reporter) ? reporter : [reporter, {}];
-                        const decoded = decodeReporter(options);
-                        const file = Option.firstSomeOf([Option.flatMapNullishOr(decoded, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(named, Predicate.isString), (key) => Option.filter(Record.get(keyed, key), Predicate.isString))]);
-                        return Array.getSomes([file, Option.flatMapNullishOr(decoded, Struct.get('outputDir'))]).map((at) => resolve(root, at));
+                        const [name, options] = Array.isArray(reporter) ? reporter : [reporter, {}];
+                        const reporterOptions = decodeReporter(options);
+                        const file = Option.firstSomeOf([Option.flatMapNullishOr(reporterOptions, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(name, Predicate.isString), (key) => Option.filter(Record.get(outputFiles, key), Predicate.isString))]);
+                        return Array.getSomes([file, Option.flatMapNullishOr(reporterOptions, Struct.get('outputDir'))]).map((path) => resolve(root, path));
                     }),
                     triggers: Array.difference(forceRerunTriggers, require('vitest/config').configDefaults.forceRerunTriggers),
                     hasProjects: Predicate.isNotNullish(projects),
@@ -57,15 +57,15 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
                         .flat()
                         .filter(Predicate.isString)
                         .flatMap((glob) => (glob.startsWith('!') ? [] : [resolve(root, glob.replace('<rootDir>', root))])),
-                    projects: declared.flatMap(({ hidden, viteConfig, projectConfig }) => {
+                    projects: ownProjects.flatMap(({ hidden, viteConfig, projectConfig }) => {
                         const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
                         return hidden === true || benchmark.enabled
                             ? []
                             : [
                                   {
-                                      project: parents.get(viteConfig) ?? name,
+                                      name: parents.get(viteConfig) ?? name,
                                       maxWorkers: projectConfig.maxWorkers,
-                                      base: resolve(projectConfig.root, ...Array.fromNullishOr(projectConfig.dir)),
+                                      dir: resolve(projectConfig.root, ...Array.fromNullishOr(projectConfig.dir)),
                                       loaded: viteConfig.configFileDependencies,
                                       setup: [...setupFiles, ...Array.ensure(globalSetup)],
                                       outputs: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],

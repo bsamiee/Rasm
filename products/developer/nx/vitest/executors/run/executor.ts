@@ -44,13 +44,13 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         createRequire(entry);
     const { node, filter, options } = yield* Effect.try({
         try: () => {
-            const loaded = require('vitest/node');
-            return { node: loaded, ...loaded.parseCLI(['vitest', mode, ...words]) };
+            const vitestModule = require('vitest/node');
+            return { node: vitestModule, ...vitestModule.parseCLI(['vitest', mode, ...words]) };
         },
         catch: (cause) => new Cause.UnknownError(cause, `${config} does not prepare Vitest`),
     });
-    const named = new Set(projects);
-    const sharded = options.shard !== undefined;
+    const projectNames = new Set(projects);
+    const isSharded = options.shard !== undefined;
     const errorText = MutableRef.make('');
     const stderr = new Writable({
         decodeStrings: false,
@@ -67,13 +67,13 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
                     configLoader: 'native',
                     bail: 0,
                     retry: 0,
-                    passWithNoTests: sharded,
+                    passWithNoTests: isSharded,
                     allowOnly: false,
                     update: 'none',
                     config: entry,
                     watch: false,
                     ...(benchmark && { benchmarkOnly: true, coverage: { enabled: false } }),
-                    project: [...named].filter(String.isNonEmpty).flatMap((name) => (benchmark ? [name, `${name} (bench)`] : [name])),
+                    project: [...projectNames].filter(String.isNonEmpty).flatMap((name) => (benchmark ? [name, `${name} (bench)`] : [name])),
                     ...(attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }),
                 },
                 {},
@@ -82,31 +82,31 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`),
     });
     const parents = new Map(vitest.config.resolvedProjects.flatMap(({ hidden, viteConfig, projectConfig }) => (hidden === true ? [[viteConfig, projectConfig.name] as const] : [])));
-    const attached = vitest.projects;
-    const selected = attached.filter(({ config: projectConfig }) => projectConfig.benchmark.enabled === benchmark);
-    const unowned = selected
-        .filter((project) => !named.has(parents.get(project.viteConfig) ?? (project.config.benchmark.enabled ? project.serializedConfig.benchmark.projectName : project.name)))
+    const allProjects = vitest.projects;
+    const selectedProjects = allProjects.filter(({ config: projectConfig }) => projectConfig.benchmark.enabled === benchmark);
+    const unownedNames = selectedProjects
+        .filter((project) => !projectNames.has(parents.get(project.viteConfig) ?? (project.config.benchmark.enabled ? project.serializedConfig.benchmark.projectName : project.name)))
         .map(Struct.get('name'))
         .toSorted();
     yield* Effect.forEach(
-        [vitest, ...selected],
-        ({ config: resolved }) =>
+        [vitest, ...selectedProjects],
+        ({ config: resolvedConfig }) =>
             Effect.sync(() => {
-                Object.assign(resolved, { maxWorkers: Number.min(resolved.maxWorkers, maxWorkers) });
-                Object.assign(resolved.benchmark, benchmark && { retainSamples: true });
+                Object.assign(resolvedConfig, { maxWorkers: Number.min(resolvedConfig.maxWorkers, maxWorkers) });
+                Object.assign(resolvedConfig.benchmark, benchmark && { retainSamples: true });
             }),
         { discard: true },
     );
     const { testModules, unhandledErrors } = yield* (
-        unowned.length === 0
-            ? Effect.tryPromise({ try: () => Object.assign(vitest, { projects: selected }).start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`) }).pipe(
+        unownedNames.length === 0
+            ? Effect.tryPromise({ try: () => Object.assign(vitest, { projects: selectedProjects }).start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`) }).pipe(
                   Effect.catchIf(
-                      ({ cause }) => sharded && cause instanceof node.TestsNotFoundError,
+                      ({ cause }) => isSharded && cause instanceof node.TestsNotFoundError,
                       () => Effect.succeed({ testModules: Array.empty<TestModule>(), unhandledErrors: Array.empty<unknown>() }),
                   ),
               )
-            : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`))
-    ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => Object.assign(vitest, { projects: attached }).close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
+            : Effect.fail(new Cause.UnknownError(unownedNames, `no Nx task owns Vitest projects ${unownedNames.join(', ')}`))
+    ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => Object.assign(vitest, { projects: allProjects }).close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
     const { tagsFilter, testNamePattern = '' } = vitest.config;
     const leavesOut = tagsFilter !== undefined || filter.some((path) => /:\d+$/v.test(path));
     const cases = testModules.flatMap((mod) => Array.fromIterable(mod.children.allTests()).filter((testCase) => testCase.fullName.search(testNamePattern) >= 0 && !(leavesOut && testCase.result().state === 'skipped')));
@@ -117,10 +117,10 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
             return result.state === 'failed' ? [{ title: `FAIL ${titleOf(testCase)}`, errors: result.errors }] : [];
         }),
     ].flatMap(({ title, errors }) => errors.map((error) => ({ message: error.message, text: [title, ...causes(error).map(({ stack, message }) => stack ?? message)].join('\n') })));
-    const unhandled = (vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors).map((error) => ({ message: Error.isError(error) ? error.message : format(error), text: `unhandled error: ${format(error)}` }));
-    const broken = [...failures, ...unhandled];
+    const unhandledFailures = (vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors).map((error) => ({ message: Error.isError(error) ? error.message : format(error), text: `unhandled error: ${format(error)}` }));
+    const allFailures = [...failures, ...unhandledFailures];
     const refusals = [
-        ...(cases.length === 0 && !sharded ? [`No ${benchmark ? 'benchmarks' : 'tests'} ran in ${config}`] : []),
+        ...(cases.length === 0 && !isSharded ? [`No ${benchmark ? 'benchmarks' : 'tests'} ran in ${config}`] : []),
         ...cases.flatMap((testCase) => {
             const title = `FAIL ${titleOf(testCase)}`;
             return Match.value(testCase.result()).pipe(
@@ -130,67 +130,67 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
             );
         }),
     ];
-    const printed = MutableRef.get(errorText);
-    const terminalOutput = [printed, ...broken.flatMap(({ message, text }) => (printed.includes(message) ? [] : [text])), ...refusals].filter(String.isNonEmpty).join('\n');
+    const errorOutput = MutableRef.get(errorText);
+    const terminalOutput = [errorOutput, ...allFailures.flatMap(({ message, text }) => (errorOutput.includes(message) ? [] : [text])), ...refusals].filter(String.isNonEmpty).join('\n');
     const span = UndefinedOr.makeReducer(Struct.makeCombiner({ startTime: Number.ReducerMin, endTime: Number.ReducerMax }));
     const times = cases.values().map((testCase) => UndefinedOr.map(testCase.diagnostic(), ({ startTime, duration }) => ({ startTime: Math.round(startTime), endTime: Math.round(startTime + duration) })));
     const measuredTests = benchmark ? cases : [];
     const benchmarks = measuredTests.flatMap((testCase): readonly (typeof Suite.Case.Type)[] => {
         const prefix = `${testCase.module.relativeModuleId} > ${testCase.fullName}`;
-        const failed = (error: string) => [{ name: prefix, metrics: {}, error }];
+        const failedCase = (error: string) => [{ name: prefix, metrics: {}, error }];
         return Match.value(testCase.result()).pipe(
             Match.withReturnType<readonly (typeof Suite.Case.Type)[]>(),
-            Match.when({ state: 'failed' }, ({ errors }) => failed(errors.map((error) => Array.dedupe(causes(error).map(Struct.get('message'))).join(': ')).join('; ') || 'benchmark failed')),
-            Match.when({ state: 'skipped' }, ({ note }) => failed(note ?? 'benchmark was skipped')),
-            Match.when({ state: 'pending' }, () => failed('benchmark did not finish')),
+            Match.when({ state: 'failed' }, ({ errors }) => failedCase(errors.map((error) => Array.dedupe(causes(error).map(Struct.get('message'))).join(': ')).join('; ') || 'benchmark failed')),
+            Match.when({ state: 'skipped' }, ({ note }) => failedCase(note ?? 'benchmark was skipped')),
+            Match.when({ state: 'pending' }, () => failedCase('benchmark did not finish')),
             Match.orElse(() =>
                 Result.match(decodeBenchMeta(testCase.meta()), {
-                    onFailure: ({ message }) => failed(message),
+                    onFailure: ({ message }) => failedCase(message),
                     onSuccess: (meta) =>
                         Array.match(
                             testCase.benchmarks().flatMap((benchGroup) =>
                                 benchGroup.tasks.flatMap((benchTask) => {
-                                    const reported = meta.benchmarks?.[benchTask.name];
+                                    const reportedMeta = meta.benchmarks?.[benchTask.name];
                                     return benchTask.fromStore === true
                                         ? []
-                                        : [{ name: `${prefix} > ${benchGroup.name} > ${benchTask.name}`, metrics: { ...reported?.metrics, wall_ns: { samples: benchTask.latency.samples?.map((ms) => ms * 1e6), unit: 'ns' } }, ...(reported?.digest !== undefined && { digest: reported.digest }) }];
+                                        : [{ name: `${prefix} > ${benchGroup.name} > ${benchTask.name}`, metrics: { ...reportedMeta?.metrics, wall_ns: { samples: benchTask.latency.samples?.map((ms) => ms * 1e6), unit: 'ns' } }, ...(reportedMeta?.digest !== undefined && { digest: reportedMeta.digest }) }];
                                 }),
                             ),
-                            { onEmpty: () => failed('benchmark returned no measured tasks'), onNonEmpty: (entries) => entries.map((item) => Result.getOrElse(decodeEntry(item), ({ message }) => ({ name: item.name, metrics: {}, error: message }))) },
+                            { onEmpty: () => failedCase('benchmark returned no measured tasks'), onNonEmpty: (entries) => entries.map((item) => Result.getOrElse(decodeEntry(item), ({ message }) => ({ name: item.name, metrics: {}, error: message }))) },
                         ),
                 }),
             ),
         );
     });
     const host = Option.getOrUndefined(Array.findFirst(measuredTests, (testCase) => decodeHostMeta(testCase.meta()).pipe(Option.flatMapNullishOr(Struct.get('host')))));
-    return { success: broken.length + refusals.length === 0 && testModules.every((mod) => mod.ok()), terminalOutput, ...(benchmark && { benchmarks, host: { platform, arch, ...host, toolchain: `node-${versions.node}-v8-${versions.v8}-vitest-${node.version}` } }), ...span.combineAll(times) };
+    return { success: allFailures.length + refusals.length === 0 && testModules.every((mod) => mod.ok()), terminalOutput, ...(benchmark && { benchmarks, host: { platform, arch, ...host, toolchain: `node-${versions.node}-v8-${versions.v8}-vitest-${node.version}` } }), ...span.combineAll(times) };
 });
 
 const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environment?: ChildProcess.CommandOptions['env']) {
     const require: (specifier: 'effect/process') => { readonly ChildProcess: typeof ChildProcess } = createRequire(import.meta.url);
     const processModule = require('effect/process');
-    const encoded = yield* encodeRequest(request);
+    const encodedRequest = yield* encodeRequest(request);
     const folder = dirname(resolve(request.root, request.config));
     const handle = yield* processModule.ChildProcess.make(process.execPath, [import.meta.filename], {
         cwd: folder,
         env: { NODE_ENV: process.env['NODE_ENV'] ?? 'test', PWD: folder, TEST: 'true', VITEST: 'true', ...environment },
         extendEnv: true,
         detached: false,
-        stdin: Stream.succeed(serialize(encoded)),
+        stdin: Stream.succeed(serialize(encodedRequest)),
         stdout: 'inherit',
         stderr: 'inherit',
         additionalFds: { fd3: { type: 'output' } },
     });
     const [chunks, status] = yield* Effect.all([Stream.runCollect(handle.getOutputFd(3)), handle.exitStatus], { concurrency: 'unbounded' });
-    const exited = status._tag === 'Exited' && status.code === 0;
+    const hasExited = status._tag === 'Exited' && status.code === 0;
     const exitMessage = `Vitest runner did not exit successfully (${status._tag === 'Exited' ? status.code : status.signal})`;
-    const outcome = yield* Effect.try({ try: (): unknown => deserialize(Buffer.concat(chunks)), catch: (cause) => new Cause.UnknownError(cause, exited ? 'Vitest runner did not return a readable result' : exitMessage) }).pipe(Effect.flatMap(decodeOutcome));
-    return exited || !outcome.success ? outcome : { ...outcome, success: false, terminalOutput: exitMessage };
+    const outcome = yield* Effect.try({ try: (): unknown => deserialize(Buffer.concat(chunks)), catch: (cause) => new Cause.UnknownError(cause, hasExited ? 'Vitest runner did not return a readable result' : exitMessage) }).pipe(Effect.flatMap(decodeOutcome));
+    return hasExited || !outcome.success ? outcome : { ...outcome, success: false, terminalOutput: exitMessage };
 }, Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const run = Object.assign(
+const runExecutor = Object.assign(
     (...call: ReturnType<typeof executor.batch<typeof Options>> extends (...call: infer Call extends readonly unknown[]) => unknown ? Call : never) => {
         const require: { (specifier: '@rasm/nx/executor'): { readonly executor: typeof executor }; (specifier: 'effect/process'): { readonly ChildProcessSpawner: typeof ChildProcessSpawner } } = createRequire(import.meta.url);
         const executorModule = require('@rasm/nx/executor');
@@ -199,18 +199,18 @@ const run = Object.assign(
             Options,
             (tasks, { root, taskGraph, parallel }) => {
                 const workers = Semaphore.makeUnsafe(parallel);
-                const weighted = Array.sortWith(
+                const tasksByWeight = Array.sortWith(
                     tasks.map((task) => ({ ...task, maxWorkers: Number.min(parallel, taskGraph?.tasks[task.id]?.weight ?? 1) })),
                     Struct.get('maxWorkers'),
                     Order.flip(Order.Number),
                 );
-                return Stream.fromIterable(weighted).pipe(
+                return Stream.fromIterable(tasksByWeight).pipe(
                     Stream.mapEffect(
                         ({ id, launch, options, maxWorkers }) => {
                             const [index, , count] = launch.shard;
                             const words = count > 1 ? [...options.__unparsed__, `--shard=${index}/${count}`] : options.__unparsed__;
-                            const forked = fork({ ...options, root, words, maxWorkers }).pipe(Effect.provideService(processModule.ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
-                            return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
+                            const forkedRun = fork({ ...options, root, words, maxWorkers }).pipe(Effect.provideService(processModule.ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
+                            return Effect.all([Clock.currentTimeMillis, forkedRun, Clock.currentTimeMillis]).pipe(
                                 workers.withPermits(maxWorkers),
                                 Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),
                             );
@@ -239,4 +239,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { run };
+export { runExecutor };

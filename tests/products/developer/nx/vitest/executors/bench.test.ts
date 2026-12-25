@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Comparison } from '@rasm/benchmark/comparison';
 import plugin from '@rasm/nx-vitest';
-import { bench } from '@rasm/nx-vitest/executors/bench/executor';
+import { benchExecutor } from '@rasm/nx-vitest/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Schema } from 'effect';
 import { expect } from 'vitest';
@@ -32,7 +32,7 @@ test('runs the benchmarks of the selected package alone, named by their file and
     const task = { graph, project: 'a', target: 'bench' };
     workspace.nested(task).committed();
 
-    await expect(workspace.execute(bench, task, { noiseFloorNs: 1e9, allocToleranceBytes: 1e9, instructionMinDeltaRatio: 1e9, alpha: 0.5, minPairs: 1, tailRatio: 0 })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(benchExecutor, task, { noiseFloorNs: 1e9, allocToleranceBytes: 1e9, instructionMinDeltaRatio: 1e9, alpha: 0.5, minPairs: 1, tailRatio: 0 })).resolves.toMatchObject({ success: true });
 
     const { base, head } = Schema.decodeSync(Comparison.Json)(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.bench.json'), 'utf-8'));
     const expected = ['nested/a.bench.ts > adds > adds > sum 2'];
@@ -52,5 +52,5 @@ test('fails with the error a benchmark throws', async ({ workspace }) => {
     const task = { graph, project: 'a', target: 'bench' };
     workspace.nested(task).committed();
 
-    await expect(workspace.execute(bench, task)).rejects.toSatisfy(matchError(/boom/v));
+    await expect(workspace.execute(benchExecutor, task)).rejects.toSatisfy(matchError(/boom/v));
 });
