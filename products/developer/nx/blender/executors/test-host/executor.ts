@@ -26,19 +26,19 @@ const flag = (name: string, value: string | number | undefined) => UndefinedOr.m
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const testHost = benchmarkExecutor(
+const testHostExecutor = benchmarkExecutor(
     {
         description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds',
         options: {
             manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension under test' }),
             workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
             mode: Schema.Literals(Record.keys(MODES)).annotate({ description: 'Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks' }),
-            testSupport: NxWorkspace.Root.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
+            testSupport: NxWorkspace.Root.pipe(Schema.annotateEncoded({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' })),
             testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
             environmentPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse' }),
             suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
             sessions: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Blender sessions a test run divides the test files of its suite among, all running at once, one per sessionThreads of the target weight where unset' })),
-            sessionThreads: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Threads of the target weight one Blender session takes'),
+            sessionThreads: executor.withDefault(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Threads of the target weight one Blender session takes'),
             blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
             artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends' })),
             gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
@@ -55,11 +55,15 @@ const testHost = benchmarkExecutor(
         const glob = `${group}_*.py`;
         const benchmark = group === 'bench';
         const resolvedGpu = yield* gpuBackend === 'auto' ? Effect.fromNullishOr(GPU_BACKENDS[platform]).pipe(Effect.mapError(() => NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject))) : Effect.succeed(gpuBackend);
-        const [built, declared] = yield* Effect.all(
-            [files, NxWorkspace.decodeFile(BlenderManifest, manifest, { root, ...BlenderManifest.decoding }), fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject)))],
+        const [builtFiles, declared] = yield* Effect.all(
+            [
+                files,
+                NxWorkspace.decodeFile(BlenderManifest, manifest, { root, ...BlenderManifest.decoding }),
+                fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject))),
+            ],
             { concurrency: 'unbounded' },
         );
-        const archive = yield* declared.archive(root, built, subject);
+        const archive = yield* declared.findArchive(root, builtFiles, subject);
         const support = path.join(testSupport, Pyproject.file);
         const requestedArtifacts = artifactsPath ?? Option.getOrUndefined(environment);
         const directory = path.resolve(root, requestedArtifacts ?? path.join(workspaceArtifacts, group, 'blender'), project.name, mode);
@@ -116,25 +120,25 @@ const testHost = benchmarkExecutor(
                 yield* [skipped, failures, errors].every((count) => count === 0) ? Effect.void : Effect.fail(refusal);
                 return { verdict, timings, metrics, tests, refusal };
             });
-            const divided = (folder: string, shares: number) =>
+            const runSessions = (folder: string, shares: number) =>
                 Effect.forEach(Array.makeBy(shares, Function.identity), (share) => session(shares === 1 ? folder : path.join(folder, `${share}`), share, shares), { concurrency: 'unbounded' }).pipe(
                     Effect.filterOrFail(
                         Array.some(({ tests }) => tests > 0),
                         ([{ refusal }]) => refusal,
                     ),
                 );
-            const kept = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
+            const resetArtifacts = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
             return {
                 sync,
-                measure: (artifacts: string) => Effect.andThen(divided(artifacts, 1), decodeBlenderBenchmark(artifacts, resolvedGpu)),
-                test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, (folder) => divided(folder, sessions ?? Math.max(1, Math.trunc((project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped),
+                measure: (artifacts: string) => Effect.andThen(runSessions(artifacts, 1), decodeBlenderBenchmark(artifacts, resolvedGpu)),
+                test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : resetArtifacts, (folder) => runSessions(folder, sessions ?? Math.max(1, Math.trunc((project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped),
             };
         });
         const packed = Effect.fnUntraced(function* (tree: string) {
             const [listed, prior] = yield* Effect.all(
                 [
                     Effect.forEach(
-                        Array.dedupe(built.map((file) => path.dirname(file))),
+                        Array.dedupe(builtFiles.map((file) => path.dirname(file))),
                         (folder) =>
                             Effect.map(
                                 NxWorkspace.listOptional(path.join(tree, folder)),
@@ -146,7 +150,7 @@ const testHost = benchmarkExecutor(
                 ],
                 { concurrency: 'unbounded' },
             );
-            return yield* prior.archive(tree, listed.flat(), subject);
+            return yield* prior.findArchive(tree, listed.flat(), subject);
         });
         yield* benchmark ? Effect.void : Effect.flatMap(launcher({ root, environment: {} }, archive), ({ test }) => test());
         return benchmark
@@ -171,4 +175,4 @@ const testHost = benchmarkExecutor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { testHost };
+export { testHostExecutor };

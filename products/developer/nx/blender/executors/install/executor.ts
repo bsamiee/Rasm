@@ -16,16 +16,16 @@ const Failed = Schema.is(Schema.TemplateLiteral([Schema.Literals(FAILURES), Sche
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const install = executor(
+const installExecutor = executor(
     Schema.Struct({ blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender' })) }).annotate({
         description: 'Installs the packed Blender extension archive matching the host platform through blender --command extension install-file',
     }),
     function* ({ blenderBin, __unparsed__ }, { files, host, project, root, targetName = 'install' }) {
         const [path, environment] = yield* Effect.all([Path.Path, Config.option(Config.NonEmptyString('BLENDER_BIN'))]);
-        const [declared, built] = yield* Effect.all([NxWorkspace.decodeFile(BlenderManifest, path.join(project.data.root, BlenderManifest.file), { root, ...BlenderManifest.decoding }), files], { concurrency: 'unbounded' });
+        const [declared, builtFiles] = yield* Effect.all([NxWorkspace.decodeFile(BlenderManifest, path.join(project.data.root, BlenderManifest.file), { root, ...BlenderManifest.decoding }), files], { concurrency: 'unbounded' });
         const binary = blenderBin ?? Option.getOrElse(environment, () => 'blender');
         const installed = Schema.is(Schema.TemplateLiteral(['STATUS ', Status, ' "', declared.id, '"']));
-        const archive = yield* declared.archive(root, built, `${project.name}:${targetName}`);
+        const archive = yield* declared.findArchive(root, builtFiles, `${project.name}:${targetName}`);
         const enable = __unparsed__.some((arg) => arg === '-e' || arg === '--enable') ? [] : ['--enable'];
         const command = [binary, '--offline-mode', '--command', 'extension', 'install-file', '--repo', 'user_default', ...enable, ...__unparsed__, archive] as const;
         yield* host(
@@ -53,4 +53,4 @@ const install = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { install };
+export { installExecutor };

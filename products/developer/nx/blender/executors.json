@@ -1,9 +1,13 @@
 {
     "executors": {
-        "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per selected platform, bundling the wheels local packages built and the locked registry wheels" },
-        "install": { "implementation": "./dist/executors/install/executor#install", "schema": "./executors/install/schema.json", "description": "Installs the packed Blender extension archive matching the host platform through blender --command extension install-file" },
+        "pack": {
+            "implementation": "./dist/executors/pack/executor#packExecutor",
+            "schema": "./executors/pack/schema.json",
+            "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per selected platform, bundling the wheels local packages built and the locked registry wheels"
+        },
+        "install": { "implementation": "./dist/executors/install/executor#installExecutor", "schema": "./executors/install/schema.json", "description": "Installs the packed Blender extension archive matching the host platform through blender --command extension install-file" },
         "test-host": {
-            "implementation": "./dist/executors/test-host/executor#testHost",
+            "implementation": "./dist/executors/test-host/executor#testHostExecutor",
             "schema": "./executors/test-host/schema.json",
             "description": "Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds"
         }

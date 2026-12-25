@@ -2,9 +2,9 @@ import { basename } from 'node:path';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, makeMethods } from '@effect/vitest';
 import blender from '@rasm/nx-blender';
-import { attach } from '@rasm/nx/executors/attach/executor';
-import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { attachExecutor } from '@rasm/nx/executors/attach/executor';
+import { releasePublishExecutor } from '@rasm/nx/executors/release-publish/executor';
+import { runExecutor } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, Layer, Queue, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Multipart } from 'effect/http';
@@ -23,11 +23,11 @@ it('check accepts a manifest the Blender extension builder takes and fails on on
     const graph = await workspace.write({ 'apps/marker/blender_manifest.toml': manifest('1.2.3'), 'apps/marker/__init__.py': '' }).graph(blender);
     const task = { graph, project: 'marker_tools', target: 'check' };
 
-    await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runExecutor, task)).resolves.toMatchObject({ success: true });
 
     workspace.write({ 'apps/marker/blender_manifest.toml': manifest('one') });
 
-    await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
+    await expect(workspace.execute(runExecutor, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
 });
 
 const archived = (platform: string, version = '1.2.3') => `marker_tools-${version}-${platform.replace('-', '_')}.zip`;
@@ -37,13 +37,13 @@ it.for([
     { pack: 'a host pack', configuration: undefined, attached: [archived(host)] },
     { pack: 'a release pack', configuration: 'release', attached: [host, other].map((platform) => archived(platform)).toSorted() },
 ])('attach sends $attached of $pack beside archives left by an earlier version and another configuration', async ({ configuration, attached }, { expect, log, workspace }) => {
-    const held = [archived(host, '1.2.2'), archived(host), archived(other)];
+    const archives = [archived(host, '1.2.2'), archived(host), archived(other)];
     workspace
-        .write({ '.gitignore': '*.zip\n', 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'apps/marker/blender_manifest.toml': manifest('1.2.3', `platforms = ["${host}", "${other}"]\n`), ...Object.fromEntries(held.map((name) => [`apps/marker/${name}`, name])) })
+        .write({ '.gitignore': '*.zip\n', 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'apps/marker/blender_manifest.toml': manifest('1.2.3', `platforms = ["${host}", "${other}"]\n`), ...Object.fromEntries(archives.map((name) => [`apps/marker/${name}`, name])) })
         .committed();
     const graph = await workspace.graph(blender);
 
-    await attach({ dryRun: true }, workspace.context({ graph, project: 'marker_tools', target: 'attach', configuration }));
+    await attachExecutor({ dryRun: true }, workspace.context({ graph, project: 'marker_tools', target: 'attach', configuration }));
 
     const [upload = ''] = String(log.mock.lastCall?.[0]).split('\n');
 
@@ -83,7 +83,7 @@ it.live('nx-release-publish uploads the archives whose platform the configured s
         workspace.committed('marker_tools@1.2.3');
         const graph = yield* Effect.promise(() => workspace.graph(blender, { credential: 'ADDON_STORE_TOKEN', storeUrl }));
 
-        yield* Effect.promise(() => workspace.execute(releasePublish, { graph, project: 'marker_tools', target: 'nx-release-publish', configuration: 'release' }));
+        yield* Effect.promise(() => workspace.execute(releasePublishExecutor, { graph, project: 'marker_tools', target: 'nx-release-publish', configuration: 'release' }));
 
         assert.deepStrictEqual(yield* Queue.clear(uploads), [{ authorization: 'bearer secret-7', files: [basename(archives['macos-arm64'])] }]);
     }),
