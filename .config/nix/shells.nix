@@ -487,6 +487,7 @@
               "NX_VERBOSE_LOGGING"
               "BENCH_BATCHES"
               "DOPPLER_TOKEN"
+              "GH_TOKEN"
               "GITHUB_REF"
               "GITHUB_SHA"
               "GOOGLE_CREDENTIALS"
@@ -559,6 +560,7 @@
               name = "workspace";
               key_files = [
                 "flake.lock"
+                "infra/Pulumi.yaml"
                 "pnpm-lock.yaml"
                 "uv.lock"
               ];
