@@ -22,7 +22,8 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
         return {
             document,
             page,
-            template: (path: string, noncePlaceholder = page.noncePlaceholder ?? '') => Effect.map(cache ? Cache.get(cached, path) : read(path), (shell) => (rendered: HtmlServer.Rendered<unknown>, nonce: string) => HtmlServer.document(shell.replaceAll(noncePlaceholder, nonce), rendered, { nonce })),
+            template: (path: string, noncePlaceholder = page.noncePlaceholder) =>
+                Effect.map(cache ? Cache.get(cached, path) : read(path), (shell) => (rendered: HtmlServer.Rendered<unknown>, nonce: string) => HtmlServer.document(noncePlaceholder === undefined ? shell : shell.replaceAll(noncePlaceholder, nonce), rendered, { nonce })),
         };
     }),
 }) {

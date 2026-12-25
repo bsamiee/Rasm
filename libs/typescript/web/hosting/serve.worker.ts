@@ -25,7 +25,7 @@ const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Rec
 
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) => Schema.decodeUnknownEffect(schema)(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`)));
 
-const cluster = decodeClusterObjects(exports).pipe(
+const cluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
     Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'exports')),
     Effect.zipWith(
         Effect.promise(() => import('#/cloudflare/cluster-layers')),
@@ -76,16 +76,12 @@ const serveApp = Function.flow(
                 }),
                 services: HtmlRenderer.make(
                     (path: string) =>
-                        HttpClient.HttpClient.use((client) => HttpClient.withScope(client).get(new URL(path, 'https://assets.invalid'))).pipe(
+                        HttpClient.HttpClient.use((client) => HttpClient.withScope(client).get(new URL(path, 'http://localhost'))).pipe(
                             Effect.flatMap(HttpClientResponse.filterStatusOk),
                             Effect.flatMap(({ text }) => text),
                             Effect.scoped,
-                            Effect.provide(
-                                Layer.provide(
-                                    FetchHttpClient.layer,
-                                    Layer.succeed(FetchHttpClient.Fetch, (input, init) => (assets === undefined ? Promise.reject(new TypeError(`${app.name} binds no static assets`)) : assets.fetch(new Request(input, init)))),
-                                ),
-                            ),
+                            Effect.provide(FetchHttpClient.layer),
+                            Effect.provideService(FetchHttpClient.Fetch, (input, init) => (assets === undefined ? Promise.reject(new TypeError(`${app.name} binds no static assets`)) : assets.fetch(new Request(input, init)))),
                             Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, path)),
                         ),
                     options.renderer,
