@@ -36,9 +36,9 @@ const write: (field: Field, writer: SshWriter) => void = Match.fn((field: Field,
     Match.orElse((group, _field, writer) => writer.writeMpInt(Wire.pack(group))),
 );
 
-const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, need: number, initial: Uint8Array): Effect.Effect<Uint8Array, E> => {
+const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, neededLength: number, initial: Uint8Array): Effect.Effect<Uint8Array, E> => {
     const collect = (chunks: readonly Uint8Array[], total: number): Effect.Effect<Uint8Array, E> =>
-        total >= need
+        total >= neededLength
             ? Effect.succeed(chunks.length > 1 ? Bytes.concat(chunks) : (chunks[0] ?? initial))
             : Effect.flatMap(pull, (incoming) =>
                   collect(
