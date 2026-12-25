@@ -239,22 +239,22 @@ public final class TemporalUpscaler: Sendable {
             dynamicScale: dynamicScale)
         try history.encode(
             configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
-            make: { compiler throws(RenderingError) in try Self.makeScaler(configuration, device: device, compiler: compiler) }
-        ) { scaler, resets, graph throws(RenderingError) in
-            Self.bind(frame, to: scaler)
-            defer { Self.bind(nil, to: scaler) }
-            scaler.reset = resets
-            (scaler.inputContentWidth, scaler.inputContentHeight) = (content.x, content.y)
-            (scaler.colorContentOffsetX, scaler.colorContentOffsetY) = (origin.x, origin.y)
-            (scaler.depthContentOffsetX, scaler.depthContentOffsetY) = (origin.x, origin.y)
-            (scaler.motionContentOffsetX, scaler.motionContentOffsetY) = motionAtOutputResolution ? (0, 0) : (origin.x, origin.y)
-            (scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY) = frame.reactiveMask == nil ? (0, 0) : (origin.x, origin.y)
-            (scaler.jitterOffsetX, scaler.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
-            (scaler.motionVectorScaleX, scaler.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
-            scaler.isDepthReversed = frame.depthReversed
-            scaler.preExposure = frame.preExposure
-            try graph.encode(scaler)
-        }
+            make: { compiler throws(RenderingError) in try Self.makeScaler(configuration, device: device, compiler: compiler) },
+            { scaler, resets, graph throws(RenderingError) in
+                Self.bind(frame, to: scaler)
+                defer { Self.bind(nil, to: scaler) }
+                scaler.reset = resets
+                (scaler.inputContentWidth, scaler.inputContentHeight) = (content.x, content.y)
+                (scaler.colorContentOffsetX, scaler.colorContentOffsetY) = (origin.x, origin.y)
+                (scaler.depthContentOffsetX, scaler.depthContentOffsetY) = (origin.x, origin.y)
+                (scaler.motionContentOffsetX, scaler.motionContentOffsetY) = motionAtOutputResolution ? (0, 0) : (origin.x, origin.y)
+                (scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY) = frame.reactiveMask == nil ? (0, 0) : (origin.x, origin.y)
+                (scaler.jitterOffsetX, scaler.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
+                (scaler.motionVectorScaleX, scaler.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
+                scaler.isDepthReversed = frame.depthReversed
+                scaler.preExposure = frame.preExposure
+                try graph.encode(scaler)
+            })
     }
 
     private static func bind(_ frame: Frame?, to scaler: any MTL4FXTemporalScaler) {
@@ -349,19 +349,19 @@ public final class TemporalDenoiser: Sendable {
         try RenderingError.require(finite && frame.time.isFinite && frame.preExposure > 0, .parameters)
         try history.encode(
             configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
-            make: { compiler throws(RenderingError) in try Self.makeScaler(for: frame, configuration, device: device, compiler: compiler) }
-        ) { scaler, resets, graph throws(RenderingError) in
-            Self.bind(frame, to: scaler)
-            defer { Self.bind(nil, to: scaler) }
-            scaler.shouldResetHistory = resets
-            (scaler.jitterOffsetX, scaler.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
-            (scaler.motionVectorScaleX, scaler.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
-            scaler.isDepthReversed = frame.depthReversed
-            scaler.preExposure = frame.preExposure
-            scaler.worldToViewMatrix = frame.worldToView
-            scaler.viewToClipMatrix = frame.viewToClip
-            try graph.encode(scaler)
-        }
+            make: { compiler throws(RenderingError) in try Self.makeScaler(for: frame, configuration, device: device, compiler: compiler) },
+            { scaler, resets, graph throws(RenderingError) in
+                Self.bind(frame, to: scaler)
+                defer { Self.bind(nil, to: scaler) }
+                scaler.shouldResetHistory = resets
+                (scaler.jitterOffsetX, scaler.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
+                (scaler.motionVectorScaleX, scaler.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
+                scaler.isDepthReversed = frame.depthReversed
+                scaler.preExposure = frame.preExposure
+                scaler.worldToViewMatrix = frame.worldToView
+                scaler.viewToClipMatrix = frame.viewToClip
+                try graph.encode(scaler)
+            })
     }
 
     private static func bind(_ frame: Frame?, to scaler: any MTL4FXTemporalDenoisedScaler) {
@@ -462,22 +462,22 @@ public final class FrameInterpolator: Sendable {
         try RenderingError.require(finite && interval > 0 && aspectRatio > 0 && frame.depthRange.lowerBound > 0 && frame.fieldOfView > 0 && frame.fieldOfView < 180, .parameters)
         try history.encode(
             configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
-            make: { compiler throws(RenderingError) in try Self.makeInterpolator(configuration, device: device, compiler: compiler) }
-        ) { interpolator, resets, graph throws(RenderingError) in
-            Self.bind(frame, to: interpolator)
-            defer { Self.bind(nil, to: interpolator) }
-            interpolator.shouldResetHistory = resets
-            interpolator.deltaTime = interval
-            (interpolator.nearPlane, interpolator.farPlane) = (frame.depthRange.lowerBound, frame.depthRange.upperBound)
-            (interpolator.fieldOfView, interpolator.aspectRatio) = (frame.fieldOfView, aspectRatio)
-            interpolator.worldToViewMatrix = frame.worldToView
-            interpolator.viewToClipMatrix = frame.viewToClip
-            (interpolator.jitterOffsetX, interpolator.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
-            (interpolator.motionVectorScaleX, interpolator.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
-            interpolator.isDepthReversed = frame.depthReversed
-            interpolator.isUITextureComposited = frame.overlayIncludesColor
-            try graph.encode(interpolator)
-        }
+            make: { compiler throws(RenderingError) in try Self.makeInterpolator(configuration, device: device, compiler: compiler) },
+            { interpolator, resets, graph throws(RenderingError) in
+                Self.bind(frame, to: interpolator)
+                defer { Self.bind(nil, to: interpolator) }
+                interpolator.shouldResetHistory = resets
+                interpolator.deltaTime = interval
+                (interpolator.nearPlane, interpolator.farPlane) = (frame.depthRange.lowerBound, frame.depthRange.upperBound)
+                (interpolator.fieldOfView, interpolator.aspectRatio) = (frame.fieldOfView, aspectRatio)
+                interpolator.worldToViewMatrix = frame.worldToView
+                interpolator.viewToClipMatrix = frame.viewToClip
+                (interpolator.jitterOffsetX, interpolator.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
+                (interpolator.motionVectorScaleX, interpolator.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
+                interpolator.isDepthReversed = frame.depthReversed
+                interpolator.isUITextureComposited = frame.overlayIncludesColor
+                try graph.encode(interpolator)
+            })
     }
 
     private static func bind(_ frame: Frame?, to interpolator: any MTL4FXFrameInterpolator) {

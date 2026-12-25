@@ -52,8 +52,7 @@ public enum RenderedImageTransition: Sendable {
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
             let record = FlowMorphRecord(consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), maximumTravel: Float(max(0.0002, maximumTravel)))
-            try encodePair(
-                "flow_morph", .value(record), frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
+            try encodePair("flow_morph", .value(record), frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
         }
     }
 
@@ -79,11 +78,9 @@ extension RenderedTransition {
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
     ) throws(RenderingError) {
-        switch budget.prefersTransitionCrossfade {
-        case true: try ImageTransition.LinearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
-        case false:
-            let frame = PairFrame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
-            try encode(TransitionPair(source: source, destination: destination, output: output, context: context, budget: budget, frame: frame), into: &graph)
-        }
+        let frame = PairFrame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
+        try budget.prefersTransitionCrossfade
+            ? ImageTransition.LinearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
+            : encode(TransitionPair(source: source, destination: destination, output: output, context: context, budget: budget, frame: frame), into: &graph)
     }
 }

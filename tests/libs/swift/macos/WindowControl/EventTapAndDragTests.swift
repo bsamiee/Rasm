@@ -169,7 +169,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let received = events.stream()
         double.wakes.resolve()
         var pauses: [Duration] = []
-        for round in 1...3 {
+        try await (1...3).async.forEach { round in
             double.callbackDuration.withLock { duration in duration = .seconds(1) }
             let start = double.now
             try double.deliver(keyboard(.keyDown, code: 0))

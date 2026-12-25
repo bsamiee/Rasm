@@ -30,13 +30,6 @@ public struct ReloadCommand: Commands {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FocusedValues {
-    private struct ReloadKey: FocusedValueKey { typealias Value = @MainActor () -> Void }
-
-    var reload: (@MainActor () -> Void)? {
-        get { self[ReloadKey.self] }
-        set { self[ReloadKey.self] = newValue }
-    }
-}
+extension FocusedValues { @Entry var reload: (@MainActor () -> Void)? }
 
 extension View { public func offersReload() -> some View { modifier(ReloadTarget()) } }

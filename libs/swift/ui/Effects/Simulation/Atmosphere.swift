@@ -22,9 +22,8 @@ internal final class PreparedTextures: Sendable {
         switch isReady.load(ordering: .acquiring) {
         case true: ()
         case false:
-            try graph.prepare(textures[0], onSubmission: { self.isReady.store(true, ordering: .releasing) }) { graph throws(RenderingError) in
-                try EffectLibrary.encode(passes, into: &graph, label: label)
-            }
+            try graph.prepare(
+                textures[0], onSubmission: { self.isReady.store(true, ordering: .releasing) }, { graph throws(RenderingError) in try EffectLibrary.encode(passes, into: &graph, label: label) })
         }
     }
 }

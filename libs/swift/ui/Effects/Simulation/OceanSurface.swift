@@ -92,18 +92,20 @@ internal import Synchronization
             EffectLibrary.pass("transform_ocean_columns_\(sea.resolution)", textures: [field.waves, field.rows], grid: lines)
         ]
         let last = field.drawn.withLock { drawn in drawn }.flatMap { drawn in drawn <= time ? drawn : nil }
-        try graph.prepare(field.waves, onSubmission: { field.drawn.withLock { drawn in drawn = time } }) { graph throws(RenderingError) in
-            let foam = field.foam.map { pair in graph.exchange(pair) }.map { held, next in
-                let elapsed = last.map { drawn in time - drawn } ?? 0
-                let retention = Float(exp2(-elapsed / Double(foamHalfLife)))
-                let record = OceanFoamRecord(
-                    sizes: sea.sizes, displacement: SIMD2<Float>(SIMD2<Double>(foamDrift) * elapsed), breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound),
-                    retention: retention)
-                let grid = Pass.Grid.threads(MTLSize(width: next.width, height: next.height, depth: next.arrayLength))
-                return EffectLibrary.pass("ocean_foam", textures: [next, field.waves, last == nil ? nil : held], buffers: [.value(record)], grid: grid)
-            }
-            try EffectLibrary.encode(transforms + [foam].compactMap(\.self), into: &graph, label: "Effects.Ocean.waves")
-        }
+        try graph.prepare(
+            field.waves, onSubmission: { field.drawn.withLock { drawn in drawn = time } },
+            { graph throws(RenderingError) in
+                let foam = field.foam.map { pair in graph.exchange(pair) }.map { held, next in
+                    let elapsed = last.map { drawn in time - drawn } ?? 0
+                    let retention = Float(exp2(-elapsed / Double(foamHalfLife)))
+                    let record = OceanFoamRecord(
+                        sizes: sea.sizes, displacement: SIMD2<Float>(SIMD2<Double>(foamDrift) * elapsed), breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound),
+                        retention: retention)
+                    let grid = Pass.Grid.threads(MTLSize(width: next.width, height: next.height, depth: next.arrayLength))
+                    return EffectLibrary.pass("ocean_foam", textures: [next, field.waves, last == nil ? nil : held], buffers: [.value(record)], grid: grid)
+                }
+                try EffectLibrary.encode(transforms + [foam].compactMap(\.self), into: &graph, label: "Effects.Ocean.waves")
+            })
         return (field.waves, field.foam.map { pair in graph.exchange(pair, steps: 0).held })
     }
 
