@@ -109,7 +109,7 @@ Experimental accessor features (`CoroutineAccessors`) change protocol witness la
 - `StrictLanguageFeatures` is the group of an unknown or misspelled feature name, so its error stops a typo that would enable nothing
 - `.treatWarning` turns on groups off by default (`UntypedThrows`, `ExplicitSendable`), and `throws(any Error)` states an open failure on purpose
 - Swift 6.4 refuses string raw values under `LiteralExpressions` (`not supported in a literal expression`) and Swift 6.5 accepts them
-- Target defaults put whole modules on the main actor, and a file of another module takes `default @MainActor` in place of a split target
+- Target defaults put whole modules on the main actor, and main-actor types of another module state `@MainActor` in place of a split target
 - `-warn-long-expression-type-checking=<ms>` counts milliseconds that move with machine load, where the scope count stays equal everywhere
 - `.enableWarning("all")` and `.enableWarning("extra")` give C targets `-Wall -Wextra` beside their warnings-as-errors setting
 - SwiftPM names modes up to `.c2x` and `.cxx2b`. For C++2d, set `cxxSettings: [.unsafeFlags(["-std=c++2d"])]`

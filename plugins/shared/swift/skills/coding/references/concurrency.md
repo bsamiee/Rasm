@@ -197,15 +197,14 @@ final class Frame {
 
 ## [08]-[ISOLATION_DEFAULTS]
 
-Target settings (`swift:build`) and file defaults decide where unmarked declarations run:
+Target settings (`swift:build`), protocols, and superclasses decide where unmarked declarations run:
 
 | [INDEX] | [DEFAULT]                           | [UNMARKED_DECLARATIONS]                                   |
 | :-----: | :---------------------------------- | :-------------------------------------------------------- |
 |  [01]   | `NonisolatedNonsendingByDefault`    | Nonisolated `async` functions run on their caller's actor |
 |  [02]   | `InferIsolatedConformances`         | Conformances of isolated types hold on their actor        |
 |  [03]   | `.defaultIsolation(MainActor.self)` | Every declaration of the target runs on `MainActor`       |
-|  [04]   | `default @MainActor` in a file      | Every top-level declaration of the file runs there        |
-|  [05]   | `default nonisolated` in a file     | File stays off a target's `MainActor` default             |
+|  [04]   | `@MainActor` protocol or superclass | Members of the conforming type or subclass run there      |
 
 - `nonisolated struct Model: Codable` decodes off the main actor under a `MainActor` default, where a plain one conforms on `MainActor`
 - Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter

@@ -477,22 +477,28 @@ Declarations take the narrowest level that reaches their callers, as each level 
 - `Geometry::Point` reads a type from a module holding a type of its own name, where `Geometry.Point` looks inside that type
 - Targets split by dependency: values and transitions import no UI or C module, and each host adapter is a target of its own
 
-### [06.2]-[FILE_DEFAULTS]
+### [06.2]-[ISOLATION]
 
-`default` declarations at file scope apply an attribute to every top-level declaration of their file, so one line replaces an attribute each declaration repeats:
+Types take the isolation of a `@MainActor` protocol they conform to or a `@MainActor` class they inherit, and every other type on the main actor states the attribute:
 
 ```swift
-default @MainActor
-default @available(macOS 27, *)
+import Foundation
+import Observation
+import SwiftUI
 
-import AppKit
+struct Item: Identifiable, Sendable { let id: UUID }
 
-final class InspectorModel { var selection: Set<Item.ID> = [] }
-nonisolated struct Item: Identifiable, Sendable { let id: UUID }
+@MainActor @Observable final class InspectorModel { var selection: Set<Item.ID> = [] }
+
+struct Inspector: View {
+    let model: InspectorModel
+    var body: some View { Text(model.selection.count, format: .number) }
+}
 ```
 
-- Attributes on a declaration override its file default, and a narrower `@available` refines it
-- `default nonisolated` keeps engine files of a target under a `MainActor` setting off the main actor, where a split target stood
+- `NSObject` subclasses take no isolation from a protocol, so one conforming to `NSApplicationDelegate` states `@MainActor`
+- `nonisolated` on a type keeps it off the main actor under a `MainActor` target default, where a split target stood
+- `swift format` prints the file default `default nonisolated` as `defaultnonisolated`, which fails to compile, so attributes sit on declarations
 - `default` opening a statement parses as a file default, so an expression statement naming a parameter `default` takes backticks
 
 ### [06.3]-[ENTRY_POINTS]
