@@ -69,7 +69,7 @@ Published libraries expose their source modules directly in the workspace.
 - Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) where applicable
 - List specific export conditions such as `workerd` before `default`
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
-- `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
+- `@rasm/vite/workspace` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
 - `os` states the systems a package runs on, where its suites, generated files and tarball belong. Every system compiles and lints it
 - Programs reading sources one system alone writes read a tracked copy `nx upgrade <project>` rewrites there (`libs/typescript/macos/darwin/sdk.ts`)
@@ -187,6 +187,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
-- Place `@rasm/vite/checks` first in the plugin list
-- `@rasm/vite/single-executable` sets `noExternal: true` and `mangle: false`
+- `@rasm/vite/checks` fails a build on any warning its `allow` does not accept
+- Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR` and map sources named from the workspace root
+- `@rasm/vite/single-executable` sets `noExternal: true`, and `mangle: false` where the config states no `minify`
+- `@rasm/vite/nx-task` states what Nx cannot read from a config (inputs, outputs, ready signal)
 - VFS assets use `Zip`, and external source maps use `--enable-source-maps`

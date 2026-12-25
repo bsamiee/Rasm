@@ -2,6 +2,7 @@ import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
+import { workspace } from '@rasm/vite/workspace';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
 import { BuildEnvironment, build, createIdResolver, normalizePath, type Plugin, type PluginOption, resolveConfig, type Rolldown, type UserConfig } from 'vite';
 import { ExtensionError } from '#/errors';
@@ -81,7 +82,7 @@ const compileIife = (
             configFile: false,
             root: context.environment.config.root,
             logLevel: 'warn',
-            plugins: [checks(), ...plugins],
+            plugins: [checks(), workspace(), ...plugins],
             build: {
                 write: false,
                 ...UndefinedOr.map(context.environment.config.build.target, (target) => ({ target })),
@@ -165,13 +166,15 @@ const chromeExtension = Object.assign(
                                 });
                             }),
                     );
-                    yield* Effect.all([emitFiles(this, { root, include: [Manifest.file, posix.join(LAYOUT.locales, '*', LAYOUT.messages)] }), Effect.transposeOption(icons)], { concurrency: 'unbounded', discard: true });
+                    yield* Effect.transposeOption(icons);
                 }).pipe(Effect.provide(layer), Effect.runPromise);
             },
         };
         return {
             plugins: [
                 checks(),
+                workspace(),
+                emitFiles({ files: { include: [Manifest.file, posix.join(LAYOUT.locales, '*', LAYOUT.messages)] } }),
                 ...plugins,
                 {
                     name: `${extension.name}:scripts`,

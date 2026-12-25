@@ -68,7 +68,7 @@ The root solution points to one config per runtime in `.config/typescript`. Each
 Published libraries emit one `.js` and `.d.ts` per source, and a bundle serves a host that loads one file:
 - Vite bundles with Rolldown, configured by `build.rolldownOptions` and `optimizeDeps.rolldownOptions`
 - Vite configs hold only erasable syntax and load with `--configLoader native`, skipping the bundled temp copy
-- Shared `config` hook keys Vite's workspace cache by package name. `node_modules/.vite` stays empty
+- Shared `config` hook keys Vite's workspace cache by package folder. `node_modules/.vite` stays empty
 - Server and CLI bundles inline every dependency (`environments.ssr.resolve.noExternal: true`), and only `node:*` builtins stay external
 - `node --build-sea <config.json>` writes one executable, and `useVfs` with `useCodeCache` embeds V8 code cache for every archived module
 - `--build-sea` runs on a nodejs.org binary of the same version, as Nix `nodejs-slim` links `/nix/store` libz, libuv, llhttp, and abseil

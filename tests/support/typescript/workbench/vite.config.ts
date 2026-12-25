@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { DevToolsVite } from '@effect/ui-devtools/node';
 import { checks } from '@rasm/vite/checks';
-import { readySignal } from '@rasm/vite/ready-signal';
+import { nxTask } from '@rasm/vite/nx-task';
+import { workspace } from '@rasm/vite/workspace';
 import { Theme } from '@rasm/web-ui/theme';
 import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { defineConfig, type Plugin, type PluginOption } from 'vite';
@@ -24,4 +25,4 @@ const home: Plugin = {
     },
 };
 
-export default defineConfig({ plugins: [checks(), home, ThemePlugin(Theme.default), devTools, readySignal()], optimizeDeps: { include: ['@effect/ui-devtools', 'effect/ui/html', 'effect/ui/testing'] }, server: { port: 5174 } });
+export default defineConfig({ plugins: [checks(), workspace(), home, ThemePlugin(Theme.default), devTools, nxTask({ readySignal: true })], optimizeDeps: { include: ['@effect/ui-devtools', 'effect/ui/html', 'effect/ui/testing'] }, server: { port: 5174 } });

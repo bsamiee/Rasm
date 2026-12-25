@@ -4,7 +4,7 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readySignal } from '@rasm/vite/ready-signal';
+import { nxTask } from '@rasm/vite/nx-task';
 import { Effect, Function, Option, Result, Schema, Stream } from 'effect';
 import { createServer } from 'vite';
 import { expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { expect, it, vi } from 'vitest';
 
 it('tells Nx the task is ready at the address the development server listens on', async () => {
     await using stack = new AsyncDisposableStack();
-    const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-'))).path;
+    const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'vite-'))).path;
     const path = join(folder, 'ready.sock');
     const nx = stack.use(new Server());
     const { promise, resolve } = Promise.withResolvers<Socket>();
@@ -23,7 +23,7 @@ it('tells Nx the task is ready at the address the development server listens on'
     vi.stubEnv('NX_READY_SIGNAL_SOCKET', path);
     const taskId = 'صفحه:serve:preview';
     vi.stubEnv('NX_READY_SIGNAL_TASK', taskId);
-    const server = await createServer({ configFile: false, root: folder, logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
+    const server = await createServer({ configFile: false, root: folder, logLevel: 'silent', plugins: [nxTask({ readySignal: true })], server: { host: '127.0.0.1', port: 0 } });
     stack.defer(() => server.close());
     await server.listen();
     const socket = stack.use(await promise);

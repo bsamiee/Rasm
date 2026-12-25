@@ -7,6 +7,8 @@ import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
+import { nxTask } from '@rasm/vite/nx-task';
+import { workspace } from '@rasm/vite/workspace';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, Schema } from 'effect';
 import { normalizePath, type UserConfig } from 'vite';
@@ -60,10 +62,12 @@ const claudeCodePlugin = Object.assign(
         return {
             plugins: [
                 checks(),
+                workspace(),
+                nxTask({ inputs: [{ runtime: 'claude --version' }] }),
+                emitFiles({ files: (root) => files(root).pipe(Effect.map(Array.match({ onEmpty: () => [], onNonEmpty: (include) => [{ include }] }))) }),
                 {
                     name,
                     sharedDuringBuild: true,
-                    api: { nx: { inputs: [{ runtime: 'claude --version' }] } },
                     config: ({ root = '.' }) =>
                         modules(resolve(root)).pipe(
                             Effect.map((entry): UserConfig => ({
@@ -111,7 +115,6 @@ const claudeCodePlugin = Object.assign(
                                 this.emitFile({ type: 'asset', fileName, source });
                             });
                             yield* Effect.sync(() => this.addWatchFile(join(root, 'package.json')));
-                            yield* emitFiles(this, { root, include: yield* files(root) });
                         }).pipe(Effect.provide(layer), Effect.runPromise);
                     },
                     resolveId: {

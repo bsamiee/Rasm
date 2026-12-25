@@ -8,7 +8,7 @@ import { MetadataEngine } from '#/ingest/file-metadata';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ingest: PluginOption = [
-    emitFiles.plugin({ root: new URL('.', import.meta.resolve(`@6over3/zeroperl-ts/${MetadataEngine.wasm.file}`)), include: [MetadataEngine.wasm.file], dest: MetadataEngine.wasm.folder }),
+    emitFiles({ files: { root: new URL('.', import.meta.resolve(`@6over3/zeroperl-ts/${MetadataEngine.wasm.file}`)), include: [MetadataEngine.wasm.file], dest: MetadataEngine.wasm.folder } }),
     {
         name: '@rasm/web-media/ingest/vite.node',
         enforce: 'pre',

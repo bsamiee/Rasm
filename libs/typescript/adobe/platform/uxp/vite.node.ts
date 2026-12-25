@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { checks } from '@rasm/vite/checks';
 import { macros } from '@rasm/vite/macros';
+import { nxTask } from '@rasm/vite/nx-task';
+import { workspace } from '@rasm/vite/workspace';
 import { Array, Cause, Effect, Record, String, Struct } from 'effect';
 import { defaultClientConditions, defaultServerConditions, normalizePath, type Plugin, searchForWorkspaceRoot, type UserConfig } from 'vite';
 import { UxpManifest } from '#/manifest';
@@ -40,11 +42,12 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
         environments: { ssr: { resolve: { noExternal: true, builtins: [HOST_MODULE], conditions: Array.intersection(defaultServerConditions, defaultClientConditions) } } },
         plugins: [
             checks(),
+            workspace(),
             macros(),
+            nxTask({ inputs: linked.map(({ file }) => ({ fileset: `{workspaceRoot}/${normalizePath(relative(searchForWorkspaceRoot(dirname(file)), file))}` })) }),
             {
                 name: 'uxp',
                 sharedDuringBuild: true,
-                api: { nx: { inputs: linked.map(({ file }) => ({ fileset: `{workspaceRoot}/${normalizePath(relative(searchForWorkspaceRoot(dirname(file)), file))}` })) } },
                 buildStart() {
                     [join(this.environment.config.root, UxpManifest.file), ...linked.map(Struct.get('file'))].forEach((file) => {
                         this.addWatchFile(file);
