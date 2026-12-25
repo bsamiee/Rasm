@@ -10,6 +10,7 @@ internal import MemberwiseInit
 internal import Privacy
 public import Rendering
 internal import Synchronization
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,7 +66,7 @@ internal import Synchronization
     }
 
     @MainActor private static func stillPicture(on display: Display?) -> URL? {
-        let screen = display.map { display in NSScreen.screens.first { screen in screen.cgDirectDisplayID == display.id.rawValue } } ?? NSScreen.screens.first
+        let screen = display.map(\.id.screen) ?? NSScreen.screens.first
         return screen.flatMap(NSWorkspace.shared.desktopImageURL(for:)).flatMap { file in
             CGImageSourceCreateWithURL(file as CFURL, nil).flatMap { source in CGImageSourceGetCount(source) == 1 ? file : nil }
         }

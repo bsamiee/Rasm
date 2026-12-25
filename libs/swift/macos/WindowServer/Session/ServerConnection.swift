@@ -164,9 +164,10 @@ public enum SpaceLayout: Equatable, Sendable {
             case let listed as [AnyObject]:
                 return try listed.map { entry throws(WindowServerError) in
                     var psn = ProcessSerialNumber()
-                    switch unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN) {
-                    case 0: throw .refused
-                    default: return Self(psn)
+                    let isExtracted = unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN).boolValue
+                    return switch isExtracted {
+                    case true: Self(psn)
+                    case false: throw .refused
                     }
                 }
             case _?: throw .refused

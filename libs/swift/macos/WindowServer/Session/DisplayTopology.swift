@@ -1,6 +1,6 @@
 internal import AppKit
 internal import AsyncAlgorithms
-public import CoreGraphics
+internal import CoreGraphics
 public import Desktop
 public import Foundation
 internal import Host
