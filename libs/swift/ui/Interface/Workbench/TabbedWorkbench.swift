@@ -541,9 +541,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 }
                 layout = next
                 return true
-            case (true, nil), (false, _): return false
+            case (true, nil): return true
+            case (false, _): return false
             }
-        case (.pinned, _), (nil, _), (_, true): return false
+        case (nil, _): return true
+        case (.pinned, _), (_, true): return false
         }
     }
 }
