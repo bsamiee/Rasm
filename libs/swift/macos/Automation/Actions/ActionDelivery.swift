@@ -212,6 +212,8 @@ extension ActionStep {
                     }
                 let focusNotices = focus.map { _ in merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)) }
                 let focusWindowNotices = focus.map { _ in merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)) }
+                let dropping = inputs.contains { input in input.contact.button != nil && input.pacing.edge != .down && (input.path.count > 1 || lifted != nil) }
+                let notices = dropping ? session.dragNotices.stream() : nil
                 let received = Atomic<Bool>(false)
                 let posted = try await route.post(
                     consume delivery, for: process, connection: session.connection, clock: environment.clock,
@@ -227,8 +229,10 @@ extension ActionStep {
                         }
                     },
                     matching: { proving async throws(AutomationError) in
-                        try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, receipts: receipts, shot: shot, textCheck: textCheck, proving: proving) { delivered in
-                            received.store(delivered, ordering: .relaxed)
+                        try await answered(by: notices) { () async throws(AutomationError) in
+                            try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, receipts: receipts, shot: shot, textCheck: textCheck, proving: proving) { delivered in
+                                received.store(delivered, ordering: .relaxed)
+                            }
                         }
                     }, onReleased: { control in lifted?.release.discard(control) },
                     onPosted: { recovering in

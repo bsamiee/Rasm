@@ -8,6 +8,7 @@ const SEVERITY = {
     absent: 'Info',
     alreadyRunning: 'Info',
     cancelled: 'Info',
+    dropRefused: 'Info',
     ended: 'Error',
     foregroundRequired: 'Info',
     foreign: 'Error',

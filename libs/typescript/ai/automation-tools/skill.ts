@@ -44,6 +44,7 @@ const drivingApplications = Server.useSync(({ uri }) =>
 |  [02]   | \`hardwareButtonHeld\` | Person at the Mac holds a pointer button            | Same step again                                 |
 |  [03]   | \`foregroundRequired\` | Menu bar of an application behind another           | \`act\` with \`observe: ["foreground"]\`            |
 |  [04]   | \`noBackingStore\`     | Window is on another Space or on no active display  | \`applications\` open with \`activate\`             |
+|  [05]   | \`dropRefused\`        | Target does not take what was dragged onto it       | Drop on another control, or copy and paste      |
 
 - \`observe: ["foreground"]\` brings the target forward for that call and puts the earlier application back in front
 - \`disturbed\` in an outcome names what a step moved on the screen of the person at the Mac, and \`repaired\` whether it was put back

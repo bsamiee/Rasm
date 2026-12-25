@@ -1,0 +1,86 @@
+internal import AppKit
+internal import CasePathsCore
+internal import Concurrency
+internal import Synchronization
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum DragNotice: Sendable {
+    case began
+    case ended
+    case allowed
+    case disallowed
+    case accepted
+    case refused
+
+    static let notifications: [NSAccessibility.Notification: Self] = [
+        .draggingSourceDragBegan: .began, .draggingSourceDragEnded: .ended, .draggingDestinationDropAllowed: .allowed, .draggingDestinationDropNotAllowed: .disallowed,
+        .draggingDestinationDragAccepted: .accepted, .draggingDestinationDragNotAccepted: .refused
+    ]
+}
+
+enum DropAnswer: Equatable, Sendable {
+    case silent
+    case open
+    case refusing
+    case settled(accepted: Bool)
+
+    var isSettled: Bool {
+        switch self {
+        case .settled: true
+        case .silent, .open, .refusing: false
+        }
+    }
+
+    func hearing(_ notice: DragNotice) -> Self {
+        switch (self, notice) {
+        case (.settled, _): self
+        case (_, .accepted): .settled(accepted: true)
+        case (_, .refused), (.refusing, .ended): .settled(accepted: false)
+        case (_, .disallowed): .refusing
+        case (_, .began), (_, .allowed), (.silent, .ended), (.open, .ended): .open
+        }
+    }
+
+    func deciding(_ confirmed: Result<ActionStep.StepOutcome, AutomationError>) -> Result<ActionStep.StepOutcome, AutomationError> {
+        switch (self, confirmed) {
+        case (_, .failure), (.silent, _), (.open, _): confirmed
+        case (.refusing, .success), (.settled(accepted: false), .success): .failure(.dropRefused)
+        case (.settled(accepted: true), .success(let outcome)): [.unanswered, .posted, .delivered].contains(outcome.proof) ? .success(ActionStep.StepOutcome(proof: .accepted)) : confirmed
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ActionStep.Delivery {
+    func answered(by notices: AsyncStream<DragNotice>?, _ confirm: () async throws(AutomationError) -> ActionStep.StepOutcome) async throws(AutomationError) -> ActionStep.StepOutcome {
+        switch notices {
+        case nil: return try await confirm()
+        case let notices?:
+            let heard = Mutex(DropAnswer.silent)
+            let listening = Task {
+                _ = await notices.first { notice in
+                    heard.withLock { answer in
+                        answer = answer.hearing(notice)
+                        return answer.isSettled
+                    }
+                }
+            }
+            defer { listening.cancel() }
+            let confirmed = await Result(catching: confirm)
+            switch heard.withLock(\.self) {
+            case .open, .refusing:
+                _ = await Task.withDeadline(in: environment.policy.inputTiming.settle, clock: environment.clock) { () async -> Void in
+                    await withTaskCancellationHandler {
+                        await listening.value
+                    } onCancel: {
+                        listening.cancel()
+                    }
+                }
+            case .silent, .settled: ()
+            }
+            return try heard.withLock(\.self).deciding(confirmed).get()
+        }
+    }
+}

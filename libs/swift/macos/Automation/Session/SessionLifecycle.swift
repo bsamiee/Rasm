@@ -149,6 +149,7 @@ extension ApplicationSession {
         live.finish()
         notified.values.forEach { channel in channel.finish() }
         eventReceipts.finish()
+        dragNotices.finish()
         absorbing.finish()
         windowAppeared.finish()
         let sample = exchange(&sampling, with: nil)?.task
@@ -328,9 +329,10 @@ extension ApplicationSession {
     }
 
     private nonisolated func noticed(_ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
-        switch name {
-        case .eventProcessed: _ = EventReceipt.decode(fields, from: getpid()).map(eventReceipts.yield)
-        default:
+        switch (name, DragNotice.notifications[name]) {
+        case (.eventProcessed, _): _ = EventReceipt.decode(fields, from: getpid()).map(eventReceipts.yield)
+        case (_, let notice?): dragNotices.yield(notice)
+        case (_, nil):
             let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
             let mark = Mark(names: [name], since: .now)
             let changed: [(NoticeElement, Mark)] = (named.isEmpty ? [element] : named).map { changed in (NoticeElement(retaining: changed), mark) }

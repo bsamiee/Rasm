@@ -21,11 +21,13 @@ internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-let sessionNotifications: [NSAccessibility.Notification] = [
-    .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .focusedUIElementChanged, .valueChanged,
-    .selectedChildrenChanged, .selectedTextChanged, .rowCountChanged, .selectedRowsChanged, .rowExpanded, .rowCollapsed, .drawerCreated, .sheetCreated, .menuOpened, .menuClosed, .titleChanged,
-    .layoutChanged, .layoutComplete, .loadComplete, .announcementRequested, .uiElementDestroyed, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved, .eventProcessed
-]
+let sessionNotifications: [NSAccessibility.Notification] =
+    [
+        .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .focusedUIElementChanged, .valueChanged,
+        .selectedChildrenChanged, .selectedTextChanged, .rowCountChanged, .selectedRowsChanged, .rowExpanded, .rowCollapsed, .drawerCreated, .sheetCreated, .menuOpened, .menuClosed, .titleChanged,
+        .layoutChanged, .layoutComplete, .loadComplete, .announcementRequested, .uiElementDestroyed, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved,
+        .eventProcessed
+    ] + DragNotice.notifications.keys
 
 let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
 
@@ -220,6 +222,7 @@ public actor ApplicationSession {
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()
     let eventReceipts = Broadcast<EventReceipt>()
+    let dragNotices = Broadcast<DragNotice>()
     let absorbing = Broadcast<Bool>()
     let windowAppeared = Broadcast<Void>()
     let demanded = Broadcast<Void>()

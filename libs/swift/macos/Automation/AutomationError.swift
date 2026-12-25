@@ -50,6 +50,7 @@ public import WindowServer
     case frontListHeld(entries: Int)
     case outsideWindow
     case startsWindowDrag
+    case dropRefused
     case hardwareButtonHeld
     case foregroundRequired
     case absent
@@ -82,6 +83,7 @@ public import WindowServer
         case .outsideWindow: "Aim at a point inside a window the target draws, or press the element by reference."
         case .startsWindowDrag:
             "The point lies on a title bar, toolbar background, or window edge, where a press starts the window server's own drag; move or size the window by pressing it with to [[x, y], [width, height]], or press a control by reference."
+        case .dropRefused: "The place under the pointer does not take what was dragged. Drop on a control that takes it, or copy it and paste it there."
         case .hardwareButtonHeld: "A pointer button is held on the hardware, and a press posted now would join that drag; repeat the step once the button is released."
         case .foregroundRequired:
             "The step needs the application in front, as a menu bar opens for the front application alone; repeat it observing the foreground, which brings the application forward and puts the earlier one back."

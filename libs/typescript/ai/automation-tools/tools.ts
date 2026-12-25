@@ -291,6 +291,7 @@ const act = Tool.make('act', {
                     { reasons: ['noChangeSeen', 'unansweredMayHaveRun', 'outsideWindow'], next: `${view.name} of front` },
                     { reasons: ['noBackingStore'], next: `${applications.name} open with activate` },
                     { reasons: ['startsWindowDrag'], next: 'press with to' },
+                    { reasons: ['dropRefused'], next: 'a drop elsewhere, or copy and paste' },
                     { reasons: ['foregroundRequired'], next: 'act with observe foreground' },
                     { reasons: ['hardwareButtonHeld'], next: 'the same step again' },
                     { reasons: ['alreadyRunning'], next: `${applications.name} open with new` },
