@@ -1368,6 +1368,9 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@rasm/macos-automation':
+        specifier: workspace:*
+        version: link:../../../macos/automation
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -4231,30 +4234,15 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/acrobat':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/applications/acrobat
-      '@rasm/adobe-installation':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/platform/installation
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
       '@rasm/extendscript':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/platform/extendscript
-      '@rasm/illustrator':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/applications/illustrator
-      '@rasm/indesign':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/applications/indesign
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/platform/object-model
-      '@rasm/photoshop':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/applications/photoshop
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)

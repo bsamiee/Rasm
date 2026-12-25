@@ -1,17 +1,12 @@
 {
     "name": "@rasm/premierepro",
     "private": true,
-    "description": "Premiere Pro object model for UXP plugins: projects and sequences, script evaluation, frame renders, events, and declarations",
+    "description": "Premiere Pro object model for UXP plugins: script evaluation, undoable transactions, frame renders, events, and declarations",
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
-        "./events": "./events.ts",
-        "./render": "./render.ts",
-        "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations.node": "./scripting/declarations.node.ts",
+        "./application": "./application.ts",
+        "./declarations.node": "./declarations.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

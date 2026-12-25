@@ -1,5 +1,5 @@
-import { Effect, Option, Record, Result, Schema, String } from 'effect';
-import { Headers, HttpMethod, HttpMiddleware, HttpServerRequest, Url } from 'effect/http';
+import { Effect, Option, Record, Result, Schema } from 'effect';
+import { HttpMethod, HttpServerRequest, Url } from 'effect/http';
 import { HttpSecurityError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,29 +21,24 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     readonly #sites: Record<typeof Site.Type, boolean> = { 'same-origin': true, none: true, 'same-site': this.allowSameSite, 'cross-site': false };
 
-    readonly #hosts: ReadonlySet<string> = new Set(this.hosts);
+    readonly #hosts: ReadonlySet<string> | undefined = this.hosts === undefined ? undefined : new Set(this.hosts);
 
     checkCrossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
-        return Effect.flatMap(metadata, ({ method, target, origin, parsed, 'sec-fetch-site': site }) =>
-            (HttpMethod.isHttpMethod(method) && this.safeMethods.includes(method)) || Option.exists(parsed, (value) => this.#trusted.has(value)) || Option.match(site, { onSome: (value) => this.#sites[value], onNone: () => !Option.exists(parsed, (value) => value !== target) })
-                ? Effect.void
-                : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target),
-        );
+        return Effect.flatMap(metadata, ({ method, target, origin, parsed, 'sec-fetch-site': site }) => {
+            const allowed = (HttpMethod.isHttpMethod(method) && this.safeMethods.includes(method)) || Option.exists(parsed, (value) => this.#trusted.has(value)) || Option.match(site, { onSome: (value) => this.#sites[value], onNone: () => !Option.exists(parsed, (value) => value !== target) });
+            return (allowed ? Effect.void : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target)).pipe(Effect.asVoid);
+        });
     }
 
     checkUpgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
-        return Effect.flatMap(metadata, ({ target, origin, parsed }) => (Option.exists(parsed, (value) => this.#trusted.has(value) || value === target) ? Effect.void : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target)));
+        return Effect.flatMap(metadata, ({ target, origin, parsed }) => (Option.exists(parsed, (value) => this.#trusted.has(value) || value === target) ? Effect.void : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target)).pipe(Effect.asVoid));
     }
 
     checkAuthority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
-        return HttpServerRequest.HttpServerRequest.use((request) =>
-            this.hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts.has(host) || this.#hosts.has(hostname)) ? Effect.void : HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Headers.get(request.headers, 'host') }) }, request.originalUrl),
-        );
-    }
-
-    middleware() {
-        const checkOrigin = HttpServerRequest.HttpServerRequest.use(({ headers }) => (String.toLowerCase(headers['upgrade'] ?? '') === 'websocket' ? this.checkUpgrade() : this.checkCrossOrigin()));
-        return HttpMiddleware.make((app) => this.checkAuthority().pipe(Effect.andThen(checkOrigin), Effect.andThen(app)));
+        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+            const allowed = this.#hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts?.has(host) === true || this.#hosts?.has(hostname) === true);
+            return (allowed ? Effect.void : HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Option.fromUndefinedOr(request.headers['host']) }) }, request.originalUrl)).pipe(Effect.asVoid);
+        });
     }
 }
 

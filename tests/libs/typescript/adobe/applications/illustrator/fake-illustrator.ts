@@ -1,5 +1,5 @@
 import { layer } from '@effect/vitest';
-import { Illustrator } from '@rasm/illustrator/scripting/application';
+import { Illustrator } from '@rasm/illustrator/application';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';

@@ -1,5 +1,5 @@
 import { HttpSecurityError } from '@rasm/http/errors';
-import { bodyBytes } from '@rasm/http/message/body-bytes';
+import { Content } from '@rasm/http/message/content';
 import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
@@ -248,7 +248,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce: string }) {
         return Effect.gen({ self: this }, function* () {
-            const [now, body] = yield* Effect.all([DateTime.now, bodyBytes(request.body)]);
+            const [now, body] = yield* Effect.all([DateTime.now, Content.bytes(request.body)]);
             const content = this.signingInput(nonce, now, body);
             const signatures = yield* Effect.forEach(keys, ({ label, sign }) => Effect.map(sign(content), (bytes) => ({ label, bytes })));
             return HttpClientRequest.setHeaders(request, this.formatHeaders(nonce, now, signatures));

@@ -1,22 +1,20 @@
 {
     "name": "@rasm/photoshop",
     "private": true,
-    "description": "Photoshop object model for UXP plugins: modal scopes, descriptor plays, script evaluation, PNG renders, notifications, tools, and canvas input",
+    "description": "Photoshop object model for UXP plugins: descriptor plays, modal scopes, history, script evaluation, PNG renders, notifications, tools, canvas input, declarations, and shortcuts",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
-        "./notifications": "./notifications.ts",
+        "./application": "./application.ts",
+        "./declarations.node": "./declarations.node.ts",
         "./protocol": {
             "types": "./protocol.d.ts"
         },
-        "./render": "./render.ts",
-        "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
-        "./workspace/toolbar": "./workspace/toolbar.ts",
+        "./shortcuts.node": "./shortcuts.node.ts",
+        "./toolbar": "./toolbar.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -1,5 +1,5 @@
 import { layer } from '@effect/vitest';
-import { Photoshop } from '@rasm/photoshop/scripting/application';
+import { Photoshop } from '@rasm/photoshop/application';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Deferred, Effect, Function, Layer } from 'effect';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';

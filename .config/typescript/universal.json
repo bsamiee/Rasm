@@ -1,14 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "lib": ["esnext", "webworker"] },
-    "files": [
-        "../../libs/typescript/adobe/applications/acrobat/envelope.ts",
-        "../../libs/typescript/adobe/applications/aftereffects/scripting/declarations.ts",
-        "../../libs/typescript/adobe/applications/indesign/protocol.d.ts",
-        "../../libs/typescript/adobe/applications/indesign/scripting/do-script.ts",
-        "../../libs/typescript/adobe/applications/indesign/scripting/undo.ts",
-        "../../libs/typescript/adobe/applications/mediaencoder/scripting/declarations.ts"
-    ],
+    "files": ["../../libs/typescript/adobe/applications/acrobat/envelope.ts", "../../libs/typescript/adobe/applications/indesign/protocol.d.ts", "../../libs/typescript/adobe/applications/indesign/scripting/do-script.ts", "../../libs/typescript/adobe/applications/indesign/scripting/undo.ts"],
     "include": ["../../libs/typescript", "../../plugins", "../../products"],
     "exclude": [
         "../../libs/typescript/adobe/applications",

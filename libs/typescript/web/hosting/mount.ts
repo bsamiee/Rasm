@@ -1,7 +1,8 @@
 import type { Engine } from '@rasm/database/engine';
 import { CacheControl } from '@rasm/http/message/cache-control';
+import { Problem } from '@rasm/http/message/problem';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { type Array, Config, Context, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { type Array, Config, Context, type Duration, Effect, Filter, Layer, Option, Predicate, Record, Ref, Result, Schema, type Scope, Struct } from 'effect';
 import type { Sharding } from 'effect/cluster';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { FindMyWay, Headers, type HttpClient, HttpEffect, HttpMiddleware, HttpRouter, type HttpServer, HttpServerResponse, HttpStatus } from 'effect/http';
@@ -11,6 +12,10 @@ import type { WorkflowEngine } from 'effect/workflow';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
 import type { Renderer } from '#/html/renderer';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const STATUSES = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', Limited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,6 +81,7 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
                     Layer.provide(HttpRouter.disableLogger),
                     Layer.provide(Layer.effect(HttpRouter.HttpRouter, Effect.all([HttpRouter.HttpRouter, Untraced]).pipe(Effect.map(([router, held]) => recording(router, held, Option.none()))))),
                 ),
+                problems,
                 app.responses === false ? Layer.empty : HttpRouter.middleware(app.responses.middleware(), { global: true }),
                 encodeCacheControl(app.cache.api).pipe(
                     Effect.orDie,
@@ -195,6 +201,11 @@ const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const problems = HttpRouter.middleware(
+    Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(STATUSES[held.reason._tag])))),
+    { global: true },
+);
 
 const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 

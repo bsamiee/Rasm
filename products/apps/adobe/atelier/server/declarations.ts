@@ -1,27 +1,26 @@
 import process from 'node:process';
 import { isSea } from 'node:sea';
-import { readDocuments } from '@rasm/aftereffects/scripting/declarations';
-import { readReference } from '@rasm/aftereffects/scripting/reference.node' with { type: 'macro' };
-import { readDeclarations } from '@rasm/extendscript/declarations';
-import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
+import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
+import { readReference } from '@rasm/aftereffects/reference.node' with { type: 'macro' };
+import { IllustratorDeclarations } from '@rasm/illustrator/declarations.node';
 import { InDesignDeclarations } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
-import { MediaEncoderDeclarations } from '@rasm/mediaencoder/scripting/declarations';
+import { MediaEncoderDeclarations } from '@rasm/mediaencoder/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
-import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations.node';
+import { PhotoshopDeclarations } from '@rasm/photoshop/declarations.node';
+import { PremiereProDeclarations } from '@rasm/premierepro/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Function, Match, Option, Path, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CHECKED = { photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations }, premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereDeclarations }, indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations } } as const;
+const CHECKED = { photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations }, premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereProDeclarations }, indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations } } as const;
 const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
@@ -70,7 +69,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 );
             }),
         );
-        const illustrator = yield* cacheSuccess(readInstalledOmv.pipe(Effect.flatMap((text) => readDeclarations(text, cache('ExtendScript', 'declarations')))));
+        const illustrator = yield* cacheSuccess(IllustratorDeclarations.read(cache('ExtendScript', 'declarations')));
         const mediaencoder = yield* cacheSuccess(
             Effect.gen(function* () {
                 const { url } = yield* Effect.fromOption(
@@ -80,8 +79,8 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 return yield* MediaEncoderDeclarations.read(url);
             }),
         );
-        const aftereffects = yield* Effect.cached(readDocuments(AFTEREFFECTS));
-        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof readDeclarations>>, Effect.Error<typeof readInstalledOmv | ReturnType<typeof readDeclarations | typeof MediaEncoderDeclarations.read | typeof readDocuments>> | Cause.NoSuchElementError>> = {
+        const aftereffects = yield* Effect.cached(AfterEffectsDeclarations.decode(AFTEREFFECTS));
+        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof IllustratorDeclarations.read>>, Effect.Error<ReturnType<typeof IllustratorDeclarations.read | typeof MediaEncoderDeclarations.read | typeof AfterEffectsDeclarations.decode>> | Cause.NoSuchElementError>> = {
             ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))),
             illustrator,
             mediaencoder,

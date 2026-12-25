@@ -232,10 +232,8 @@ Pass a generic function to `work` through an arrow (`(program) => run(program)`)
 ## [07]-[BREAKS]
 
 Each suite or case group names the production change that turns it red and the metric that change moves:
-- `bench-adobe` `@rasm/acrobat` form fields: work per field added to `suppressDialogs` or `ExtendScriptHost.reply` (`wall_ns`, `alloc_bytes`)
 - `bench-adobe` `@rasm/extendscript` lowering and bundling: pass added to `ExtendScript.lower`, `wrap`, or `bundleScript` (`wall_ns`, `alloc_bytes`)
 - `bench-adobe` `@rasm/object-model` paths and encoding: `resolve` walking past its index, or `encode` copying each node (`wall_ns`, `alloc_bytes`)
-- `bench-adobe` Illustrator, InDesign, and Photoshop shortcuts: shortcut files read or decoded twice per read (`wall_ns`, `alloc_bytes`)
 - `bench-ai` `@rasm/automation-tools` locate and recall: `InterfaceIndex.locate` or `recall` scanning every element (`wall_ns`, `alloc_bytes`)
 - `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)

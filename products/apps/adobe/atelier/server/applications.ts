@@ -1,11 +1,11 @@
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Target } from '@rasm/automation-tools/target';
-import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
+import { readIllustratorShortcuts } from '@rasm/illustrator/shortcuts.node';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { ServerHandle } from '@rasm/mcp/server';
-import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
+import { readPhotoshopShortcuts } from '@rasm/photoshop/shortcuts.node';
 import { findUxpLogs } from '@rasm/uxp/logs.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';

@@ -4,7 +4,7 @@ import type { Target } from '@rasm/automation-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite' with { type: 'macro' };
-import { AlertSuppression } from '@rasm/illustrator/scripting/alert-suppression.es5';
+import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';

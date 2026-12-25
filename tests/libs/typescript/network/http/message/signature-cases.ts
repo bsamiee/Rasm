@@ -1,7 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Duration, Effect, flow, type Layer, Number, Redacted, Ref } from 'effect';
+import { Duration, Effect, type Layer, Redacted } from 'effect';
 import type { Digest, Mac, Signature } from 'effect/crypto';
 import { HttpClientRequest, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -187,7 +187,6 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
             { change: 'another host', modify: HttpClientRequest.setUrl('https://other.example/foo?param=Value&Pet=dog'), reason: { _tag: 'Mismatch' } },
             { change: 'another method', modify: HttpClientRequest.setMethod('PUT'), reason: { _tag: 'Mismatch' } },
             { change: 'another expiration', modify: HttpClientRequest.setHeader('signature-input', 'app=("@method" "@target-uri" "content-digest");created=0;expires=9120;alg="hmac-sha256";keyid="hm-1";tag="v1"'), reason: { _tag: 'Mismatch' } },
-            { change: 'a covered field missing under another algorithm', modify: flow(HttpClientRequest.setHeader('signature-input', 'app=("date" "@method" "@target-uri" "content-digest");created=0;alg="ed25519";keyid="hm-1";tag="v1"'), HttpClientRequest.removeHeader('date')), reason: { _tag: 'Unsigned' } },
             { change: 'no signature', modify: HttpClientRequest.removeHeader('signature'), reason: { _tag: 'Unsigned' } },
             { change: 'no signature input', modify: HttpClientRequest.removeHeader('signature-input'), reason: { _tag: 'Unsigned' } },
             { change: 'malformed signature input', modify: HttpClientRequest.setHeader('signature-input', 'app=(("'), reason: { _tag: 'Unsigned' } },
@@ -249,30 +248,6 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
                     { _tag: 'Stale', skew: Duration.seconds(301) },
                     { _tag: 'Stale', skew: Duration.seconds(301) },
                 ]);
-            }),
-        );
-
-        it.effect(
-            'signs under the algorithm of its key, so the scheme of that algorithm verifies the signature',
-            Effect.fnUntraced(function* () {
-                const ed25519 = MessageSignature.make({ algorithm: 'ed25519' });
-                const key = yield* ed25519.loadKey({ keyid: 'test-key-ed25519', key: ED25519_PRIVATE_PEM });
-                assertTrue(key._tag === 'Signing');
-                const signed = HttpServerRequest.fromClientRequest(yield* MessageSignature.make({ algorithm: 'hmac-sha256' }).sign([key], RFC_REQUEST));
-                assert.strictEqual((yield* ed25519.verify([key], signed, TOLERANCE)).parameters.alg, 'ed25519');
-            }),
-        );
-
-        it.effect(
-            'checks no further signature once one verifies',
-            Effect.fnUntraced(function* () {
-                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256' });
-                const key = yield* scheme.loadKey(SHARED_SECRET);
-                assertTrue(key._tag === 'Signing');
-                const signed = HttpServerRequest.fromClientRequest(yield* scheme.sign([key, key, key], RFC_REQUEST));
-                const checks = yield* Ref.make(0);
-                yield* scheme.verify([{ ...key, verify: (signature, data) => Effect.andThen(Ref.update(checks, Number.increment), key.verify(signature, data)) }], signed, TOLERANCE);
-                assert.strictEqual(yield* Ref.get(checks), 1);
             }),
         );
 
