@@ -8,7 +8,7 @@ import { IccTransform } from '@rasm/color/icc/transform';
 import { Lut } from '@rasm/color/image/lut';
 import { Raster } from '@rasm/color/image/raster';
 import { Pigment } from '@rasm/color/spectral/pigment';
-import { Material } from '@rasm/color/theme/material';
+import { material } from '@rasm/color/theme/material';
 import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
@@ -256,7 +256,6 @@ describe('@rasm/color', () => {
     });
 
     it('accessible schemes and translucent surfaces', async ({ bench }) => {
-        const backdrops = [0, 1] as const;
         const rgb = (color: Color) => coordinates(color.to(spaces.sRGB)).map((channel) => Color.clampUnit(channel));
         await Workload.measure(
             bench,
@@ -271,28 +270,19 @@ describe('@rasm/color', () => {
                         assert.strictEqual(schemes.length, options.length);
                         assert.isTrue(Array.cartesian(schemes, ['light', 'dark'] as const).every(([{ colors }, mode]) => contrast(rgb(colors['neutral-text'][mode]), rgb(colors.canvas[mode])) >= 6.99 && [colors.muted, colors['accent-text']].every((ink) => contrast(rgb(ink[mode]), rgb(colors.canvas[mode])) >= 4.49)));
                     },
-                    digest: (schemes) =>
-                        schemes.map(({ colors }) =>
-                            Record.map(
-                                Struct.pick(colors, ['canvas', 'neutral-text', 'accent-text', 'muted']),
-                                Record.map((color) => color.toHex()),
-                            ),
-                        ),
+                    digest: (schemes) => schemes.map(({ colors }) => Record.map(Struct.pick(colors, ['canvas', 'neutral-text', 'accent-text', 'muted']), ({ light, dark }) => [light.toHex(), dark.toHex()])),
                 }),
-                workload('Material.glass schemes', {
-                    work: ({ schemes }) => schemes.map((scheme) => Result.getOrThrow(Material.glass({ scheme, backdrops: Array.map(backdrops, (level) => Color.of(spaces.sRGB, [level, level, level])) }))),
+                workload('material schemes', {
+                    work: ({ schemes }) => schemes.map((scheme) => Result.getOrThrow(material(scheme, { backdrops: [Color.black, Color.white] }))),
                     verify: (solved, { schemes }) => {
-                        assert.strictEqual(solved.length, schemes.length);
                         assert.isTrue(
-                            solved
-                                .flatMap(({ light, dark }) => [light, dark])
-                                .every(({ start, end, ink, inkMuted, ring }) => {
-                                    const surfaces = Array.cartesian([start, end], backdrops).map(([stop, level]) => rgb(stop).map((channel) => level + (channel - level) * (stop.alpha ?? 1)));
-                                    return Array.cartesian([ink, inkMuted, ring], surfaces).every(([color, surface]) => contrast(rgb(color), surface) >= 4.49);
-                                }),
+                            Array.cartesian(Array.zip(solved, schemes), ['light', 'dark'] as const).every(([[{ fills }, { colors }], mode]) => {
+                                const surfaces = Array.cartesian(fills, [0, 1]).map(([{ [mode]: fill }, level]) => rgb(fill).map((channel) => level + (channel - level) * (fill.alpha ?? 1)));
+                                return Array.cartesian([colors['neutral-text'], colors.muted, colors['accent-text']], surfaces).every(([{ [mode]: ink }, surface]) => contrast(rgb(ink), surface) >= 4.49);
+                            }),
                         );
                     },
-                    digest: (solved) => solved.map(({ light, dark }) => [light, dark].map(({ start, hairline, specular }) => [start, hairline, specular].map(Struct.get('alpha')))),
+                    digest: (solved) => solved.map(({ fills, hairline, specular }) => [...fills, hairline, specular].map(({ light, dark }) => [light.alpha, dark.alpha])),
                 }),
             ],
         );

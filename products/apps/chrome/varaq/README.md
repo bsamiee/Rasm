@@ -49,7 +49,7 @@ Cards list open tabs of every normal window in most recent order (or recently cl
 
 Panels derive their palette from `@rasm/color` in the service worker and follow Chrome and OS preferences:
 - Options configure the panel seed color and the ring and caret accent color
-- Service worker precomputes contrast-verified `Material.glass` and `Material.scrim` tokens into session storage
+- Service worker solves the glass and scrim of its color scheme for contrast ahead of time and keeps their tokens in session storage
 - Panels maintain constant visual size across page zoom levels and track live zoom changes while open
 - Layouts mirror in right-to-left languages while tab titles keep their own direction
 - `prefers-reduced-transparency` uses opaque glass and scrim fills

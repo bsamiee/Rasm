@@ -1,5 +1,5 @@
 import { Color } from '@rasm/color/color';
-import { Material } from '@rasm/color/theme/material';
+import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { forwardPageZoom } from '@rasm/web-extension/forward-page-zoom';
@@ -49,8 +49,6 @@ const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease
 const sendChannel = <A>(channel: Option.Option<Channel<A>>, payload: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send }) => send(payload) });
 const closeChannel = <A>(channel: Option.Option<Channel<A>>, farewell: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send, close }) => send(farewell).pipe(Effect.andThen(close)) });
 const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.getOrUndefined(tab)?.id ?? browser.tabs.TAB_ID_NONE;
-const pair = (light: Color, dark: Color): string => `light-dark(${light.toCss()}, ${dark.toCss()})`;
-
 const closeSession = ({ key, host, view, hostTabId }: Session): Effect.Effect<void> => {
     const close = Message.HostIn.cases.Close.make({ key });
     return Effect.all([closeChannel(host, close), closeChannel(view, Message.ViewIn.cases.Close.make({})), Effect.ignoreCause(ExtensionError.call('close subframe release', () => browser.tabs.sendMessage(hostTabId, close)))], UNBOUNDED);
@@ -91,15 +89,21 @@ const main = Effect.gen(function* () {
                 Result.orElse(() => ColorScheme.derive({ tones: { accent: Defaults.colors.accent }, variant: { _tag: 'Tonal', source: Defaults.colors.seed } })),
                 Result.getOrElse(() => ColorScheme.default),
             );
-            return Result.match(Result.all({ glass: Material.glass({ scheme, backdrops: BACKDROPS }), scrim: Material.scrim({ scheme, backdrops: BACKDROPS, mode: 'dark' }) }), {
+            const { 'accent-tint-pressed': selected, 'accent-text': ring, 'neutral-text': ink, 'neutral-tint': tint, 'shadow-key': key, 'shadow-ambient': ambient, canvas, muted, surface } = scheme.colors;
+            return Result.match(Result.all({ glass: material(scheme, { backdrops: BACKDROPS }), scrim: material(scheme, { backdrops: BACKDROPS, tints: [0], legible: ['neutral-text', 'muted'] }) }), {
                 onFailure: () => `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; } }`,
-                onSuccess: ({ glass: { light, dark }, scrim }) => {
-                    const { 'accent-tint-pressed': selected, surface, 'neutral-tint': tint, 'shadow-key': key, 'shadow-ambient': ambient } = scheme.colors;
-                    return `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-start: ${pair(light.start, dark.start)}; --glass-end: ${pair(light.end, dark.end)}; --glass-opaque: ${pair(light.opaque, dark.opaque)}; --hairline: ${pair(light.hairline, dark.hairline)}; --specular-top: ${pair(light.specular, dark.specular)}; --ink: ${pair(light.ink, dark.ink)}; --ink-muted: ${pair(light.inkMuted, dark.inkMuted)}; --ring: ${pair(light.ring, dark.ring)}; --accent-soft: ${pair(selected.light, selected.dark)}; --card-fill: ${pair(surface.light, surface.dark)}; --tint: ${pair(tint.light, tint.dark)}; --scrim-bg: ${scrim.fill.toCss()}; --scrim-opaque: ${scrim.opaque.toCss()}; --scrim-ink: ${scrim.ink.toCss()}; --scrim-ink-muted: ${scrim.inkMuted.toCss()}; --shadow-key: ${pair(key.light, key.dark)}; --shadow-ambient: ${pair(ambient.light, ambient.dark)}; } }`;
+                onSuccess: ({ glass, scrim }) => {
+                    const [veil] = scrim.fills;
+                    const adaptive = Record.map({ '--glass-opaque': canvas, '--hairline': glass.hairline, '--specular-top': glass.specular, '--ink': ink, '--ink-muted': muted, '--ring': ring, '--accent-soft': selected, '--card-fill': surface, '--tint': tint, '--shadow-key': key, '--shadow-ambient': ambient }, (pair) =>
+                        pair.toCss(),
+                    );
+                    const dark = Record.map({ '--scrim-bg': veil, '--scrim-opaque': canvas, '--scrim-ink': ink, '--scrim-ink-muted': muted }, (pair) => pair.dark.toCss());
+                    const fill = `linear-gradient(in oklab, ${glass.fills.map((stop) => stop.toCss()).join(', ')})`;
+                    return `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-fill: ${fill}; ${Record.collect({ ...adaptive, ...dark }, (property, value) => `${property}: ${value};`).join(' ')} } }`;
                 },
             });
         }),
-        Effect.tap((material) => Effect.ignoreCause(cache.set({ material }))),
+        Effect.tap((css) => Effect.ignoreCause(cache.set({ material: css }))),
     );
     const readMaterial: Effect.Effect<string> = SynchronizedRef.modifyEffect(
         materialRef,
@@ -107,7 +111,7 @@ const main = Effect.gen(function* () {
             onSome: (css) => Effect.succeed([css, Option.some(css)] as const),
             onNone: () =>
                 cache.get.pipe(
-                    Effect.flatMap(({ material }) => Effect.fromNullishOr(material)),
+                    Effect.flatMap(({ material: css }) => Effect.fromNullishOr(css)),
                     Effect.catch(() => computeMaterial),
                     Effect.map((css) => [css, Option.some(css)] as const),
                 ),

@@ -1,5 +1,4 @@
-import colorSpace from 'color-space';
-import { type Methods, spaces } from 'colorjs.io/fn';
+import { type ColorSpace, type Methods, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { type Cam16Environment, type Cam16Input, type Cam16Object, M as MATRICES, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
 import { multiplyMatrices, spow } from 'colorjs.io/src/util.js';
@@ -44,6 +43,8 @@ const MODELS = {
     },
 } as const satisfies Record<string, { forward(xyz: [number, number, number], env: Cam16Environment): Cam16Object; inverse(correlates: Cam16Input, env: Cam16Environment): [number, number, number] }>;
 
+const UNIFORM = { lightness: 0.007, colorfulness: 0.0228 } as const;
+
 const DEFAULT_MODEL = { _tag: 'Cam16' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -86,12 +87,21 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[_tag].inverse(correlates, viewingEnvironment(this)), alpha: 1 });
     }
 
+    toGamut({ J, M, h }: Pick<typeof Correlates.Type, 'J' | 'M' | 'h'>, space: ColorSpace, resolution?: number): Color {
+        const at = (colorfulness: number) => MODELS.Cam16.inverse({ J, M: colorfulness, h }, viewingEnvironment(this));
+        const held = Color.solve(at, (xyz) => space.inGamut(spaces.XYZ_D65.to(space, xyz)), { start: M, end: 0, resolution });
+        const color = (xyz: readonly [number, number, number]) => Color.fromPlain({ space, coords: triple(spaces.XYZ_D65.to(space, triple(xyz)).map((coord) => coord ?? 0)), alpha: 1 });
+        return Option.match(held, { onNone: () => color(at(0)).toGamut({ space }), onSome: color });
+    }
+
     // --- [UNIFORM_SPACE]
 
     ucs(color: Color): readonly [number, number, number] {
         const { J, M, h } = this.correlates(color);
-        const [lightness = Number.Number.NaN, a = Number.Number.NaN, b = Number.Number.NaN] = colorSpace.cam16['cam16-ucs'](J, M, h);
-        return [lightness, a, b];
+        const { lightness, colorfulness } = UNIFORM;
+        const angle = (h * Math.PI) / 180;
+        const radius = Math.log1p(colorfulness * M) / colorfulness;
+        return [((1 + 100 * lightness) * J) / (1 + lightness * J), radius * Math.cos(angle), radius * Math.sin(angle)];
     }
 
     difference(a: Color, b: Color): number {
@@ -126,15 +136,19 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
     }
 
     tint(ink: Color, minimum: number, grounds: readonly Color[]): Color {
-        const { seen } = optics(this);
-        const seenGrounds = grounds.map((ground) => ({ ground, seen: seen(ground) }));
-        return Option.getOrElse(
-            Color.solve(
-                (alpha) => ink.withAlpha(alpha),
-                (tint) => seenGrounds.every(({ ground, seen: seenGround }) => seenGround.deltaE(seen(tint.compositeOver(ground)), 'OK') >= minimum),
-                { start: 0, end: 1 },
+        const { seenLab } = optics(this);
+        const { sRGB } = spaces;
+        const top = coordinates(ink, sRGB);
+        const covered = grounds.map((ground) => {
+            const base = coordinates(ground, sRGB);
+            const start = seenLab(sRGB.to(spaces.XYZ_D65, base));
+            return (alpha: number) => Math.hypot(...Array.zipWith(start, seenLab(sRGB.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => from + (into - from) * alpha)))), Number.subtract));
+        });
+        return ink.withAlpha(
+            Option.getOrElse(
+                Color.solve(Function.identity<number>, (alpha) => covered.every((shift) => shift(alpha) >= minimum), { start: 0, end: 1 }),
+                () => 1,
             ),
-            () => ink.withAlpha(1),
         );
     }
 }
@@ -150,12 +164,15 @@ const veil = (white: Color, ratio: number) => {
             : pipe(color.to(spaces.XYZ_D65), ({ coords: [x, y, z] }) => Color.fromPlain({ space: spaces.XYZ_D65, coords: [(x ?? 0) * (1 - ratio) + (wx ?? 1) * ratio, (y ?? 0) * (1 - ratio) + (wy ?? 1) * ratio, (z ?? 0) * (1 - ratio) + (wz ?? 1) * ratio], alpha: 1 }));
 };
 
-const optics = Function.memoize(({ white, glare }: ViewingConditions): { readonly seen: (color: Color) => Color; readonly unseen: (color: Color) => Color; readonly view: (color: Color) => Color } => {
-    const seen = veil(white, glare / (1 + glare));
+const optics = Function.memoize(({ white, glare }: ViewingConditions): { readonly seen: (color: Color) => Color; readonly unseen: (color: Color) => Color; readonly view: (color: Color) => Color; readonly seenLab: (xyz: readonly (number | null)[]) => readonly number[] } => {
+    const ratio = glare / (1 + glare);
+    const seen = veil(white, ratio);
+    const light = tristimulus(white);
+    const seenLab = (xyz: readonly (number | null)[]) => spaces.XYZ_D65.to(spaces.OKLab, triple(Array.zipWith(xyz, light, (coord, veiled) => (coord ?? 0) * (1 - ratio) + veiled * ratio))).map((coord) => coord ?? 0);
     const unseen = veil(white, -glare);
     const reference = glare === ViewingConditions.srgb.glare && white.equals(ViewingConditions.srgb.white) ? undefined : optics(ViewingConditions.srgb).unseen;
     const view = reference === undefined ? Function.identity<Color> : Function.memoize((color: Color): Color => reference(seen(color)));
-    return { seen, unseen, view };
+    return { seen, unseen, view, seenLab };
 });
 
 const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam16Environment => {
@@ -190,10 +207,9 @@ const category = Match.type<number>().pipe(
     Match.orElse(() => 'average' as const),
 );
 
-const tristimulus = (color: Color): [number, number, number] => {
-    const [x, y, z] = color.to(spaces.XYZ_D65).coords;
-    return [x ?? 0, y ?? 0, z ?? 0];
-};
+const coordinates = (color: Color, space: ColorSpace): [number, number, number] => triple(color.to(space).coords.map((coord) => coord ?? 0));
+
+const tristimulus = (color: Color): [number, number, number] => coordinates(color, spaces.XYZ_D65);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

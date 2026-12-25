@@ -122,6 +122,29 @@ describe(ColorScheme, () => {
         });
     });
 
+    it.prop(
+        'keeps the hue of every series in each media query, so a chart reads alike under more contrast or a wider gamut',
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })) },
+        ({ hue }) => {
+            const css = ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.61, 0.17, hue]) } }).pipe(
+                Result.andThen((scheme) => scheme.toCss({ declarations: 'unregistered' })),
+                Result.getOrThrow,
+                parse,
+            );
+            const series = Map.groupBy(
+                statements(css.nodes).filter((node) => node.type === 'decl' && node.prop.startsWith('--color-categorical-')),
+                (node) => (node.type === 'decl' ? node.prop : ''),
+            );
+            const turns = [...series.values()].flatMap((nodes) => {
+                const hues = nodes.flatMap((node) => (node.type === 'decl' ? [...node.value.matchAll(/oklch\([^\)]+\)/gv)].map(([color]) => Number.Number(Result.getOrThrow(Color.parse(color)).coords[2])) : []));
+                return hues.map((turn) => Math.abs(((turn - (hues[0] ?? 0) + 540) % 360) - 180));
+            });
+            assert.strictEqual(series.size, 8);
+            assert.isTrue(turns.every((turn) => turn < 20));
+        },
+        { arbitrary: { runs: 8, seed: 3 } },
+    );
+
     it('registers its properties ahead of the layer that declares them', () => {
         const blocks = emit({ layer: 'tokens' }).flatMap(header);
         assert.include(blocks, '@property --color-canvas');

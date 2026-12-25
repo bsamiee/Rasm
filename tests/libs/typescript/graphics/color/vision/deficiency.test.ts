@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
+import { Chromaticity } from '@rasm/color/chromaticity';
 import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { Deficiency } from '@rasm/color/vision/deficiency';
@@ -23,7 +24,7 @@ describe(Deficiency, () => {
     ] as const)('leaves gray and the $anchors nm stimuli of Brettel 1997 as they are without $cone cones', ({ cone, anchors }) => {
         const dichromacy = Deficiency.cases.Dichromacy.make({ cone });
         const red = Deficiency.simulate(dichromacy, RED);
-        const seen = [GRAY, red, ...anchors.map((wavelength) => Option.getOrThrow(Color.fromWavelength(wavelength)))];
+        const seen = [GRAY, red, ...anchors.map((wavelength) => Option.getOrThrow(Chromaticity.fromWavelength(wavelength)).toColor())];
         assert.deepStrictEqual(
             deviations(
                 seen.map((color) => Deficiency.simulate(dichromacy, color).deltaE(color, 'OK')),

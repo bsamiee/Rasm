@@ -1,4 +1,5 @@
 import { parse, posix, resolve } from 'node:path';
+import type { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { MasterName } from '@rasm/iconography/source/master-name';
@@ -20,7 +21,7 @@ const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const parseIconName = Schema.decodeUnknownOption(MasterName);
 const decodeIconName = Schema.decodeUnknownEffect(MasterName);
 
-const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterName.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
+const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: AdaptiveColor; readonly background: AdaptiveColor; readonly icon: typeof MasterName.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const iconFile = parse(icon);
     const colors = { light: { fill: fill.light, background: background.light }, dark: { fill: fill.dark, background: background.dark } };
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
