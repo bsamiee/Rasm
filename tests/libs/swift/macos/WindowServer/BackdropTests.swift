@@ -1,6 +1,8 @@
 internal import CustomDump
+internal import Foundation
 internal import MacOSSPI
 internal import QuartzCore
+internal import SwiftUI
 internal import Testing
 
 @testable internal import WindowServer
@@ -33,6 +35,35 @@ struct BackdropTests {
 
     @Test(arguments: [(4, 1), (8, 1), (16, 0.25), (64, 0.125)] as [(Double, Double)]) func aSmallRadiusIsBlurredFromASharpCapture(radius: Double, scale: Double) {
         expectNoDifference(Backdrop(blurRadius: radius).captureScale, scale)
+    }
+
+    // --- [FADE]
+
+    @Test(arguments: [false, true]) func aBlurFallsFromTheTopOfItsSideWithTheCubeOfTheDistance(isMirrored: Bool) throws {
+        let backdrop = Backdrop(fade: EdgeInsets(top: 0, leading: 20, bottom: 127, trailing: 0))
+        let mask = try #require(backdrop.mask(in: CGSize(width: 100, height: 254), isMirrored: isMirrored))
+        let bytes = try #require(mask.dataProvider?.data as Data?)
+        let strength = { (row: Int, column: Int) in Int(bytes[row * mask.bytesPerRow + column * 4 + 3]) }
+        let (faded, whole) = isMirrored ? (127, 0) : (0, 127)
+        expectNoDifference([0, 63, 95, 127].map { row in strength(row, whole) }, [255, 255, 33, 0])
+        expectNoDifference(strength(0, faded), 0)
+    }
+
+    @Test func aFadingBlurIsFittedAgainWhenItsLayerChangesSize() throws {
+        let (root, sampled) = (CALayer(), CABackdropLayer())
+        (root.sublayers, root.bounds) = ([sampled], CGRect(x: 0, y: 0, width: 100, height: 48))
+        let backdrop = Backdrop(fade: EdgeInsets(top: 0, leading: 0, bottom: 24, trailing: 0))
+        let shown = { try #require(sampled.filters as? [CAFilter]) }
+        root.show(backdrop)
+        let first = try shown()
+        root.show(backdrop)
+        let kept = try shown()
+        root.show(backdrop, isRefitted: true)
+        let refitted = try shown()
+        expectNoDifference(first.map(\.type), ["colorSaturate", "variableBlur", "colorBrightness"])
+        #expect(first[1].value(forKey: "inputMaskImage") != nil)
+        expectNoDifference(kept.map(ObjectIdentifier.init), first.map(ObjectIdentifier.init))
+        #expect(refitted[1] !== first[1])
     }
 
     // --- [WITHIN_WINDOW]
