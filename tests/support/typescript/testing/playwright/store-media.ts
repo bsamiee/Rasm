@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { type Array, Option, Record, Schema } from 'effect';
 import { ChromeExtension } from '#/playwright/chrome-extension';
+import { waitForPaint } from '#/playwright/wait-for-paint';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -31,21 +32,15 @@ const openPage = async (page: Page, url: string, body: string, { width, height, 
     await page.goto(url);
 };
 
-const waitForPaint = (page: Page) =>
+const waitForPictures = (page: Page) =>
     Promise.all(
-        page.frames().map((frame) =>
-            frame.evaluate(async () => {
+        page.frames().map(async (frame) => {
+            await frame.evaluate(async () => {
                 await document.fonts.ready;
                 await Promise.all([...document.images].filter((image) => image.currentSrc !== '').map((image) => image.decode()));
-                const { promise, resolve } = Promise.withResolvers<void>();
-                requestAnimationFrame(() => {
-                    requestAnimationFrame(() => {
-                        resolve();
-                    });
-                });
-                return promise;
-            }),
-        ),
+            });
+            await waitForPaint(frame);
+        }),
     );
 
 const storeMedia = (
@@ -58,7 +53,7 @@ const storeMedia = (
             await page.emulateMedia({ colorScheme });
             await openPage(page, url, body, { width: 1280, height: 800, scale: deviceScaleFactor ?? 1 });
             await after(page, extension);
-            await waitForPaint(page);
+            await waitForPictures(page);
             await page.screenshot({ path: join(outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device', animations: 'disabled' });
         }),
     );
@@ -92,7 +87,7 @@ const storeMedia = (
                 },
                 [icon, title] as const,
             );
-            await waitForPaint(page);
+            await waitForPictures(page);
             await page.locator('h1').evaluate((heading) => {
                 const { x, y } = heading.getBoundingClientRect();
                 const [across, down] = [x, y].map((at) => (Math.round(at * devicePixelRatio) - at * devicePixelRatio) / devicePixelRatio);

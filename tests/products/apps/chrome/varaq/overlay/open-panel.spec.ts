@@ -1,6 +1,7 @@
 import { type CDPSession, expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
 import { layoutShift } from '@rasm/testing/playwright/layout-shift';
+import { waitForPaint } from '@rasm/testing/playwright/wait-for-paint';
 import { Array, Effect, Number, Result } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
@@ -76,15 +77,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
             await page.keyboard.up('Alt');
         }).pipe(Effect.repeat({ times: times - 1 }), Effect.runPromise);
     const measure = async () => {
-        await page.evaluate(() => {
-            const { promise, resolve } = Promise.withResolvers<void>();
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    resolve();
-                });
-            });
-            return promise;
-        });
+        await waitForPaint(page);
         await session.send('HeapProfiler.collectGarbage');
         await session.send('HeapProfiler.collectGarbage');
         const { metrics } = await session.send('Performance.getMetrics');

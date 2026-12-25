@@ -16,6 +16,7 @@
         "./playwright/store-media": "./playwright/store-media.ts",
         "./playwright/test": "./playwright/test.ts",
         "./provide-scoped": "./provide-scoped.ts",
+        "./playwright/wait-for-paint": "./playwright/wait-for-paint.ts",
         "./sample-font": "./sample-font.ts",
         "./ssh/fake-control-master": "./ssh/fake-control-master.ts",
         "./temporary-folder": "./temporary-folder.ts",
