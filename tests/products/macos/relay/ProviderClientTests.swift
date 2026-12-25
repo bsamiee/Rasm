@@ -13,12 +13,12 @@ internal import Testing
 
 private let toolWithWorker = """
     #!/bin/sh
-    sh -c 'trap ": > ended; exit" TERM; : > started; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i + 1)); done' &
+    sh -c 'trap "" TERM; i=0; while [ $i -lt 400 ]; do : > alive; sleep 0.02; i=$((i + 1)); done' &
     wait
     """
 
-private func appears(_ file: URL) async -> Bool {
-    await AsyncTimerSequence(interval: .milliseconds(20), clock: .continuous).prefix(200).contains { _ in FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) }
+private func appears(_ file: URL, within checks: Int = 200) async -> Bool {
+    await AsyncTimerSequence(interval: .milliseconds(20), clock: .continuous).prefix(checks).contains { _ in FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -35,10 +35,12 @@ private func appears(_ file: URL) async -> Bool {
 
         let read = try await client.usage(of: account, in: .active)
         let reading = Task { await Result { () async throws(AccountError) in try await read().1 } }
-        #expect(await appears(home.appending(path: "started")))
+        let trace = home.appending(path: "alive")
+        #expect(await appears(trace))
         reading.cancel()
         #expect(await reading.value[case: \.failure]?.isCancellation == true)
-        #expect(await appears(home.appending(path: "ended")))
+        try trace.remove()
+        #expect(await !appears(trace, within: 25))
     }
 
     @Test func damagedActiveCodexLoginLeavesOtherAccountsWritable() async throws {
