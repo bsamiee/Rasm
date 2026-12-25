@@ -89,10 +89,12 @@ private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: Vi
             case (true, false, true): .pressed
             }
         let pointer: SurfaceInteraction.Phase = allowed && isHovered && held == .idle ? .hovered : held
+        let hover: @MainActor (Bool) -> Void = { isInside in isHovered = isInside }
+        let press: @MainActor (Bool) -> Void = { isDown in sampledPress = isDown }
         let isRead = onStateChange != nil
+        let followsPress = isPressed == nil
         return content.modifier(
-            SurfaceInteractionScope(
-                shape: shape, phase: held, dwell: dwell, followsPress: isPressed == nil, onHover: isRead ? { isHovered = $0 } : nil, onPress: isRead && isPressed == nil ? { sampledPress = $0 } : nil)
+            SurfaceInteractionScope(shape: shape, phase: held, dwell: dwell, followsPress: followsPress, onHover: isRead ? hover : nil, onPress: isRead && followsPress ? press : nil)
         ).pointerStyle(allowed ? pointerStyle : nil).selectionCue(selection == .selected, in: shape).background {
             onStateChange.map { report in InteractionStateReporter(pointer: pointer, selection: selection, execution: execution, validation: validation, report: report).windowFocusScope() }
         }
