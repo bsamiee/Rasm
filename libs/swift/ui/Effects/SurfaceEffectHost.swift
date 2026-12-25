@@ -181,7 +181,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     private func emitRipple(at location: CGPoint) {
         let time = clock.time(at: CACurrentMediaTime())
         switch (clock.isRunning, ripple) {
-        case (true, let ripple?): waves = (waves.suffix(max(0, ripple.limit - 1)) + [ripple.wave(location, time)]).filter { wave in wave.lifetime?.contains(time) == true }
+        case (true, let ripple?): waves = (waves + [ripple.wave(location, time)]).suffix(max(0, ripple.limit)).filter { wave in wave.lifetime?.contains(time) == true }
         default: ()
         }
     }
