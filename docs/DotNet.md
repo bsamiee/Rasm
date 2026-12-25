@@ -393,6 +393,9 @@ Rhino host harness:
 - Suites on Linux filter out tests with trait `UnsupportedOSPlatformAttribute=Linux`, which marks what Rhino cannot run there
 - Rhino on Linux has no Eto application and no main-thread dispatch, so library code reaches the main thread through `OnMainThread` alone
 - Marks name what Rhino on Linux lacks: C++ SDK, `Skin`, Eto application and fonts, named state saves, `.rimage` writes, `Mesh.QuadRemesh`
+- Suites on macOS filter out tests with trait `UnsupportedOSPlatformAttribute=OSX`, which marks what the in-process host cannot run there
+- No AppKit application runs in the in-process host on macOS, so a document open never completes there and `RhinoDoc.Open` waits on it
+- Marks on macOS cover opening a file in a document window and reading the depth of objects a test added in the same run
 - Builds on Linux keep no runtime identifier, so locks hold no Linux target
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
