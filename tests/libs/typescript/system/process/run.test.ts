@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
 import { runProcess } from '@rasm/process/run';
 import { Array, Chunk, Duration, Effect, ErrorReporter, FileSystem, Function, MutableRef, Record, Redacted, Ref, Result, Stream, Tracer } from 'effect';
-import { ChildProcess, CommandLine } from 'effect/process';
+import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Assert } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -94,6 +94,37 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
     );
 
     it.effect(
+        'fails with a reason of its own where the deadline passes before the program started, and lets go of the start',
+        Effect.fnUntraced(function* () {
+            const released = yield* Ref.make(false);
+            const silent = ChildProcessSpawner.make(() => Effect.onInterrupt(Effect.never, () => Ref.set(released, true)));
+            const error = yield* runProcess(['tool'], { timeout: '50 millis' }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, silent), Effect.flip);
+            Assert.hasTag(error, 'ProcessError');
+            assert.deepStrictEqual({ reason: error.reason, message: error.message, released: yield* Ref.get(released) }, { reason: { _tag: 'StartTimedOut', after: Duration.millis(50) }, message: 'tool did not start within 50ms', released: true });
+        }),
+    );
+
+    it.effect(
+        'gives each stage of a ready command the options it does not state itself',
+        Effect.fnUntraced(function* () {
+            const folder = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath));
+            const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'while read -r line; do echo "$line"; done; echo "$PWD ${GIVEN-none} ${HOME+home}"'], options);
+            const pipeline = stage({ cwd: '/', stdin: undefined }).pipe(ChildProcess.pipeTo(stage({ cwd: undefined })), ChildProcess.pipeTo(stage({ env: { GIVEN: 'own' } })));
+            const { lines } = yield* runProcess(pipeline, { cwd: folder, env: { GIVEN: 'given', HOME: folder } });
+            assert.deepStrictEqual(lines, ['/ given home', `${folder} given home`, `${folder} own `]);
+        }, Effect.timeout('5 seconds')),
+    );
+
+    it.effect(
+        'ends what a program started with it, also where that program inherits an input that is no terminal',
+        Effect.fnUntraced(function* () {
+            const error = yield* Effect.flip(runProcess(sh('sleep 30 & echo $!; wait'), { stdin: 'inherit', timeout: '300 millis' }));
+            Assert.hasTag(error, 'ProcessError');
+            assert.isFalse(isAlive(error.stdout.trim()));
+        }),
+    );
+
+    it.effect(
         'leaves a program that takes the signal the time to clean up',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
@@ -159,12 +190,12 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
     );
 
     it.effect(
-        'leaves a program that inherits a terminal its controlling terminal, which password prompts open as /dev/tty',
+        'leaves a program that inherits a terminal its controlling terminal, which password prompts open as /dev/tty, whoever starts it',
         Effect.fnUntraced(function* () {
             const program = [process.execPath, fileURLToPath(new URL('read-terminal.ts', import.meta.url))] as const;
             const terminal = process.platform === 'darwin' ? (['script', '-e', '-q', '/dev/null', ...program] as const) : (['script', '-e', '-q', '-c', yield* Effect.fromResult(CommandLine.join(program)), '/dev/null'] as const);
-            const { lines } = yield* runProcess(terminal, { stdin: Stream.make('typed\n').pipe(Stream.encodeText, Stream.concat(Stream.never)), timeout: '10 seconds' });
-            assert.include(lines, 'read typed');
+            const { lines } = yield* runProcess(terminal, { stdin: Stream.make('first\nsecond\n').pipe(Stream.encodeText, Stream.concat(Stream.never)), timeout: '20 seconds' });
+            assert.includeMembers([...lines], ['run read first', 'yielded read second']);
         }),
     );
 

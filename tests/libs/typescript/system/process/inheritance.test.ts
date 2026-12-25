@@ -1,7 +1,10 @@
+import { layer as nodeSpawner } from '@effect/platform-node/NodeChildProcessSpawner';
+import { layer as nodeFileSystem } from '@effect/platform-node/NodeFileSystem';
+import { layer as nodePath } from '@effect/platform-node/NodePath';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
-import { ProcessTraceContext } from '@rasm/process/trace-context';
-import { Context, Effect, Layer, Option, Record, References, Stream, Tracer } from 'effect';
+import { ProcessInheritance } from '@rasm/process/inheritance';
+import { Context, Effect, Layer, Option, Record, References, Stdio, Stream, Tracer } from 'effect';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess } from 'effect/process';
 
@@ -28,7 +31,7 @@ const context = Effect.map(environment(), ({ TRACEPARENT: traceparent, BAGGAGE: 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-suite(Layer.provideMerge(ProcessTraceContext.layer, layer), { excludeTestServices: true })('ProcessTraceContext', (it) => {
+suite(Layer.provideMerge(ProcessInheritance.layer(), layer), { excludeTestServices: true })('ProcessInheritance', (it) => {
     it.effect.each([
         { name: 'a short unsampled trace ID padded to 32 digits', given: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: '1234567890abcdef', spanId: 'fedcba9876543210', sampled: false })), expected: { traceparent: '00-00000000000000001234567890abcdef-fedcba9876543210-00', baggage: undefined } },
         { name: 'baggage without a parent span', given: BAGGAGE, expected: { traceparent: undefined, baggage: 'tenant=acme' } },
@@ -78,6 +81,26 @@ suite(Layer.provideMerge(ProcessTraceContext.layer, layer), { excludeTestService
             const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'while read -r line; do echo "$line"; done; echo "${TRACEPARENT-none}"'], options);
             const pipeline = stage({ stdin: 'ignore' }).pipe(ChildProcess.pipeTo(stage({ env: { ONLY: '1' } })), ChildProcess.pipeTo(stage({ env: { EXTRA: '1' }, extendEnv: true })));
             assert.deepStrictEqual(yield* printedBy(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL)), `${TRACEPARENT}\nnone\n${TRACEPARENT}\n`);
+        }),
+    );
+});
+
+suite(Layer.empty, { excludeTestServices: true })('process group of a child', (it) => {
+    const answering = (isTerminal: boolean) => Stdio.layerTest({ stdinIsTerminal: Effect.succeed(isTerminal) });
+
+    it.effect.each([
+        { name: 'keeps a child that reads a terminal in the group of its parent, as the terminal stops any other', stdin: 'inherit', stdio: answering(true), isLeader: false },
+        { name: 'keeps it there where the host cannot tell what its input is', stdin: 'inherit', stdio: Layer.empty, isLeader: false },
+        { name: 'keeps it there for any other descriptor, as the host answers for its own input alone', stdin: 2, stdio: answering(false), isLeader: false },
+        { name: 'gives a child that inherits another input a group of its own, which ends with it', stdin: 'inherit', stdio: answering(false), isLeader: true },
+        { name: 'gives a child that reads nothing a group of its own, on a terminal too', stdin: 'ignore', stdio: answering(true), isLeader: true },
+    ] as const)(
+        '$name',
+        Effect.fnUntraced(function* ({ stdin, stdio, isLeader }) {
+            const spawner = Layer.provide(ProcessInheritance.layer({ stdin }), [Layer.provide(nodeSpawner, [nodeFileSystem, nodePath]), stdio]);
+            const printed = yield* printedBy(ChildProcess.make('/bin/sh', ['-c', 'echo $$; ps -o pgid= -p $$'])).pipe(Effect.provide(spawner));
+            const [pid, group] = printed.trim().split(/\s+/v);
+            assert.strictEqual(pid === group, isLeader);
         }),
     );
 });

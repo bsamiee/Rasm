@@ -37,18 +37,18 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
 
 class ProcessError extends ReasonError.tagged<ProcessError>()(
     'ProcessError',
-    { Exited: { code: Schema.Int }, Signaled: { signal: Schema.toType(Signal) }, TimedOut: { after: Schema.Duration } },
-    { severity: { Exited: 'Warn', Signaled: 'Warn', TimedOut: 'Warn' }, fields: { cwd: Schema.optionalKey(Schema.String), stdout: Schema.String, stderr: Schema.String } },
+    { Exited: { code: Schema.Int }, Signaled: { signal: Schema.toType(Signal) }, StartTimedOut: { after: Schema.Duration }, TimedOut: { after: Schema.Duration } },
+    { severity: { Exited: 'Warn', Signaled: 'Warn', StartTimedOut: 'Warn', TimedOut: 'Warn' }, fields: { cwd: Schema.optionalKey(Schema.String), stdout: Schema.String, stderr: Schema.String } },
 ) {
     static override format(reason: ProcessError['reason'], subject: string, _: unknown, { stdout, stderr }: Pick<ProcessError, 'stdout' | 'stderr'>) {
-        const ended = ProcessError.fields.reason.match(reason, { Exited: ({ code }) => `exited ${code}`, Signaled: ({ signal }) => `signaled ${signal}`, TimedOut: ({ after }) => `timed out after ${Duration.format(after)}` });
+        const ended = ProcessError.fields.reason.match(reason, { Exited: ({ code }) => `exited ${code}`, Signaled: ({ signal }) => `signaled ${signal}`, StartTimedOut: ({ after }) => `did not start within ${Duration.format(after)}`, TimedOut: ({ after }) => `timed out after ${Duration.format(after)}` });
         return [`${subject} ${ended}`, ...Option.toArray(Array.findFirst([stderr.trim(), stdout.trim()], String.isNonEmpty))].join(': ');
     }
 
     static attributes({ reason, subject, cwd }: Pick<ProcessError, 'reason'> & Partial<Pick<ProcessError, 'subject' | 'cwd'>>) {
         return {
             ...Record.getSomes({ [ATTR_PROCESS_COMMAND_LINE]: Option.fromUndefinedOr(subject), [ATTR_PROCESS_WORKING_DIRECTORY]: Option.fromUndefinedOr(cwd) }),
-            ...ProcessError.fields.reason.match(reason, { Exited: ({ code }) => ({ [ATTR_PROCESS_EXIT_CODE]: code }), Signaled: ({ signal }) => ({ [ATTR_ERROR_TYPE]: signal }), TimedOut: ({ _tag }) => ({ [ATTR_ERROR_TYPE]: _tag }) }),
+            ...ProcessError.fields.reason.match(reason, { Exited: ({ code }) => ({ [ATTR_PROCESS_EXIT_CODE]: code }), Signaled: ({ signal }) => ({ [ATTR_ERROR_TYPE]: signal }), StartTimedOut: ({ _tag }) => ({ [ATTR_ERROR_TYPE]: _tag }), TimedOut: ({ _tag }) => ({ [ATTR_ERROR_TYPE]: _tag }) }),
         };
     }
 
