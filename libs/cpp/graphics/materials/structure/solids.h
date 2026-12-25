@@ -58,7 +58,8 @@ typedef struct ROLE(finish, 0.2F) material_face {
 } material_face;
 
 typedef struct ROLE(finish, 0.2F) material_zoning {
-    material_layering layers MEANING("Layers the body grew or was poured in, the first grade of their beds scaling the second substance");
+    material_layering layers MEANING("Layers the body grew or was poured in");
+    material_variation grading MEANING("Change of the second substance from bed to bed");
     material_medium second MEANING("Substance dispersed in the body, or the body once it holds air");
     float share PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Mean load of that substance, 1 filling two thirds of the body");
     float skin PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth grown before the first of it came");
@@ -264,7 +265,7 @@ inline auto material_zoning::operator()(const Surface_state held) const -> Surfa
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
         const Strata_point flat = restored(layers, at);
-        const float bed = layers.beds.thickness > 0.0F ? layer(layers.beds, flat, branch(layers.seed, layers.beds.seed)).grade.x : 1.0F;
+        const float bed = layers.beds.thickness > 0.0F ? layers.bed(flat, Gradings::of(grading)).grade.x : 1.0F;
         const float blur = metal::max(at.footprint(), finest * metal::min(reach, cloud));
         return smootherstep(skin, skin + onset, front) * bed * uneven(flat.position() / float3(1.0F + stretch, 1.0F, 1.0F + stretch), cloud, hurst, clouding, blur, branch(seed, 1U));
     };
@@ -401,7 +402,7 @@ PRESET material_clefts material_clefts_quenched = {
 };
 
 PRESET material_zoning material_zoning_agate = {
-    .layers = {.beds = {.contrast = {1.8F, 0.0F, 0.0F, 0.0F}, .coherence = {0.4F, 0.0F, 0.0F, 0.0F}, .thickness = 0.0012F, .variation = 0.9F, .correlation = 0.3F, .extent = 60.0F, .pinching = 0.6F, .gradation = 0.2F, .doublings = 5U}, .inclination = 1.5708F, .curvature = 9.0F},
+    .layers = {.beds = {.thickness = 0.0012F, .variation = 0.9F, .correlation = 0.3F, .extent = 60.0F, .pinching = 0.6F, .gradation = 0.2F, .doublings = 5U}, .inclination = 1.5708F, .curvature = 9.0F}, .grading = {.contrast = 1.8F, .coherence = 0.4F},
     .second = {.absorption = {60.0F, 190.0F, 420.0F}, .scattering = {500.0F, 540.0F, 600.0F}, .ior = 1.54F}, .share = 0.6F, .clouding = 0.8F, .cloud = 0.004F, .stretch = 5.0F, .hurst = 0.6F
 };
 

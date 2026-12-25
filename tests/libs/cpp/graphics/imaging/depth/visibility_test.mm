@@ -17,7 +17,7 @@
 #include "surface.hpp"
 
 extern "C" {
-#include "graphics/imaging/finish/visibility.h"
+#include "graphics/imaging/depth/visibility.h"
 }
 
 namespace imaging {

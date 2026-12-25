@@ -15,7 +15,8 @@ typedef struct ROLE(wear, 0.1F) material_scratches {
     material_strands strokes;
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the strokes");
     float sweep PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the arcs a hand wipes, 0 for straight strokes");
-    simd_float4 splinters COLOR("Color of crushed matter left in a stroke, linear Rec.709, and the share of the stroke it fills");
+    packed_float3 splinters COLOR("Color of crushed matter left in a stroke, linear Rec.709");
+    float filling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stroke that matter fills");
     STAGE
 } material_scratches;
 
@@ -37,7 +38,8 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     float strain PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deviation of a ridge from its line where skin stretches") USUAL(0.0F, 0.0005F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the pressure across a print and between prints");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the grease");
-    simd_float4 color COLOR("Color of the grease, linear Rec.709, and the share of the light it stops");
+    packed_float3 color COLOR("Color of the grease, linear Rec.709");
+    float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it stops");
     uint32_t seed MEANING("Draw of the hands");
     STAGE
 } material_fingerprints;
@@ -60,7 +62,8 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 } material_condensation;
 
 typedef struct ROLE(wear, 0.3F) material_dust {
-    simd_float4 color COLOR("Color of the dust, linear Rec.709, and the share of an open level face it hides");
+    packed_float3 color COLOR("Color of the dust, linear Rec.709");
+    float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of an open level face it hides");
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction away from the pull of gravity, out of the face for a floor and along it for a wall");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
     float gathering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Extra dust a hollow or a corner keeps, as the logarithm of its load");
@@ -78,37 +81,7 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 #include "../../shading/strewing.h"
 
-struct Scattered_place {
-    Dual<2> across;
-    Dual<2> along;
-    float4 draw;
-    float4 form;
-
-    auto turned(const float angle) const -> Scattered_place {
-        const float2 heading = bearing(angle);
-        return {across * heading.x + along * heading.y, along * heading.x - across * heading.y, draw, form};
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PLACES]
-
-template <uint Most, typename State, typename Step>
-static inline auto strewn(const Surface_location at, const float cell, const Steps<Most> layers, const uint seed, const State initial, const Step step) -> State {
-    const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
-    const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
-    return fold(Steps<4U * Most>(4U * layers.count), initial, [&](const uint index, const State held) {
-        const int layer = int(index / 4U);
-        const float2 shift = drawn(int4(0, 0, layer, 1), seed).xy;
-        const float2 corner = metal::floor(float2(x.value, y.value) / cell + shift - 0.5F) + float2(index & 1U, (index >> 1U) & 1U);
-        const float4 draw = drawn(int4(int2(corner), layer, 2), seed);
-        const float2 center = (corner + draw.xy - shift) * cell;
-        return step(Scattered_place{x - center.x, y - center.y, draw, drawn(int4(int2(corner), layer, 3), seed)}, held);
-    });
-}
-
-static inline auto inclination(const Dual<2> height, const Surface_location at) -> float2 { return safe_div(height.slope, float2(metal::length(at.dx), metal::length(at.dy))); }
 
 // --- [COVERS]
 
@@ -133,7 +106,7 @@ static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> S
 inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
     const Strand_sample cut = strokes(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
     const auto worn = held.with<&Surface_state::surface>(roughened(held.surface, cut.spread, held.site)).raised(cut.height);
-    return worn.replaced(beneath(worn.surface, splinters.rgb), splinters.a * cut.coverage(), held.constituent);
+    return worn.replaced(beneath(worn.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
 }
 
 inline auto material_fingerprints::operator()(const Surface_state held) const -> Surface_state {
@@ -158,7 +131,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value);
     });
     const auto grease = matte(held.surface, metal::max(roughness, held.surface.roughness));
-    return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, color.rgb), color.a * pressed, held.constituent);
+    return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
 }
 
 inline auto material_condensation::operator()(const Surface_state held) const -> Surface_state {
@@ -214,12 +187,12 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
 }
 
 inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
-    const auto around = held.surroundings;
     const float pixel = held.site.footprint();
-    const float facing = metal::saturate(metal::dot(metal::normalize(float3(-inclination(held.height, held.site), 1.0F)), float3(up)));
-    const float fallen = metal::mix(1.0F, facing * around.sky.w, settling);
-    const float kept = gathering * metal::saturate(metal::max(-around.convexity.y, 0.0F) * reach + metal::exp(safe_div(held.edge.value, reach, -INFINITY)));
-    const float load = -metal::log(metal::max(1.0F - color.a, FLT_EPSILON)) * fallen * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U)) + safe_div(around.loose.value, grain);
+    const auto [slope, convexity] = held.shape(reach);
+    const float facing = metal::saturate(metal::dot(metal::normalize(float3(-slope, 1.0F)), float3(up)));
+    const float fallen = metal::mix(1.0F, facing * held.surroundings.sky.w, settling);
+    const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(held.edge.value, reach, -INFINITY)));
+    const float load = -metal::log(metal::max(1.0F - hiding, FLT_EPSILON)) * fallen * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U)) + safe_div(held.surroundings.loose.value, grain);
     const auto speck = [&](const float clear, const Strewn<2> place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
         return clear * (1.0F - coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
@@ -229,8 +202,8 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
     });
     const Strand_sample hairs = lint.density > 0.0F ? lint(straight_guide(held.site, 0.0F)) : empty_strands();
     const float open = metal::exp(-load * (1.0F - specks)) * bare * hairs.clear;
-    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(color.rgb, 1.0F), 1.0F), 1.0F - open, held.constituent)
-        .raised(hairs.height + around.loose)
+    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)
+        .raised(hairs.height + held.surroundings.loose)
         .with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - open));
 }
 
@@ -240,17 +213,17 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
 
 PRESET material_scratches material_scratches_keys = {
     .strokes = {.length = 0.03F, .length_spread = 2.0F, .width = 0.00004F, .width_spread = 1.6F, .depth = -0.000004F, .depth_spread = 1.6F, .curvature_spread = 6.0F, .orientation_spread = 1.1F, .density = 0.05F, .density_spread = 2.0F, .taper = 0.8F, .displaced = 0.3F, .seed = 1U},
-    .splinters = {0.9F, 0.9F, 0.9F, 0.55F}
+    .splinters = {0.9F, 0.9F, 0.9F}, .filling = 0.55F
 };
 
 PRESET material_scratches material_scratches_wiping = {
     .strokes = {.length = 0.05F, .length_spread = 1.5F, .width = 0.000012F, .width_spread = 1.0F, .depth = -0.0000006F, .depth_spread = 1.0F, .curvature_spread = 1.0F, .orientation_spread = 0.12F, .density = 0.12F, .density_spread = 2.0F, .taper = 1.0F, .displaced = 0.2F, .seed = 2U},
     .direction = 0.4F,
     .sweep = 0.3F,
-    .splinters = {0.9F, 0.9F, 0.9F, 0.15F}
+    .splinters = {0.9F, 0.9F, 0.9F}, .filling = 0.15F
 };
 
-PRESET material_fingerprints material_fingerprints_hand = {.extent = {0.015F, 0.021F}, .ridge = 0.00048F, .spacing = 0.034F, .share = 0.55F, .direction = 1.5708F, .disorder = 0.5F, .slide = 0.3F, .core = 0.12F, .stem = 0.005F, .slant = 0.245F, .arch = 0.35F, .arched = -0.75F, .looped = -0.35F, .margin = 0.24F, .strain = 0.0002F, .unevenness = 0.25F, .roughness = 0.42F, .color = {0.75F, 0.72F, 0.66F, 0.1F}, .seed = 3U};
+PRESET material_fingerprints material_fingerprints_hand = {.extent = {0.015F, 0.021F}, .ridge = 0.00048F, .spacing = 0.034F, .share = 0.55F, .direction = 1.5708F, .disorder = 0.5F, .slide = 0.3F, .core = 0.12F, .stem = 0.005F, .slant = 0.245F, .arch = 0.35F, .arched = -0.75F, .looped = -0.35F, .margin = 0.24F, .strain = 0.0002F, .unevenness = 0.25F, .roughness = 0.42F, .color = {0.75F, 0.72F, 0.66F}, .hiding = 0.1F, .seed = 3U};
 
 PRESET material_condensation material_condensation_cold_bottle = {.largest = 0.0042F, .grades = 6U, .coverage = 0.55F, .contact = 1.15F, .unevenness = 0.11F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.045F, .run_share = 0.45F, .run_length = 0.12F, .tail = 1.7F, .meander = 0.2F, .seed = 4U};
 
@@ -259,7 +232,7 @@ PRESET material_condensation material_condensation_breath = {.largest = 0.0003F,
 PRESET material_condensation material_condensation_rain = {.largest = 0.007F, .grades = 4U, .coverage = 0.2F, .contact = 0.95F, .unevenness = 0.15F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.06F, .run_share = 0.35F, .run_length = 0.25F, .tail = 1.7F, .meander = 0.2F, .seed = 6U};
 
 PRESET material_dust material_dust_household = {
-    .color = {0.33F, 0.29F, 0.25F, 0.14F},
+    .color = {0.33F, 0.29F, 0.25F}, .hiding = 0.14F,
     .up = {0.0F, 0.0F, 1.0F},
     .settling = 0.8F,
     .gathering = 1.6F,

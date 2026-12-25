@@ -1,5 +1,6 @@
 #include "graphics/imaging/color/aces.h"
 #include "graphics/imaging/color/composite.h"
+#include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/keying.h"
@@ -7,6 +8,7 @@
 #include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
+#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
@@ -56,6 +58,8 @@ INSTANTIATE_STEP(aces);
 INSTANTIATE_STEP(chroma_key);
 INSTANTIATE_STEP(threshold_matte);
 INSTANTIATE_STEP(color_fill);
+INSTANTIATE_STEP(quantized);
+INSTANTIATE_STEP(halftone);
 INSTANTIATE_TONE_CURVE(tone_curve_peak, Tone_curve_peak_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_reinhard, Tone_curve_parameters);

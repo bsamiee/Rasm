@@ -7,6 +7,7 @@
 #include <stdint.h>
 #endif
 
+#include "../imaging/procedural/patterns.h"
 #include "../shading/noise.h"
 #include "../shading/parameter.h"
 
@@ -23,10 +24,8 @@ typedef struct shader_color_point {
 } shader_color_point;
 
 typedef struct shader_color_field {
-    float falloff PARAMETER(parameter_unit_one, 0.0F, 64.0F, "How fast a color gives way, per squared height");
-    float grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Noise against banding, in steps of an 8-bit display");
+    Color_field_layer layer;
     uint32_t points PARAMETER(parameter_unit_one, 0.0F, shader_most_color_points, "Points read after the record, one color each");
-    uint32_t seed;
 } shader_color_field;
 
 // --- [ORNAMENT]
@@ -165,7 +164,7 @@ typedef struct shader_ridges {
     float crest_gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the sky along a crest") USUAL(0.0F, 1.0F);
 } shader_ridges;
 
-static_assert(sizeof(shader_color_point) == 8U && sizeof(shader_color_field) == 16U && alignof(shader_color_field) == 4U);
+static_assert(sizeof(shader_color_point) == 8U && sizeof(shader_color_field) == 28U && alignof(shader_color_field) == 4U);
 static_assert(sizeof(shader_girih) == 28U && sizeof(shader_truchet) == 40U && sizeof(shader_hex_wave) == 16U && sizeof(shader_hex_pulse) == 28U);
 static_assert(sizeof(shader_studio) == 40U && sizeof(shader_aurora) == 84U && alignof(shader_aurora) == 4U);
 static_assert(sizeof(shader_silk) == 88U && alignof(shader_silk) == 4U && sizeof(shader_threads) == 72U && sizeof(shader_ridges) == 56U);

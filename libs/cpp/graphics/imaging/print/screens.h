@@ -47,6 +47,7 @@ typedef struct Print_screen {
     float curvature PARAMETER(parameter_unit_per_meter, -1000.0F, 1000.0F, "Bend of the rows, 0 for straight ones. Large values close them into rings");
     float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Shift of a row from the darkest tone to the lightest, which engraves form into lines");
     float tool PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Radius of the knife or gouge that rounds a hand-cut edge");
+    metal_spot_function_code dot MEANING("Outline of a dot where no threshold tile is given");
 } Print_screen;
 
 typedef struct Plate_diffusion {
@@ -75,10 +76,10 @@ typedef struct Print_raster {
 
 static_assert(sizeof(Screen_spot) == 12U && alignof(Screen_spot) == 4U);
 static_assert(sizeof(Screen_grain) == 20U && alignof(Screen_grain) == 4U);
-static_assert(sizeof(Print_screen) == 32U && alignof(Print_screen) == 4U);
+static_assert(sizeof(Print_screen) == 36U && alignof(Print_screen) == 4U);
 static_assert(sizeof(Plate_diffusion) == 20U && alignof(Plate_diffusion) == 4U);
 static_assert(sizeof(Print_raster) == 60U && alignof(Print_raster) == 4U);
-static_assert(__builtin_offsetof(Print_screen, phase) == 8U && __builtin_offsetof(Print_screen, tool) == 28U);
+static_assert(__builtin_offsetof(Print_screen, phase) == 8U && __builtin_offsetof(Print_screen, dot) == 32U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
 
 // --- [SCREENS]
@@ -141,6 +142,12 @@ static inline auto screen_place(const Print_screen screen, const float2 point, c
 
 // --- [EDGES]
 
+static inline auto drawn_order(const metal_spot_function_code dot, const float2 cell) -> float3 {
+    constexpr float reach = 0x1p-7F;
+    const auto order = [&](const float2 at) { return spot_threshold(dot, at); };
+    return float3(order(cell), central_difference(order, cell, reach) / (2.0F * reach));
+}
+
 static inline auto dot_perimeter(const float tone) -> float {
     const float share = metal::min(tone, 1.0F - tone);
     return 2.0F * metal::sqrt(M_PI_F * metal::max(share, 0.0F));
@@ -161,24 +168,30 @@ static inline auto held_tone(const Print_screen screen, const float2 cell, const
 
 template <typename Threshold>
 static inline auto screened_edge(const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field) -> float {
-    const Screen_place place = screen_place(screen, point, tone);
-    const float frequency = screen.ruling / meters_per_inch;
-    const float resolved = screen_resolved(frequency * texel);
+    const float cells = screen.ruling / meters_per_inch * texel;
+    const float resolved = screen_resolved(cells);
+    const float mean = 0.5F - tone.level;
     const auto edge = [&] {
-        const float pitch = 1.0F / (frequency * texel);
+        const Screen_place place = screen_place(screen, point, tone);
+        const float pitch = 1.0F / cells;
         const float held = held_tone(screen, place.cell, tone.level, field);
         const float3 order = threshold(place.cell);
         const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
         const float distance = metal::clamp(safe_div(order.x - held, slope, metal::copysign(pitch, order.x - held)), -pitch, pitch);
         return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : distance;
     };
-    const float mean = 0.5F - tone.level;
-    return resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
+    const auto cut = [&] {
+        const float reach = metal::max(screen.tool / texel, 0.5F);
+        return mean / metal::max(metal::length(tone.slope) * texel, metal::max(metal::abs(mean) / reach, FLT_MIN));
+    };
+    return cells <= 0.0F ? cut() : resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
 }
 
-static inline auto cut_edge(const Plate_tone tone, const float reach) -> float {
-    const float rise = 0.5F - tone.level;
-    return rise / metal::max(metal::length(tone.slope), metal::max(metal::abs(rise) / reach, FLT_MIN));
+static inline auto screened_coverage(const Print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {
+    const float cells = screen.ruling / meters_per_inch * texel;
+    const float tone = 0.5F - edge;
+    const float mean = metal::saturate(tone + gained / texel * cells * dot_perimeter(metal::saturate(tone)));
+    return metal::mix(mean, field_coverage(inside, band), screen_resolved(cells));
 }
 
 // --- [MARKS]

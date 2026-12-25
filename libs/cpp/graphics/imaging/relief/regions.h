@@ -52,21 +52,15 @@ typedef struct Region_stock {
     Relief_domain domain;
     packed_float3 spread MEANING("Standard deviation in meters of where each region was cut from");
     float turn PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Standard deviation of each region's turn in the stock");
+    float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope each region was laid with") USUAL(0.0F, 0.03F);
+    float rise PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of how far each region stands proud") USUAL(0.0F, 0.003F);
     uint32_t seed MEANING("Draw of the stock");
 } Region_stock;
-
-typedef struct Region_variation {
-    packed_float3 density MEANING("Standard deviation of the natural logarithm of color, by channel");
-    float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of slope") USUAL(0.0F, 0.03F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of height") USUAL(0.0F, 0.003F);
-    uint32_t seed MEANING("Draw of the regions");
-} Region_variation;
 
 static_assert(sizeof(Region_rule) == 40U && alignof(Region_rule) == 4U);
 static_assert(sizeof(Region_tally) == 8U && alignof(Region_tally) == 4U);
 static_assert(sizeof(Region_link) == 12U && alignof(Region_link) == 4U);
 static_assert(sizeof(Region_piece) == 68U && alignof(Region_piece) == 4U);
 static_assert(sizeof(Region) == 36U && alignof(Region) == 4U);
-static_assert(sizeof(Region_stock) == 36U && alignof(Region_stock) == 4U);
-static_assert(sizeof(Region_variation) == 24U && alignof(Region_variation) == 4U);
+static_assert(sizeof(Region_stock) == 44U && alignof(Region_stock) == 4U);
 static_assert(__builtin_offsetof(Region, area) == 24U && __builtin_offsetof(Region, key) == 28U);

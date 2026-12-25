@@ -2,6 +2,10 @@
 
 #include <stddef.h>
 
+#include "../imaging/relief/conversion.h"
+#include "../imaging/relief/exposure.h"
+#include "../imaging/relief/regions.h"
+#include "../imaging/relief/transport.h"
 #include "../imaging/relief/weathering.h"
 #include "../scheduling/pace.h"
 #include "../shading/parameter.h"
@@ -171,21 +175,58 @@ typedef struct material_domain {
     float feather MEANING("Meters the surfaces blend over along that cut");
 } material_domain;
 
-typedef struct material_environment {
-    void* _Nullable sky MEANING("Bent normal and visibility of the sky, null to measure them within sky_radius");
-    void* _Nullable curvature MEANING("Largest and smallest convexity in 1/m, null to measure them within curvature_radius");
-    void* _Nullable ground MEANING("Bed, loose matter and water in meters, null to erode the surface by weathering");
+typedef struct material_grouping {
+    material_property property MEANING("Property whose connected areas become regions");
+    uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of that property");
+    float low MEANING("Least value inside a region");
+    float high MEANING("Greatest value inside a region");
+    float step MEANING("Greatest difference between joined neighbors, 0 for no limit");
+    uint32_t diagonal MEANING("1 to join texels that touch at a corner");
+    uint32_t capacity MEANING("Most regions, 0 for one in every 16 texels. Texels of later ones lie in none");
+} material_grouping;
+
+typedef struct material_outline {
+    void* _Nullable mask MEANING("Picture of drawn units, as slabs, cobbles or letters, in the size of the domain");
+    uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the mask");
+    float level PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Coverage at the edge, 0 for one half");
+    uint32_t diagonal MEANING("1 to join texels that touch at a corner");
+    uint32_t capacity MEANING("Most units, 0 for one in every 16 texels");
+    Region_stock stock MEANING("Where in the raw block each unit is cut from, and how it is laid");
+} material_outline;
+
+typedef struct material_wash {
+    material_property property MEANING("What water carries off, as oxide or deposit, taken from the surface the relief passes read");
+    uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of that property");
+    Relief_downslope slope;
+    Relief_transport path;
+} material_wash;
+
+typedef struct material_given {
+    void* _Nullable relief MEANING("Heights in meters the first stage starts from. A program without stages bakes them as they are");
+    void* _Nullable normals MEANING("Normal map, y up, to find those heights from where relief is null");
+    void* _Nullable sky MEANING("Bent normal and visibility of the sky");
+    void* _Nullable curvature MEANING("Largest and smallest convexity in 1/m at every size");
+    void* _Nullable ground MEANING("Bed, loose matter and water in meters");
     void* _Nullable runoff MEANING("Direction and amount of water leaving a texel");
     void* _Nullable regions MEANING("Integer texture naming the region of each texel");
     void* _Nullable hardness MEANING("Resistance to erosion from 0 to 1, null for a surface that wears freely");
     void* _Nullable supply MEANING("Share of the rain and of the falling matter each texel receives, null for all of it");
-    const Relief_weathering* _Nullable weathering MEANING("Rates of erosion and deposition, null for a sheltered surface");
-    uint32_t weathering_steps MEANING("Texels water travels at each scale");
-    float sky_radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance at which relief still hides the sky, 0 for an open one");
-    float curvature_radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the features convexity describes, 0 for a flat surface");
-    uint32_t sky_slices MEANING("Directions the horizon is searched in");
-    uint32_t sky_steps MEANING("Distances searched along each direction");
+} material_given;
+
+typedef struct material_passes {
+    const Relief_relaxation* _Nullable relaxation MEANING("Passes over the heights found from normals, null for 8 of 0.8");
+    const Relief_exposure* _Nullable exposure MEANING("Search for the sky, null for an open one. A radius of 0 is a sixteenth of the shorter side, counts of 0 are 8");
+    const Relief_weathering* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
+    const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
+    const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
+    const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");
+    float finest PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the finest features weathering tells apart, followed by three sizes of 4 times the last each, 0 for a flat surface");
     uint32_t reserved;
+} material_passes;
+
+typedef struct material_environment {
+    material_given given MEANING("What the caller holds already. A picture given takes the place of its pass");
+    material_passes passes MEANING("What the bake finds from the relief. Every domain in these records is that of the bake");
 } material_environment;
 
 typedef struct material_plane {

@@ -179,14 +179,15 @@ static inline auto placed(const metal::vec<float, L> point, const float width) -
 template <typename Location>
 static inline auto placed(const Location at) -> decltype(placed(at.point, {at.dx, at.dy})) { return placed(at.point, {at.dx, at.dy}); }
 
+template <int Rank>
+static inline auto placed_within(const float4 point, const metal::float2x2 pixel) {
+    const auto lanes = [](const float4 wide) { return lanes_of<Place<Rank, 2>::lanes, float>([&](const int axis) { return axis < Rank ? wide[axis] : 0.0F; }); };
+    return placed_at<Rank, true>(lanes(point), {lanes(float4(pixel[0], 0.0F, 0.0F)), lanes(float4(pixel[1], 0.0F, 0.0F))});
+}
+
 template <typename Then>
 [[gnu::always_inline]] static inline auto placed(const float4 point, const int rank, const metal::float2x2 pixel, const Then then) {
-    const auto within = [&](const auto known) {
-        constexpr int Rank = decltype(known)::value;
-        const auto lanes = [](const float4 wide) { return lanes_of<(Rank > 1 ? Rank : 2), float>([&](const int axis) { return axis < Rank ? wide[axis] : 0.0F; }); };
-        return then(placed_at<Rank, true>(lanes(point), {lanes(float4(pixel[0], 0.0F, 0.0F)), lanes(float4(pixel[1], 0.0F, 0.0F))}));
-    };
-    return rank < 2 ? within(metal::integral_constant<int, 1>{}) : rank == 2 ? within(metal::integral_constant<int, 2>{}) : rank == 3 ? within(metal::integral_constant<int, 3>{}) : within(metal::integral_constant<int, 4>{});
+    return chosen<1, 2, 3, 4>(metal::max(rank, 1), [&](const auto known) { return then(placed_within<decltype(known)::value>(point, pixel)); });
 }
 
 // --- [PROFILES]

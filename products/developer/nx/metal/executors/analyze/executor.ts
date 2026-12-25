@@ -20,6 +20,8 @@ const PREAMBLE = /^(?:In file included from [^\n]*|\d+ (?:error|warning)s? (?:an
 const LOCATED = /^[^\s:][^\n:]*(?=:\d+:\d+: )/gmv;
 const DIAGNOSTIC = /^(?=[^\n\r:\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): )/mv;
 const AIR = ['-S', '-emit-llvm', '-fno-finite-loops', '-gline-tables-only', '-o', '-'] as const;
+const ANALYSIS = ['--analyze', '-D__metal_clamp(value,least,most,...)=__metal_##__VA_OPT__(f)##min(__metal_##__VA_OPT__(f)##max(value,least __VA_OPT__(,) __VA_ARGS__),most __VA_OPT__(,) __VA_ARGS__)'] as const;
+const DEEP_STACK = ['sh', '-c', 'ulimit -s "$(ulimit -H -s)" && exec "$@"', 'sh'] as const;
 const MODULE = 'textures';
 const MODULE_MAP = join(dirname(findPackageJSON(import.meta.url) ?? ''), 'executors', 'analyze', MODULE, 'module.modulemap');
 const INSPECTION = hashFile(fileURLToPath(import.meta.resolve('#/executors/analyze/air')));
@@ -90,7 +92,7 @@ const analyze = executor.batch(
             const [busy = 0] = loadavg();
             const jobs = Number.clamp(Math.floor(availableParallelism() - busy), { minimum: 1, maximum: parallel });
             const each = { concurrency: jobs } as const;
-            const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof run>[1]) => run(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, ...options });
+            const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof run>[1]) => run([...DEEP_STACK, 'nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, ...options });
 
             // --- [SELECTION]
 
@@ -161,7 +163,7 @@ const analyze = executor.batch(
                 });
             });
             const known = yield* Effect.forEach(chosen, (shader) => {
-                const key = hashObject([machine, INSPECTION, AIR, shader.compiler, shader.instructions]);
+                const key = hashObject([machine, INSPECTION, AIR, ANALYSIS, shader.compiler, shader.instructions]);
                 return Effect.map(recall(shader.unit, key), (findings) => ({ ...shader, key, findings }));
             });
             const [changed, unchanged] = Array.partition(known, ({ findings, ...shader }) => Option.match(findings, { onNone: () => Result.succeed(shader), onSome: (held) => Result.fail({ ...shader, findings: held }) }));
@@ -204,7 +206,7 @@ const analyze = executor.batch(
                     const rule = join(scratch, `${index}.d`);
                     const compiled = yield* xcrun([...compiler, ...(modules.get(config) ?? []), '-MMD', '-MF', rule, ...AIR], { accepts: exited });
                     const refused = [...diagnosed(root, compiled), ...(failed(compiled) ? [] : yield* inspected(unit, instructions, compiled.stdout))];
-                    const findings = refused.length > 0 ? refused : diagnosed(root, yield* xcrun([...compiler, '--analyze'], { accepts: exited }));
+                    const findings = refused.length > 0 ? refused : diagnosed(root, yield* xcrun([...compiler, ...ANALYSIS], { accepts: exited }));
                     yield* record({ ...shader, name: unit, started, rule }, findings);
                     return { ...shader, findings };
                 }),

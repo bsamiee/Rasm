@@ -11,8 +11,9 @@ enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_constituent {
-    simd_float4 color COLOR("Color light leaves with, linear Rec.709");
-    simd_float4 radius MEANING("Mean free path per channel in meters, and the share of light that scatters inside");
+    packed_float3 color COLOR("Color light leaves with, linear Rec.709");
+    packed_float3 free_path PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean free path per channel");
+    float scattering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that scatters inside");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the constituent takes under the finish of its host");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of its surface");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the constituent that conducts");
@@ -470,13 +471,19 @@ static inline auto fractures(const material_fractures& set, const Surface_locati
 
 static inline auto mingled(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
     const auto mixed = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
-    const auto absorbed = [](const float4 color) { return metal::log(metal::max(color, FLT_MIN)); };
-    return {metal::exp(mixed(absorbed(first.color), absorbed(second.color))), mixed(first.radius, second.radius), mixed(first.roughness, second.roughness), mixed(first.ior, second.ior), mixed(first.metalness, second.metalness), mixed(first.relief, second.relief)};
+    const auto absorbed = [](const float3 color) { return metal::log(metal::max(color, FLT_MIN)); };
+    return {.color = metal::exp(mixed(absorbed(first.color), absorbed(second.color))),
+        .free_path = mixed(float3(first.free_path), float3(second.free_path)),
+        .scattering = mixed(first.scattering, second.scattering),
+        .roughness = mixed(first.roughness, second.roughness),
+        .ior = mixed(first.ior, second.ior),
+        .metalness = mixed(first.metalness, second.metalness),
+        .relief = mixed(first.relief, second.relief)};
 }
 
 static inline auto surfaced(const material_constituent made, const metal_surface_properties surface = dielectric_surface()) -> metal_surface_properties {
     return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::roughness, &metal_surface_properties::ior>(
-        surface, float4(made.color.rgb, 1.0F), float4(made.color.rgb, made.metalness), float4(made.color.rgb, made.radius.a), float4(made.radius.rgb, 0.0F), made.roughness, made.ior);
+        surface, float4(made.color, 1.0F), float4(made.color, made.metalness), float4(made.color, made.scattering), float4(made.free_path, 0.0F), made.roughness, made.ior);
 }
 
 static inline auto filled(const material_fractures& set, const Fractured& found) -> Filled {

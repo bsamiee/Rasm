@@ -25,9 +25,9 @@ add_executable(
     filters/morphology_test.mm
     filters/outlines_test.mm
     filters/neural_network_test.mm
-    finish/drafting_test.mm
-    finish/reprojection_test.mm
-    finish/visibility_test.mm
+    print/drafting_test.mm
+    depth/reprojection_test.mm
+    depth/visibility_test.mm
     lens/bloom_test.mm
     lens/defocus_test.mm
     lens/flares_test.mm
@@ -47,7 +47,7 @@ add_executable(
     relief/transport_test.mm
     relief/weathering_test.mm
 )
-target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES finish/surface.hpp relief/passes.hpp)
+target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES depth/surface.hpp relief/passes.hpp)
 target_link_libraries(rasm-imaging-shader-tests PRIVATE rasm-test-metal rasm-imaging-shaders rasm-shading magic_enum::magic_enum)
 set(precompiled_headers
     Metal/MTLPixelFormat.h

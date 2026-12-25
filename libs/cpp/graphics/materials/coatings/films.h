@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/pigment.h"
+#include "../../shading/strewing.h"
 #include "../weathering/handling.h"
 #include "strokes.h"
 #include "../../shading/primitives.h"
@@ -203,16 +204,14 @@ static inline auto filmed(const material_film film, const Pigment layer, const S
 
 inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Rim {
     const float ragged = unit_fields(at, radius, brownian, branch(seed, 1U))[0].value / farthest_deviation;
-    return strewn(at, spacing, Steps<1U>(), seed, Rim{}, [&](const Scattered_place place, const Rim held) {
-        const auto raised = [&] {
-            const float size = metal::exp2(-spread * place.form.x);
-            const float extent = metal::min(radius * size, 0.5F * spacing);
-            const Dual<2> distance = length(place.across, place.along);
-            const Dual<2> dome = max(1.0F - distance * distance * (1.0F / (extent * extent)), 0.0F);
-            const Dual<2> open = distance - extent * mouth * (0.5F + 0.5F * place.form.y) * (1.0F + ragged);
-            return Rim{place.form.z < burst ? min(held.inside, open) : held.inside, max(held.lift, dome * dome * (rise * size))};
-        };
-        return place.draw.z < share ? raised() : held;
+    const auto lifted = [&](const Rim held, const Strewn<2> place) {
+        const Dual<2> distance = length(place.local);
+        const Dual<2> dome = max(1.0F - distance * distance, 0.0F);
+        const Dual<2> open = (distance - mouth * (0.5F + 0.5F * place.draw.y) * (1.0F + ragged)) * place.radius;
+        return Rim{place.draw.z < burst ? min(held.inside, open) : held.inside, max(held.lift, dome * dome * (rise * place.radius / radius))};
+    };
+    return strewn<2>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Rim{}, lifted, [](const Rim before, const Rim found, const Strewn_level level) {
+        return Rim{min(before.inside, found.inside), before.lift + found.lift * level.seen};
     });
 }
 

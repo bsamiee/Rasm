@@ -43,11 +43,11 @@ constexpr constant float taper_start = 0.6F;
         const float reach = 0.5F * layer.length;
         const float2 extent(reach, record.following > 0.0F ? reach : 0.5F * layer.width);
         const uint2 beside = metal::min(uint2((extent + 1.0F) / pitch + 0.5F * layer.jitter + 0.5F), uint2(hatch_most_across, hatch_most_down) / 2U);
-        const uint2 window = 2U * beside + 1U;
+        const int2 window = 2 * int2(beside) + 1;
         const int2 first = int2(metal::floor(lattice * at / pitch)) - int2(beside);
         const float width = layer.width * metal::smoothstep(0.0F, 1.0F, (darkness - layer.onset) / metal::max(layer.softness, FLT_EPSILON));
-        return fold(Steps<hatch_most_across * hatch_most_down>(window.x * window.y), bare, [&](const uint index, const float held) {
-            const int2 cell = first + int2(index % window.x, index / window.x);
+        return fold(Steps<hatch_most_across * hatch_most_down>(uint(window.x * window.y)), bare, [&](const uint index, const float held) {
+            const int2 cell = first + int2(int(index) % window.x, int(index) / window.x);
             const float4 draws = unit_draws(cell, field);
             const float2 origin = metal::transpose(lattice) * ((float2(cell) + 0.5F + layer.jitter * (draws.xy - 0.5F)) * pitch);
             const float2 offset = at - origin;

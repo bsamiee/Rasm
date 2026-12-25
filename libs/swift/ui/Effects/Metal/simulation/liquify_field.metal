@@ -18,7 +18,7 @@ constexpr constant uint liquify_most_strokes = 1U << 16U;
 }
 
 [[kernel]] void field_liquify_render(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::write> displaced [[texture(1)]],
+    metal::texture2d<float, metal::access::write> held [[texture(1)]],
     metal::texture2d<float, metal::access::read> displacement [[texture(2)]],
     metal::texture2d<float, metal::access::sample> source [[texture(3)]],
     const device Brush_stroke* const strokes [[buffer(0)]],
@@ -49,6 +49,6 @@ constexpr constant uint liquify_most_strokes = 1U << 16U;
         return metal::mix(metal::mix(upper_left.xy, upper_right.xy, phase.x), metal::mix(lower_left.xy, lower_right.xy, phase.x), phase.y);
     };
     const float2 history = metal::all(start == p) ? displacement.read(gid).xy : interpolated();
-    displaced.write(float4(start - p + history, 0.0F, 1.0F), gid);
+    held.write(float4(start - p + history, 0.0F, 1.0F), gid);
     output.write(source.sample(linear, mirrored(start + history)), gid);
 }

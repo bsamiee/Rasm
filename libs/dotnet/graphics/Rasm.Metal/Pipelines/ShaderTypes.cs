@@ -270,7 +270,7 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(Finishing.Antialiasing.Search), nameof(Antialias.search), Use = nameof(UnsignedCount))]
     internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
 
-    internal static partial metal_light_leak_parameters Parameters(this LightLeak source, float angle, float time, float exposure);
+    internal static partial Light_leak Parameters(this LightLeak source, Vector3 color, float angle, float time, float exposure);
 
     internal static partial Engraving Parameters(this Finishing.Engraving source, uint relief);
 

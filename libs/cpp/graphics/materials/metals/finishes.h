@@ -51,7 +51,7 @@ typedef struct material_abrasion {
 } material_abrasion;
 
 typedef struct material_lay {
-    simd_float2 center MEANING("Middle of a round lay in meters");
+    packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of a round lay") USUAL(-1.0F, 1.0F);
     material_undulation waver MEANING("Sideways stray of the path from its line, its waves measured across and along the feed");
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the strokes or of the feed");
     float sweep PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Radius of the arcs a rotating cutter leaves, 0 stroking straight") USUAL(0.0F, 0.1F);
@@ -142,7 +142,7 @@ static inline auto tool_path(const material_lay lay, const Surface_location at, 
         const uint key = branch(field, as_type<uint>(int(lane)));
         const float2 heading = bearing(lay.angle);
         const float2 middle = lay.sweep * unit_draws(pcg(uint3(key, 0U, 0U))).x * heading + lay.pitch * (lane + 0.5F) * float2(-heading.y, heading.x);
-        return {swept_guide(Surface_location{at.point - float3(middle, 0.0F), at.dx, at.dy}, lay.angle, lay.sweep), leaning(middle, key), key};
+        return {swept_guide(Surface_location{at.point - float3(middle, 0.0F), at.dx, at.dy}, lay.angle - M_PI_2_F, lay.sweep), leaning(middle, key), key};
     };
     const Tool_path path = lay.spot > 0.0F ? (lay.pitch > 0.0F ? spotted() : Tool_path{round_guide(at, lay.center), Dual<2>(0.0F), field}) : lay.sweep > 0.0F ? laned() : Tool_path{feed, Dual<2>(0.0F), field};
     return {path.guide.steered(undulating(feed, lay.waver, branch(path.key, 2U))), path.level, path.key};
@@ -238,7 +238,7 @@ static inline auto abraded(const material_abrasion abrasion, const Tool_path pat
         grooves.curvature_spread /= scale;
         grooves.density *= metal::powr(abrasion.abundance, float(grade));
         grooves.seed = pcg(uint3(grooves.seed, path.key, grade)).x;
-        const Strand_sample marks = grooves(path.guide);
+        const Strand_sample marks = grooves.drawn<uint(material_strand_candidates) / uint(material_abrasion_grades)>(path.guide);
         return sum + Tooled_relief{marks.height * press, marks.spread * (press * press)};
     });
 }

@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/finish/visibility.h"
+#include "graphics/imaging/depth/visibility.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/visibility.h"

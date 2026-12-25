@@ -82,6 +82,7 @@ const plugin = Plugin({
                     headers: searched.map((at) => posix.join(escapeGlob(at), !owned.has(at) && owned.values().some((held) => NxWorkspace.isContained(posix.relative(at, held))) ? '' : '**', HEADERS)),
                 };
             });
+        const empty = libraries.filter(({ units }) => units.length === 0).map(({ name }) => `${name}: applies MetalShaderPlugin and holds no shader to check`);
         const loose = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))];
         const groups = [...libraries, { name: undefined, root: undefined, units: loose, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...loose.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => units.length > 0);
         const redirected = INCLUDE_ENVIRONMENT.some((name) => Option.isSome(context.env(name)));
@@ -127,7 +128,7 @@ const plugin = Plugin({
             );
             return {
                 projects,
-                warnings,
+                warnings: [...warnings, ...empty],
                 sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestSources)],
                 listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
                 installed: reader.installed,

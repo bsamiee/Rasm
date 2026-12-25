@@ -14,16 +14,19 @@ enum { material_granule_colors = 3, material_scuff_kinds = 2, material_clouding_
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 0.1F) material_polymer {
-    simd_float4 color COLOR("Color of the filled body, linear Rec.709, and the share of light that scatters inside it");
-    simd_float4 radius MEANING("Mean free path of that light per channel in meters");
-    simd_float4 tint COLOR("Color light reaches after the depth, linear Rec.709, and the share of light that crosses the body");
-    simd_float4 cloudiness MEANING("Scattering of that light per channel over the depth");
+    packed_float3 color COLOR("Color of the filled body, linear Rec.709");
+    float scattered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that scatters inside that body");
+    packed_float3 radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean free path of that light per channel") USUAL(0.0003F, 0.005F);
+    packed_float3 tint COLOR("Color light reaches after the depth, linear Rec.709");
+    float clearness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that crosses the body");
+    packed_float3 cloudiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Scattering of that light per channel over the depth");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance inside the body after which light has the tint, 0 for a body too clear to measure");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number") USUAL(0.0F, 0.04F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Index of refraction") USUAL(1.4F, 1.6F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness a polished mold leaves");
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as fillers and crystallites below the face scatter it");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
+    float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the body's falloff, as fillers at a matte face turn light back");
     STAGE
 } material_polymer;
 
@@ -75,7 +78,8 @@ typedef struct ROLE(finish, 0.1F) material_bosses {
 
 typedef struct ROLE(finish, 0.2F) material_tread {
     packed_float2 width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Widths grooves alternate between") USUAL(0.002F, 0.015F);
-    packed_float2 notch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the slot cut outward at each corner of a zigzag, and its length past the groove, 0 for none");
+    float notch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the slot cut outward at each corner of a zigzag, 0 for none");
+    float notch_length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of that slot past the groove");
     float pitch PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance between grooves") USUAL(0.02F, 0.12F);
     float period PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Length of a zigzag");
     float swing PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Largest departure of a zigzag from its line, 0 for a rib");
@@ -96,6 +100,7 @@ typedef struct ROLE(finish, 0.2F) material_molding {
     float parting PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between parting lines of the mold, 0 for none");
     float flash PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Mean height of the plastic squeezed into a parting line");
     float torn PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of that height along the line, 0 where it was trimmed");
+    float straying PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Distance over which a stalled front or a torn line wanders, over the surge or the gap") USUAL(4.0F, 16.0F);
     float mismatch PARAMETER(parameter_unit_meter, -0.005F, 0.005F, "Step between the two halves");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the line") USUAL(0.00005F, 0.0005F);
     uint32_t seed MEANING("Draw of the shot");
@@ -115,9 +120,14 @@ typedef struct ROLE(finish, 0.02F) material_printing {
     STAGE
 } material_printing;
 
+typedef struct material_granule {
+    packed_float3 color COLOR("Color of a granule, linear Rec.709");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the granules that have it, the body keeping the rest");
+} material_granule;
+
 typedef struct ROLE(finish, 0.1F) material_granules {
     material_creases bed MEANING("Network of the pressed granules, none at a steepness of 0");
-    simd_float4 colors COLOR("Colors of granules, linear Rec.709, and the share each takes, the body keeping the rest")[material_granule_colors];
+    material_granule kinds MEANING("Granules mixed into those of the body")[material_granule_colors];
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between granules") USUAL(0.0F, 0.3F);
     float mottling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between patches of the floor") USUAL(0.0F, 0.2F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a patch, 0 for an even mix") USUAL(0.05F, 0.5F);
@@ -126,7 +136,8 @@ typedef struct ROLE(finish, 0.1F) material_granules {
 } material_granules;
 
 typedef struct ROLE(wear, 0.2F) material_clouding {
-    simd_float4 color COLOR("Color of the wax, sulfur or crushed plastic on the face, linear Rec.709, and the share of the body it hides, 0 changing the shine alone");
+    packed_float3 color COLOR("Color of the wax, sulfur or crushed plastic on the face, linear Rec.709");
+    float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body it hides, 0 changing the shine alone");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the clouded face");
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the face it takes, 0 for none");
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick places, 0 for an even film") USUAL(0.01F, 0.2F);
@@ -169,9 +180,9 @@ static inline auto recolored(const metal_surface_properties surface, const float
 
 inline auto material_polymer::operator()(const Surface_state held) const -> Surface_state {
     const metal_surface_properties host = held.surface;
-    const auto filled = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(host, float4(color.rgb, 1.0F), float4(host.conductor.rgb, 0.0F), color, radius);
-    const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(filled, tint, depth, cloudiness, dispersion);
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(cleared, ior, roughness, haze, haze_spread));
+    const auto filled = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(host, float4(float3(color), 1.0F), float4(host.conductor.rgb, 0.0F), float4(float3(color), scattered), float4(float3(radius), 0.0F));
+    const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(filled, float4(float3(tint), clearness), depth, float4(float3(cloudiness), 0.0F), dispersion);
+    return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze, &metal_surface_properties::haze_spread, &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, haze, haze_spread, diffuse_roughness));
 }
 
 inline auto material_granules::operator()(const Surface_state held) const -> Surface_state {
@@ -180,9 +191,10 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
         const float4 draw = unit_draws(pcg(uint4(found.element, seed, 0U, 0U)));
         const float3 bare = held.surface.base.rgb;
         const metal::float2x4 picked = fold(Steps<material_granule_colors>(), metal::float2x4(float4(bare, draw.x), float4(bare, 0.0F)), [&](const uint index, const metal::float2x4 sum) {
-            const float4 kind = colors[index];
-            const float left = sum[0].w - kind.a;
-            return metal::float2x4(float4(metal::select(sum[0].rgb, kind.rgb, bool3(sum[0].w >= 0.0F && left < 0.0F)), left), sum[1] + kind.a * float4(kind.rgb - bare, 0.0F));
+            const material_granule kind = kinds[index];
+            const float left = sum[0].w - kind.share;
+            const float3 tone(kind.color);
+            return metal::float2x4(float4(metal::select(sum[0].rgb, tone, bool3(sum[0].w >= 0.0F && left < 0.0F)), left), sum[1] + kind.share * float4(tone - bare, 0.0F));
         });
         const float3 tone = metal::mix(picked[1].rgb, picked[0].rgb * lognormal(shade, normal_quantile(draw.y)), found.seen) * clouded(held.stock, patch, mottling, branch(seed, 1U));
         return held.raised(-found.depth).with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element>(recolored(held.surface, metal::min(tone, 1.0F)), metal::max(held.pores, found.openness), max(held.edge, found.edge), found.element);
@@ -276,7 +288,7 @@ inline auto material_tread::operator()(const Surface_state held) const -> Surfac
         const float half_width = 0.5F * width[int(line) & 1];
         const Dual<2> from = (across - (line + 0.5F) * pitch) * (upright * outward);
         const Dual<2> groove = abs(from) - half_width;
-        const Dual<2> slot = max(run * (0.5F * period) - 0.5F * notch[0], max(from - (half_width + notch[1]), -from));
+        const Dual<2> slot = max(run * (0.5F * period) - 0.5F * notch, max(from - (half_width + notch_length), -from));
         const Dual<2> beside = min(groove, slot);
         return held.raised(coverage(beside, draft) * -depth).with<&Surface_state::edge>(max(held.edge, -beside));
     };
@@ -286,12 +298,7 @@ inline auto material_tread::operator()(const Surface_state held) const -> Surfac
 inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const auto mound = [&](const Dual<2> from, const float breadth) {
-        const float seen = metal::length(float2(breadth, pixel));
-        return exp(from * from * (-1.0F / (seen * seen))) * (breadth / seen);
-    };
     const auto stalled = [&] {
-        constexpr float straying = 8.0F;
         const Dual<2> front = round_guide(at, float2(gate)).across * (1.0F / surge) + undulation(at, float3(straying * surge), branch(seed, 1U));
         const float strength = unit_draws(pcg(uint3(as_type<uint>(int(metal::rint(front.value))), seed, 2U))).x * noise_visibility(2.0F * pixel / surge);
         const Dual<2> stall = (cospi(front * 2.0F) * 0.5F + 0.5F) * strength;
@@ -299,16 +306,15 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     };
     const auto sunken = [&] {
         const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
-        return mound(x - (metal::floor(x.value / rib) + 0.5F) * rib, rib_width) * -sink;
+        return mound(x - (metal::floor(x.value / rib) + 0.5F) * rib, rib_width, pixel) * -sink;
     };
     const auto parted = [&] {
-        constexpr float tearing = 8.0F;
         const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
         const float line = metal::floor(y.value / parting);
         const Dual<2> from = y - (line + 0.5F) * parting;
         const float odd = float(int(line) & 1);
-        const float ragged = clouded(at, tearing * gap, torn, branch(seed, 3U));
-        return mound(from, gap) * (flash * ragged) + (coverage(-from, gap) * (1.0F - 2.0F * odd) + odd) * mismatch;
+        const float ragged = clouded(at, straying * gap, torn, branch(seed, 3U));
+        return mound(from, gap, pixel) * (flash * ragged) + (coverage(-from, gap) * (1.0F - 2.0F * odd) + odd) * mismatch;
     };
     return (surge > 0.0F ? stalled() : held).raised((rib > 0.0F ? sunken() : Dual<2>()) + (parting > 0.0F ? parted() : Dual<2>()));
 }
@@ -326,7 +332,7 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
         const auto dropped = [&] {
             const float start = scatter * normal_quantile(unit_draws(pcg(uint3(as_type<uint>(int(line)), seed, 2U))).x);
             const Dual<2> from = path.along - start - metal::rint((path.along.value - start) / loop) * loop;
-            return exp(from * from * (-1.0F / (layer * layer))) * seam;
+            return mound(from, layer, held.site.footprint()) * seam;
         };
         constexpr float unrelated = 8.0F;
         const Surface_location track{float3(path.along.value, unrelated * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};
@@ -345,10 +351,10 @@ inline auto material_clouding::operator()(const Surface_state held) const -> Sur
     const auto risen = [&] {
         const float share = metal::saturate(cover * clouded(held.site, patch, contrast, seed));
         const metal_surface_properties host = held.surface;
-        const float bare = 1.0F - color.a;
+        const float bare = 1.0F - hiding;
         const auto covered = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::transmission>(
-            host, metal::mix(host.base, float4(color.rgb, 1.0F), color.a), float4(host.subsurface.rgb, host.subsurface.a * bare), float4(host.transmission.rgb, host.transmission.a * bare));
-        return held.replaced(matte(covered, roughness), share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * color.a));
+            host, metal::mix(host.base, float4(float3(color), 1.0F), hiding), float4(host.subsurface.rgb, host.subsurface.a * bare), float4(host.transmission.rgb, host.transmission.a * bare));
+        return held.replaced(matte(covered, roughness), share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
     };
     return cover > 0.0F ? risen() : held;
 }
@@ -367,24 +373,24 @@ inline auto material_molded::operator()(const Surface_state held) const -> Surfa
 
 // --- [BODIES]
 
-PRESET material_polymer material_polymer_abs_white = {.color = {0.55F, 0.56F, 0.55F, 0.4F}, .radius = {0.0008F, 0.0006F, 0.0005F}, .ior = 1.53F, .roughness = 0.081F, .haze = 0.556F, .haze_spread = 0.134F};
+PRESET material_polymer material_polymer_abs_white = {.color = {0.55F, 0.56F, 0.55F}, .scattered = 0.4F, .radius = {0.0008F, 0.0006F, 0.0005F}, .ior = 1.53F, .roughness = 0.081F, .haze = 0.556F, .haze_spread = 0.134F};
 PRESET material_polymer material_polymer_abs_black = {.color = {0.016F, 0.016F, 0.016F}, .ior = 1.53F, .roughness = 0.134F, .haze = 0.805F, .haze_spread = 0.174F};
 PRESET material_polymer material_polymer_polypropylene = {.color = {0.03F, 0.03F, 0.032F}, .ior = 1.49F, .roughness = 0.173F, .haze = 0.893F, .haze_spread = 0.199F};
-PRESET material_polymer material_polymer_polylactide = {.color = {0.10F, 0.24F, 0.42F, 0.5F}, .radius = {0.0004F, 0.0006F, 0.0009F}, .ior = 1.46F, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
-PRESET material_polymer material_polymer_nylon = {.color = {0.201F, 0.213F, 0.195F, 0.4F}, .radius = {0.0008F, 0.0007F, 0.0006F}, .ior = 1.53F, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
+PRESET material_polymer material_polymer_polylactide = {.color = {0.10F, 0.24F, 0.42F}, .scattered = 0.5F, .radius = {0.0004F, 0.0006F, 0.0009F}, .ior = 1.46F, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
+PRESET material_polymer material_polymer_nylon = {.color = {0.201F, 0.213F, 0.195F}, .scattered = 0.4F, .radius = {0.0008F, 0.0007F, 0.0006F}, .ior = 1.53F, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
 PRESET material_polymer material_polymer_vinyl = {.color = {0.032F, 0.035F, 0.04F}, .ior = 1.54F, .roughness = 0.134F, .haze = 0.915F, .haze_spread = 0.148F};
-PRESET material_polymer material_polymer_acrylic = {.color = {0.8F, 0.8F, 0.8F}, .tint = {1.0F, 1.0F, 1.0F, 1.0F}, .dispersion = 0.01724F, .ior = 1.4906F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polycarbonate = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.9112F, 0.9189F, 0.9067F, 1.0F}, .depth = 0.01F, .dispersion = 0.03584F, .ior = 1.5902F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polystyrene_clear = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.8864F, 0.8746F, 0.8337F, 1.0F}, .depth = 0.01F, .dispersion = 0.03195F, .ior = 1.5892F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polystyrene = {.color = {0.71F, 0.732F, 0.731F, 0.8F}, .radius = {0.002F, 0.002F, 0.002F}, .ior = 1.5892F, .roughness = 0.48F};
-PRESET material_polymer material_polymer_silicone = {.color = {0.72F, 0.71F, 0.68F, 0.9F}, .radius = {0.004F, 0.0032F, 0.0026F}, .tint = {0.88F, 0.87F, 0.82F, 0.25F}, .cloudiness = {0.5F, 0.5F, 0.5F}, .depth = 0.004F, .ior = 1.41F, .roughness = 0.42F};
-PRESET material_polymer material_polymer_polyethylene = {.color = {0.541F, 0.516F, 0.53F, 0.6F}, .radius = {0.0015F, 0.0013F, 0.0012F}, .ior = 1.51F, .roughness = 0.33F};
+PRESET material_polymer material_polymer_acrylic = {.color = {0.8F, 0.8F, 0.8F}, .tint = {1.0F, 1.0F, 1.0F}, .clearness = 1.0F, .dispersion = 0.01724F, .ior = 1.4906F, .roughness = 0.02F};
+PRESET material_polymer material_polymer_polycarbonate = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.9112F, 0.9189F, 0.9067F}, .clearness = 1.0F, .depth = 0.01F, .dispersion = 0.03584F, .ior = 1.5902F, .roughness = 0.02F};
+PRESET material_polymer material_polymer_polystyrene_clear = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.8864F, 0.8746F, 0.8337F}, .clearness = 1.0F, .depth = 0.01F, .dispersion = 0.03195F, .ior = 1.5892F, .roughness = 0.02F};
+PRESET material_polymer material_polymer_polystyrene = {.color = {0.71F, 0.732F, 0.731F}, .scattered = 0.8F, .radius = {0.002F, 0.002F, 0.002F}, .ior = 1.5892F, .roughness = 0.48F};
+PRESET material_polymer material_polymer_silicone = {.color = {0.72F, 0.71F, 0.68F}, .scattered = 0.9F, .radius = {0.004F, 0.0032F, 0.0026F}, .tint = {0.88F, 0.87F, 0.82F}, .clearness = 0.25F, .cloudiness = {0.5F, 0.5F, 0.5F}, .depth = 0.004F, .ior = 1.41F, .roughness = 0.42F};
+PRESET material_polymer material_polymer_polyethylene = {.color = {0.541F, 0.516F, 0.53F}, .scattered = 0.6F, .radius = {0.0015F, 0.0013F, 0.0012F}, .ior = 1.51F, .roughness = 0.33F};
 PRESET material_polymer material_polymer_polyethylene_black = {.color = {0.016F, 0.016F, 0.016F}, .ior = 1.51F, .roughness = 0.173F, .haze = 0.893F, .haze_spread = 0.199F};
 PRESET material_polymer material_polymer_natural_rubber = {.color = {0.0633F, 0.0622F, 0.0596F}, .ior = 1.52F, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
 PRESET material_polymer material_polymer_styrene_butadiene = {.color = {0.012F, 0.013F, 0.014F}, .ior = 1.52F, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
 PRESET material_polymer material_polymer_epdm_red = {.color = {0.135F, 0.044F, 0.028F}, .ior = 1.47F, .roughness = 0.433F, .haze = 0.919F, .haze_spread = 0.397F};
-PRESET material_polymer material_polymer_polyurethane = {.color = {0.72F, 0.62F, 0.36F, 0.6F}, .radius = {0.002F, 0.0016F, 0.001F}, .ior = 1.5F, .roughness = 0.778F, .haze = 0.976F, .haze_spread = 1.0F};
-PRESET material_polymer material_polymer_cellulose = {.color = {0.55F, 0.34F, 0.03F, 0.6F}, .radius = {0.002F, 0.0015F, 0.0007F}, .ior = 1.4701F, .roughness = 0.8F};
+PRESET material_polymer material_polymer_polyurethane = {.color = {0.72F, 0.62F, 0.36F}, .scattered = 0.6F, .radius = {0.002F, 0.0016F, 0.001F}, .ior = 1.5F, .roughness = 0.778F, .haze = 0.976F, .haze_spread = 1.0F};
+PRESET material_polymer material_polymer_cellulose = {.color = {0.55F, 0.34F, 0.03F}, .scattered = 0.6F, .radius = {0.002F, 0.0015F, 0.0007F}, .ior = 1.4701F, .roughness = 0.8F};
 
 // --- [MOLDS]
 
@@ -411,11 +417,11 @@ PRESET material_bosses material_bosses_bubbles = {
     .failing = 1.0F, .slump = 1.0F, .crumple = 0.006F
 };
 
-PRESET material_tread material_tread_zigzag = {.width = {0.004F, 0.011F}, .notch = {0.006F, 0.005F}, .pitch = 0.0535F, .period = 0.102F, .swing = 0.0085F, .depth = 0.007F, .draft = 0.0008F};
+PRESET material_tread material_tread_zigzag = {.width = {0.004F, 0.011F}, .notch = 0.006F, .notch_length = 0.005F, .pitch = 0.0535F, .period = 0.102F, .swing = 0.0085F, .depth = 0.007F, .draft = 0.0008F};
 PRESET material_tread material_tread_folds = {.width = {0.0006F, 0.0006F}, .pitch = 0.0273F, .period = 1.0F, .depth = 0.0012F, .draft = 0.0016F};
 
-PRESET material_molding material_molding_pinpoint_gate = {.gate = {-0.05F, 0.04F}, .surge = 0.012F, .dulling = 0.05F, .ripple = 0.0000008F, .rib = 0.06F, .rib_width = 0.0035F, .sink = 0.00002F, .seed = 1U};
-PRESET material_molding material_molding_split = {.parting = 0.12F, .flash = 0.00025F, .torn = 0.5F, .mismatch = 0.00006F, .gap = 0.0002F, .seed = 2U};
+PRESET material_molding material_molding_pinpoint_gate = {.gate = {-0.05F, 0.04F}, .surge = 0.012F, .dulling = 0.05F, .ripple = 0.0000008F, .rib = 0.06F, .rib_width = 0.0035F, .sink = 0.00002F, .straying = 8.0F, .seed = 1U};
+PRESET material_molding material_molding_split = {.parting = 0.12F, .flash = 0.00025F, .torn = 0.5F, .straying = 8.0F, .mismatch = 0.00006F, .gap = 0.0002F, .seed = 2U};
 
 PRESET material_printing material_printing_extruded = {.layer = 0.0002F, .bulge = 0.35F, .wobble = 0.000012F, .reach = 0.012F, .seam = 0.0001F, .loop = 0.18F, .scatter = 0.0006F, .seed = 1U};
 PRESET material_printing material_printing_raster = {.layer = 0.00042F, .bulge = 0.12F, .wobble = 0.000006F, .reach = 0.02F, .turn = 0.7854F, .seed = 2U};
@@ -425,7 +431,7 @@ PRESET material_printing material_printing_resin = {.layer = 0.00005F, .bulge = 
 
 PRESET material_granules material_granules_sports_floor = {
     .bed = {.lines = {.walls = material_fracture_walls_grain, .across = 0.034F, .along = 0.048F, .turn = 0.8F, .spread = 0.8F, .share = 1.0F, .aperture = 0.0014F, .aperture_spread = 0.5F, .scaling = 0.1F, .divisions = 7U, .division = 0.95F, .healing = 1.0F, .seed = 1U}, .steepness = 1.1F, .fullness = 1.6F, .ending = 1.0F},
-    .colors = {{0.20F, 0.06F, 0.038F, 0.2F}, {0.085F, 0.028F, 0.019F, 0.15F}, {0.016F, 0.015F, 0.015F, 0.07F}}, .shade = 0.15F, .mottling = 0.12F, .patch = 0.25F, .seed = 1U
+    .kinds = {{.color = {0.20F, 0.06F, 0.038F}, .share = 0.2F}, {.color = {0.085F, 0.028F, 0.019F}, .share = 0.15F}, {.color = {0.016F, 0.015F, 0.015F}, .share = 0.07F}}, .shade = 0.15F, .mottling = 0.12F, .patch = 0.25F, .seed = 1U
 };
 PRESET material_granules material_granules_expanded_beads = {
     .bed = {.lines = {.across = 0.036F, .along = 0.05F, .turn = 0.8F, .spread = 0.6F, .share = 0.97F, .aperture = 0.0008F, .aperture_spread = 0.6F, .scaling = 0.1F, .divisions = 7U, .division = 1.0F, .healing = 1.0F, .seed = 2U}, .steepness = 0.35F, .fullness = 1.1F, .ending = 0.5F},
@@ -442,16 +448,16 @@ PRESET material_dents material_dents_handling = {.share = 0.012F, .size = 0.035F
 
 PRESET material_scratches material_scratches_nicks = {
     .strokes = {.length = 0.006F, .length_spread = 0.9F, .width = 0.00008F, .width_spread = 1.6F, .depth = -0.000005F, .depth_spread = 1.6F, .curvature_spread = 90.0F, .orientation_spread = 3.1416F, .density = 0.0008F, .density_spread = 1.0F, .taper = 0.8F, .displaced = 0.4F, .seed = 1U},
-    .splinters = {0.6F, 0.6F, 0.6F, 0.2F}
+    .splinters = {0.6F, 0.6F, 0.6F}, .filling = 0.2F
 };
 PRESET material_scratches material_scratches_hairlines = {
     .strokes = {.length = 0.012F, .length_spread = 0.8F, .width = 0.000016F, .width_spread = 1.0F, .depth = -0.0000009F, .depth_spread = 1.0F, .curvature_spread = 8.0F, .orientation_spread = 0.08F, .density = 0.004F, .density_spread = 4.0F, .taper = 1.0F, .displaced = 0.3F, .seed = 2U},
     .direction = 0.9F
 };
 
-PRESET material_clouding material_clouding_rubbed = {.color = {0.6F, 0.6F, 0.6F, 0.04F}, .roughness = 0.38F, .cover = 0.35F, .patch = 0.035F, .contrast = 0.8F, .seed = 1U};
-PRESET material_clouding material_clouding_wax = {.color = {0.30F, 0.29F, 0.26F, 0.6F}, .roughness = 0.75F, .cover = 0.05F, .patch = 0.08F, .contrast = 1.0F, .seed = 2U};
-PRESET material_clouding material_clouding_sulfur = {.color = {0.42F, 0.39F, 0.25F, 0.7F}, .roughness = 0.9F, .cover = 0.05F, .patch = 0.1F, .contrast = 1.0F, .seed = 3U};
+PRESET material_clouding material_clouding_rubbed = {.color = {0.6F, 0.6F, 0.6F}, .hiding = 0.04F, .roughness = 0.38F, .cover = 0.35F, .patch = 0.035F, .contrast = 0.8F, .seed = 1U};
+PRESET material_clouding material_clouding_wax = {.color = {0.30F, 0.29F, 0.26F}, .hiding = 0.6F, .roughness = 0.75F, .cover = 0.05F, .patch = 0.08F, .contrast = 1.0F, .seed = 2U};
+PRESET material_clouding material_clouding_sulfur = {.color = {0.42F, 0.39F, 0.25F}, .hiding = 0.7F, .roughness = 0.9F, .cover = 0.05F, .patch = 0.1F, .contrast = 1.0F, .seed = 3U};
 
 // --- [PARTS]
 

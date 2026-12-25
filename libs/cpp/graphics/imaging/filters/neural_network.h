@@ -10,7 +10,7 @@ enum { neural_pictures = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum neural_constant : uint32_t { neural_constant_bits, neural_constant_width, neural_constant_weighs } neural_constant;
+typedef enum neural_constant : uint32_t { neural_constant_width, neural_constant_weighs } neural_constant;
 
 typedef struct Neural_pass {
     metal_neural_network network;
@@ -23,7 +23,7 @@ typedef struct Neural_pass {
     float kept MEANING("Share of the first picture in the first target, 1 to return a weighed picture as it came");
 } Neural_pass;
 
-static_assert(sizeof(Neural_pass) == 48U && alignof(Neural_pass) == 4U);
+static_assert(sizeof(Neural_pass) == 44U && alignof(Neural_pass) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ static inline uint32_t neural_input_count(const Neural_pass pass) {
     return (read + pass.network.width - 1U) / pass.network.width * pass.network.width;
 }
 
-static inline uint32_t neural_scratch_bytes(const Neural_pass pass) { return (pass.network.inputs + pass.network.width) * neural_block * neural_half_bits / 8U; }
+static inline uint32_t neural_scratch_bytes(const Neural_pass pass) { return (pass.network.inputs + pass.network.width) * neural_rows * neural_weight_size; }
 
 static inline uint32_t neural_work(const Neural_pass pass) { return neural_weight_count(pass.network); }
 #endif

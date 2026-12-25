@@ -51,3 +51,46 @@ static_assert(sizeof(Fog_layer) == 384U && alignof(Fog_layer) == 8U);
 static_assert(__builtin_offsetof(Fog_layer, density) == 0U && __builtin_offsetof(Fog_layer, view) == 16U);
 static_assert(__builtin_offsetof(Fog_layer, variation) == 344U && __builtin_offsetof(Fog_layer, falloff) == 348U);
 static_assert(sizeof(Starfield_layer) == 1080U && alignof(Starfield_layer) == 8U);
+
+#ifdef __METAL_VERSION__
+#include "../../shading/scatter.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Sky, typename Read, typename Palette>
+static inline auto starfield_radiance(const Sky& sky, const float2 at, const float pixel, const uint colors, const Read read, const Palette palette) -> float3 {
+    const metal_star_parameters stars = sky.stars;
+    const metal_scatter_parameters elements = stars.population.elements;
+    const uint field = seeded(elements.seed);
+    const uint star_colors = metal::min(sky.star_colors, colors);
+    const float2 uv = transform(sky.within) * float3(at, 1.0F);
+    const bool glowing = sky.nebula_gain > 0.0F && sky.nebula_density > 0.0F && star_colors < colors;
+    const bool dusty = sky.dust > 0.0F;
+    const bool aligned = (glowing && sky.nebula_alignment > 0.0F) || (dusty && sky.dust_alignment > 0.0F);
+    const auto whole = with<&metal_scatter_parameters::density>(elements, with<&metal_varying_parameters::value>(elements.density, 1.0F));
+    const float body = aligned ? metal::saturate(scatter_density(whole, read, at)) : 1.0F;
+    const auto cloud = [&](const metal_noise_source_parameters source, const uint lane) { return metal::saturate(noise_sample(source, float4(at, 0.0F, 0.0F), branch(field, lane), pixel).value); };
+    const auto envelope = [&](const metal_table_texture mask, const float influence) { return metal::mix(1.0F, body, influence) * (metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, uv)); };
+    const auto emission = [&] {
+        const float weight = envelope(sky.nebula_mask, sky.nebula_alignment);
+        const auto lit = [&] {
+            const float level = cloud(sky.nebula, 3U);
+            const float gathered = smootherstep(metal::saturate(1.0F - sky.nebula_density), 1.0F, level) * sky.nebula_gain * metal::powr(weight, sky.nebula_power);
+            return gathered * star_palette(colors - star_colors, level, [&](const uint index) { return palette(star_colors + index); });
+        };
+        return weight > 0.0F ? lit() : float3(0.0F);
+    };
+    const auto passed = [&] {
+        const float strength = envelope(sky.dust_mask, sky.dust_alignment);
+        const auto absorbed = [&] {
+            const float level = cloud(sky.dust_noise, 4U);
+            const float2 band = sky.dust_band;
+            return metal::exp(-sky.dust * strength * (band.x < band.y ? metal::smoothstep(band.x, band.y, level) : metal::step(band.x, level)) * float3(sky.extinction));
+        };
+        return strength > 0.0F ? absorbed() : float3(1.0F);
+    };
+    const auto tint = [&](const float draw) __attribute__((always_inline)) { return star_palette(star_colors, draw, palette); };
+    const float3 lit = (star_colors > 0U ? star_field(stars, at, pixel, read, tint) : float3(0.0F)) + (glowing ? emission() : float3(0.0F));
+    return dusty ? lit * passed() : lit;
+}
+#endif

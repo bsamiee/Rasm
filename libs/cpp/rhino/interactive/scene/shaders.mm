@@ -2,7 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include <dispatch/data.h>
+#include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
 #include <os/log.h>
 #include <simd/packed.h>
@@ -17,6 +17,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -76,7 +77,6 @@ struct Shaders {
         MTLBlendFactor destination{};
         id<MTLRenderPipelineState> state{};
         Render_pass::Format format{};
-        unsigned int attempted{};
         Vertex vertex{};
     };
 
@@ -94,45 +94,78 @@ struct Shaders {
           depths{std::apply(
               [target](auto... occlusions) { return std::array<id<MTLDepthStencilState>, sizeof...(occlusions)>{depth_state_of(target, occlusions)...}; }, magic_enum::enum_values<Occlusion>())} {}
 
-    auto program(Vertex vertex, id<MTLFunction> fragment, const Render_pass& pass, MTLBlendFactor destination) -> id<MTLRenderPipelineState>;
+    auto compiled(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) const -> Pipeline;
+
+    auto ready(const Render_pass::Format& format) -> void;
+
+    auto program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState>;
 };
 
-auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass& pass, MTLBlendFactor destination) -> id<MTLRenderPipelineState> {
-    const auto& format = pass.format;
-    const unsigned int serial = pass.frame.get().serial;
+namespace {
+
+auto vertex_of(Fragment stage) -> Shaders::Vertex {
+    switch (stage) {
+    case Fragment::stroke_fragment:
+        return Shaders::Vertex::stroke_vertex;
+    case Fragment::burst_fragment:
+        return Shaders::Vertex::burst_vertex;
+    case Fragment::inset_fragment:
+        return Shaders::Vertex::surface_vertex;
+    }
+    __builtin_verbose_trap("scene", "fragment outside Fragment");
+}
+
+}
+
+auto Shaders::compiled(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) const -> Pipeline {
+    MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
+    description.vertexFunction = vertices[std::to_underlying(vertex)];
+    description.fragmentFunction = fragment;
+    description.rasterSampleCount = format.samples;
+    description.inputPrimitiveTopology = vertex == Vertex::burst_vertex ? MTLPrimitiveTopologyClassPoint : MTLPrimitiveTopologyClassTriangle;
+    description.depthAttachmentPixelFormat = format.depth;
+    description.stencilAttachmentPixelFormat = format.stencil;
+    description.colorAttachments[1].pixelFormat = format.colors[1];
+    description.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
+    MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
+    color.pixelFormat = format.colors[0];
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = MTLBlendFactorOne;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = destination;
+    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    NSError* error = nil;
+    const id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:description error:&error];
+    const auto outcome = state != nil ? std::expected<id<MTLRenderPipelineState>, NSError*>{state} : std::unexpected{error};
+    const auto report = [&](NSError* cause) {
+        os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@: %{public}@", fragment.name, cause);
+        return cause;
+    };
+    return {.fragment = fragment, .destination = destination, .state = outcome.transform_error(report).value_or(nil), .format = format, .vertex = vertex};
+}
+
+auto Shaders::ready(const Render_pass::Format& format) -> void {
+    static constexpr auto stages = magic_enum::enum_values<Fragment>();
+    const auto compile = [&] {
+        std::array<Pipeline, stages.size()> known{};
+        const std::span<Pipeline> rows{known};
+        const Shaders& held = *this;
+        dispatch_apply(stages.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
+            const id<MTLFunction> fragment = held.fragments[index];
+            const Vertex vertex = vertex_of(stages[index]);
+            rows[index] = fragment != nil && held.vertices[std::to_underlying(vertex)] != nil ? held.compiled(vertex, fragment, format, MTLBlendFactorOneMinusSourceAlpha) : Pipeline{};
+        });
+        pipelines.append_range(known | std::views::filter([](const Pipeline& row) static { return row.fragment != nil; }));
+    };
+    std::ranges::contains(pipelines, format, &Pipeline::format) ? void() : compile();
+}
+
+auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState> {
+    ready(format);
+    std::erase_if(pipelines, [](const Pipeline& held) static { return held.fragment == nil; });
     const auto found =
         std::ranges::find_if(pipelines, [&](const Pipeline& held) { return held.vertex == vertex && held.destination == destination && held.format == format && held.fragment == fragment; });
-    const auto build = [&] -> id<MTLRenderPipelineState> {
-        MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
-        description.vertexFunction = vertices[std::to_underlying(vertex)];
-        description.fragmentFunction = fragment;
-        description.rasterSampleCount = format.samples;
-        description.inputPrimitiveTopology = vertex == Vertex::burst_vertex ? MTLPrimitiveTopologyClassPoint : MTLPrimitiveTopologyClassTriangle;
-        description.depthAttachmentPixelFormat = format.depth;
-        description.stencilAttachmentPixelFormat = format.stencil;
-        description.colorAttachments[1].pixelFormat = format.colors[1];
-        description.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
-        MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
-        color.pixelFormat = format.colors[0];
-        color.blendingEnabled = YES;
-        color.sourceRGBBlendFactor = MTLBlendFactorOne;
-        color.sourceAlphaBlendFactor = MTLBlendFactorOne;
-        color.destinationRGBBlendFactor = destination;
-        color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-        NSError* error = nil;
-        const id<MTLRenderPipelineState> compiled = [device newRenderPipelineStateWithDescriptor:description error:&error];
-        const auto outcome = compiled != nil ? std::expected<id<MTLRenderPipelineState>, NSError*>{compiled} : std::unexpected{error};
-        const auto report = [&](NSError* cause) {
-            os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@, channel %u: %{public}@", fragment.name, pass.metadata.get().channel, cause);
-            return cause;
-        };
-        const id<MTLRenderPipelineState> state = (found == pipelines.end() ? outcome.transform_error(report) : outcome).value_or(nil);
-        Pipeline next{.fragment = fragment, .destination = destination, .state = state, .format = format, .attempted = serial, .vertex = vertex};
-        const auto stored = found == pipelines.end() ? pipelines.emplace_back(std::move(next)).state : (*found = std::move(next)).state;
-        std::erase_if(pipelines, [](const Pipeline& held) static { return held.fragment == nil; });
-        return stored;
-    };
-    return found != pipelines.end() && (found->state != nil || found->attempted == serial) ? found->state : build();
+    return found != pipelines.end() ? found->state : pipelines.emplace_back(compiled(vertex, fragment, format, destination)).state;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -158,24 +191,13 @@ auto Render_pass::projection() const -> std::optional<ON_Xform> { return valid(s
 auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusion occlusion, MTLBlendFactor destination) const -> std::optional<id<MTLRenderCommandEncoder>> {
     Shaders& held = *shaders;
     const auto [vertex, fragment] = source.visit(values::Overloaded{
-        [&held](Fragment stage) {
-            const id<MTLFunction> function = held.fragments[std::to_underlying(stage)];
-            switch (stage) {
-            case Fragment::stroke_fragment:
-                return std::pair{Shaders::Vertex::stroke_vertex, function};
-            case Fragment::burst_fragment:
-                return std::pair{Shaders::Vertex::burst_vertex, function};
-            case Fragment::inset_fragment:
-                return std::pair{Shaders::Vertex::surface_vertex, function};
-            }
-            __builtin_verbose_trap("scene", "fragment outside Fragment");
-        },
+        [&held](Fragment stage) { return std::pair{vertex_of(stage), held.fragments[std::to_underlying(stage)]}; },
         [](id<MTLFunction> function) static { return std::pair{Shaders::Vertex::surface_vertex, function}; }
     });
     const id<MTLDepthStencilState> depth = held.depths[std::to_underlying(occlusion)];
     const bool usable = depth != nil && (occlusion == Occlusion::front || format.depth != MTLPixelFormatInvalid) && held.vertices[std::to_underlying(vertex)] != nil && fragment.device == held.device
                         && fragment.functionType == MTLFunctionTypeFragment;
-    const id<MTLRenderPipelineState> program = usable ? held.program(vertex, fragment, *this, destination) : nil;
+    const id<MTLRenderPipelineState> program = usable ? held.program(vertex, fragment, format, destination) : nil;
     const auto activate = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
         [encoder setRenderPipelineState:program];
         [encoder setDepthStencilState:depth];

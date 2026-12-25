@@ -85,14 +85,3 @@ auto boundary_line(const Relief_boundary boundary, const device packed_ushort2* 
     });
     output.write(closest, pixel);
 }
-
-[[kernel]] void relief_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> distances [[texture(1)]],
-    metal::texture2d<float, metal::access::read> properties [[texture(2)]],
-    metal_table_texture curve [[texture(3)]],
-    constant Relief_profile& profile [[buffer(0)]]) {
-    const uint2 pixel = grid_position();
-    const float4 held = read_or(properties, pixel, float4(0.0F));
-    const float place = metal::saturate((distances.read(pixel).r - profile.start) / profile.width);
-    output.write(held + float4(profile.rise * ramp_sample(curve, 0U, profile.entries, 0.0F, place).r, float3(0.0F)), pixel);
-}

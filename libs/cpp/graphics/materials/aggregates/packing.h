@@ -122,6 +122,9 @@ typedef struct material_aggregate {
 
 constexpr constant uint particle_faces = 12U;
 constexpr constant uint particle_span = 8U;
+constexpr constant uint particle_batch = 16U;
+constexpr constant uint particle_visits = 80U;
+constexpr constant uint particle_clearances = 160U;
 constexpr constant uint particle_halvings = 7U;
 constexpr constant uint particle_refinements = 6U;
 constexpr constant float particle_seating = 0.15F;
@@ -348,6 +351,13 @@ static inline auto particle_grade(const material_packing stock, const float load
 
 // --- [PLACEMENT]
 
+struct Particle_site {
+    float3 cell;
+    float3 place;
+    float size;
+    float limit;
+};
+
 struct Particle_window {
     material_packing stock;
     Particle_grade grade;
@@ -413,25 +423,53 @@ struct Particle_window {
             .grade = grade.index};
     }
 
-    template <typename State, typename Step>
-    auto met(const uint visit, const State held, const Step step) const -> State {
+    auto sited(const uint visit) const -> Particle_site {
         const float3 cell = first + float3(uint3(visit % count.x, visit / count.x % count.y, visit / (count.x * count.y)));
         const float4 found = site(cell);
         const float3 center = world(found.xyz);
         const float limit = near(center, grade.sizes.y) ? occupied(found.xyz) : 0.0F;
         const float size = grade.drawn_size(found.w, limit);
-        const auto settled = [&] {
-            const Particle body = placed(cell, separated(cell, found.xyz, size, limit), size);
-            return column.offset(body.center) < body.reach + margin ? step(visit, body, held) : held;
-        };
-        return size > 0.0F && near(center, size) ? settled() : held;
+        return {cell, found.xyz, near(center, size) ? size : 0.0F, limit};
     }
 
-    template <typename State, typename Step, typename... Continue>
-    auto folded(const State initial, const Step step, const Continue... continuing) const -> State {
-        return fold(Steps<particle_span * particle_span * particle_span>(count.x * count.y * count.z), initial, [&](const uint visit, const State held) { return met(visit, held, step); }, continuing...);
+    auto batches() const -> uint { return metal::min((count.x * count.y * count.z + particle_batch - 1U) / particle_batch, particle_span * particle_span * particle_span / particle_batch); }
+
+    auto held(const uint batch) const -> uint {
+        const uint start = batch * particle_batch;
+        return fold(Steps<particle_batch>(metal::subsat(count.x * count.y * count.z, start)), 0U, [&](const uint index, const uint mask) { return mask | uint(sited(start + index).size > 0.0F) << index; });
+    }
+
+    auto body(const uint visit) const -> Particle {
+        const Particle_site found = sited(visit);
+        return placed(found.cell, separated(found.cell, found.place, found.size, found.limit), found.size);
     }
 };
+
+template <uint Most, typename State, typename Open, typename Step, typename... Continue>
+static inline auto searched(const Steps<Most> budget, const uint windows, const State initial, const Open open, const Step step, const Continue... continuing) -> State {
+    struct Search {
+        Particle_window window;
+        uint opened;
+        uint batch;
+        uint waiting;
+        State state;
+    };
+
+    return fold(
+        budget, Search{open(0U, initial), 1U, 0U, 0U, initial}, [&](const uint, const Search so) {
+            const auto met = [&] {
+                const uint visit = (so.batch - 1U) * particle_batch + metal::ctz(so.waiting);
+                const Particle body = so.window.body(visit);
+                const bool reached = so.window.column.offset(body.center) < body.reach + so.window.margin;
+                return Search{so.window, so.opened, so.batch, so.waiting & (so.waiting - 1U), reached ? step(so.window, so.opened - 1U, visit, body, so.state) : so.state};
+            };
+            const auto gathered = [&] { return Search{so.window, so.opened, so.batch + 1U, so.window.held(so.batch), so.state}; };
+            const auto entered = [&] { return Search{open(so.opened, so.state), so.opened + 1U, 0U, 0U, so.state}; };
+            return so.waiting != 0U ? met() : so.batch < so.window.batches() ? gathered() : entered();
+        },
+        [&](const Search so) { return (so.waiting != 0U || so.batch < so.window.batches() || so.opened < windows) && (... && continuing(so.state)); })
+        .state;
+}
 
 static inline auto particle_window(const material_packing stock, const float load, const uint index, const Surface_column column, const float3 face, const float margin) -> Particle_window {
     const Particle_grade grade = particle_grade(stock, load, index);
@@ -522,29 +560,32 @@ inline auto material_packing::operator()(const Surface_location at, const materi
         const float order = column.depth == 0.0F ? distance : standing && distance < 0.0F ? top - column.depth : metal::max(distance, -FLT_MIN);
         return {body, distance, order, seat, top, loose};
     };
-    const auto clear = [&](const uint coarser, const Surface_column fall, const float needed) {
-        const auto free = [](const bool held) { return held; };
-        return fold(Steps<material_packing_grades>(coarser), true, [&](const uint index, const bool) {
-            return shares[index] <= 0.0F || particle_window(*this, loads[index], index, fall, face, needed).folded(true, [&](const uint, const Particle body, const bool) { return fall.clears(body, needed); }, free);
-        }, free);
-    };
     const auto graded = [&](const uint index, const Seen held) {
         const Particle_window window = particle_window(*this, loads[index], index, column, face, margins[index]);
-        const Particle_contacts contacts = window.folded(Particle_contacts{}, [&](const uint visit, const Particle body, const Particle_contacts so) {
+        const Particle_contacts contacts = searched(Steps<particle_visits>(), 1U, Particle_contacts{}, [&](const uint, const Particle_contacts) { return window; }, [&](const Particle_window, const uint, const uint visit, const Particle body, const Particle_contacts so) {
             const Hit found = hit(body, held.first);
             return found.distance < margins[index] && found.order < held.first.order ? so.met(found.order, visit) : so;
         });
-        const auto fits = [&](const Particle body) {
-            const float needed = seating(body);
-            const Surface_column fall{body.center, normal, metal::max(0.0F, metal::dot(body.center - cut.point, normal) + recess(body.center).value)};
-            return (held.first.distance == INFINITY || fall.clears(held.first.body, needed)) && clear(index, fall, needed);
+        const auto falling = [&](const Particle body) { return Surface_column{body.center, normal, metal::max(0.0F, metal::dot(body.center - cut.point, normal) + recess(body.center).value)}; };
+        const uint coarser = metal::max(index, 1U);
+        const auto open = [&](const uint turn, const uint blocked) {
+            const uint rank = turn / coarser;
+            const uint grade = turn % coarser;
+            const bool sought = shares[grade] > 0.0F && contacts.orders[rank] < INFINITY && (blocked >> rank & 1U) == 0U;
+            const Particle body = window.body(contacts.visits[rank]);
+            const Particle_window near = particle_window(*this, loads[grade], grade, falling(body), face, seating(body));
+            return with<&Particle_window::count>(near, sought ? near.count : uint3(0U));
         };
-        const auto taken = [&](const uint, const Particle body, const Seen so) {
-            const Hit found = fits(body) ? hit(body, held.first) : Hit{};
-            const bool leads = so.first.distance == INFINITY;
-            return Seen{leads ? found : so.first, leads ? Hit{} : found, so.coarser};
-        };
-        const Seen made = fold(Steps<4U>(), Seen{Hit{}, Hit{}, held.first}, [&](const uint rank, const Seen so) { return contacts.orders[rank] < INFINITY ? window.met(contacts.visits[rank], so, taken) : so; }, [](const Seen so) { return so.beside.distance == INFINITY; });
+        const auto blocking = [&](const Particle_window near, const uint turn, const uint, const Particle body, const uint blocked) { return near.column.clears(body, near.margin) ? blocked : blocked | 1U << (turn / coarser); };
+        const uint blocked = index > 0U && contacts.orders.x < INFINITY ? searched(Steps<particle_clearances>(), 4U * coarser, 0U, open, blocking) : 0U;
+        const Seen made = fold(Steps<4U>(), Seen{Hit{}, Hit{}, held.first}, [&](const uint rank, const Seen so) {
+            const auto stood = [&] {
+                const Hit found = hit(window.body(contacts.visits[rank]), held.first);
+                const bool leads = so.first.distance == INFINITY;
+                return Seen{leads ? found : so.first, leads ? Hit{} : found, so.coarser};
+            };
+            return contacts.orders[rank] < INFINITY && (blocked >> rank & 1U) == 0U ? stood() : so;
+        }, [](const Seen so) { return so.beside.distance == INFINITY; });
         return made.first.distance < INFINITY ? made : held;
     };
     const bool exposed = removed > 0.0F || column.depth > 0.0F;
@@ -604,8 +645,9 @@ inline auto material_packing::pores(const Surface_location at) const -> Packed {
 static inline auto beside(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
     const auto mixed = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
     const auto fourth = [](const float value) { return value * value * (value * value); };
-    return {.color = mixed(first.color, second.color),
-        .radius = mixed(first.radius, second.radius),
+    return {.color = mixed(float3(first.color), float3(second.color)),
+        .free_path = mixed(float3(first.free_path), float3(second.free_path)),
+        .scattering = mixed(first.scattering, second.scattering),
         .roughness = metal::sqrt(metal::sqrt(mixed(fourth(first.roughness), fourth(second.roughness)))),
         .ior = mixed(first.ior, second.ior),
         .metalness = mixed(first.metalness, second.metalness),

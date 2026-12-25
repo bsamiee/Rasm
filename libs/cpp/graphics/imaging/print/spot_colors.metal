@@ -39,7 +39,7 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const Print_separation settings = process.separation;
     const uint count = metal::min(process.count, uint(print_limit_plates));
     const uint key = settings.key;
-    const Band_spectrum paper = sampled_bands(process.stock.reflectance);
+    const Band_spectrum paper = sheet_bands(process.stock);
     const float3 white = paper.color();
     const auto seen = [&](const Plate_films tones) {
         const float allowed = settings.gain_compensation * process.press.spread;
@@ -101,13 +101,8 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     metal::array<metal::texture2d<float, metal::access::read>, 2> tables [[texture(3)]]) {
     const uint2 position = grid_position();
     const float4 color = unpremultiply_translucent(source.read(position));
-    const float3 at = metal::sqrt(metal::saturate(color.rgb)) * float(separation_table_side - 1U);
-    const auto looked = [&](const metal::texture2d<float, metal::access::read> table) {
-        const uint3 low = uint3(metal::min(metal::floor(at), float(separation_table_side - 2U)));
-        const auto corner = [&](const uint3 step) { return table.read(uint2(low.x + step.x + separation_table_side * (low.y + step.y), low.z + step.z)); };
-        return metal::is_null_texture(table) ? float4(0.0F) : metal::saturate(color.a) * tetrahedral(at - float3(low), corner);
-    };
-    written(output, {looked(tables[0]), looked(tables[1])}, position);
+    const float alpha = metal::saturate(color.a);
+    written(output, separated(color.rgb, tables[0], tables[1]).mapped([&](const float4 films) { return films * alpha; }), position);
 }
 
 // --- [IMPRESSION]
@@ -133,21 +128,17 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const auto struck = [&](const uint index) {
         const float4 placed = inks.read(uint2(ink_table_bands, index));
         const constant Print_plate& plate = process.plates[index];
-        const metal::float2x2 turned = rotation(-placed.w) / (1.0F + plate.stretch);
         const uint own = branch(field, index + 16U);
         const auto edge_at = [&](const float2 place) {
-            const float4 edges = plates[index / 4U].sample(smooth, window(turned * (place - placed.yz)));
+            const float4 edges = plates[index / 4U].sample(smooth, window(registered(place, placed, plate.stretch)));
             return edges[index % 4U];
         };
-        const float cells = plate.screen.ruling / meters_per_inch * texel;
-        const float resolved = screen_resolved(cells);
         const float mottled = varied(press.mottle, point, texel, branch(own, 1U));
         const float streaked = varied(press.streaks, point, texel, branch(own, 2U));
         const float lost = press.wear * metal::max(0.0F, 1.0F + mottled) - press.spread;
         const auto inked = [&](const float edge) {
-            const float mean = metal::saturate(0.5F - edge - lost / texel * cells * dot_perimeter(metal::saturate(0.5F - edge)));
             const float inside = edge * texel + lost + press.raggedness * height * seen;
-            return float2(metal::mix(mean, field_coverage(inside, band), resolved), -inside);
+            return float2(screened_coverage(plate.screen, edge, inside, -lost, texel, band), -inside);
         };
         const auto standing = [&](const float edge) {
             const float2 along = rotation(-press.chatter.angle) * point / float2(press.chatter.length, press.chatter.width);

@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/finish/drafting.h"
+#include "graphics/imaging/print/drafting.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 

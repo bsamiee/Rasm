@@ -69,18 +69,18 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
 #define GROUND(depth) {.cut = depth, .hold_spread = 0.02F}
 #define PINHOLES(amount) {.grading = {.sieves = {{.opening = 0.0012F, .passing = 1.0F}, {.opening = 0.0008F, .passing = 0.6F}, {.opening = 0.0005F, .passing = 0.3F}, {.opening = 0.0003F, .passing = 0.1F}}, .finest = 0.0002F}, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.08F, .segregation = 0.7F, .seed = 5U}
 #define BRASS {.color = {0.9097F, 0.7783F, 0.4228F, 1.0F}, .roughness = 0.12F, .ior = 1.5F, .metalness = 1.0F}
-#define CEMENT(red, green, blue) .binder = {.color = {red, green, blue, 1.0F}, .roughness = 0.12F, .ior = 1.52F}, .mottling = 0.06F, .mottle = 0.12F, .wear = 0.00001F
-#define RESIN(red, green, blue) .binder = {.color = {red, green, blue, 1.0F}, .roughness = 0.03F, .ior = 1.55F}, .mottling = 0.03F, .mottle = 0.2F, .strip = BRASS
+#define CEMENT(red, green, blue) .binder = {.color = {red, green, blue}, .roughness = 0.12F, .ior = 1.52F}, .mottling = 0.06F, .mottle = 0.12F, .wear = 0.00001F
+#define RESIN(red, green, blue) .binder = {.color = {red, green, blue}, .roughness = 0.03F, .ior = 1.55F}, .mottling = 0.03F, .mottle = 0.2F, .strip = BRASS
 
 PRESET material_terrazzo material_terrazzo_standard = {
     .layout = GRID(0.5F, 0.003F),
     .chips = {.packing = {.grading = material_grading_terrazzo_standard, .shape = material_particle_shape_crushed, .volume = 0.68F, .film = 0.00015F, .patch = 0.12F, .segregation = 0.15F, .seed = 3U}, .parts = {{.kind = material_particle_kind_verona, .share = 0.5F, .fining = -0.05F}, {.kind = material_particle_kind_botticino, .share = 0.25F, .fining = 0.1F}, {.kind = material_particle_kind_bardiglio, .share = 0.18F}, {.kind = material_particle_kind_siena, .share = 0.05F}, {.kind = material_particle_kind_basalt, .share = 0.02F}}},
-    .exposure = GROUND(0.02F), .air = PINHOLES(0.004F), CEMENT(0.245F, 0.165F, 0.105F), .strip = {.color = {0.1F, 0.085F, 0.065F, 1.0F}, .roughness = 0.4F, .ior = 1.5F}, .grit = 0.24F
+    .exposure = GROUND(0.02F), .air = PINHOLES(0.004F), CEMENT(0.245F, 0.165F, 0.105F), .strip = {.color = {0.1F, 0.085F, 0.065F}, .roughness = 0.4F, .ior = 1.5F}, .grit = 0.24F
 };
 PRESET material_terrazzo material_terrazzo_venetian = {
     .layout = GRID(0.6F, 0.0015F),
     .chips = {.packing = {.grading = material_grading_terrazzo_venetian, .shape = material_particle_shape_crushed, .volume = 0.74F, .film = 0.0003F, .patch = 0.2F, .segregation = 0.1F, .seed = 7U}, .parts = {{.kind = material_particle_kind_botticino, .share = 0.62F}, {.kind = material_particle_kind_breccia, .share = 0.18F}, {.kind = material_particle_kind_bardiglio, .share = 0.12F}, {.kind = material_particle_kind_siena, .share = 0.06F}, {.kind = material_particle_kind_marquina, .share = 0.02F}}},
-    .exposure = GROUND(0.05F), .air = PINHOLES(0.003F), CEMENT(0.49F, 0.425F, 0.325F), .strip = {.color = {0.2F, 0.165F, 0.125F, 1.0F}, .roughness = 0.4F, .ior = 1.5F}, .grit = 0.22F
+    .exposure = GROUND(0.05F), .air = PINHOLES(0.003F), CEMENT(0.49F, 0.425F, 0.325F), .strip = {.color = {0.2F, 0.165F, 0.125F}, .roughness = 0.4F, .ior = 1.5F}, .grit = 0.22F
 };
 PRESET material_terrazzo material_terrazzo_bianco_nero = {
     .chips = {.packing = {.grading = material_grading_terrazzo_venetian, .shape = material_particle_shape_crushed, .volume = 0.33F, .film = 0.0002F, .patch = 0.2F, .segregation = 0.2F, .seed = 3U}, .parts = {{.kind = material_particle_kind_basalt, .share = 1.0F, .fining = -2.0F}, {.kind = material_particle_kind_breccia, .share = 0.02F, .fining = 2.0F}}},

@@ -2,6 +2,7 @@
 
 #include "../../shading/substances.h"
 #include "../structure/crystals.h"
+#include "../weathering/growth.h"
 #include "../weathering/handling.h"
 #include "finishes.h"
 #include "../../shading/primitives.h"
@@ -20,10 +21,8 @@ typedef struct ROLE(finish, 0.05F) material_grains {
 } material_grains;
 
 typedef struct ROLE(wear, 0.2F) material_tarnish {
-    simd_float4 color COLOR("Share of the light each channel keeps after a pass in and out of the film at its depth, linear Rec.709");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.000001F, "Thickness at which the film reaches that color");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.000001F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.00000003F);
-    float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the film adds at its depth") USUAL(0.0F, 0.5F);
+    material_matter matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.00001F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.0000002F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the thickness between patches, in halvings and doublings") USUAL(0.0F, 0.8F);
     float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between patches") USUAL(0.03F, 0.5F);
     float rubbed PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which the film halves toward the crests hands and cloths reach, 0 wearing it evenly") USUAL(0.0F, 0.001F);
@@ -53,7 +52,7 @@ typedef struct ROLE(substance, 0.2F) material_metal {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_grains::operator()(const Surface_state held) const -> Surface_state {
-    const material_crystals ingot{.phases = {crystal}, .count = 1U, .confluent = 1U, .seed = seed};
+    const material_crystals ingot{.confluent = 1U, .seed = seed};
     const Surface_location at = held.stock;
     const Tooled_relief level{Dual<2>(0.0F), float3(0.0F)};
     const auto bared = [&](const Tooled_relief sum, const Crystallite grain, const Dual<2> share) {
@@ -64,7 +63,7 @@ inline auto material_grains::operator()(const Surface_state held) const -> Surfa
         const float lost = 0.5F * slope * slope * (1.0F - 1.0F / grain.population) * share.value;
         return sum + Tooled_relief{Dual<2>(metal::dot(grain.frame * grain.local, tilt), at.differential(tilt)) * share.value, even_spread(at, lost)};
     };
-    const auto weathered = [&] { return grown<2>(ingot, at, Crystal_setting{float3(0.0F, 0.0F, 1.0F), 0.0F}, level, bared); };
+    const auto weathered = [&] { return grown<2, 1U>(ingot, [&](const uint) { return crystal; }, at, Crystal_setting{float3(0.0F, 0.0F, 1.0F), 0.0F}, level, bared); };
     const Tooled_relief facets = slope > 0.0F ? weathered() : level;
     return held.with<&Surface_state::surface>(roughened(held.surface, facets.spread, at)).raised(facets.height);
 }
@@ -74,19 +73,14 @@ inline auto material_tarnish::operator()(const Surface_state held) const -> Surf
         constexpr float roughest = 0.5F;
         const float sheltered = rubbed > 0.0F ? metal::clamp(-held.height.value / rubbed, -1.0F, 1.0F) : 0.0F;
         const float film = thickness * uneven(held.stock.point, size, roughest, M_LN2_F * spread, held.stock.footprint(), seed) * metal::exp2(sheltered);
-        auto surface = held.surface;
-        surface.conductor.rgb *= metal::powr(color.rgb, film / depth);
-        surface.roughness = metal::min(surface.roughness + dulling * film / depth, 1.0F);
-        return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, held.oxide + film);
+        const metal_surface_properties surface = laid(held.surface, matter, {film, 0.0F, {}, 0.0F});
+        return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };
     return thickness > 0.0F ? filmed() : held;
 }
 
 inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state {
-    const Conductor seen = Conductor::measured(metal.index, metal.extinction);
-    auto surface = held.surface;
-    surface.conductor = float4(seen.reflectance, 1.0F);
-    surface.edge = seen.edge;
+    const auto surface = with<&metal_surface_properties::conductor, &metal_surface_properties::edge>(held.surface, float4(float3(metal.reflectance), 1.0F), metal.edge);
     return held.replaced(surface, 1.0F, held.constituent);
 }
 
@@ -106,22 +100,25 @@ inline auto material_metal::operator()(const Surface_state held) const -> Surfac
 
 // --- [GRAINS]
 
-PRESET material_grains material_grains_annealed = {.crystal = {.share = 1.0F, .size = 5.0e-5F, .spread = 0.35F, .nucleation = 0.3F, .aspect = {1.0F, 1.0F}, .raggedness = 0.15F}, .slope = 0.1F, .twinning = 0.6F, .twin = 0.4F, .seed = 1U};
-PRESET material_grains material_grains_wrought = {.crystal = {.share = 1.0F, .size = 8.0e-5F, .spread = 0.35F, .nucleation = 0.3F, .aspect = {1.0F, 1.0F}, .raggedness = 0.15F}, .slope = 0.1F, .seed = 2U};
-PRESET material_grains material_grains_cast = {.crystal = {.share = 1.0F, .size = 0.0012F, .spread = 0.45F, .nucleation = 0.3F, .aspect = {1.0F, 1.0F}, .raggedness = 0.3F}, .slope = 0.1F, .seed = 3U};
-PRESET material_grains material_grains_plated = {.crystal = {.share = 1.0F, .size = 1.0e-6F, .spread = 0.3F, .aspect = {1.0F, 1.0F}}, .slope = 0.02F, .seed = 4U};
-PRESET material_grains material_grains_coarse = {.crystal = {.share = 1.0F, .size = 0.008F, .spread = 0.45F, .nucleation = 0.3F, .aspect = {1.0F, 1.0F}, .raggedness = 0.2F}, .slope = 0.05F, .seed = 5U};
+PRESET material_grains material_grains_annealed = {.crystal = {.share = 1.0F, .size = 5.0e-5F, .spread = 0.35F, .nucleation = 0.3F, .width = 1.0F, .thickness = 1.0F, .raggedness = 0.15F}, .slope = 0.1F, .twinning = 0.6F, .twin = 0.4F, .seed = 1U};
+PRESET material_grains material_grains_wrought = {.crystal = {.share = 1.0F, .size = 8.0e-5F, .spread = 0.35F, .nucleation = 0.3F, .width = 1.0F, .thickness = 1.0F, .raggedness = 0.15F}, .slope = 0.1F, .seed = 2U};
+PRESET material_grains material_grains_cast = {.crystal = {.share = 1.0F, .size = 0.0012F, .spread = 0.45F, .nucleation = 0.3F, .width = 1.0F, .thickness = 1.0F, .raggedness = 0.3F}, .slope = 0.1F, .seed = 3U};
+PRESET material_grains material_grains_plated = {.crystal = {.share = 1.0F, .size = 1.0e-6F, .spread = 0.3F, .width = 1.0F, .thickness = 1.0F}, .slope = 0.02F, .seed = 4U};
+PRESET material_grains material_grains_coarse = {.crystal = {.share = 1.0F, .size = 0.008F, .spread = 0.45F, .nucleation = 0.3F, .width = 1.0F, .thickness = 1.0F, .raggedness = 0.2F}, .slope = 0.05F, .seed = 5U};
 
 // --- [TARNISH]
 
-PRESET material_tarnish material_tarnish_fresh = {.color = {0.375F, 0.236F, 0.109F, 1.0F}, .depth = 2.0e-8F, .thickness = 1.2e-9F, .dulling = 0.1F, .spread = 0.24F, .size = 0.12F, .rubbed = 8.0e-4F, .seed = 1U};
-PRESET material_tarnish material_tarnish_handled = {.color = {0.375F, 0.236F, 0.109F, 1.0F}, .depth = 2.0e-8F, .thickness = 8.0e-9F, .dulling = 0.2F, .spread = 0.5F, .size = 0.09F, .rubbed = 2.0e-4F, .seed = 2U};
+PRESET material_tarnish material_tarnish_fresh = {.matter = material_matter_cuprite, .thickness = 1.2e-9F, .spread = 0.24F, .size = 0.12F, .rubbed = 8.0e-4F, .seed = 1U};
+PRESET material_tarnish material_tarnish_handled = {.matter = material_matter_cuprite, .thickness = 2.2e-8F, .spread = 0.5F, .size = 0.09F, .rubbed = 2.0e-4F, .seed = 2U};
+PRESET material_tarnish material_tarnish_brass = {.matter = material_matter_brass_oxide, .thickness = 1.6e-9F, .spread = 0.24F, .size = 0.12F, .rubbed = 8.0e-4F, .seed = 3U};
+PRESET material_tarnish material_tarnish_aged_brass = {.matter = material_matter_brass_oxide, .thickness = 2.6e-8F, .spread = 0.5F, .size = 0.09F, .rubbed = 2.0e-4F, .seed = 4U};
+PRESET material_tarnish material_tarnish_silver = {.matter = material_matter_acanthite, .thickness = 1.4e-8F, .spread = 0.7F, .size = 0.07F, .rubbed = 1.5e-4F, .seed = 5U};
 
 // --- [ALLOYS]
 
 PRESET material_alloy material_alloy_aluminum = {.metal = conductor_aluminium, .grains = material_grains_wrought};
-PRESET material_alloy material_alloy_brass = {.metal = conductor_brass_70_30, .grains = material_grains_annealed, .tarnish = material_tarnish_fresh};
-PRESET material_alloy material_alloy_aged_brass = {.metal = conductor_brass_70_30, .grains = material_grains_annealed, .tarnish = material_tarnish_handled};
+PRESET material_alloy material_alloy_brass = {.metal = conductor_brass_70_30, .grains = material_grains_annealed, .tarnish = material_tarnish_brass};
+PRESET material_alloy material_alloy_aged_brass = {.metal = conductor_brass_70_30, .grains = material_grains_annealed, .tarnish = material_tarnish_aged_brass};
 PRESET material_alloy material_alloy_bronze = {.metal = conductor_brass_90_10, .grains = material_grains_cast, .tarnish = material_tarnish_handled};
 PRESET material_alloy material_alloy_carbon_steel = {.metal = conductor_iron, .grains = material_grains_wrought};
 PRESET material_alloy material_alloy_chromium = {.metal = conductor_chromium, .grains = material_grains_plated};
@@ -131,6 +128,7 @@ PRESET material_alloy material_alloy_gold = {.metal = conductor_gold, .grains = 
 PRESET material_alloy material_alloy_iron = {.metal = conductor_iron, .grains = material_grains_cast};
 PRESET material_alloy material_alloy_nickel = {.metal = conductor_nickel, .grains = material_grains_annealed};
 PRESET material_alloy material_alloy_silver = {.metal = conductor_silver, .grains = material_grains_annealed};
+PRESET material_alloy material_alloy_aged_silver = {.metal = conductor_silver, .grains = material_grains_annealed, .tarnish = material_tarnish_silver};
 PRESET material_alloy material_alloy_stainless_steel = {.metal = conductor_austenitic_steel, .grains = material_grains_annealed};
 PRESET material_alloy material_alloy_ferritic_steel = {.metal = conductor_ferritic_steel, .grains = material_grains_wrought};
 PRESET material_alloy material_alloy_titanium = {.metal = conductor_titanium_evaporated, .grains = material_grains_wrought};
@@ -172,6 +170,7 @@ PRESET material_metal material_metal_satin_nickel = {.alloy = material_alloy_nic
 PRESET material_metal material_metal_angel_hair_titanium = {.alloy = material_alloy_titanium, .finish = material_finish_angel_hair, HANDLED};
 PRESET material_metal material_metal_polished_gold = {.alloy = material_alloy_gold, .finish = material_finish_mirror};
 PRESET material_metal material_metal_satin_silver = {.alloy = material_alloy_silver, .finish = material_finish_satin};
+PRESET material_metal material_metal_antique_silver = {.alloy = material_alloy_aged_silver, .finish = material_finish_hammered};
 PRESET material_metal material_metal_rolled_zinc = {.alloy = material_alloy_zinc, .finish = material_finish_rolled, HANDLED};
 
 #undef HANDLED

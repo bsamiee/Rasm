@@ -143,13 +143,13 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
     const auto ordered = [&] {
         const Leaving_picture pictures{picture, float2(0.0F), float2(1.0F)};
         return pair_transition(
-            progress, [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); }, [&] { return window.order(Transition_location{uv, size, float2(pixel), progress}, pictures); });
+            progress, [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); }, [&] { return window.order(Transition_location{.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}, pictures); });
     };
     const auto filmed = [&] {
         const float4 margins = proxy_margins(uniforms, window.shadow_pad) + 2.0F * pixel;
         const float2 extent = size + margins.xy + margins.zw;
         const Leaving_picture pictures{picture, -margins.xy / size, extent / size};
-        const Transition_location at{(in.point - window.bounds.xy + margins.xy) / extent, extent, float2(pixel), 0.5F * progress};
+        const Transition_location at{.uv = (in.point - window.bounds.xy + margins.xy) / extent, .extent = extent, .pixel = float2(pixel), .progress = 0.5F * progress};
         return progress > 0.0F ? (1.0F - progress) * window.camera(at, pictures) : picture(uv);
     };
     const auto funneled = [&] {

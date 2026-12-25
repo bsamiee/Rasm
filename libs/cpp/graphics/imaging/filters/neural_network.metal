@@ -6,7 +6,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint neural_bits [[function_constant(neural_constant_bits)]];
 constant uint neural_width [[function_constant(neural_constant_width)]];
 constant bool neural_weighs [[function_constant(neural_constant_weighs)]];
 
@@ -21,47 +20,26 @@ inline auto narrowed(const float4 value, const float gain) -> float4 {
 
 inline auto widened(const float4 value, const float gain) -> float4 { return gain > 0.0F ? metal::copysign((metal::exp2(metal::abs(value)) - 1.0F) / gain, value) : value; }
 
-template <typename Format, int Width>
-inline auto evaluated(const metal_neural_network network, device uchar* const weights, threadgroup half4* const features, threadgroup half4* const results) -> void {
-    shading::Neural_network<Format, Width>{{network, weights}}(reinterpret_cast<threadgroup half*>(features), reinterpret_cast<threadgroup half*>(results));
+template <int Width>
+inline auto evaluated(const metal_neural_network network, device half* const weights, threadgroup half4* const features, threadgroup half4* const results) -> void {
+    shading::Neural_network<Width>{{network, weights}}(reinterpret_cast<threadgroup half*>(features), reinterpret_cast<threadgroup half*>(results));
 }
-
-template <template <typename> class Run, typename... Values>
-inline auto stored_as(const Values... values) -> void {
-    neural_bits == 4U ? Run<metal::metal_fp4_e2m1_format>{}(values...) : neural_bits == 8U ? Run<metal::metal_fp8_e4m3_format>{}(values...) : Run<half>{}(values...);
-}
-
-template <typename Format>
-struct Packing {
-    auto operator()(const metal_neural_network network, device uchar* const stored, const device float* const source, const uint block) const -> void {
-        shading::Neural_weights<Format>{network, stored}.store(source, block);
-    }
-};
-
-template <typename Format>
-struct Evaluation {
-    template <typename... Values>
-    auto operator()(const Values... values) const -> void {
-        neural_width == 64U ? evaluated<Format, 64>(values...) : evaluated<Format, 32>(values...);
-    }
-};
 
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void neural_weights(const device float* source [[buffer(0)]],
-    device uchar* stored [[buffer(1)]],
+    device half* stored [[buffer(1)]],
     constant metal_neural_network& network [[buffer(2)]],
-    const uint block [[thread_position_in_grid]]) {
-    const metal_neural_network shape = network;
-    stored_as<Packing>(shape, stored, source, block);
+    const uint index [[thread_position_in_grid]]) {
+    shading::Neural_weights{network, stored}.store(source, index);
 }
 
 [[kernel, required_threads_per_threadgroup(8, 4, 1)]] void neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, neural_pictures> pictures [[texture(neural_pictures)]],
     constant Neural_pass& settings [[buffer(0)]],
-    device uchar* weights [[buffer(1)]],
+    device half* weights [[buffer(1)]],
     threadgroup half4* scratch [[threadgroup(0)]],
     const uint row [[thread_index_in_threadgroup]]) {
     const metal_neural_network network = settings.network;
@@ -87,14 +65,14 @@ struct Evaluation {
         scratch[row * fours + index] = index < taps * planes ? feature(index) : index == taps * planes ? half4(half2(place), half2(0.0H)) : half4(0.0H);
     });
     metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-    threadgroup half4* const results = scratch + fours * neural_block;
-    stored_as<Evaluation>(network, weights, scratch, results);
+    threadgroup half4* const results = scratch + fours * neural_rows;
+    neural_width == 64U ? evaluated<64>(network, weights, scratch, results) : evaluated<32>(network, weights, scratch, results);
 
     const threadgroup half4* const result = results + row * neural_width / 4U;
     const float4 center = near(0U, taps / 2U);
     const auto weighed = [&] {
         const auto score = [&](const uint tap) { return float(result[tap / 4U][tap % 4U]); };
-        const Steps<2U * neural_block> steps(metal::min(taps, neural_width));
+        const Steps<2U * neural_rows> steps(metal::min(taps, neural_width));
         const float peak = fold(steps, -INFINITY, [&](const uint tap, const float held) { return metal::max(held, score(tap)); });
         const auto [sum, total] = fold(steps, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
             const float4 color = near(0U, tap);

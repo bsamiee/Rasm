@@ -152,7 +152,10 @@ Tags:
     - { Name: material_firing, SwiftName: MaterialFiring }
     - { Name: material_pointing, SwiftName: MaterialPointing }
     - { Name: material_brick, SwiftName: MaterialBrick }
-    - { Name: material_constituent, SwiftName: MaterialConstituent }
+    - Name: material_constituent
+      SwiftName: MaterialConstituent
+      Fields:
+          - { Name: free_path, SwiftName: freePath }
     - { Name: material_fracture_walls, SwiftName: MaterialFractureWalls }
     - Name: material_fracture_filling
       SwiftName: MaterialFractureFilling
@@ -200,7 +203,10 @@ Tags:
           - { Name: run_length, SwiftName: runLength }
     - { Name: material_dust, SwiftName: MaterialDust }
     - { Name: material_fold, SwiftName: MaterialFold }
-    - { Name: material_sequence, SwiftName: MaterialSequence }
+    - { Name: material_variation, SwiftName: MaterialVariation }
+    - { Name: material_rhythm, SwiftName: MaterialRhythm }
+    - { Name: material_periderms, SwiftName: MaterialPeriderms }
+    - { Name: material_years, SwiftName: MaterialYears }
     - { Name: material_layering, SwiftName: MaterialLayering }
     - { Name: material_medium, SwiftName: MaterialMedium }
     - { Name: material_figure, SwiftName: MaterialFigure }
@@ -313,17 +319,20 @@ Tags:
     - { Name: material_mottling, SwiftName: MaterialMottling }
     - { Name: material_inclusion, SwiftName: MaterialInclusion }
     - { Name: material_cleft, SwiftName: MaterialCleft }
+    - { Name: material_porosity, SwiftName: MaterialPorosity }
     - { Name: material_banded, SwiftName: MaterialBanded }
     - { Name: material_filling, SwiftName: MaterialFilling }
     - { Name: material_banded_stone, SwiftName: MaterialBandedStone }
     - { Name: material_crystal_grain, SwiftName: MaterialCrystalGrain }
     - { Name: material_crystal_planes, SwiftName: MaterialCrystalPlanes }
+    - { Name: material_crystal_tint, SwiftName: MaterialCrystalTint }
     - Name: material_rock_mineral
       SwiftName: MaterialRockMineral
       Fields:
-          - { Name: luster_core, SwiftName: lusterCore }
+          - { Name: free_path, SwiftName: freePath }
           - { Name: luster_roughness, SwiftName: lusterRoughness }
           - { Name: rim_width, SwiftName: rimWidth }
+    - { Name: material_rock_phase, SwiftName: MaterialRockPhase }
     - { Name: material_crystalline, SwiftName: MaterialCrystalline }
     - { Name: material_shear, SwiftName: MaterialShear }
     - { Name: material_flow, SwiftName: MaterialFlow }

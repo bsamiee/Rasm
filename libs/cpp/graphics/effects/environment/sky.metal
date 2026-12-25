@@ -1,7 +1,6 @@
 #include "graphics/effects/environment/sky.h"
 
 #include "graphics/shading/aperture.h"
-#include "graphics/shading/instantiation.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +45,7 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
     const auto average = fold(Steps<directions>(), metal::float2x3(0.0F), [&](const uint index, const metal::float2x3 held) {
         const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
         const float3 ray = hemisphere_direction(latitude, 2.0F * metal::fract(float(index) * (math_golden_angle / math_tau)));
-        const auto seen = [&](const auto direct, const float diffuse) { return sky_radiance(origin, ray, sun, medium, 16U, float2(shading::isotropic_phase), direct, even(diffuse)).radiance; };
+        const auto seen = [&](const auto direct, const float diffuse) { return sky_radiance(origin, ray, INFINITY, sun, medium, 16U, float2(shading::isotropic_phase), direct, even(diffuse)).radiance; };
         return held + metal::float2x3(seen(sunlight, 0.0F), seen(even(0.0F), 1.0F)) * (1.0F / float(directions));
     });
     output.write(float4(average[0] / metal::max(1.0F - average[1], 0.02F), 0.0F), pixel);
@@ -60,16 +59,32 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
     const float2 uv = shading::sample_position(pixel) / float2(output.get_width(), output.get_height());
     const float radius = air.medium.planet_radius + air.altitude;
     const float3 ray = sky_direction(uv, horizon_angle(radius, air.medium.planet_radius));
-    const float3 sun = hemisphere_direction(air.sun.y, 0.0F);
-    const Atmosphere atmosphere{air, depth, scattered};
-    const float cosine = metal::dot(ray, sun);
-    const float2 phases(shading::draine(cosine, {0.0F, 1.0F}), shading::draine(cosine, {air.medium.aerosol_asymmetry, 0.0F}));
-    const auto direct = [&](const float3 point) { return atmosphere.direct(point, sun); };
-    const auto diffuse = [&](const float3 point) { return atmosphere.diffuse(point, sun); };
-    output.write(float4(sky_radiance(float3(0.0F, radius, 0.0F), ray, sun, air.medium, air.samples, phases, direct, diffuse).radiance * air.irradiance, 1.0F), pixel);
+    const shader_sky_air turned = with<&shader_sky_air::sun>(shader_sky_air(air), hemisphere_direction(air.sun.y, 0.0F));
+    const Atmosphere atmosphere{turned, depth, scattered};
+    output.write(float4(atmosphere.between(float3(0.0F, radius, 0.0F), ray, INFINITY, air.samples, [](const float3) { return 1.0F; }).radiance, 1.0F), pixel);
 }
 
-template <bool Mask>
+[[kernel]] void sky_panorama(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> lookup [[texture(1)]],
+    metal::texture2d<float> depth [[texture(2)]],
+    constant shader_sky_air& air [[buffer(0)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const float2 extent(output.get_width(), output.get_height());
+    const float2 turn = (0.5F - shading::sample_position(pixel) / extent) * float2(2.0F, 1.0F);
+    const float3 ray(metal::cospi(turn.y) * metal::cospi(turn.x), metal::sinpi(turn.y), -metal::cospi(turn.y) * metal::sinpi(turn.x));
+    const float radius = air.medium.planet_radius + air.altitude;
+    const float3 sun = air.sun;
+    const float3 sky = lookup.sample(interpolate, sky_coordinate(ray, sun, horizon_angle(radius, air.medium.planet_radius))).rgb;
+    const float2 held(metal::precise::atan2(-sun.z, sun.x) * M_1_PI_F, metal::asin(metal::clamp(sun.y, -1.0F, 1.0F)) * M_1_PI_F);
+    const float2 apart = held - turn;
+    const float2 texels = metal::abs(float2(apart.x - 2.0F * metal::rint(0.5F * apart.x), apart.y)) * extent * float2(0.5F, 1.0F);
+    const float2 share = metal::saturate(1.0F - texels);
+    const float solid_angle = math_tau * M_PI_F * metal::max(metal::cospi(held.y), 1.0F / extent.y) / (extent.x * extent.y);
+    const auto disc = [&] { return air.irradiance * solar_transport(float3(0.0F, radius, 0.0F), sun, air.medium, depth, air.solar_radius) * (share.x * share.y / solid_angle); };
+    output.write(float4(sky + (share.x * share.y > 0.0F ? disc() : float3(0.0F)), 1.0F), pixel);
+}
+
 [[kernel]] void clear_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> lookup [[texture(1)]],
     metal::texture2d<float> mask [[texture(2)]],
@@ -110,11 +125,8 @@ template <bool Mask>
         const float profile = metal::mix(1.0F, metal::mix(2.0F / 3.0F, limb, resolved), sky.limb_darkening);
         return covered > 0.0F ? sky.solar_radiance * (covered * profile) * solar_transport(origin, sample, medium, depth) : float3(0.0F);
     };
-    const float coverage = Mask ? metal::saturate(mask.sample(interpolate, uv).x) : 1.0F;
+    const float coverage = metal::is_null_texture(mask) ? 1.0F : metal::saturate(mask.sample(interpolate, uv).x);
     const float3 solar = radius > 0.0F && chord < radius + 2.0F * width_limit ? disc() : float3(0.0F);
     const float3 color = metal::min(sky.output_limit, (scattered + solar) * sky.exposure);
     output.write(premultiply(float4(display_encoded(color, sky.encoding), coverage)), pixel);
 }
-
-INSTANTIATE_KERNEL("clear_sky", clear_sky, false);
-INSTANTIATE_KERNEL("clear_sky_masked", clear_sky, true);

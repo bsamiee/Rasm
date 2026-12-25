@@ -7,15 +7,12 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/procedural/patterns.h"
+#include "../imaging/procedural/atmosphere.h"
 #include "../imaging/procedural/shapes.h"
-#include "particles/populations.h"
-#include "../shading/aperture.h"
-#include "../shading/hash.h"
-#include "../shading/noise.h"
+#include "../shading/parameter.h"
 #include "../shading/primitives.h"
-#include "../shading/stars.h"
 #include "coverage.h"
+#include "particles/populations.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,78 +25,32 @@ typedef struct shader_reaction_diffusion_uniforms {
 } shader_reaction_diffusion_uniforms;
 
 typedef struct shader_starfield {
-    shader_scatter stars;
-    metal_star_parameters light;
-    metal_noise_source_parameters clouds;
-    float nebula;
-    float density;
-    float dust;
-    float warm;
-    float margin;
-    simd_float3 extinction;
-    simd_float2 dust_range;
-    uint32_t palette_count;
+    shader_coverage density MEANING("Where stars stand, how large they are, how bright, and where they gather. Each stands in for the texture of that number in the sky");
+    shader_coverage size;
+    shader_coverage gain;
+    shader_coverage attractor;
+    Starfield_layer sky MEANING("Sky over places counted from the middle of the view in its short sides, which take the part of its frame");
+    uint32_t colors MEANING("Colors of the stars, then of the nebula, bound with the view");
 } shader_starfield;
 
 typedef struct shader_lightning {
     Bolt_path path;
-    metal_packed_float3x2 frame;
-    float glow_reach;
-    float glow_gain;
-    float support;
+    Bolt_field field;
+    float support PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance from a stroke at which its light ends, in places of the bolt");
     float radiance;
-    float flash;
-    float units_per_point;
+    float flash MEANING("Share of the picture's light the flash leaves");
     uint32_t branches;
 } shader_lightning;
 
-typedef struct shader_pattern_grid {
-    float spacing;
-    float stroke;
-    float radius;
-    float aspect;
-    float offset;
-    float squash;
-    int32_t offset_frequency;
-    int32_t squash_frequency;
-    float color_spread;
-    metal_seed_parameters seed;
-    Grid_pattern_code pattern;
-} shader_pattern_grid;
-
-typedef struct shader_shape_composer {
-    shader_scatter copies;
-    metal_noise_source_parameters grain;
-    simd_float2 center;
-    simd_float2 panel;
+typedef struct shader_shape {
+    Shape_layer style;
+    packed_float2 half_size MEANING("Half the sides of the panel in the middle of the frame");
     float corner;
-    float smoothing;
-    float rim;
-    float radius;
-    float fill;
-    float roughness;
-    float frequency;
-    float turn;
-    float spread;
-    uint32_t edge_seed;
-} shader_shape_composer;
-
-typedef struct shader_bokeh_field {
-    shader_scatter lights;
-    metal_iris_parameters iris;
-    float rim;
-    float softness;
-    float clipping;
-    float eddy;
-    float turbulence;
-    float evolution;
-    float depth;
-    float variation;
-    float focus;
-    float defocus;
-    float fringe;
-    uint32_t strata;
-} shader_bokeh_field;
+    packed_float2 disc MEANING("Middle of the disc that melts into the panel");
+    float disc_radius;
+    float melting PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance over which the two join");
+    float fill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity inside the outline");
+} shader_shape;
 
 typedef struct shader_population_field {
     shader_scatter elements;
@@ -116,10 +67,8 @@ typedef struct shader_alpha_outline {
 } shader_alpha_outline;
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
-static_assert(sizeof(shader_starfield) == 1408U && alignof(shader_starfield) == 16U);
-static_assert(sizeof(shader_lightning) == 104U && alignof(shader_lightning) == 4U);
-static_assert(sizeof(shader_pattern_grid) == 52U && alignof(shader_pattern_grid) == 4U);
-static_assert(sizeof(shader_shape_composer) == 656U && alignof(shader_shape_composer) == 16U);
+static_assert(sizeof(shader_starfield) == 1280U && alignof(shader_starfield) == 16U);
+static_assert(sizeof(shader_lightning) == 100U && alignof(shader_lightning) == 4U);
+static_assert(sizeof(shader_shape) == 196U && alignof(shader_shape) == 4U);
 static_assert(sizeof(shader_population_field) == 1152U && alignof(shader_population_field) == 16U);
-static_assert(sizeof(shader_bokeh_field) == 576U && alignof(shader_bokeh_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

@@ -30,10 +30,11 @@ class Image(Case, frozen=True, eq=False):
     """An image repeating every `scale` meters, or stretched once over the domain at 0.
 
     `lane` 0 to 3 reads that channel, 4 gives each lane of the control a channel of its own and 5
-    reads the Rec.709 luminance.
+    reads the Rec.709 luminance. `path` names its file in a design.
     """
 
     image: Plane
+    path: str = ""
     lane: int = 0
     scale: float = 0.0
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -79,11 +80,16 @@ class Curvature(Case, frozen=True):
 
 
 class Varying(msgspec.Struct, frozen=True):
-    """A control that runs from `least` to `most` with its field, held in place of the control's value."""
+    """A control that runs from `least` to `most` with its field, held in place of the control's value.
+
+    `curve` bends the way between them by points of the field's share and the share the control takes
+    there, two at one share making a step.
+    """
 
     least: float | tuple[float, ...]
     most: float | tuple[float, ...]
     field: Image | Noise | Property | Cavity | Curvature
+    curve: tuple[tuple[float, float], ...] = ()
 
 
 # --- [STAGES]
@@ -100,6 +106,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
     """One value a stage reads, with its unit in the Unified Code for Units of Measure, a color in linear Rec.709."""
 
     path: str
+    offset: int
     scalar: str
     lanes: int
     code: str
@@ -169,9 +176,25 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """A record that stages share, such as a bond or a joint, with settings of its own to put in a stage's record."""
 
     name: str
+    size: int
     parts: tuple[Member, ...]
     controls: tuple[Control, ...] = msgspec.field(name="parameters")
     settings: tuple[Preset, ...] = msgspec.field(name="presets")
+
+    @cached_property
+    def layout(self) -> numpy.dtype[numpy.void]:
+        """Place of every control by path in the record compiled shaders read."""
+        return numpy.dtype({
+            "names": [control.path for control in self.controls],
+            "formats": [(control.scalar, (control.lanes,)) for control in self.controls],
+            "offsets": [control.offset for control in self.controls],
+            "itemsize": self.size,
+        })
+
+    @cached_property
+    def bases(self) -> Mapping[str, Preset]:
+        """Settings by name."""
+        return {preset.name: preset for preset in self.settings}
 
     @cached_property
     def record(self) -> type[msgspec.Struct]:
@@ -199,8 +222,8 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         A mapping changes fields inside a nested record, and text names a choice. A name the part does
         not hold raises `LookupError` with those it does.
         """
-        settings = {preset.name: preset.values for preset in self.settings}
-        values = found(settings, name, self.name) if name is not None else next(iter(settings.values()), {})
+        base = next(iter(self.settings), None) if name is None else found(self.bases, name, self.name)
+        values = base.values if base is not None else {}
 
         def joined(_: str, fields: Mapping[str | int, object], /) -> object:
             return tuple(fields.values()) if 0 in fields else fields

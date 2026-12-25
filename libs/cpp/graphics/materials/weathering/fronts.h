@@ -65,6 +65,7 @@ struct Front {
     float4 draws;
     uint parent;
     float size;
+    float since;
 
     auto beyond(const float reach) const -> Dual<2> { return reach > 0.0F ? exp(min(depth, 0.0F) * (1.0F / reach)) : Dual<2>(); }
 };
@@ -124,8 +125,8 @@ static inline auto growth_rate(const material_preference preference, const Surfa
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
     const float closeness = safe_div(1.0F, preference.reach);
-    const float2 slope = safe_div(held.height.slope, float2(metal::length(held.site.dx), metal::length(held.site.dy)));
-    const float2 bend = metal::saturate(float2(around.convexity.x, -around.convexity.y) * preference.reach);
+    const auto [slope, convexity] = held.shape(preference.reach);
+    const float2 bend = metal::saturate(float2(convexity.x, -convexity.y) * preference.reach);
     const float near = preference.seam * metal::exp(safe_div(metal::min(held.edge.value, 0.0F), preference.reach, -INFINITY));
     const float fixed = metal::dot(metal::normalize(float3(-slope, 1.0F)), float3(preference.facing)) + metal::dot(bend, float2(preference.edge, preference.pit)) + preference.shade * (1.0F - around.sky.w)
         + preference.runoff * (1.0F - metal::exp(-metal::length(around.runoff) * closeness));
@@ -176,6 +177,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
         Dual<2> across;
         Dual<2> path;
         float pace;
+        float wait;
     };
 
     const auto spread = [&]() -> Front {
@@ -200,7 +202,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             const Dual<2> path = max(travelled(x, y, ground.carry), FLT_EPSILON * sites.spacing);
             const Dual<2> bent = strayed.value > 0.0F ? path + strayed : path * path / (path - strayed);
             const Dual<2> arrival = bent * (1.0F / colony.pace) + colony.wait;
-            return {arrival + closed * (arrival + exposure), x, y, bent, colony.pace};
+            return {arrival + closed * (arrival + exposure), x, y, bent, colony.pace, colony.wait};
         };
         const Race race = fold(sizes, Race{float2(INFINITY), int3(0), int3(0)}, [&](const uint generation, const Race before) {
             const int size = int(generation);
@@ -253,7 +255,8 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             rotation(ground.axis) * float2(first.along.value, first.across.value),
             metal::mix(float4(0.5F), unit_draws(words), seen),
             words.x,
-            metal::ldexp(sites.spacing, -race.winner.z)};
+            metal::ldexp(sites.spacing, -race.winner.z),
+            metal::mix(mean.age.value, exposure.value - first.wait, seen) / ground.rate.value};
     };
     return metal::min(sites.spacing, sites.speed) > 0.0F ? spread() : Front{};
 }

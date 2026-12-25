@@ -1,13 +1,14 @@
 #pragma once
 
+#include "../shading/fiber.h"
 #include "../shading/lights.h"
 #include "../shading/parameter.h"
-#include "texel.h"
 #include "../shading/primitives.h"
+#include "texel.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_bounces = 24, material_most_scatterings = 32 };
+enum { material_most_bounces = 64, material_most_scatterings = 256, material_path_steps = 16, material_stored_paths = 1 << 19 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +27,13 @@ typedef struct metal_layered_texture {
 #endif
 
 typedef enum material_form : uint32_t { material_form_plane, material_form_sphere, material_form_cube, material_form_positions } material_form;
+
+typedef enum __attribute__((flag_enum)) material_path_state : uint32_t {
+    material_path_state_ended = 0U,
+    material_path_state_alive = 1U << 0U,
+    material_path_state_buried = 1U << 1U,
+    material_path_state_scattered = 1U << 2U
+} material_path_state;
 
 typedef enum material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
 
@@ -66,7 +74,25 @@ typedef struct material_part {
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
     uint32_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
     uint32_t reserved;
+    metal_fiber fiber MEANING("How light crosses each strand, unused by triangles");
 } material_part;
+
+typedef struct material_path {
+    packed_float3 origin MEANING("Where the path stands, in meters");
+    float density MEANING("Chance per solid angle its direction was drawn with, infinite from the camera");
+    packed_float3 direction;
+    float crossed MEANING("Meters through panes since that draw");
+    packed_float3 throughput;
+    float strength MEANING("Weight of all lamps together where that draw was made");
+    packed_float3 radiance;
+    float asymmetry MEANING("Direction the body around the path scatters in, from backward to forward");
+    packed_float3 entry MEANING("Normal where the path went under the surface");
+    uint32_t bounce MEANING("Surfaces met");
+    packed_float3 absorption MEANING("Absorption of the body around the path in 1/m, 0 in the open");
+    uint32_t walked MEANING("Scattering events met");
+    packed_float3 scattering MEANING("Scattering of that body in 1/m");
+    material_path_state state;
+} material_path;
 
 typedef struct material_camera {
     packed_float3 eye MEANING("Position the view is taken from, in meters");
@@ -85,7 +111,7 @@ typedef struct material_shot {
     packed_float2 jitter MEANING("Shift of every primary ray in pixels, as a temporal scaler asks. Not a number draws one for each sample");
     uint32_t frame MEANING("Samples already gathered in the picture");
     uint32_t samples PARAMETER(parameter_unit_one, 1.0F, 65536.0F, "Paths through every pixel in this pass, one for each dispatch");
-    uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 12.0F);
+    uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 16.0F);
     uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 24.0F);
     uint32_t seed;
     float brightest MEANING("Most light one bounced path may add, in W/(m² sr). Infinity removes nothing");
@@ -99,7 +125,9 @@ typedef struct material_view {
     metal_grid_origin size MEANING("Pixels of the whole picture");
     metal_grid_origin corner MEANING("Texel of the target the picture starts at");
     uint32_t light_count;
-    uint32_t reserved;
+    uint32_t row MEANING("First row of the strip whose paths are stored");
+    uint32_t round MEANING("Dispatches this sample already took");
+    uint32_t rounds MEANING("Dispatches the sample may take");
 } material_view;
 
 typedef struct material_survey {
@@ -113,8 +141,9 @@ static_assert(sizeof(material_vertex) == 44U && alignof(material_vertex) == 4U);
 static_assert(sizeof(material_camera) == 64U && alignof(material_camera) == 4U);
 static_assert(sizeof(material_shot) == 168U && alignof(material_shot) == 4U);
 static_assert(sizeof(material_strand_point) == 24U && alignof(material_strand_point) == 4U);
-static_assert(sizeof(material_part) == sizeof(material_texel) + 48U && alignof(material_part) == 16U);
-static_assert(sizeof(material_view) == 240U && alignof(material_view) == 8U && __builtin_offsetof(material_view, size) == 216U);
+static_assert(sizeof(material_part) == sizeof(material_texel) + 64U && alignof(material_part) == 16U);
+static_assert(sizeof(material_path) == 112U && alignof(material_path) == 4U);
+static_assert(sizeof(material_view) == 248U && alignof(material_view) == 8U && __builtin_offsetof(material_view, size) == 216U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

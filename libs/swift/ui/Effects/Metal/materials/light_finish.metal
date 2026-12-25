@@ -14,35 +14,24 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto foil_relief(const shader_foil record, const float2 point) -> float {
-    const float4 motif = float4(record.motif);
-    const float2 field = point * (record.scale * motif.x);
+static inline auto groove_turns(const shader_foil_relief relief, const float2 point, const uint seed) -> float {
     const float radius = metal::length(point);
-    const auto angle = [&] { return metal::precise::atan2(point.y, point.x); };
-    const auto cracked = [&] {
-        const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(field).branched(record.seed));
-        return 0.5F * (field.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
+    const float2 place = point * relief.grain;
+    const auto waved = [&] {
+        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN));
+        const float3 wave = metal::cos(float3(point * float2(relief.lines), around));
+        return wave.x * wave.y * wave.z * metal::exp(-relief.fading * radius) * metal::saturate(safe_div(radius, relief.core, 1.0F));
     };
-    switch (record.pattern) {
-    case shader_foil_pattern_rainbow:
-    case shader_foil_pattern_cosmos:
-        return 0.0F;
-    case shader_foil_pattern_etched:
-        return motif.w * metal::sin(field.x) * metal::cos(field.y);
-    case shader_foil_pattern_liquid:
-        return motif.w * gradient_noise(field, record.seed);
-    case shader_foil_pattern_cracked_ice:
-        return motif.w * cracked();
-    case shader_foil_pattern_galaxy:
-        return motif.w * metal::cos(motif.y * angle() + motif.x * record.scale * metal::log2(metal::max(radius, motif.z))) * metal::exp(-motif.y * radius);
-    case shader_foil_pattern_sunburst:
-        return motif.w * metal::cos(motif.y * angle()) * metal::smoothstep(0.0F, motif.z, radius);
-    }
+    const auto cracked = [&] {
+        const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(place).branched(seed));
+        return 0.5F * (place.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
+    };
+    return (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * gradient_noise(place, seed) : 0.0F) + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
 }
 
 template <typename Paint>
 [[gnu::always_inline]] static inline auto flake_light(const Layer_site at, const shader_scatter scatter, const float softness, const float finest, const float spread, const Paint paint) -> float {
-    const float side = metal::min(at.site.extent().x, at.site.extent().y);
+    const float side = at.site.side();
     const float pixel = at.site.pixel / side;
     const auto read = scatter_reader(scatter, at, [&](const float2 position) { return at.clamped(position); });
     const auto reach = [=](const float size, const float, const Scatter_lattice lattice) { return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell); };
@@ -72,11 +61,13 @@ struct Foil {
         const half4 original = at.center();
         const auto coated = [&] {
             const float2 extent = at.site.extent();
-            const float2 aspect = extent / metal::min(extent.x, extent.y);
+            const float2 aspect = extent / at.site.side();
             const float2 tilt = record.rocking * bearing(math_tau * record.phase) - (at.site.uv() - record.center) * aspect;
-            const float turn = record.depth == 0.0F ? 0.0F : math_tau * record.depth * foil_relief(record, (at.site.uv() - 0.5F) * aspect);
+            const float turn = math_tau * groove_turns(record.relief, (at.site.uv() - 0.5F) * aspect, record.seed);
+            const float3 normal = safe_normalize(float3(tilt, 1.0F));
+            const float3 rainbow = fringes(normal, turn) + (record.crossing > 0.0F ? record.crossing * fringes(normal, turn + M_PI_2_F) : float3(0.0F));
             const float stars = flake_light(at, record.stars, record.softness, 1.0F, 0.0F, [](const Scattered, const float2, const float disc) { return disc; });
-            return lit_surface(at.site.encoding, original, record.intensity * (fringes(safe_normalize(float3(tilt, 1.0F)), turn) + stars) * at.site.linear(at.site.colors[0]).rgb);
+            return lit_surface(at.site.encoding, original, record.intensity * (rainbow + stars) * at.site.linear(at.site.colors[0]).rgb);
         };
         return original.a > 0.0H && record.intensity > 0.0F && record.light.z > 0.0F ? coated() : original;
     }

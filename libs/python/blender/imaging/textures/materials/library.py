@@ -1,28 +1,35 @@
-"""A native shader library, the materials it forms from stages, and their bakes."""
+"""A native shader library, the materials it forms from stages or reads from designs, and their bakes."""
 
+from abc import abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 import ctypes
 from functools import cache, cached_property
 from importlib import import_module
+from itertools import starmap
 from pathlib import Path
 from types import ModuleType
-from typing import Final, Self, TypedDict, Unpack
+from typing import Final, override, Self, TypedDict, Unpack
 from weakref import finalize
 
-from expression import Error, Ok
+from expression import Error, Ok, Some
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import PyOpenColorIO
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.rasters.color.processors import space_processor
+from rasm.rasters.files.images import ImageFile, read_file
+from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.listing import Control, Field, found, Interface, Listing, Plane, Property, Role, Stage, Varying
+from rasm.textures.materials.listing import Control, Field, found, Image, Interface, Listing, Plane, Role, Stage, Varying
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TILE_TEXELS: Final = 2048
+_SHIPPED: Final = Path(__file__).with_name("shaders")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -35,22 +42,38 @@ class _Raster(msgspec.Struct, frozen=True):
     write: Callable[[NDArray[numpy.float32 | numpy.uint32]], None]
 
 
-class Material(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True, weakref=True):
+    """What a bake evaluates, formed in code or read from a design."""
+
+    library: "MaterialLibrary"
+
+    @property
+    @abstractmethod
+    def stages(self) -> tuple[Stage, ...]:
+        """Stages in the order they form the surface."""
+
+    @property
+    def substance(self) -> Stage:
+        """The last stage that forms a substance."""
+        return next((stage for stage in reversed(self.stages) if stage.role is Role.SUBSTANCE), self.stages[-1])
+
+
+class Material(Surface, frozen=True, kw_only=True, eq=False):
     """One stage with its controls, over the material it changes and, for a stage of two surfaces, the one it adds.
 
     Any control may hold a `Varying`. A material that several others stand on forms once.
     """
 
-    library: "MaterialLibrary"
     stage: Stage
     controls: msgspec.Struct
+    base: str | None = None
     before: Self | None = None
     second: Self | None = None
 
     def then(self, stage: str, preset: str | None = None, /, *, second: Self | None = None, **changes: object) -> Self:
         """Returns the material after one more stage, `second` the surface a joining stage adds and `changes` those of `Part.preset`."""
         listed = found(self.library.listing.stages, stage, "listing")
-        return type(self)(library=self.library, stage=listed, controls=listed.preset(preset, **changes), before=self, second=second)
+        return type(self)(library=self.library, stage=listed, controls=listed.preset(preset, **changes), base=preset or next(iter(listed.bases), None), before=self, second=second)
 
     @cached_property
     def order(self) -> tuple[Self, ...]:
@@ -58,9 +81,9 @@ class Material(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return tuple(dict.fromkeys((*(held for below in (self.before, self.second) if below is not None for held in below.order), self)))
 
     @property
-    def substance(self) -> Self:
-        """The last material below that forms a substance."""
-        return next((held for held in reversed(self.order) if held.stage.role is Role.SUBSTANCE), self)
+    @override
+    def stages(self) -> tuple[Stage, ...]:
+        return tuple(held.stage for held in self.order)
 
     @property
     def formed(self) -> Self:
@@ -68,21 +91,101 @@ class Material(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return self.before.formed if self.before is not None and self.stage.role is Role.WEAR else self
 
 
-class MaterialBake(TypedDict, total=False):
+class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """One stage of a design at its `place` in the text, with its values by control path, those a field drives in `varying`."""
+
+    place: str
+    stage: Stage
+    base: str | None
+    values: Mapping[str, tuple[float, ...]]
+    varying: frozenset[str]
+
+    @property
+    def changed(self) -> frozenset[str]:
+        """Controls that differ from the preset the stage stands on."""
+        stated = self.stage.bases[self.base].values if self.base is not None else {}
+        return self.varying | {control.path for control in self.stage.controls if self.values[control.path] != tuple(stated.get(control.path, (0,) * control.lanes))}
+
+
+class Design(Surface, frozen=True, kw_only=True, eq=False):
+    """A material as a document that states every value, so tuning a preset leaves it as it is.
+
+    The library alone reads and changes `text`. Images are paths relative to `folder`, and `handle`
+    is the native design.
+    """
+
+    text: str
+    folder: Path
+    steps: tuple[Step, ...]
+    handle: ctypes.c_void_p
+
+    @property
+    @override
+    def stages(self) -> tuple[Stage, ...]:
+        return tuple(step.stage for step in self.steps)
+
+    def edited(self, place: str, value: object = None, /) -> Outcome["Design"]:
+        """Returns the design with a place such as `formed[0].pointing.joint.depth` stating `value` as the document would, or its base again for `None`."""
+        return self.library.edited(self, place, value)
+
+    def written(self, path: Path, /) -> Outcome[Path]:
+        """Writes the document to a file."""
+        return catch(Path.write_text, exception=OSError)(path, self.text).map(lambda _: path).map_error(lambda error: Fault.of(Reason.UNWRITABLE, path, error))
+
+
+class GivenPlanes(TypedDict, total=False):
+    """Pictures a bake takes in place of finding them from the relief.
+
+    - `relief`: Heights in meters the first stage starts from
+    - `normals`: Normal map, y up, to find those heights from
+    - `sky`, `curvature`: Bent normal with visibility, and largest and smallest convexity in 1/m
+    - `ground`, `runoff`: Bed, loose matter and water in meters, and direction and amount of water leaving a texel
+    - `regions`: Region numbers
+    - `hardness`, `supply`: Shares from 0 to 1 that slow or feed the erosion
+    """
+
+    relief: Plane
+    normals: Plane
+    sky: Plane
+    curvature: Plane
+    ground: Plane
+    runoff: Plane
+    regions: NDArray[numpy.uint32]
+    hardness: Plane
+    supply: Plane
+
+
+class ReliefPasses(TypedDict, total=False):
+    """What a bake finds from the relief below the wear, each the members of its native record, 0 leaving a length or count to the bake and `None` the pass out.
+
+    - `relaxation`: Passes over heights found from normals
+    - `exposure`: Search for the sky, by default within a sixteenth of the domain
+    - `weathering`: Erosion and deposition
+    - `wash`: Matter water carries down the relief, `property` naming it
+    - `grouping`: Connected areas of a `property` that become regions
+    - `outline`: Drawn units every stage finds as its own
+    - `finest`: Meters of the smallest features wear tells apart, with three sizes of 4 times the last each
+    """
+
+    relaxation: Mapping[str, object] | None
+    exposure: Mapping[str, object] | None
+    weathering: Mapping[str, object] | None
+    wash: Mapping[str, object] | None
+    grouping: Mapping[str, object] | None
+    outline: Mapping[str, object] | None
+    finest: float
+
+
+class MaterialBake(GivenPlanes, ReliefPasses, total=False):
     """Choices of a bake, planes of its shape and lengths in meters. Text names a case of the listing.
 
     - `width`: What the columns span, by default the width at which the substance shows
     - `origin`, `turn`: Place in the material, the turn a quaternion x, y, z, w
     - `across`, `down`: What lies past the left and right and past the top and bottom edges
     - `overlap`, `feather`: Where a tile may be cut for stages that do not repeat, and the blend along that cut
-    - `formed`: Material whose relief is measured and eroded, by default the one below all wear
+    - `formed`: Material whose relief is measured and eroded, by default the one below all wear. A design states its own
     - `channels`: Properties to return beside the coverage, by default all a texel stores
     - `pace`: Seconds per command, share of the GPU and patience
-    - `sky`, `curvature`: Bent normal with visibility, and largest and smallest convexity in 1/m
-    - `sky_radius`, `curvature_radius`: Reach within which a missing plane is measured, in `sky_slices` directions of `sky_steps` distances
-    - `ground`, `runoff`, `regions`: Bed, loose matter and water, direction and amount of water leaving a texel, and region numbers
-    - `weathering`, `weathering_steps`: Erosion rates and the texels water travels at each scale, for missing ground
-    - `hardness`, `supply`: Shares from 0 to 1 that slow or feed the erosion
     """
 
     width: float
@@ -95,19 +198,6 @@ class MaterialBake(TypedDict, total=False):
     formed: Material
     channels: Iterable[str]
     pace: Mapping[str, float]
-    sky: Plane
-    curvature: Plane
-    ground: Plane
-    runoff: Plane
-    regions: NDArray[numpy.uint32]
-    hardness: Plane
-    supply: Plane
-    weathering: Mapping[str, float | tuple[float, ...]]
-    weathering_steps: int
-    sky_radius: float
-    curvature_radius: float
-    sky_slices: int
-    sky_steps: int
 
 
 class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True, dict=True):
@@ -121,13 +211,16 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
     _records: Mapping[str, type[ctypes.Structure]]
 
     @classmethod
-    def open(cls, library: Path, shaders: Iterable[Path], /, *, archives: Path | None = None) -> Outcome[Self]:
-        """Opens a native library over compiled shaders with their listings beside them, keeping compiled pipelines in the folder `archives` between launches.
+    def open(cls, library: Path | None = None, shaders: Iterable[Path] = (), /, *, archives: Path | None = None) -> Outcome[Self]:
+        """Opens the native library and shaders this package holds, or others with their listings beside them, keeping compiled pipelines in the folder `archives` between launches.
 
         Returns:
             Library, or a fault for an unreadable file, shaders built from another interface or a host they refuse.
         """
-        paths = tuple(shaders)
+        native_path = library or next(_SHIPPED.glob("*.dylib"), None)
+        paths = tuple(shaders) or tuple(_SHIPPED.glob("*.metallib"))
+        if native_path is None or not paths:
+            return Error(Fault.of(Reason.ABSENT, _SHIPPED, member="material library, which Macs with Apple silicon alone have"))
 
         def opened(listing: Listing, native: ctypes.CDLL, metal: ModuleType, objc: ModuleType, records: Mapping[str, type[ctypes.Structure]], /) -> Outcome[Self]:
             device, handle = metal.MTLCreateSystemDefaultDevice(), ctypes.c_void_p()
@@ -163,34 +256,70 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             sources = (records["material_shaders"] * len(paths))(*(held._record("material_shaders", {"path": bytes(path)}, {}) for path in paths))
             digest, address = ctypes.c_uint64(int(listing.interface.digest, 16)), ctypes.c_void_p(objc.pyobjc_id(device))
             stored = None if archives is None else bytes(archives)
-            answer = held._called(native.material_library_open, library, digest, address, sources, ctypes.c_size_t(len(paths)), stored, ctypes.byref(handle))
+            answer = held._called(native.material_library_open, native_path, digest, address, sources, ctypes.c_size_t(len(paths)), stored, ctypes.byref(handle))
             finalize(held, native.material_library_destroy, handle)
             return answer.map(lambda _: held)
 
         def loaded(listing: Listing, /) -> Outcome[Self]:
             try:
-                native, metal, objc = ctypes.CDLL(str(library)), import_module("Metal"), import_module("objc")
+                native, metal, objc = ctypes.CDLL(str(native_path)), import_module("Metal"), import_module("objc")
             except (ImportError, OSError) as error:
-                return Error(Fault.of(Reason.UNREADABLE, library, error))
-            native.material_error_message_read.restype = ctypes.c_char_p
-            native.material_library_stages_read.restype = ctypes.c_size_t
-            return opened(listing, native, metal, objc, _structures(listing.interface))
+                return Error(Fault.of(Reason.UNREADABLE, native_path, error))
+            records = _structures(listing.interface)
+            for name, kind in {
+                "error_message_read": ctypes.c_char_p,
+                "error_place_read": ctypes.c_char_p,
+                "design_text_read": ctypes.c_char_p,
+                "design_place_read": ctypes.c_char_p,
+                "design_images_read": ctypes.c_size_t,
+                "design_graph_read": ctypes.POINTER(records["material_graph"]),
+            }.items():
+                getattr(native, f"material_{name}").restype = kind
+            return opened(listing, native, metal, objc, records)
 
         return Listing.read(path.with_suffix(".json") for path in paths).bind(loaded)
 
     def material(self, stage: str, preset: str | None = None, /, **changes: object) -> Material:
         """Forms a material by one stage, `changes` those of `Part.preset`."""
         listed = found(self.listing.stages, stage, "listing")
-        return Material(library=self, stage=listed, controls=listed.preset(preset, **changes))
+        return Material(library=self, stage=listed, controls=listed.preset(preset, **changes), base=preset or next(iter(listed.bases), None))
+
+    def design(self, source: Path | str | Material, /, *, folder: Path = Path()) -> Outcome[Design]:
+        """Reads a design from its file or its text, or states a material formed in code as one, `folder` holding its images.
+
+        Returns:
+            Design, or a fault naming the place refused and what it accepts.
+        """
+        match source:
+            case Path():
+                read = catch(Path.read_text, exception=OSError)(source).map_error(lambda error: Fault.of(Reason.UNREADABLE, source, error))
+                return read.bind(lambda text: self.design(text, folder=source.parent))
+            case str():
+                return self._designed(folder, "read", self._handle, stated := source.encode(), ctypes.c_size_t(len(stated)))
+            case Material():
+                rasters = dict[int, _Raster]()
+                pictures = tuple(
+                    {"path": value.field.path.encode(), "node": node, "varying": varying}
+                    for node, held in enumerate(source.order)
+                    for varying, value in enumerate(_varied(held))
+                    if isinstance(value.field, Image)
+                )
+                images = (self._records["material_image"] * len(pictures))(*(self._record("material_image", picture, rasters) for picture in pictures))
+                with self._pool():
+                    return self._designed(folder, "create", self._handle, ctypes.byref(self._graph(source, source.formed, rasters)), images, ctypes.c_size_t(len(pictures)))
+
+    def edited(self, design: Design, place: str, value: object = None, /) -> Outcome[Design]:
+        """Returns a design with one place changed, as `Design.edited` states."""
+        return self._designed(design.folder, "edit", design.handle, place.encode(), None if value is None else msgspec.json.encode(value))
 
     def part(self, name: str, preset: str | None = None, /, **changes: object) -> msgspec.Struct:
         """Returns a record to put in a control of a stage, `changes` those of `Part.preset`."""
         return found(self.listing.parts, name, "listing").preset(preset, **changes)
 
     def bake(
-        self, material: Material, /, *, texels: int | tuple[int, int] = TILE_TEXELS, positions: Plane | None = None, charts: NDArray[numpy.uint32] | None = None, **options: Unpack[MaterialBake]
+        self, material: Material | Design, /, *, texels: int | tuple[int, int] = TILE_TEXELS, positions: Plane | None = None, charts: NDArray[numpy.uint32] | None = None, **options: Unpack[MaterialBake]
     ) -> Outcome[MaterialMaps]:
-        """Evaluates a material on a top-first raster in short commands that leave the screen responsive.
+        """Evaluates a material or design on a top-first raster in short commands that leave the screen responsive.
 
         Bakes a tile of `texels`, or rows and columns of them, that repeats on all sides. With
         `positions` in meters and coverage in a fourth lane it bakes those texels instead, `charts`
@@ -200,16 +329,14 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             Planes of the properties, or a fault naming the control, texture or limit refused. A
             command that never ends gives `TextureReason.STALLED`, as does every later call.
         """
-        relief = options.get("formed", material.formed)
         rows, columns = positions.shape[:2] if positions is not None else (texels, texels) if isinstance(texels, int) else texels
-        texel = options.get("width", material.substance.stage.width) / columns if positions is None else _pitch(positions, charts)
+        texel = options.get("width", material.substance.width) / columns if positions is None else texel_pitch(positions, charts)
         span = texel * columns
-        reach = 0.0 if relief is material else span / 16.0
         properties = {name: found(self.listing.channels, name, "listing") for name in (*options.get("channels", self.listing.stored), COVERAGE)}
         wraps, edge = self.listing.interface.cases["metal_wrap_mode_code"], "periodic" if positions is None else "clamp"
-        around = self._members("material_environment")
 
-        def baked(program: ctypes.c_void_p, rasters: dict[int, _Raster], /) -> Outcome[MaterialMaps]:
+        def baked(program: ctypes.c_void_p, graph: ctypes.Structure, rasters: dict[int, _Raster], /) -> Outcome[MaterialMaps]:
+            found_from: ReliefPasses = {"exposure": {}, "finest": span / 1024.0} if 0 < graph.formed < graph.count else {}
             outputs = {name: self._held(rasters, (rows, columns), "f", channel.lanes).address for name, channel in properties.items()}
             record = self._record(
                 "material_bake",
@@ -225,21 +352,24 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                         "overlap": options.get("overlap", span / 8.0),
                         "feather": options.get("feather", 0.0),
                     },
-                    "environment": {"sky_radius": reach, "curvature_radius": reach / 4.0, "sky_slices": 8, "sky_steps": 8, **{name: value for name, value in options.items() if name in around}},
+                    "environment": {
+                        "given": {name: plane for name, plane in options.items() if name in GivenPlanes.__annotations__},
+                        "passes": {**found_from, **{name: choice for name, choice in options.items() if name in ReliefPasses.__annotations__}},
+                    },
                     "planes": tuple({"texture": address, "property": properties[name].property} for name, address in outputs.items()),
                     "plane_count": len(outputs),
                     "pace": options.get("pace", {}),
                 },
                 rasters,
             )
-            return self._called(self._native.material_program_bake, material.stage.name, program, ctypes.byref(record)).map(
+            return self._called(self._native.material_program_bake, material.substance.name, program, ctypes.byref(record)).map(
                 lambda _: MaterialMaps.of(self.listing, ((name, rasters.pop(address).read()) for name, address in outputs.items()))
             )
 
-        return self._formed(material, relief, baked)
+        return self._formed(material, options.get("formed"), baked)
 
-    def sample(self, material: Material, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
-        """Evaluates the property `channel` at `(count, 3)` points in meters, each covering `footprint` meters.
+    def sample(self, material: Material | Design, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
+        """Evaluates the property `channel` of a material or design at `(count, 3)` points in meters, each covering `footprint` meters.
 
         Returns:
             `(count, lanes)` values, or a fault naming what was refused.
@@ -247,75 +377,113 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         listed = found(self.listing.channels, channel, "listing")
         places = numpy.ascontiguousarray(points, numpy.float32).reshape(len(points), 3)
 
-        def sampled(program: ctypes.c_void_p, _: dict[int, _Raster], /) -> Outcome[Plane]:
+        def sampled(program: ctypes.c_void_p, _graph: ctypes.Structure, _rasters: dict[int, _Raster], /) -> Outcome[Plane]:
             values = numpy.empty((len(places), 4), numpy.float32)
             arguments = (places.ctypes, ctypes.c_size_t(len(places)), ctypes.c_float(footprint), ctypes.c_uint32(listed.property), values.ctypes)
-            return self._called(self._native.material_program_sample, material.stage.name, program, *arguments).map(lambda _: values[:, : listed.lanes])
+            return self._called(self._native.material_program_sample, material.substance.name, program, *arguments).map(lambda _: values[:, : listed.lanes])
 
-        return self._formed(material, material.formed, sampled)
+        return self._formed(material, None, sampled)
 
-    # --- [PROGRAMS]
+    # --- [GRAPHS]
 
-    def _formed[T](self, material: Material, relief: Material, use: Callable[[ctypes.c_void_p, dict[int, _Raster]], Outcome[T]], /) -> Outcome[T]:
+    def _formed[T](
+        self, material: Material | Design, relief: Material | None, use: Callable[[ctypes.c_void_p, ctypes.Structure, dict[int, _Raster]], Outcome[T]], /
+    ) -> Outcome[T]:
         """Lends a compiled program, and after a command that never ended keeps every texture it may still write."""
-        place = {held: index for index, held in enumerate(material.order, 1)}
-        if relief not in place:
-            raise LookupError(f"{material.stage.name} stands on no such {relief.stage.name}")
         program, rasters = ctypes.c_void_p(), dict[int, _Raster]()
         with self._pool():
-            nodes = tuple(self._node(held, place, rasters) for held in place)
-            graph = self._record("material_graph", {"nodes": nodes, "count": len(nodes), "formed": place[relief]}, rasters)
-            made = self._called(self._native.material_program_create, material.stage.name, self._handle, ctypes.byref(graph), ctypes.byref(program))
+            graph = self._native.material_design_graph_read(material.handle).contents if isinstance(material, Design) else self._graph(material, relief or material.formed, rasters)
+            made = self._called(self._native.material_program_create, material.substance.name, self._handle, ctypes.byref(graph), ctypes.byref(program))
             try:
-                outcome = made.bind(lambda _: use(program, rasters))
+                outcome = made.bind(lambda _: use(program, graph, rasters))
             finally:
                 self._native.material_program_destroy(program)
         if isinstance(outcome, Error) and any(fault.reason is TextureReason.STALLED for fault in outcome.error):
             finalize(self, rasters.clear)
         return outcome
 
-    @cached_property
-    def _layouts(self) -> Mapping[str, tuple[int, Mapping[str, ctypes.Structure]]]:
-        """Size of each stage's record and place of every control in it, as the compiled shaders hold them."""
-        stages = ctypes.POINTER(self._records["material_stage"])()
-        count = self._native.material_library_stages_read(self._handle, ctypes.byref(stages))
-        return {stage.name.decode(): (stage.size, {control.path.decode(): control for control in stage.parameters[: stage.parameter_count]}) for stage in stages[:count]}
+    def _graph(self, material: Material, relief: Material, rasters: dict[int, _Raster], /) -> ctypes.Structure:
+        place = {held: index for index, held in enumerate(material.order, 1)}
+        if relief not in place:
+            raise LookupError(f"{material.stage.name} stands on no such {relief.stage.name}")
+        nodes = tuple(self._node(held, place, rasters) for held in place)
+        return self._record("material_graph", {"nodes": nodes, "count": len(nodes), "formed": place[relief]}, rasters)
 
     def _node(self, material: Material, place: Mapping[Material | None, int], rasters: dict[int, _Raster], /) -> Mapping[str, object]:
-        size, places = self._layouts[material.stage.name]
-        kinds = self.listing.interface.cases["material_field_kind"]
-        held = tuple((control, places[control.path], control.held(material.controls)) for control in material.stage.controls)
-        record = numpy.zeros(
-            (),
-            numpy.dtype({
-                "names": [control.path for control, _, _ in held],
-                "formats": [(control.scalar, (control.lanes,)) for control, _, _ in held],
-                "offsets": [at.offset for _, at, _ in held],
-                "itemsize": size,
-            }),
-        )
-        record[()] = tuple(_spread(control, value.least if isinstance(value, Varying) else value) for control, _, value in held)
+        cases, stage = self.listing.interface.cases, material.stage
+        held = tuple((control, control.held(material.controls)) for control in stage.controls)
+        record = numpy.zeros((), stage.layout)
+        record[()] = tuple(_spread(control, value.least if isinstance(value, Varying) else value) for control, value in held)
         varying = tuple(
             {
                 "least": _spread(control, value.least),
                 "most": _spread(control, value.most),
-                "offset": at.offset,
+                "offset": control.offset,
                 "lanes": control.lanes,
-                "scalar": at.scalar,
-                "field": {"kind": kinds[type(value.field).__name__.lower()], **self._stated(value.field, rasters)},
+                "scalar": cases["material_scalar"][control.scalar],
+                "field": {
+                    "kind": cases["material_field_kind"][type(value.field).__name__.lower()],
+                    "curve": {"knots": tuple({"share": share, "taken": taken} for share, taken in value.curve), "count": len(value.curve)},
+                    **self._stated(value.field, rasters),
+                },
             }
-            for control, at, value in held
+            for control, value in held
             if isinstance(value, Varying)
         )
         return {
-            "stage": material.stage.name.encode(),
+            "stage": stage.name.encode(),
             "record": record.tobytes(),
-            "size": size,
+            "size": stage.size,
             "varying": varying,
             "varying_count": len(varying),
             "before": place.get(material.before, 0),
             "second": place.get(material.second, 0),
+            **({"base": material.base.encode()} if material.base is not None else {}),
         }
+
+    # --- [DESIGNS]
+
+    def _designed(self, folder: Path, act: str, /, *arguments: object) -> Outcome[Design]:
+        """Opens the design a native call makes, with every image its text names loaded into it."""
+        native, handle = self._native, ctypes.c_void_p()
+
+        def step(index: int, node: ctypes.Structure, /) -> Step:
+            stage = next(stage for stage in self.listing.formations if stage.name == node.stage.decode())
+            record = numpy.frombuffer(ctypes.string_at(self._address(node, "record"), stage.size), stage.layout)[0]
+            driven = tuple(range(varied.offset, varied.offset + 4 * varied.lanes) for varied in node.varying[: node.varying_count])
+            return Step(
+                place=native.material_design_place_read(handle, ctypes.c_size_t(index)).decode(),
+                stage=stage,
+                base=node.base.decode() if node.base else None,
+                values={control.path: tuple(numpy.atleast_1d(record[control.path]).tolist()) for control in stage.controls},
+                varying=frozenset(control.path for control in stage.controls if any(control.offset in span for span in driven)),
+            )
+
+        def opened(_: None, /) -> Outcome[Design]:
+            graph = native.material_design_graph_read(handle).contents
+            text = native.material_design_text_read(handle).decode()
+            design = Design(library=self, text=text, folder=folder, steps=tuple(starmap(step, enumerate(graph.nodes[: graph.count]))), handle=handle)
+            finalize(design, native.material_design_destroy, handle)
+            return self._pictured(design, graph).map(lambda _: design)
+
+        return self._called(getattr(native, f"material_design_{act}"), "design", *arguments, ctypes.byref(handle)).bind(opened)
+
+    def _pictured(self, design: Design, graph: ctypes.Structure, /) -> Outcome[tuple[None, ...]]:
+        """Hands a design the images it lacks, converted to linear Rec.709 where a color control follows them."""
+        images = ctypes.POINTER(self._records["material_image"])()
+        count = self._native.material_design_images_read(design.handle, ctypes.byref(images))
+
+        def loaded(index: int, image: ctypes.Structure, /) -> Outcome[None]:
+            varied = graph.nodes[image.node].varying[image.varying]
+            color = any(control.color and control.offset <= varied.offset < control.offset + 4 * control.lanes for control in design.steps[image.node].stage.controls)
+
+            def given(plane: Plane, /) -> None:
+                self._native.material_design_image_set(design.handle, ctypes.c_size_t(index), ctypes.c_void_p(self._uploaded(plane, {})))
+
+            return picture(design.folder / image.path.decode(), color=color).map(given)
+
+        with self._pool():
+            return completed(loaded(index, image) for index, image in enumerate(images[:count]) if self._address(graph.nodes[image.node].varying[image.varying].field, "image") == 0)
 
     # --- [NATIVE]
 
@@ -324,10 +492,14 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
 
     def _stated(self, field: msgspec.Struct, rasters: dict[int, _Raster], /) -> Mapping[str, object]:
         match field:
-            case Property(property=name):
-                return {**msgspec.structs.asdict(field), "property": found(self.listing.channels, name, "listing").property}
+            case Image():
+                return {name: value for name, value in {**msgspec.structs.asdict(field), "image": self._uploaded(field.image, rasters)}.items() if name != "path"}
             case _:
-                return {name: self._uploaded(value, rasters) if isinstance(value, numpy.ndarray) else value for name, value in msgspec.structs.asdict(field).items()}
+                return msgspec.structs.asdict(field)
+
+    def _address(self, record: ctypes.Structure, member: str, /) -> int:
+        """Reads where a pointer of a native record leads, 0 for nowhere."""
+        return ctypes.c_void_p.from_buffer(record, self._members(type(record).__name__)[member].offset).value or 0
 
     def _record(self, kind: str, values: Mapping[str, object], rasters: dict[int, _Raster], /) -> ctypes.Structure:
         """Builds a native record by member, which keeps the memory its pointers reach, its textures held in `rasters`."""
@@ -340,8 +512,10 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                 case Mapping():
                     record = self._record(member.type, {str(name): held for name, held in value.items()}, rasters)
                     return ctypes.pointer(record) if member.pointer else record
-                case tuple() if member.pointer:
-                    return (self._records[member.type] * len(value))(
+                case str() if member.name == "property":
+                    return found(self.listing.channels, value, "listing").property
+                case tuple() if member.type in self._records:
+                    return (self._records[member.type] * (len(value) if member.pointer else member.count))(
                         *(self._record(member.type, {str(name): held for name, held in item.items()}, rasters) for item in value if isinstance(item, Mapping))
                     )
                 case _:
@@ -353,10 +527,10 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         failure = ctypes.c_void_p()
         statuses = self.listing.interface.cases["material_status"]
         status = function(*arguments, ctypes.byref(failure))
-        message = self._native.material_error_message_read(failure).decode()
+        message, place = (read(failure).decode() for read in (self._native.material_error_message_read, self._native.material_error_place_read))
         self._native.material_error_destroy(failure)
         reason = TextureReason.STALLED if status == statuses["stalled"] else Reason.FAILED
-        return Ok(None) if status == statuses["done"] else Error(Fault.of(reason, subject, message))
+        return Ok(None) if status == statuses["done"] else Error(Fault.of(reason, subject, message, member=place or None))
 
     def _held(self, rasters: dict[int, _Raster], shape: tuple[int, int], scalar: str, lanes: int, /) -> _Raster:
         raster = self._raster(shape, scalar, lanes)
@@ -376,11 +550,25 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def picture(path: Path, /, *, color: bool) -> Outcome[Plane]:
+    """Reads an image as a plane, converted to linear Rec.709 where it holds a color and as stored where it holds data."""
+    config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
+
+    def converted(image: ImageFile, /) -> Outcome[Plane]:
+        return space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709").pixels)
+
+    return read_file(path, config).bind(converted) if color else read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: image.pixels)
+
+
+def _varied(material: Material, /) -> tuple[Varying, ...]:
+    return tuple(value for control in material.stage.controls if isinstance(value := control.held(material.controls), Varying))
+
+
 def _spread(control: Control, value: object, /) -> tuple[float, ...]:
     return tuple(numpy.broadcast_to(numpy.asarray(value), (control.lanes,)).tolist())
 
 
-def _pitch(positions: Plane, charts: NDArray[numpy.uint32] | None, /) -> float:
+def texel_pitch(positions: Plane, charts: NDArray[numpy.uint32] | None, /) -> float:
     """Measures the usual distance in meters between neighboring texels of one chart."""
     numbers = numpy.where(positions[..., 3] > 0.0, numpy.uint32(1) if charts is None else charts, 0)
     steps = numpy.linalg.norm(numpy.diff(positions[..., :3], axis=1), axis=-1)[(numbers[:, 1:] == numbers[:, :-1]) & (numbers[:, 1:] > 0)]
@@ -408,4 +596,4 @@ def _structures(interface: Interface, /) -> Mapping[str, type[ctypes.Structure]]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TILE_TEXELS", "Material", "MaterialBake", "MaterialLibrary"]
+__all__ = ["TILE_TEXELS", "Design", "Material", "MaterialBake", "MaterialLibrary", "Step", "Surface", "picture", "texel_pitch"]

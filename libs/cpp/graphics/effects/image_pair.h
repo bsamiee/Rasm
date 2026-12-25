@@ -17,10 +17,10 @@ struct Transition_location {
     float2 uv;
     float2 extent;
     float2 pixel = float2(1.0F);
-    float progress = 0.0F;
     float2 lens = float2(0.5F);
-    float spread = 1.0F;
     float2 jitter = float2(0.0F);
+    float progress = 0.0F;
+    float spread = 1.0F;
     float span = 0.0F;
 
     auto side() const -> float { return metal::min(extent.x, extent.y); }
@@ -31,7 +31,7 @@ struct Transition_location {
 
     auto point() const -> float2 { return from(float2(0.5F)); }
 
-    auto beside(const float2 pixels) const -> Transition_location { return {uv + pixels * pixel / extent, extent, pixel, progress, lens, spread, jitter, span}; }
+    auto beside(const float2 pixels) const -> Transition_location { return with<&Transition_location::uv>(*this, uv + pixels * pixel / extent); }
 
     auto frame_uv(const float2 point) const -> float2 { return 0.5F + point * side() / extent; }
 
@@ -40,7 +40,7 @@ struct Transition_location {
     auto excursion() const -> float { return 4.0F * progress * (1.0F - progress); }
 
     auto during(const float2 moments, const float2 iris, const float share, const float2 inside) const -> Transition_location {
-        return {uv, extent, pixel, 0.5F * (moments.x + moments.y), iris, share, inside, moments.y - moments.x};
+        return {uv, extent, pixel, iris, inside, 0.5F * (moments.x + moments.y), share, moments.y - moments.x};
     }
 };
 

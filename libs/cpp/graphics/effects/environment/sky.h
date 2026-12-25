@@ -21,24 +21,24 @@ enum { shader_sky_most_samples = 256 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_sky_medium {
-    simd_float3 ground;
-    simd_float3 rayleigh;
-    simd_float3 ozone;
-    simd_float2 scale_heights;
-    simd_float2 ozone_layer;
-    simd_float2 aerosol;
-    float planet_radius;
-    float atmosphere_height;
-    float aerosol_asymmetry;
+    simd_float3 ground PARAMETER("1", 0.0F, 1.0F, "Share of light the ground sends back");
+    simd_float3 rayleigh PARAMETER("1/m", 0.0F, INFINITY, "Light the air scatters along a meter at sea level. 5.8e-6, 13.6e-6 and 33.1e-6 on Earth");
+    simd_float3 ozone PARAMETER("1/m", 0.0F, INFINITY, "Light ozone takes along a meter where it is densest");
+    simd_float2 scale_heights PARAMETER("m", 1.0F, INFINITY, "Rise that divides air and haze by e. 8000 and 1200 on Earth");
+    simd_float2 ozone_layer PARAMETER("m", 1.0F, INFINITY, "Height of the densest ozone, and the distance over which it ends");
+    simd_float2 aerosol PARAMETER("1/m", 0.0F, INFINITY, "Light haze scatters and light it removes along a meter at sea level");
+    float planet_radius PARAMETER("m", 1.0F, INFINITY, "Distance from the center to sea level. 6.36e6 on Earth");
+    float atmosphere_height PARAMETER("m", 1.0F, INFINITY, "Height where the air ends") USUAL(60000.0F, 100000.0F);
+    float aerosol_asymmetry PARAMETER("1", -0.99F, 0.99F, "Lean of light scattered by haze") USUAL(0.7F, 0.9F);
 } shader_sky_medium;
 
 typedef struct shader_sky_air {
     shader_sky_medium medium;
-    simd_float3 irradiance;
-    simd_float3 sun;
-    float altitude;
-    float solar_radius;
-    uint32_t samples;
+    simd_float3 irradiance PARAMETER("W/m2", 0.0F, INFINITY, "Light of the sun above the air");
+    simd_float3 sun MEANING("Unit direction toward the sun, y up");
+    float altitude PARAMETER("m", 0.0F, INFINITY, "Height of the eye above sea level");
+    float solar_radius PARAMETER("rad", 0.0F, 0.8F, "Half the angle the sun covers. 0.00465 from Earth");
+    uint32_t samples PARAMETER("1", 1, shader_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
 } shader_sky_air;
 
 typedef struct shader_clear_sky {
@@ -142,7 +142,7 @@ static inline auto air_path(const float projection, const shading::Ray_interval 
 
 template <typename Direct, typename Diffuse>
 static inline auto sky_radiance(
-    const float3 origin, const float3 ray, const float3 sun, const shader_sky_medium medium, const uint samples, const float2 phases, const Direct direct, const Diffuse diffuse)
+    const float3 origin, const float3 ray, const float farthest, const float3 sun, const shader_sky_medium medium, const uint samples, const float2 phases, const Direct direct, const Diffuse diffuse)
     -> shading::Transported {
     const float radius = metal::precise::length(origin);
     const float projection = metal::dot(origin, ray);
@@ -154,7 +154,7 @@ static inline auto sky_radiance(
         const float3 point = origin + ray * segment.place;
         return (direct(point) * (here.rayleigh * phases.x + here.aerosol * phases.y) + diffuse(point) * here.medium().scattering) * segment.attenuated();
     };
-    const auto path = air_path(projection, {metal::max(0.0F, shell.first), metal::min(shell.last, ground)});
+    const auto path = air_path(projection, {metal::max(0.0F, shell.first), metal::min3(shell.last, ground, farthest)});
     const metal_march_parameters march{Steps<shader_sky_most_samples>(samples).count, 0U, 2.0F, 0.0F};
     const auto seen = shading::transported(path, march, float2(0.5F), [&](const float place, const float) { return air(place).medium(); }, source);
     const auto reflected = [&] {
@@ -162,7 +162,7 @@ static inline auto sky_radiance(
         const float3 point = normal * medium.planet_radius;
         return seen.then({medium.ground * (direct(point) * (M_1_PI_F * metal::saturate(metal::dot(normal, sun))) + diffuse(point)), float3(0.0F), float2(0.0F)});
     };
-    return ground <= shell.last ? reflected() : seen;
+    return ground <= metal::min(shell.last, farthest) ? reflected() : seen;
 }
 
 // --- [LOOKUPS]
@@ -188,6 +188,17 @@ struct Atmosphere {
         const float cosine = metal::dot(point, sun) / radius;
         const float height = metal::saturate((radius - air.medium.planet_radius) / air.medium.atmosphere_height);
         return Transmittance_mapping::table_sample(scattered, float2(0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine), metal::fast::sqrt(height)));
+    }
+
+    template <typename Open>
+    auto between(const float3 origin, const float3 ray, const float farthest, const uint samples, const Open open) const -> shading::Transported {
+        const float3 sun = air.sun;
+        const float cosine = metal::dot(ray, sun);
+        const float2 phases(shading::draine(cosine, {0.0F, 1.0F}), shading::draine(cosine, {air.medium.aerosol_asymmetry, 0.0F}));
+        const auto sunlit = [&](const float3 point) { return direct(point, sun) * open(point); };
+        const auto skylit = [&](const float3 point) { return diffuse(point, sun); };
+        const shading::Transported seen = sky_radiance(origin, ray, farthest, sun, air.medium, samples, phases, sunlit, skylit);
+        return {seen.radiance * air.irradiance, seen.transmission, seen.moments};
     }
 
     auto transmission(const float3 start, const float3 end, const float3 ray) const -> float3 {

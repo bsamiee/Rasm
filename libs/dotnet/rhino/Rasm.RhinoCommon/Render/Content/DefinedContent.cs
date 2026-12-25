@@ -32,6 +32,7 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
     public Option<Func<Guid, string, bool>> AcceptsChild { get; init; }
     public Option<Func<Guid, bool>> Compatible { get; init; }
     public Option<IO<bool>> Defaults { get; init; }
+    public Option<Func<TState, IO<Seq<string>>>> Embedded { get; init; }
 
     public static StateSource<TState> Selected(RowScope scope)
         => new(
@@ -82,7 +83,9 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
 
     internal string TypeDescription => LocalText.Of(definition.Help).Local;
 
-    internal IEnumerable<string> FilesToEmbed => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()));
+    internal IEnumerable<string> FilesToEmbed
+        => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()))
+            + definition.Embedded.Map(files => Session.Run(files(State)).IfFail(static _ => Seq<string>())).IfNone([]);
 
     internal bool Icon(Size size, out Bitmap? bitmap) => (bitmap = Session.Run(Icons.Raster(definition.Icon, size)).ToOption().ValueUnsafe()) is not null;
 
@@ -114,6 +117,8 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     public ContentBinding<TState> Binding { get; }
 
+    protected virtual uint Revision => 0u;
+
     protected abstract IO<Unit> Simulated(TState state, Material simulation, RenderTexture.TextureGeneration generation);
 
     public sealed override string TypeName => Binding.TypeName;
@@ -133,7 +138,8 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     protected sealed override bool OnGetDefaultsInteractive() => Binding.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
+        => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames)) ^ Revision;
 
     public sealed override string TextureChildSlotName(StandardChildSlots slot) => Binding.SlotName(slot).IfNone(() => base.TextureChildSlotName(slot));
 

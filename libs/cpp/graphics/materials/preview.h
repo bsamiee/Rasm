@@ -5,6 +5,7 @@
 #include "lighting.h"
 #include "materials.h"
 #include "../scheduling/pace.h"
+#include "../shading/fiber.h"
 #include "../shading/lights.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
@@ -51,6 +52,7 @@ typedef struct material_strand_set {
     size_t point_count;
     void* segments MEANING("Buffer of the first control point of each segment, as 32-bit indices");
     size_t segment_count;
+    metal_fiber fiber MEANING("How light crosses each strand. The maps color it, scales open toward its last control point");
 } material_strand_set;
 
 typedef struct material_shape {

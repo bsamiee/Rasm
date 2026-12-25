@@ -291,32 +291,6 @@ Tags:
           - { Name: foam_coverage, SwiftName: foamCoverage }
           - { Name: refractive_index, SwiftName: refractiveIndex }
 
-    # --- [FINISHING]
-
-    - Name: shader_image_hatch
-      SwiftName: ImageHatchRecord
-      Fields:
-          - { Name: orientation_strength, SwiftName: orientationStrength }
-    - { Name: shader_hatch_layer, SwiftName: HatchLayerRecord }
-    - { Name: shader_ink_plate, SwiftName: InkPlateRecord }
-    - Name: shader_spot_ink
-      SwiftName: SpotInkRecord
-      Fields:
-          - { Name: grain_frequency, SwiftName: grainFrequency }
-          - { Name: ink_limit, SwiftName: inkLimit }
-    - Name: shader_watercolor
-      SwiftName: WatercolorRecord
-      Fields:
-          - { Name: edge_range, SwiftName: edgeRange }
-          - { Name: edge_darkening, SwiftName: edgeDarkening }
-          - { Name: paper_repeat, SwiftName: paperRepeat }
-          - { Name: paper_angle, SwiftName: paperAngle }
-    - Name: shader_stipple
-      SwiftName: StippleRecord
-      Fields:
-          - { Name: density_power, SwiftName: densityPower }
-          - { Name: faint_dot_threshold, SwiftName: faintDotThreshold }
-
     # --- [PROCEDURAL]
 
     - Name: shader_reaction_diffusion_uniforms
@@ -733,11 +707,6 @@ Enumerators:
     - { Name: ocean_maps, SwiftName: OceanMotionRecord.mapCount }
     - { Name: ocean_radix, SwiftName: OceanMotionRecord.radix }
     - { Name: ocean_longest_side, SwiftName: OceanMotionRecord.longestSide }
-
-    # --- [FINISHING]
-
-    - { Name: shader_ink_plate_capacity, SwiftName: SpotInkRecord.plateCapacity }
-
 
     # --- [VISUALIZATION]
 

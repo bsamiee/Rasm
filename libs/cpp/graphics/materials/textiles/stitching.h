@@ -77,13 +77,13 @@ inline auto material_embroidery::operator()(const Surface_state held) const -> S
             return with<&Yarn_section::cover>(section, section.cover * metal::smoothstep(edge - pixel / cell, edge + pixel / cell, drawn(center)));
         };
         const metal::array<Yarn_section, 2> sections{{sewn(0U), sewn(1U)}};
-        return yarn_layered(sections, [&](const uint index) { return yarn_shaded(yarn, sections[index], yarn.color.rgb, pixel); });
+        return yarn_layered(sections, [&](const uint index) { return yarn_shaded(yarn, sections[index], float3(yarn.color), pixel); });
     };
     const auto far = [&](const float width) {
         const float2 point = held.stock.point.xy;
         const float inside = metal::smoothstep(-0.5F, 0.5F, (figure_share(figure, point) - edge) / metal::max(width / cell, 1.0F));
-        const Cloth_sample level = yarn_averaged(yarn, yarn.color.rgb, turn[0], 0.0F, compression);
-        return with<&Cloth_sample::normal>(level, float4(level.normal.xyz, padded(point * turn))) * inside;
+        const Cloth_sample level = yarn_averaged(yarn, float3(yarn.color), turn[0], 0.0F, compression);
+        return with<&Cloth_sample::height>(level, padded(point * turn)) * inside;
     };
     return metal::all(figure.extent > 0.0F) ? cloth_sampled<3U>(held.stock, spacing, near, far).bedded(held) : held;
 }
@@ -118,7 +118,7 @@ inline auto material_quilting::operator()(const Surface_state held) const -> Sur
     };
     const auto near = [&](const float2 point, const float pixel) {
         const metal::array<Yarn_section, 2> sections{{pitch.x > 0.0F ? sewn(point, 0U, pixel) : Yarn_section{}, pitch.y > 0.0F ? sewn(point, 1U, pixel) : Yarn_section{}}};
-        return yarn_layered(sections, [&](const uint index) { return yarn_shaded(yarn, sections[index], yarn.color.rgb, pixel); });
+        return yarn_layered(sections, [&](const uint index) { return yarn_shaded(yarn, sections[index], float3(yarn.color), pixel); });
     };
     const auto far = [&](const float width) {
         const float2 reach = 0.5F * float2(width, yarn.diameter * metal::rsqrt(1.0F - compression));
@@ -126,7 +126,7 @@ inline auto material_quilting::operator()(const Surface_state held) const -> Sur
             const auto crossed = [&] {
                 const float across = metal::abs(seams[index].across.value - metal::round(seams[index].across.value / pitch[index]) * pitch[index]);
                 const float inside = metal::max(metal::min(across + reach.x, reach.y) - metal::max(across - reach.x, -reach.y), 0.0F);
-                return below + yarn_averaged(yarn, yarn.color.rgb, bearing(heading[index]), 0.0F, compression) * (covering * inside / width * (1.0F - below.color.a));
+                return below + yarn_averaged(yarn, float3(yarn.color), bearing(heading[index]), 0.0F, compression) * (covering * inside / width * (1.0F - below.cover));
             };
             return pitch[index] > 0.0F ? crossed() : below;
         });
@@ -139,7 +139,7 @@ inline auto material_quilting::operator()(const Surface_state held) const -> Sur
 // --- [PRESETS] -------------------------------------------------------------------------
 
 PRESET material_embroidery material_embroidery_satin_stitch = {
-    .yarn = {.color = {0.62F, 0.05F, 0.04F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
+    .yarn = {.color = {0.62F, 0.05F, 0.04F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
     .figure = {.rows = {0xE0000FF0U, 0x70000FF0U, 0x3C0007F8U, 0xE0001FCU, 0x78001FFU, 0x1C003FFU, 0xE003FFU, 0x7003FFU, 0x3801FFU, 0x1C00E7U, 0xE0007U, 0xF0003U, 0x70000U, 0x78000U, 0x40038000U, 0xE003C000U, 0xF003C000U, 0xF001C000U, 0xF8E1E000U, 0xFBF0E000U, 0xFFE8F000U, 0xFFDC7000U, 0xFFBC3800U, 0xFF7C1C00U, 0xFEF80E00U, 0x1DF80700U, 0x3F00380U, 0xE3FC01E0U, 0xE3FF0070U, 0xD9FF803CU, 0xB9FFC00EU, 0x79FF8007U}, .extent = {0.05F, 0.05F}},
     .heading = 0.7854F,
     .spacing = 0.0004F,
@@ -150,7 +150,7 @@ PRESET material_embroidery material_embroidery_satin_stitch = {
 };
 
 PRESET material_embroidery material_embroidery_fill_stitch = {
-    .yarn = {.color = {0.03F, 0.09F, 0.35F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
+    .yarn = {.color = {0.03F, 0.09F, 0.35F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
     .figure = {.rows = {0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0xC0000000U, 0xFE000000U, 0xFFC00000U, 0xFFF00000U, 0xFFFC0000U, 0xFFFE0000U, 0xFFFF8000U, 0xFFFFC000U, 0xFFFFE000U, 0xFFFFF000U, 0xFFFFF000U, 0xFFFFF800U, 0xFFFFFC00U, 0xFFFFFC00U, 0xFFFFFE00U, 0xFFFFFE00U, 0xFFFFFF00U, 0xFFFFFF00U, 0xFFFFFF00U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFFC0U, 0xFFFFFFC0U}, .extent = {0.05F, 0.05F}},
     .spacing = 0.0002F,
     .stitch = 0.0035F,
@@ -162,7 +162,7 @@ PRESET material_embroidery material_embroidery_fill_stitch = {
 };
 
 PRESET material_quilting material_quilting_diamond = {
-    .yarn = {.color = {0.02F, 0.018F, 0.016F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.00055F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -260.0F, .reach = 0.012F, .shade = 0.02F, .twist = 400.0F, .unevenness = 0.02F},
+    .yarn = {.color = {0.02F, 0.018F, 0.016F}, .fiber = material_fiber_polyester, .diameter = 0.00055F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -260.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .twist = 400.0F, .unevenness = 0.02F},
     .pitch = {0.036F, 0.036F},
     .heading = {0.96F, -0.96F},
     .loft = 0.0042F,
@@ -176,7 +176,7 @@ PRESET material_quilting material_quilting_diamond = {
 };
 
 PRESET material_quilting material_quilting_channel = {
-    .yarn = {.color = {0.55F, 0.42F, 0.26F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.0007F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -260.0F, .reach = 0.012F, .shade = 0.02F, .twist = 400.0F, .unevenness = 0.02F},
+    .yarn = {.color = {0.55F, 0.42F, 0.26F}, .fiber = material_fiber_polyester, .diameter = 0.0007F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -260.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .twist = 400.0F, .unevenness = 0.02F},
     .pitch = {0.045F, 0.0F},
     .heading = {1.5708F, 0.0F},
     .loft = 0.006F,

@@ -38,6 +38,16 @@ struct Table_texels {
 template <typename... Argument>
 struct Step_arguments {};
 
+template <typename Parameters>
+struct Step_record {
+    static auto of(const device uchar* const step) -> Parameters { return parameters_of<Parameters>(step); }
+};
+
+template <typename Parameters>
+struct Step_record<const device Parameters&> {
+    static auto of(const device uchar* const step) -> const device Parameters& { return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header)); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto table_missing(const Table_texels table) -> bool { return table.extent.x == 0U; }
@@ -53,7 +63,7 @@ template <typename Call>
 
 template <typename Call, typename Parameters, typename... Table, int... Index>
 [[gnu::always_inline]] inline auto with_tables(const device uchar* const step, const Call call, Step_arguments<Parameters, Table...>, metal::integer_sequence<int, Index...>) {
-    return call(parameters_of<Parameters>(step), Table::of(payload_after<Parameters>(step), uint(Index))...);
+    return call(Step_record<Parameters>::of(step), Table::of(payload_after<Parameters>(step), uint(Index))...);
 }
 
 template <typename Call, typename Parameters, typename... Table>

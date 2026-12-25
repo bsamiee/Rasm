@@ -1,0 +1,150 @@
+#pragma once
+
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#include "../../shading/hash.h"
+#include "../../shading/numerics/reduction.h"
+#include "../../shading/random/sequences.h"
+#include "../../shading/sampling.h"
+#include "tone.h"
+#include "transfers.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Dither_tile : uint32_t {
+    dither_tile_width = 48U,
+    dither_tile_apron = 8U,
+    dither_tile_height = 32U - dither_tile_apron,
+    dither_tile_span = dither_tile_width + 2U * dither_tile_apron,
+    dither_tile_rows = dither_tile_height + dither_tile_apron
+} Dither_tile;
+
+typedef enum Palette_limit {
+    palette_limit_mixture = 8U,
+    palette_limit_clusters = 32U,
+    palette_limit_cluster_samples = 64U,
+    palette_limit_cluster_passes = 64U,
+    palette_limit_weights = 64U,
+    palette_limit_cached = 256U,
+    palette_limit_entries = 1U << 16U
+} Palette_limit;
+
+typedef enum Code_curve_code : uint32_t { code_curve_code_power, code_curve_code_logarithmic, code_curve_code_pq, code_curve_code_hlg } Code_curve_code;
+
+typedef enum Threshold_code : uint32_t { threshold_code_screen, threshold_code_masks, threshold_code_dispersed, threshold_code_sequence, threshold_code_white } Threshold_code;
+
+typedef struct Code_curve {
+    Code_curve_code kind;
+    float exponent MEANING("Power of the curve, or stops across the range of a logarithmic one. 1 stores light itself");
+    float offset MEANING("Offset of a power curve with a linear toe");
+
+#ifdef __METAL_VERSION__
+    auto mapped(const float3 value, const bool decode) const -> float3 {
+        switch (kind) {
+        case code_curve_code_power:
+            return exponent == 1.0F ? value : power_curve_with_toe(value, float3(exponent), float3(offset), decode);
+        case code_curve_code_logarithmic:
+            return decode ? metal::exp2(exponent * (value - 1.0F)) : 1.0F + metal::log2(metal::max(value, FLT_MIN)) / exponent;
+        case code_curve_code_pq:
+            return decode ? pq_decoded(value, {st2084_peak, st2084_peak}) : pq_encoded(value);
+        case code_curve_code_hlg:
+            return decode ? hlg_inverse_oetf(value) : hlg_oetf(value);
+        }
+    }
+
+    auto encoded(const float3 light) const -> float3 { return mapped(light, false); }
+
+    auto operator()(const float3 code) const -> float3 { return mapped(code, true); }
+#endif
+} Code_curve;
+
+typedef struct Dither_parameters {
+    metal_table_texture thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame");
+    metal_table_texture weights MEANING("Share of an error each later neighbor takes, row by row");
+    int32_t offset MEANING("Column of the weights that holds the pixel itself");
+    uint32_t period MEANING("Frame of a noise, or draw of the place a screen starts at. 0 keeps a screen in its corner");
+    uint32_t frames MEANING("Masks stacked down the thresholds");
+    uint32_t doublings PARAMETER(parameter_unit_one, 0.0F, 11.0F, "Doublings of a dispersed screen from one pixel, 3 for the screen of 8 by 8");
+    Threshold_code source MEANING("Screen or masks of the thresholds, or a dispersed screen, blue or white noise made in place");
+    float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
+
+#ifdef __METAL_VERSION__
+    auto operator()(const uint2 position) const -> float3 {
+        const uint2 at = uint2(shading::sample_position(position) / metal::max(cell, 1.0F));
+        const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
+        switch (source) {
+        case threshold_code_screen:
+            return float3(thresholds.read((at + start) % texture_extent(thresholds)).x);
+        case threshold_code_masks:
+            return masked_draws(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
+        case threshold_code_dispersed:
+            return float3(dispersed_threshold(at + start, doublings) - 0.5F);
+        case threshold_code_sequence:
+            return sample_sequence(at, period, 0U).triple(0U) - 0.5F;
+        case threshold_code_white:
+            return unit_draws(pcg(uint3(at, period))) - 0.5F;
+        }
+    }
+#endif
+} Dither_parameters;
+
+typedef struct Quantized {
+    float max_code PARAMETER(parameter_unit_one, 1.0F, 65535.0F, "Highest code of a channel, one below its number of levels. A palette takes its place");
+    float amount PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the dither in steps, where 1 keeps the mean light, or the share of an error that is passed on") USUAL(0.0F, 1.0F);
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of triangular noise, which looks equally strong at every level and shifts the mean light slightly");
+    float kept_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue that rounding of single channels may not turn");
+    Code_curve curve MEANING("Curve from the picture's codes to light. Errors and distances of color are measured in light");
+    uint32_t mixture PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Colors of a palette whose mean stands for one, in place of the nearest shifted by the dither. 0 and 1 take the nearest");
+    Dither_parameters dither;
+
+#ifdef __METAL_VERSION__
+    auto lifted(const float3 color, const float levels, const float3 offset) const -> float3 {
+        const float3 code = levels * metal::saturate(color);
+        const float3 room = metal::saturate(2.0F * metal::min(code, levels - code));
+        return amount * metal::mix(offset, triangular_quantile(offset + 0.5F), evenness * room);
+    }
+
+    auto operator()(const float3 color, const float3 offset) const -> float3 {
+        const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), curve);
+        return kept_hue > 0.0F ? preserve_hue(color, coded, kept_hue) : coded;
+    }
+#endif
+} Quantized;
+
+static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
+static_assert(sizeof(Code_curve) == 12U && alignof(Code_curve) == 4U);
+static_assert(sizeof(Dither_parameters) == 40U && alignof(Dither_parameters) == 8U);
+static_assert(sizeof(Quantized) == 72U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 32U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+
+static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings) -> float4 {
+    return float4(settings(color.rgb, settings.amount != 0.0F ? settings.dither(uint2(point)) : float3(0.0F)), color.a);
+}
+
+// --- [PALETTES]
+
+struct As_stored {
+    auto operator()(const float4 entry) const -> float4 { return entry; }
+};
+
+template <uint Capacity, typename Coded = As_stored>
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker, const Coded coded = {}) {
+    each_share<Capacity>(metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = coded(table_entry(table, at)); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return [table, coded, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : coded(table_entry(table, at)); };
+}
+
+template <uint Most = palette_limit_entries, typename Distance>
+[[gnu::always_inline]] inline auto nearest_entry(const uint entries, const Distance distance) -> uint {
+    return uint(fold(Steps<Most>(entries), float2(0.0F, INFINITY), [&](const uint index, const float2 held) {
+        const float separation = distance(index);
+        return separation < held.y ? float2(float(index), separation) : held;
+    }).x);
+}
+#endif

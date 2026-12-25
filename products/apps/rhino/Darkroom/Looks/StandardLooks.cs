@@ -79,10 +79,10 @@ internal static class StandardLooks {
             Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.82f }, 0.24f),
             Stock(ImageFormation.Default)),
         Stack("3a075169-cfe0-61d0-1489-1ea2053cbc70", "Monochrome",
-            Stock(new ContrastGrade(Amount: 1.14f, Pivot: -0.5f)),
+            Stock(new Monochrome(LensFilter.Yellow)), Stock(new ContrastGrade(Amount: 1.14f, Pivot: -0.5f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.Greyscale)))),
         Stack("784217aa-2281-b391-65ca-505ab5d7c3d2", "Silver Print",
-            Stock(new ContrastGrade(Amount: 1.03f, Saturation: 0f)), Grain(1f, 0f, FilmStock.TriX400),
+            Stock(new Monochrome(LensFilter.Orange)), Stock(new ContrastGrade(Amount: 1.03f)), Grain(1f, 0f, FilmStock.TriX400),
             Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
             Stock(new GradientMapping(PrintRamp(
                 (0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))), stage: EffectStage.Display)),
@@ -93,6 +93,10 @@ internal static class StandardLooks {
             Balance(shadows: new(1.02f, 0.985f, 0.95f, 1.05f), midtones: new(1.02f, 1.015f, 0.98f, 1f),
                 highlights: new(0.99f, 1.01f, 1.03f, 0.96f), highlightChroma: 0.85f),
             Grain(1f, 0.5f), Stock(new ImageFormation(ToneMapping.FilmicView.Default))),
+        Stack("9c53349e-9672-4278-993d-b9dfebf60fb2", "Slide",
+            Warmth(6000d), Stock(LocalTone.Default), Stock(FilmPhotograph.Slide)),
+        Stack("60842b8c-c2cb-468e-8602-0599c510e01f", "Portrait Film",
+            Warmth(6300d), Stock(FilmPhotograph.Portrait)),
         Stack("67c25e44-c140-46aa-9f22-28dee8f2abb3", "Material Proof",
             Stock(new ImageFormation(new ToneMapping.PbrNeutral()))),
     ];

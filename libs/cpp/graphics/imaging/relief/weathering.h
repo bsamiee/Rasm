@@ -15,6 +15,9 @@ typedef struct Relief_weathering {
         "Distance rain and falling matter cross the surface for each meter they come down to it, right and down. Faces turned toward them receive more, and one turned away nothing")
         USUAL(-2.0F, 2.0F);
     packed_float2 wind PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Slope that would push loose matter and water as hard as the wind does in the open, right and down") USUAL(-1.0F, 1.0F);
+    float scale PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of the finest relief that steers water and loose matter, near 2.7 mm for a film of water that levels what is finer, 0 for every texel")
+        USUAL(0.001F, 0.01F);
+    uint32_t steps PARAMETER(parameter_unit_one, 0, relief_side, "Texels water travels at each level of detail, 0 for a sixteenth of the shorter side") USUAL(16, 256);
     float wake PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the line from the top of an obstacle to where the wind behind it starts to return, 0 for none behind any") USUAL(0.06F, 0.15F);
     float rain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of water gained per meter of travel") USUAL(0.0001F, 0.01F);
     float evaporation PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of water lost per meter of travel") USUAL(0.0F, 10.0F);
@@ -27,5 +30,5 @@ typedef struct Relief_weathering {
     float settling PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of excess load dropped per meter of travel") USUAL(5.0F, 100.0F);
 } Relief_weathering;
 
-static_assert(sizeof(Relief_weathering) == 80U && alignof(Relief_weathering) == 4U);
-static_assert(__builtin_offsetof(Relief_weathering, wake) == 40U && __builtin_offsetof(Relief_weathering, settling) == 76U);
+static_assert(sizeof(Relief_weathering) == 88U && alignof(Relief_weathering) == 4U);
+static_assert(__builtin_offsetof(Relief_weathering, wake) == 48U && __builtin_offsetof(Relief_weathering, settling) == 84U);

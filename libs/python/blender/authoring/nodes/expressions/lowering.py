@@ -87,8 +87,10 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
 
     views, upstream_first = arranged(roots, stated)
-    deque(map(operands, upstream_first), maxlen=0)
-    _, order = arranged((*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), operands)
+    simplest = {expr: operands(expr) for expr in upstream_first}
+    _, order = arranged(
+        (*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), lambda expr: simplest[expr] if expr in simplest else operands(expr)
+    )
 
     groups = {expr: group for expr in order if isinstance(group := expr.content.to_optional(), NodeGroup)}
     indices: defaultdict[tuple[type[bpy.types.Node], Key | None], count[int]] = defaultdict(count)
@@ -150,7 +152,7 @@ def simplified(expr: Expr, operands: Inputs, /, *, shader: bool) -> Term:
         match source:
             case Expr(kind=bpy.types.ShaderNodeCombineXYZ | bpy.types.ShaderNodeCombineColor) if operation(source) == "RGB":
                 return {CHANNELS[address]: term for address, term in operands(source.occurrence)}
-            case tuple() as constant:
+            case tuple(constant):
                 return {index: lane for index, lane in enumerate(constant) if isinstance(lane, int | float)}
             case _:
                 return {}

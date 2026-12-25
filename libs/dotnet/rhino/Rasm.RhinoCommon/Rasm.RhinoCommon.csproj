@@ -55,6 +55,7 @@
         <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" ReferenceOutputAssembly="false" OutputItemType="PlugInShellGenerator" PrivateAssets="all" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />

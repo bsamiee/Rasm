@@ -16,6 +16,7 @@ public sealed record MaterialMaps {
     public material_texel Uniform { get; }
     public ImmutableArray<(MaterialChannel Channel, PixelFrame Pixels)> Planes { get; }
     public Point DisplayOrigin { get; init; }
+    public UnitsNet.Length Span { get; init; }
 
     private MaterialMaps(material_texel uniform, ImmutableArray<(MaterialChannel Channel, PixelFrame Pixels)> planes) => (Uniform, Planes) = (uniform, planes);
 

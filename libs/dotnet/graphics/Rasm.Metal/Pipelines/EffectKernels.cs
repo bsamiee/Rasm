@@ -132,10 +132,8 @@ internal static class EffectKernels {
             Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges),
             Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate], taps: 2),
             Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain], taps: 2),
-            Finishing.Leak leak => Dispatch(new Light_leak {
-                color = leak.Color,
-                light = leak.Settings.Parameters((float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
-            }, [s_black], taps: leak.Settings.Lobes),
+            Finishing.Leak leak => Dispatch(leak.Settings.Parameters(leak.Color, (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
+                [s_black], taps: leak.Settings.Openings),
             Finishing.Engraving engraving => Dispatch(engraving.Parameters(engraving.Relief.Map(static map => map.Kind.Map(height: 1u, normal: 2u)).IfNone(0u)),
                 [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };

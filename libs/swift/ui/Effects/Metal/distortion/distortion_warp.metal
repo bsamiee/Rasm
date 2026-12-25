@@ -83,10 +83,9 @@ struct Ripple {
         const auto waves = at.site.items<shader_ripple_wave>();
         const auto waved = [&](const shader_ripple_wave wave) {
             const float2 delta = position - wave.origin;
-            const float lag = metal::fast::length(delta) - wave.speed * wave.elapsed;
-            const float ring = metal::fast::exp(-metal::abs(lag) * wave.decay);
-            const auto [crest, slope] = bearing(lag * wave.frequency);
-            return ring * float3(safe_normalize(delta) * (wave.amplitude * slope), wave.crest * metal::max(crest, 0.0F));
+            const float behind = metal::max(wave.speed * wave.elapsed - metal::length(delta), 0.0F);
+            const float height = metal::exp(-behind * wave.decay) * metal::sin(behind * wave.frequency);
+            return height * float3(safe_normalize(delta) * -wave.amplitude, height > 0.0F ? wave.crest : 0.0F);
         };
         const float3 ripple = fold(Steps<shader_ripple_most_waves>(count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
         const half4 color = at.clamped(at.site.position - share * ripple.xy);

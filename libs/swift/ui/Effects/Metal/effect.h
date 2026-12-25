@@ -99,7 +99,7 @@ template <typename Warp>
 
 template <typename At>
 [[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Limit_share {
-    return {limit.mix * covered(limit.coverage, with<&Site::image>(Site(at), mask), [&] { return at.center(); }), limit.blending};
+    return {varied(limit.mix, limit.least, covered(limit.coverage, with<&Site::image>(Site(at), mask), [&] { return at.center(); })), limit.blending};
 }
 
 template <typename Effect, typename At>

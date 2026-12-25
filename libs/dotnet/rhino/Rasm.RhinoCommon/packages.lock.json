@@ -482,6 +482,21 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
+      "rasm.metal.materials": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Metal": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
       "rasm.rhinocommon.documents": {
         "type": "Project",
         "dependencies": {

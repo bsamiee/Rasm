@@ -41,9 +41,13 @@ inline auto material_painted_metal::operator()(const Surface_state held) const -
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
+#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
+
 PRESET material_painted_metal material_painted_metal_peeling_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled},
     .paint = {.primer = material_coating_red_oxide, .color = material_coating_enamel},
     .corrosion = {.system = material_corrosion_system_steel, .climate = material_climate_urban},
     .leaks = material_leaks_rust,
     .failure = {.preference = {.edge = 1.0F, .seam = 2.0F, .runoff = 1.0F, .reach = 0.01F, .clustering = 1.0F, .cluster = 0.3F}, .sites = {.spacing = 0.2F, .delay = 12.0F, .speed = 0.003F, .speed_spread = 1.5F, .raggedness = 0.35F, .generations = 5U}, .seed = 61U},
     .age = 8.0F, .primer = 0.9F, .bare = 0.75F};
+
+#endif

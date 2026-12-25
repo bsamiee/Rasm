@@ -21,14 +21,14 @@ typedef struct ROLE(wear, 0.3F) material_leaks {
     float spreading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width a run gains over the distance it fell") USUAL(0.0F, 0.05F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
     float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction water runs in, 1.5708 down the picture");
-    uint32_t reserved[3];
+    uint32_t reserved;
     STAGE
 #ifdef __METAL_VERSION__
     auto over(const struct Surface_state held, const struct Surface_state source) const -> struct Surface_state;
 #endif
 } material_leaks;
 
-static_assert(sizeof(material_leaks) == 256U);
+static_assert(sizeof(material_leaks) == 232U);
 
 #ifdef __METAL_VERSION__
 
@@ -82,12 +82,12 @@ inline auto material_leaks::operator()(const Surface_state held) const -> Surfac
 // --- [PRESETS] -------------------------------------------------------------------------
 
 PRESET material_leaks material_leaks_rust = {
-    .matter = {.fresh = {0.42F, 0.24F, 0.07F, 1.0F}, .aged = {0.3F, 0.13F, 0.035F, 1.0F}, .turning = 8.0F, .scattering = 60000.0F, .porosity = 0.4F, .roughness = 0.75F, .aged_roughness = 0.8F, .ior = 1.9F},
+    .matter = {.fresh = {.color = {0.42F, 0.24F, 0.07F}, .roughness = 0.75F}, .aged = {.color = {0.3F, 0.13F, 0.035F}, .roughness = 0.8F}, .turning = 8.0F, .scattering = 60000.0F, .porosity = 0.4F, .ior = 1.9F},
     .sources = {.preference = {.seam = 2.0F, .runoff = 1.0F, .reach = 0.006F, .clustering = 1.0F, .cluster = 0.3F}, .sites = {.spacing = 0.2F, .delay = 6.0F, .speed = 0.004F, .speed_spread = 1.0F, .generations = 4U}, .wander = 0.0008F, .seed = 12U},
     .age = 5.0F, .filling = 3.0F, .length = 0.12F, .width = 0.004F, .spreading = 0.02F, .thickness = 0.00001F, .fall = 1.5708F};
 
 PRESET material_leaks material_leaks_lime = {
-    .matter = {.fresh = {0.78F, 0.77F, 0.72F, 1.0F}, .aged = {0.5F, 0.48F, 0.42F, 1.0F}, .turning = 12.0F, .scattering = 25000.0F, .porosity = 0.2F, .roughness = 0.6F, .aged_roughness = 0.7F, .ior = 1.59F},
+    .matter = {.fresh = {.color = {0.78F, 0.77F, 0.72F}, .roughness = 0.6F}, .aged = {.color = {0.5F, 0.48F, 0.42F}, .roughness = 0.7F}, .turning = 12.0F, .scattering = 25000.0F, .porosity = 0.2F, .ior = 1.59F},
     .sources = {.preference = {.seam = 2.5F, .runoff = 2.0F, .reach = 0.006F, .clustering = 1.0F, .cluster = 0.5F}, .sites = {.spacing = 0.25F, .delay = 12.0F, .speed = 0.002F, .speed_spread = 1.5F, .generations = 3U}, .wander = 0.0015F, .seed = 7U},
     .age = 8.0F, .filling = 4.0F, .length = 0.3F, .width = 0.006F, .spreading = 0.015F, .thickness = 0.0004F, .fall = 1.5708F};
 

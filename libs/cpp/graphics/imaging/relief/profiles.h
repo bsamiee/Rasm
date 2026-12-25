@@ -12,15 +12,7 @@ typedef struct Relief_boundary {
     uint32_t channel MEANING("Channel of the mask");
 } Relief_boundary;
 
-typedef struct Relief_profile {
-    float start PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance from the edge at which the curve begins, negative inside") USUAL(-0.05F, 0.05F);
-    float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance the curve spans") USUAL(0.0005F, 0.05F);
-    float rise PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Height at a curve value of 1") USUAL(-0.02F, 0.02F);
-    uint32_t entries MEANING("Texels of the curve");
-} Relief_profile;
-
 static_assert(sizeof(Relief_boundary) == 24U && alignof(Relief_boundary) == 4U);
-static_assert(sizeof(Relief_profile) == 16U && alignof(Relief_profile) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

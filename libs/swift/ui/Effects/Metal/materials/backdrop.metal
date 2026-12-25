@@ -27,10 +27,8 @@ static inline auto placed(const Site at) -> float2 { return at.position - at.bou
 
 static inline auto aspect_of(const Site at) -> float { return at.extent().x / at.extent().y; }
 
-static inline auto ink(const Site at, const uint index) -> float4 { return unpremultiply(at.linear(at.colors[index])); }
-
 static inline auto grain_of(const Site at, const uint seed) -> float {
-    return (sample_sequence(as_type<uint2>(int2(metal::floor(placed(at) / at.pixel))), 0U, seed)(0U).scalar() - 0.5F) / float(UCHAR_MAX);
+    return (sample_sequence(as_type<uint2>(int2(metal::floor(at.texel()))), 0U, seed)(0U).scalar() - 0.5F) / float(UCHAR_MAX);
 }
 
 // --- [CELLS]
@@ -63,11 +61,11 @@ struct Color_field {
         const device shader_color_point* const points = at.items<shader_color_point>();
         const auto position = [points](const uint index) { return float2(points[index].position); };
         const auto color = [&](const uint index) {
-            const float4 straight = ink(at, index);
-            return float4(polar_lab(rgb_to_oklab(straight.rgb), 0.0F), straight.a);
+            const float4 straight = at.ink(index);
+            return float4(polar_lab(rgb_to_oklab(straight.rgb), record.layer.hue), straight.a);
         };
-        const float noise = record.grain > 0.0F ? record.grain * grain_of(at, record.seed) : 0.0F;
-        return color_field_shade(at.uv(), float2(aspect_of(at), 1.0F), record.falloff, 0.0F, noise, metal::min(record.points, uint(shader_most_color_points)), position, color);
+        const float noise = record.layer.grain > 0.0F ? record.layer.grain * grain_of(at, seeded(record.layer.seed)) : 0.0F;
+        return color_field_shade(at.uv(), at.extent() / at.side(), record.layer.falloff, record.layer.hue, noise, metal::min(record.points, uint(shader_most_color_points)), position, color);
     }
 };
 
@@ -116,7 +114,7 @@ struct Studio {
         const float pool = metal::fast::exp(-metal::dot(plane, plane) / (record.radius * record.radius));
         const float2 contact = float2(plane.x, record.flattening * plane.y);
         const float shadow = record.contact * metal::fast::exp(-metal::dot(contact, contact) / (record.radius * record.radius * record.spread));
-        const float4 fill = perceptual_mix(ink(at, 0U), ink(at, 1U), metal::mix(sweep, pool, record.blend));
+        const float4 fill = perceptual_mix(at.ink(0U), at.ink(1U), metal::mix(sweep, pool, record.blend));
         const float3 shaded = fill.rgb * (1.0F - shadow);
         const auto dithered = [&] { return srgb_decoded(metal::max(srgb_encoded(shaded) + record.grain * grain_of(at, 0U), 0.0F)); };
         return float4(record.grain > 0.0F ? dithered() : shaded, fill.a);
@@ -137,7 +135,7 @@ struct Aurora {
             const float edgewise = metal::length(float2(1.0F, record.noise * record.folds * sheet.slope.x));
             const float shade = 1.0F - record.ray_depth * (0.5F + 0.5F * gradient_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
             const float light = edgewise * shade * metal::smoothstep(record.hem.x, record.hem.y, height) * metal::exp(-metal::max(height, 0.0F) / record.height) / (1.0F + record.attenuation * index);
-            return height > record.hem.x ? premultiply(perceptual_mix(ink(at, 1U), ink(at, 2U), metal::saturate(height / record.height)), light) : float4(0.0F);
+            return height > record.hem.x ? premultiply(perceptual_mix(at.ink(1U), at.ink(2U), metal::saturate(height / record.height)), light) : float4(0.0F);
         };
         return crest > record.hem.x - record.noise ? hung() : float4(0.0F);
     }
@@ -168,7 +166,7 @@ struct Silk {
         const float2 gradient = (derivative * (record.folds * metal::cos(turn))) * frame;
         const float2 fiber = float2(1.0F, 0.0F) * frame;
         const float3 normal = safe_normalize(float3(-gradient, 1.0F));
-        const float4 shade = perceptual_mix(ink(at, 0U), ink(at, 1U), 0.5F + 0.5F * record.contrast * height);
+        const float4 shade = perceptual_mix(at.ink(0U), at.ink(1U), 0.5F + 0.5F * record.contrast * height);
         const float3 tangent = safe_normalize(float3(fiber, metal::dot(gradient, fiber)));
         const auto woven = [&] {
             auto surface = dielectric_surface(shade.rgb, record.roughness);
@@ -280,8 +278,8 @@ struct Ridges {
     auto operator()(const Site at) const -> float4 {
         const float2 uv = at.uv();
         const float count = float(record.layers);
-        const float4 sky = ink(at, 0U);
-        const float4 ground = ink(at, 1U);
+        const float4 sky = at.ink(0U);
+        const float4 ground = at.ink(1U);
         const float band = at.pixel / at.extent().y;
         const float4 terrain = fold(
             Steps<shader_most_ridges>(record.layers),
@@ -329,7 +327,7 @@ struct Backdrop {
     output.write(half4(half(metal::max(strap.x, strap.y) * girih.record.relief), 0.0H, 0.0H, 1.0H), pixel);
 }
 
-INSTANTIATE_IMAGE_EFFECT("color_field", half4, Backdrop<Color_field>);
+INSTANTIATE_EFFECT("color_field", half4, Backdrop<Color_field>);
 INSTANTIATE_IMAGE_EFFECT("girih", half4, Backdrop<Girih>);
 INSTANTIATE_IMAGE_EFFECT("studio", half4, Backdrop<Studio>);
 INSTANTIATE_IMAGE_EFFECT("aurora", half4, Backdrop<Aurora>);

@@ -40,7 +40,8 @@ typedef struct ROLE(finish, 0.2F) material_wires {
 } material_wires;
 
 typedef struct ROLE(finish, 0.5F) material_glass_coating {
-    simd_float4 color COLOR("Color of an enamel or reflectance of a metal, linear Rec.709, and the share of light it stops, 0 for none");
+    packed_float3 color COLOR("Color of an enamel or reflectance of a metal, linear Rec.709");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light it stops, 0 for a clear film");
     packed_float3 spoiled COLOR("The same once air and water reached it");
     float spoiled_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Its roughness then");
     packed_float3 backing COLOR("Color behind it, seen where it came away");
@@ -64,6 +65,7 @@ typedef struct ROLE(substance, 0.5F) material_glass {
     material_spin spin;
     material_wires wires;
     material_glass_coating coating;
+    uint32_t pane PARAMETER(parameter_unit_one, 0, 1, "A body whose far face the model holds at 0, a pane modelled as one face seen from both sides at 1");
     STAGE
 } material_glass;
 
@@ -119,7 +121,7 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const Dual<2> depth = age > 0.0F ? losses(held, age).depth : Dual<2>(-INFINITY);
         const float gone = coverage(-depth).value;
         const float bitten = age > 0.0F ? 1.0F - smootherstep(0.0F, halo, -depth.value) : 0.0F;
-        const float3 seen = metal::mix(color.rgb, float3(spoiled), bitten);
+        const float3 seen = metal::mix(float3(color), float3(spoiled), bitten);
         const float worn = metal::mix(roughness, spoiled_roughness, bitten);
         const float3 passed = absorbed(medium_in(held.surface), 2.0F * behind * held.surface.thickness).rgb;
         const auto filmed = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(held.surface, 1.0F, thickness, ior);
@@ -127,16 +129,22 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const auto stopped = phase_mixed(enamel, metallic_beneath(held.surface, seen, worn, behind), metalness);
         constexpr float micrometer = 1.0e-6F;
         return (ior > 0.0F ? held.replaced(filmed, covered * (1.0F - gone), held.constituent) : held)
-            .replaced(stopped, color.a * covered, material_glass_constituent_coating)
-            .replaced(beneath(held.surface, float3(backing) * passed), color.a * covered * gone, material_glass_constituent_backing)
+            .replaced(stopped, opacity * covered, material_glass_constituent_coating)
+            .replaced(beneath(held.surface, float3(backing) * passed), opacity * covered * gone, material_glass_constituent_backing)
             .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * covered))
             .raised(printed * (thickness * micrometer * (1.0F - behind) * (1.0F - gone)));
     };
-    return color.a > 0.0F || ior > 0.0F ? laid() : held;
+    return opacity > 0.0F || ior > 0.0F ? laid() : held;
+}
+
+static inline auto paned(const metal_surface_properties sheet) -> metal_surface_properties {
+    return with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::thin_wall>(
+        sheet, float4(absorbed(medium_in(sheet), sheet.thickness).rgb, sheet.transmission.a), 0.0F, float4(0.0F), 1.0F);
 }
 
 inline auto material_glass::operator()(const Surface_state held) const -> Surface_state {
-    return grown_over(held >> sheet, spin(held.site)) >> wires >> coating;
+    const Surface_state made = grown_over(held >> sheet, spin(held.site)) >> wires >> coating;
+    return pane > 0U ? made.with<&Surface_state::surface>(paned(made.surface)) : made;
 }
 
 #endif
@@ -145,14 +153,14 @@ inline auto material_glass::operator()(const Surface_state held) const -> Surfac
 
 PRESET material_wires material_wires_georgian = {.color = {0.56F, 0.54F, 0.52F}, .roughness = 0.32F, .spacing = {0.0127F, 0.0127F}, .diameter = 4.8e-4F, .anisotropy = 0.6F, .depth = 0.5F, .stray = 0.0012F};
 
-PRESET material_glass_coating material_glass_coating_silver = {.color = {0.955F, 0.945F, 0.91F, 1.0F}, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
-PRESET material_glass_coating material_glass_coating_two_way = {.color = {0.93F, 0.93F, 0.92F, 0.6F}, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
+PRESET material_glass_coating material_glass_coating_silver = {.color = {0.955F, 0.945F, 0.91F}, .opacity = 1.0F, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
+PRESET material_glass_coating material_glass_coating_two_way = {.color = {0.93F, 0.93F, 0.92F}, .opacity = 0.6F, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
 PRESET material_glass_coating material_glass_coating_old_silver = {
-    .color = {0.90F, 0.87F, 0.80F, 1.0F}, .spoiled = {0.35F, 0.24F, 0.13F}, .spoiled_roughness = 0.32F, .backing = {0.045F, 0.035F, 0.03F}, .metalness = 1.0F, .roughness = 0.03F, .behind = 1.0F, .age = 110.0F, .halo = 0.004F,
+    .color = {0.90F, 0.87F, 0.80F}, .opacity = 1.0F, .spoiled = {0.35F, 0.24F, 0.13F}, .spoiled_roughness = 0.32F, .backing = {0.045F, 0.035F, 0.03F}, .metalness = 1.0F, .roughness = 0.03F, .behind = 1.0F, .age = 110.0F, .halo = 0.004F,
     .losses = {.preference = {.seam = 4.0F, .reach = 0.02F, .clustering = 1.4F, .cluster = 0.12F}, .sites = {.spacing = 0.02F, .delay = 260.0F, .speed = 9.0e-5F, .speed_spread = 2.0F, .raggedness = 0.7F, .generations = 2U}, .grain = 0.012F}
 };
-PRESET material_glass_coating material_glass_coating_frit = {.color = {0.82F, 0.83F, 0.81F, 0.96F}, .roughness = 0.45F, .thickness = 30.0F, .pitch = {0.008F, 0.0069282F}, .diameter = {0.0095F, 0.0012F}, .grade = {0.03F, 0.28F}, .stagger = 0.5F};
-PRESET material_glass_coating material_glass_coating_windshield_band = {.color = {0.012F, 0.012F, 0.013F, 1.0F}, .roughness = 0.4F, .behind = 1.0F, .thickness = 20.0F, .pitch = {0.003F, 0.0025981F}, .diameter = {0.0036F, 4.0e-4F}, .grade = {0.02F, 0.06F}, .stagger = 0.5F};
+PRESET material_glass_coating material_glass_coating_frit = {.color = {0.82F, 0.83F, 0.81F}, .opacity = 0.96F, .roughness = 0.45F, .thickness = 30.0F, .pitch = {0.008F, 0.0069282F}, .diameter = {0.0095F, 0.0012F}, .grade = {0.03F, 0.28F}, .stagger = 0.5F};
+PRESET material_glass_coating material_glass_coating_windshield_band = {.color = {0.012F, 0.012F, 0.013F}, .opacity = 1.0F, .roughness = 0.4F, .behind = 1.0F, .thickness = 20.0F, .pitch = {0.003F, 0.0025981F}, .diameter = {0.0036F, 4.0e-4F}, .grade = {0.02F, 0.06F}, .stagger = 0.5F};
 PRESET material_glass_coating material_glass_coating_dichroic = {.thickness = 0.34F, .ior = 2.35F};
 
 PRESET material_glass material_glass_float = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}};

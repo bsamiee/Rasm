@@ -10,6 +10,7 @@ one() {
         clang++ -x c++-cpp-output "${flags[@]}" -c "$out/$name.ii" -o "$out/$name.o" 2>>"$out/$name.err" && echo "ok $name ${SECONDS}s" || { echo "FAILED $name"; grep -E "error|note: in inst" "$out/$name.err" | head -12; }
 }
 export -f one
+[[ ! -d $root/crops ]] || python3 "$here/crops.py" "$root" || exit 3
 folders=("$@"); (($#)) || folders=("$tree"/libs/cpp/graphics/materials/*/stages.metal)
 (($#)) && folders=("${@/#/$tree/libs/cpp/graphics/materials/}") && folders=("${folders[@]/%//stages.metal}")
 rm -f "$out"/*.{o,so,json}

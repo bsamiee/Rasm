@@ -33,11 +33,13 @@ typedef struct Material_region {
     uint32_t margin;
     float feather;
     float footprint;
+    float finest MEANING("Smallest radius the shape of the relief is measured at, 0 for a flat surface");
     uint32_t property;
     uint32_t lanes;
     float scale;
     float bias;
     uint32_t whole;
+    uint32_t lane MEANING("Lane of the property water carried off");
 } Material_region;
 
-static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 140U);
+static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 148U);

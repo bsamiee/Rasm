@@ -364,6 +364,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<float, metal::access::write> locals [[texture(1)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     metal::texture2d<float, metal::access::write> positions [[texture(3)]],
+    metal::texture2d<float, metal::access::write> lifts [[texture(4)]],
     constant Region_stock& stock [[buffer(0)]],
     const device Region_piece* pieces [[buffer(3)]],
     const device Region* regions [[buffer(5)]]) {
@@ -371,6 +372,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         uint region;
         float4 local;
         float4 point;
+        float3 lift;
     };
 
     const uint2 pixel = grid_position();
@@ -383,26 +385,13 @@ inline auto gram_determinant(const long3 moments) -> float {
         const float2 local = offset * rotation(float2(region.axis));
         const float4 draws = normal_draws(int4(int(region.key), 0, 0, 0), stock.seed);
         const float3 cut = float3(rotation(stock.turn * draws.w) * local, 0.0F) + draws.xyz * float3(stock.spread);
-        return {whole.piece, float4(local, local / float2(region.half_extent)), float4(cut, 1.0F)};
+        const float3 laid = normal_draws(int4(int(region.key), 1, 0, 0), stock.seed).xyz;
+        const float2 lean = stock.tilt * laid.xy;
+        return {whole.piece, float4(local, local / float2(region.half_extent)), float4(cut, 1.0F), float3(metal::dot(offset, lean) + stock.rise * laid.z, lean)};
     };
     const Frame frame = number != 0U ? framed() : Frame{};
     charts.write(uint4(frame.region), pixel);
-    locals.write(frame.local, pixel);
+    write_bound(locals, frame.local, pixel);
+    write_bound(lifts, float4(frame.lift, 1.0F), pixel);
     write_bound(positions, frame.point, pixel);
-}
-
-[[kernel]] void region_variation(metal::texture2d<float, metal::access::write> base [[texture(0)]],
-    metal::texture2d<float, metal::access::write> properties [[texture(1)]],
-    metal::texture2d<float, metal::access::read> base_source [[texture(2)]],
-    metal::texture2d<float, metal::access::read> properties_source [[texture(3)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
-    metal::texture2d<float, metal::access::read> locals [[texture(5)]],
-    constant Region_variation& variation [[buffer(0)]],
-    const device Region* regions [[buffer(5)]]) {
-    const uint2 pixel = grid_position();
-    const uint number = charts.read(pixel).x;
-    const float4 draws = number != 0U ? normal_draws(int4(int(regions[number].key), 0, 0, 0), variation.seed) : float4(0.0F);
-    const float rise = metal::dot(locals.read(pixel).xy, variation.tilt * draws.xy) + variation.rise * draws.z;
-    base.write(base_source.read(pixel) * float4(metal::fast::exp(float3(variation.density) * draws.w), 1.0F), pixel);
-    properties.write(properties_source.read(pixel) + float4(rise, float3(0.0F)), pixel);
 }

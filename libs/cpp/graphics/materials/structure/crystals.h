@@ -15,7 +15,8 @@ typedef struct material_crystal_phase {
     float size PARAMETER(parameter_unit_meter, 0.000001F, 1.0F, "Median width of the ball or disc a crystal would fill") USUAL(0.0002F, 0.03F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of that width") USUAL(0.3F, 0.7F);
     float nucleation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the growth over which nuclei keep appearing, 0 starting all at once");
-    simd_float2 aspect MEANING("Width and thickness of a crystal over its length: equal at 1, tabular with a small thickness, needle with both small");
+    float width PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Width of a crystal over its length, small for a needle");
+    float thickness PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Thickness of a crystal over its length, small for a tablet");
     float faceting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flat faces at 1, rounded at 0");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Wander of an outline over the width of the crystal") USUAL(0.0F, 0.6F);
     float arms PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Arms that outrun the rest of the front, 0 for a compact crystal");
@@ -29,13 +30,12 @@ typedef struct material_crystal_phase {
 } material_crystal_phase;
 
 typedef struct material_crystals {
-    material_crystal_phase phases[material_crystal_phases];
-    simd_float2 fabric MEANING("Inclination and azimuth of the pole tabular crystals face, in radians");
+    float inclination PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Angle from the depth of the block to the pole tabular crystals face");
+    float azimuth PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of that pole across the face of the block");
     float domain PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a patch whose crystals share their enrichment and their fabric, 0 for one patch") USUAL(0.01F, 0.1F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the enrichment between patches");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of the fabric from patch to patch");
     float merging PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which two crystals show through each other where they meet") USUAL(0.0F, 0.0003F);
-    uint32_t count PARAMETER(parameter_unit_one, 1, material_crystal_phases, "Phases in use, in order of their generation");
     uint32_t confluent PARAMETER(parameter_unit_one, 0, 1, "Last generation growing until its crystals meet at 1, or stopping at its size at 0");
     uint32_t seed MEANING("Draw of the block");
 } material_crystals;
@@ -209,7 +209,7 @@ static inline auto arm_heading(const float arms, const float2 at) -> float2 {
 }
 
 [[gnu::always_inline]] static inline auto growth_front(const material_crystal_phase habit, const float3 local, const float width) -> Growth_front {
-    const float3 aspect(1.0F, habit.aspect);
+    const float3 aspect(1.0F, habit.width, habit.thickness);
     const float3 p = local / aspect;
     const auto starred = [&] {
         const float2 arm = arm_heading(habit.arms, p.xy);
@@ -251,26 +251,26 @@ static inline auto fabric_pole(const float inclination, const float azimuth) -> 
     return float3(dip.y * bearing(azimuth), dip.x);
 }
 
-static inline auto fabric_setting(const material_crystals& crystals) -> Crystal_setting { return {fabric_pole(crystals.fabric.x, crystals.fabric.y), 0.0F}; }
+static inline auto fabric_setting(const material_crystals& crystals) -> Crystal_setting { return {fabric_pole(crystals.inclination, crystals.azimuth), 0.0F}; }
 
 static inline auto enriched(const material_crystal_phase phase, const float richness) -> float {
     constexpr float steepest = 64.0F;
     return metal::exp(metal::clamp(phase.affinity * richness, -steepest, steepest));
 }
 
-static inline auto bred(const material_crystals& crystals, const uint first, const float left, const float richness) -> Crystal_brood {
+template <typename Habits>
+static inline auto bred(const material_crystals& crystals, const Habits habits, const uint first, const uint count, const float left, const float richness) -> Crystal_brood {
     constexpr float densest = 0.9F;
-    const uint count = Steps<material_crystal_phases>(crystals.count).count;
-    const uint generation = crystals.phases[first].generation;
+    const uint generation = habits(first).generation;
     const Crystal_brood kin = fold(
         Steps<material_crystal_siblings>(count - first),
         Crystal_brood{0.0F, INFINITY, 0.0F, 0.0F, 0.0F, first, first, false, false},
         [&](const uint, const Crystal_brood held) {
-            const material_crystal_phase phase = crystals.phases[held.last];
+            const material_crystal_phase phase = habits(held.last);
             const float rich = phase.share * enriched(phase, richness);
             return Crystal_brood{held.share + phase.share, phase.share > 0.0F ? metal::min(held.finest, phase.size) : held.finest, 0.0F, held.richness + rich, held.affinity + rich * phase.affinity, held.first, held.last + 1U, false, held.mantled || phase.mantle > 0.0F};
         },
-        [&](const Crystal_brood held) { return crystals.phases[held.last].generation == generation; });
+        [&](const Crystal_brood held) { return habits(held.last).generation == generation; });
     return kin.last == count && crystals.confluent != 0U
         ? Crystal_brood{kin.share, kin.finest, float(kin.share > 0.0F), safe_div(kin.richness, kin.share, 1.0F), safe_div(kin.affinity, kin.richness), first, kin.last, true, kin.mantled}
         : Crystal_brood{kin.share, kin.finest, metal::min(kin.share / left, densest), 1.0F, 0.0F, first, kin.last, false, kin.mantled};
@@ -279,16 +279,15 @@ static inline auto bred(const material_crystals& crystals, const uint first, con
 static inline auto clustered(const material_crystals& crystals, const float standard) -> float { return float(crystals.domain > 0.0F) * crystals.clustering * standard; }
 
 template <int Rank>
-static inline auto species(const material_crystals& crystals, const Crystal_brood brood, const uint index, const float richness) -> Crystal_species {
+static inline auto species(const material_crystals& crystals, const Crystal_brood brood, const material_crystal_phase habit, const uint index, const float richness) -> Crystal_species {
     constexpr float power = 1.0F / float(Rank);
     constexpr float order = float(Rank) + 1.0F;
     constexpr float chamfered = Rank == 3 ? 20.0F / 3.0F : 4.0F;
-    const material_crystal_phase habit = crystals.phases[index];
     const float half_size = 0.5F * habit.size;
 
     const float2 valley = habit.arms > 0.0F ? arm_valley(habit) : float2(1.0F);
     const float plan = habit.arms > 0.0F ? habit.arms * valley.y / valley.x : M_PI_F;
-    const float slender = habit.aspect.x * (Rank == 3 ? habit.aspect.y : 1.0F);
+    const float slender = habit.width * (Rank == 3 ? habit.thickness : 1.0F);
     const float2 unit = metal::powr(float2(M_PI_F / plan, unit_ball<Rank> / chamfered) / slender, power);
 
     const float grown = safe_div(1.0F - metal::powr(1.0F - habit.nucleation, order), order * habit.nucleation, 1.0F);
@@ -363,42 +362,34 @@ template <int Rank>
 }
 
 template <int Rank>
-static inline auto contested(const material_crystals& crystals, const Crystal_brood brood, const Surface_location at, const Wander wander, const Crystal_setting setting, const float pixel) -> Crystal_contest {
+static inline auto contested(const material_crystals& crystals, const Crystal_species kind, const uint phase, const bool confluent, const Surface_location at, const Wander wander, const Crystal_setting setting, const Crystal_contest held) -> Crystal_contest {
     constexpr uint3 axes(0U, 1U, 2U);
-    const float stray = metal::length(wander.shift.xyz);
-    const float apron = 0.5F * metal::length(float2(pixel, crystals.merging));
-    const float limit = brood.confluent ? FLT_MAX : 1.0F;
-    const auto raced = [&](const uint phase, const Crystal_contest held) {
-        const Crystal_species kind = species<Rank>(crystals, brood, phase, setting.enrichment.value);
-        const Lattice<3> lattice = nucleus_lattice<Rank>(at, kind.cell);
-        const float3 near = metal::select(float3(-1.0F), float3(1.0F), lattice.local > 0.5F);
-        const float slack = stray * kind.habit.raggedness * kind.habit.size + apron;
-        const float richest = clustered(crystals, metal::copysign(standard_reach, kind.habit.affinity));
-        const float reach = kind.radius * kind.swell * kind.extent * metal::powr(enriched(kind.habit, richest) / kind.even, 1.0F / float(Rank));
-        const float longest = reach * metal::exp(kind.habit.spread * standard_reach);
-        return fold(Steps<1U << uint(2 * Rank)>(), held, [&](const uint index, const Crystal_contest best) {
-            const float3 step = float3((uint3(index) >> axes) & 1U) * spanned<Rank>;
-            const float3 ring = float3((uint3(index) >> (axes + uint(Rank))) & 1U) * spanned<Rank>;
-            const float3 corner = near * (step + ring * (2.0F * step - 1.0F));
-            const float3 gap = metal::max(metal::max(corner - lattice.local, lattice.local - corner - 1.0F), 0.0F) * spanned<Rank>;
-            const float3 feed = fed(gap / growth_window);
-            const float latest = metal::min(best.second.front.time, limit);
-            const auto entered = [&] {
-                const Crystal_seat seat = seated<Rank>(kind, lattice, corner);
-                const auto measured = [&] { return best.entered({arrived<Rank>(kind, seat, nucleated<Rank>(crystals, kind, seat, setting), wander, setting.enrichment.slope, pixel), corner, phase}); };
-                return metal::length(seat.offset) - slack < (latest - seat.birth) * reach * metal::exp(kind.habit.spread * seat.size) * seat.feed ? measured() : best;
-            };
-            return metal::length(gap) * kind.cell - slack < latest * longest * (feed.x * feed.y * feed.z) ? entered() : best;
-        });
-    };
-    return fold(Steps<material_crystal_siblings>(brood.last - brood.first), Crystal_contest{}, [&](const uint sibling, const Crystal_contest held) {
-        const uint phase = brood.first + sibling;
-        return crystals.phases[phase].share > 0.0F ? raced(phase, held) : held;
+    const float pixel = at.footprint();
+    const float limit = confluent ? FLT_MAX : 1.0F;
+    const Lattice<3> lattice = nucleus_lattice<Rank>(at, kind.cell);
+    const float3 near = metal::select(float3(-1.0F), float3(1.0F), lattice.local > 0.5F);
+    const float slack = metal::length(wander.shift.xyz) * kind.habit.raggedness * kind.habit.size + 0.5F * metal::length(float2(pixel, crystals.merging));
+    const float richest = clustered(crystals, metal::copysign(standard_reach, kind.habit.affinity));
+    const float reach = kind.radius * kind.swell * kind.extent * metal::powr(enriched(kind.habit, richest) / kind.even, 1.0F / float(Rank));
+    const float longest = reach * metal::exp(kind.habit.spread * standard_reach);
+    return fold(Steps<1U << uint(2 * Rank)>(), held, [&](const uint index, const Crystal_contest best) {
+        const float3 step = float3((uint3(index) >> axes) & 1U) * spanned<Rank>;
+        const float3 ring = float3((uint3(index) >> (axes + uint(Rank))) & 1U) * spanned<Rank>;
+        const float3 corner = near * (step + ring * (2.0F * step - 1.0F));
+        const float3 gap = metal::max(metal::max(corner - lattice.local, lattice.local - corner - 1.0F), 0.0F) * spanned<Rank>;
+        const float3 feed = fed(gap / growth_window);
+        const float latest = metal::min(best.second.front.time, limit);
+        const auto entered = [&] {
+            const Crystal_seat seat = seated<Rank>(kind, lattice, corner);
+            const auto measured = [&] { return best.entered({arrived<Rank>(kind, seat, nucleated<Rank>(crystals, kind, seat, setting), wander, setting.enrichment.slope, pixel), corner, phase}); };
+            return metal::length(seat.offset) - slack < (latest - seat.birth) * reach * metal::exp(kind.habit.spread * seat.size) * seat.feed ? measured() : best;
+        };
+        return metal::length(gap) * kind.cell - slack < latest * longest * (feed.x * feed.y * feed.z) ? entered() : best;
     });
 }
 
-template <int Rank, typename State, typename Visit>
-static inline auto grown(const material_crystals& crystals, const Surface_location at, const Crystal_setting setting, const State ground, const Visit visit) -> State {
+template <int Rank, uint Phases, typename Habits, typename State, typename Visit>
+static inline auto grown(const material_crystals& crystals, const Habits habits, const Surface_location at, const Crystal_setting setting, const State ground, const Visit visit) -> State {
     constexpr float outline_exponent = 0.75F;
     constexpr uint outline_octaves = 5U;
     constexpr uint outline_stream = 16U;
@@ -409,7 +400,10 @@ static inline auto grown(const material_crystals& crystals, const Surface_locati
         State state;
         Dual<2> open;
         float left;
-        uint next;
+        float resolved;
+        Crystal_brood brood;
+        Wander outline;
+        Crystal_contest contest;
     };
 
     struct Sample {
@@ -417,20 +411,30 @@ static inline auto grown(const material_crystals& crystals, const Surface_locati
         Dual<2> weight;
     };
 
-    const Steps<material_crystal_phases> phases(crystals.count);
     const float pixel = at.footprint();
-    const auto settled = [&](const Crystal_brood brood, const Progress before) {
-        const uint stream = branch(crystals.seed, outline_stream + brood.first);
-        const float resolved = 1.0F - metal::smoothstep(fading.x, fading.y, pixel / brood.finest);
-        const auto raced = [&] { return contested<Rank>(crystals, brood, at, wander<outline_octaves>(at.point, brood.finest, outline_exponent, 1.0F, pixel, stream), setting, pixel); };
-        const Crystal_contest won = resolved > 0.0F ? raced() : Crystal_contest{};
+    const float richness = setting.enrichment.value;
+    const uint count = fold(Steps<Phases>(), 0U, [&](const uint index, const uint last) { return habits(index).share > 0.0F ? index + 1U : last; });
+    const auto stream_of = [&](const Crystal_brood brood) { return branch(crystals.seed, outline_stream + brood.first); };
+    const auto kind_of = [&](const Crystal_brood brood, const uint index) { return species<Rank>(crystals, brood, habits(index), index, richness); };
+
+    const auto nucleating = [&](const uint first, const Progress before) {
+        const Crystal_brood brood = bred(crystals, habits, first, count, before.left, richness);
+        const float resolved = brood.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / brood.finest) : 0.0F;
+        const Wander outline = resolved > 0.0F ? wander<outline_octaves>(at.point, brood.finest, outline_exponent, 1.0F, pixel, stream_of(brood)) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
+        return Progress{before.state, before.open, before.left, resolved, brood, outline, Crystal_contest{}};
+    };
+
+    const auto settled = [&](const Progress before) {
+        const Crystal_brood brood = before.brood;
+        const Crystal_contest won = before.contest;
+        const float resolved = before.resolved;
         const bool paired = won.second.front.time < FLT_MAX;
         const Dual<3> outline = brood.confluent ? Dual<3>(-FLT_MAX) : (won.first.front - Growth_front{1.0F, float3(0.0F)}).distance();
         const Dual<3> meeting = paired ? (won.first.front - won.second.front).distance() : Dual<3>(-FLT_MAX);
         const auto bounded = [&] { return brood.confluent ? Dual<2>(1.0F) : coverage(along(outline, at), crystals.merging); };
         const Dual<2> covered = won.first.front.time < FLT_MAX ? before.open * bounded() * resolved : Dual<2>(0.0F);
         const Dual<2> nearer = paired ? coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
-        const float bared = brood.confluent || brood.last < phases.count || before.open.value < 1.0F ? 0.0F : metal::max(1.0F - covered.value - (1.0F - resolved) * brood.covering, 0.0F);
+        const float bared = brood.confluent || brood.last < count || before.open.value < 1.0F ? 0.0F : metal::max(1.0F - covered.value - (1.0F - resolved) * brood.covering, 0.0F);
 
         const auto distinct = [&](const uint slot) {
             const bool leading = (slot & 1U) == 0U;
@@ -438,25 +442,25 @@ static inline auto grown(const material_crystals& crystals, const Surface_locati
             const Dual<2> part = covered * (leading ? nearer : 1.0F - nearer);
             const auto described = [&] {
                 const Crystal_contender winner = leading ? won.first : won.second;
-                const Crystal_species kind = species<Rank>(crystals, brood, winner.phase, setting.enrichment.value);
+                const Crystal_species kind = kind_of(brood, winner.phase);
                 const Crystal_seat seat = seated<Rank>(kind, nucleus_lattice<Rank>(at, kind.cell), winner.corner);
                 const Crystal_nucleus nucleus = nucleated<Rank>(crystals, kind, seat, setting);
                 const float3 local = -seat.offset * nucleus.frame;
                 const float mantle = 2.0F * kind.habit.mantle * nucleus.draw.w;
                 const Dual<3> rim = mantle > 0.0F ? (winner.front - Growth_front{1.0F - mantle, float3(0.0F)}).distance() : Dual<3>(-FLT_MAX);
                 const Dual<2> core = mantle > 0.0F ? coverage(along(rim, at)) : Dual<2>(1.0F);
-                const uint grown_as = outer ? metal::min(kind.habit.overgrowth, uint(material_crystal_phases) - 1U) : winner.phase;
-                const float2 arm = kind.habit.arms > 0.0F ? arm_heading(kind.habit.arms, local.xy / float2(1.0F, kind.habit.aspect.x)) : float2(1.0F, 0.0F);
-                return Sample{{nucleus.frame,
-                                  local,
-                                  Dual<3>(winner.front.time, winner.front.slope),
-                                  max(max(outline, leading ? meeting : -meeting), outer ? -rim : rim),
-                                  outer ? nucleus.draw.wzyx : nucleus.draw,
-                                  growth_window * metal::sqrt(float(Rank)) * kind.cell,
-                                  metal::precise::atan2(arm.y, arm.x),
-                                  1.0F,
-                                  grown_as,
-                                  outer ? branch(nucleus.key, grown_as) : nucleus.key},
+                const uint grown_as = outer ? metal::min(kind.habit.overgrowth, Phases - 1U) : winner.phase;
+                const float2 arm = kind.habit.arms > 0.0F ? arm_heading(kind.habit.arms, local.xy / float2(1.0F, kind.habit.width)) : float2(1.0F, 0.0F);
+                return Sample{{.frame = nucleus.frame,
+                                  .local = local,
+                                  .arrival = Dual<3>(winner.front.time, winner.front.slope),
+                                  .edge = max(max(outline, leading ? meeting : -meeting), outer ? -rim : rim),
+                                  .draw = outer ? nucleus.draw.wzyx : nucleus.draw,
+                                  .reach = growth_window * metal::sqrt(float(Rank)) * kind.cell,
+                                  .arm = metal::precise::atan2(arm.y, arm.x),
+                                  .population = 1.0F,
+                                  .phase = grown_as,
+                                  .key = outer ? branch(nucleus.key, grown_as) : nucleus.key},
                     part * (outer ? 1.0F - core : core)};
             };
             return part.value > 0.0F && (brood.mantled || !outer) ? described() : Sample{};
@@ -464,38 +468,36 @@ static inline auto grown(const material_crystals& crystals, const Surface_locati
 
         const auto crowded = [&](const uint slot) {
             const uint index = brood.first + slot - crowds;
-            const material_crystal_phase phase = crystals.phases[index];
+            const material_crystal_phase phase = habits(index);
             const float block = metal::exp2(metal::ceil(metal::log2(pixel)));
-            const uint4 words = hashed(nucleus_lattice<Rank>(at, block).cell, branch(stream, slot));
+            const uint4 words = hashed(nucleus_lattice<Rank>(at, block).cell, branch(stream_of(brood), slot));
             const float4 draw = unit_draws(words);
             const float population = metal::max(1.0F, block * block / (phase.size * phase.size));
-            const float mean = metal::min(1.0F, brood.covering * phase.share / brood.share * enriched(phase, setting.enrichment.value) / brood.richness);
-            return Sample{{metal::float3x3(1.0F), float3(0.0F), Dual<3>(M_SQRT1_2_F), Dual<3>(-0.5F * phase.size), draw, 0.0F, 0.0F, population, index, words.x}, before.open * ((1.0F - resolved) * sampled_mean(mean, population, draw.y))};
+            const float mean = metal::min(1.0F, brood.covering * phase.share / brood.share * enriched(phase, richness) / brood.richness);
+            return Sample{{.frame = metal::float3x3(1.0F), .local = float3(0.0F), .arrival = Dual<3>(M_SQRT1_2_F), .edge = Dual<3>(-0.5F * phase.size), .draw = draw, .reach = 0.0F, .arm = 0.0F, .population = population, .phase = index, .key = words.x},
+                before.open * ((1.0F - resolved) * sampled_mean(mean, population, draw.y))};
         };
 
         const uint start = resolved > 0.0F ? 0U : crowds;
         const uint until = crowds + (resolved < 1.0F ? brood.last - brood.first : 0U);
-        const Progress shared = fold(Steps<crowds + uint(material_crystal_siblings)>(until - start), before, [&](const uint round, const Progress held) {
+        const Progress shared = fold(Steps<crowds + (Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(until - start), before, [&](const uint round, const Progress held) {
             const uint slot = start + round;
             const Sample found = slot < crowds ? distinct(slot) : crowded(slot);
             const bool closing = brood.confluent && slot >= crowds && slot + 1U == until;
             const Dual<2> weight = closing ? held.open : min(found.weight, held.open);
             const Dual<2> kept = 1.0F - held.open + bared;
-            const auto visited = [&] { return Progress{visit(held.state, found.crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight, held.left, held.next}; };
+            const auto visited = [&] { return with<&Progress::state, &Progress::open>(held, visit(held.state, found.crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight); };
             return weight.value > 0.0F ? visited() : held;
         });
-        return Progress{shared.state, brood.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - brood.covering), brood.last};
+        return with<&Progress::open, &Progress::left>(shared, brood.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - brood.covering));
     };
 
-    return fold(
-        phases,
-        Progress{ground, 1.0F, 1.0F, 0U},
-        [&](const uint, const Progress held) {
-            const Crystal_brood brood = bred(crystals, held.next, held.left, setting.enrichment.value);
-            return brood.covering > 0.0F ? settled(brood, held) : Progress{held.state, held.open, held.left, brood.last};
-        },
-        [&](const Progress held) { return held.next < phases.count && held.open.value > least_share; })
-        .state;
+    return fold(Steps<Phases>(count), Progress{ground, 1.0F, 1.0F, 0.0F, Crystal_brood{}, Wander{}, Crystal_contest{}}, [&](const uint index, const Progress held) {
+        const Progress grouped = index == held.brood.last ? nucleating(index, held) : held;
+        const auto raced = [&] { return with<&Progress::contest>(grouped, contested<Rank>(crystals, kind_of(grouped.brood, index), index, grouped.brood.confluent, at, grouped.outline, setting, grouped.contest)); };
+        const Progress met = grouped.resolved > 0.0F && habits(index).share > 0.0F ? raced() : grouped;
+        return index + 1U == met.brood.last && met.brood.covering > 0.0F ? settled(met) : met;
+    }, [&](const Progress held) { return held.open.value > least_share; }).state;
 }
 
 // --- [INTERIOR]

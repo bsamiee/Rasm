@@ -7,6 +7,10 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint stated_alpha [[function_constant(present_constant_alpha)]];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Present_vertex {
@@ -114,29 +118,27 @@ auto signal_of(const float3 light, const Present_color color) -> float3 {
     return transferred(color.destination.encoding) ? srgb_encoded(shown) : shown;
 }
 
+auto target_alpha(const Present_color color) -> metal_pixel_alpha { return is_function_constant_defined(stated_alpha) ? metal_pixel_alpha(stated_alpha) : color.destination.alpha; }
+
 auto mapped_color(const float4 light, const Present_color color, const float opacity, const uint2 at, const bool straight = false) -> float4 {
+    const auto alpha = target_alpha(color);
+    const bool opaque = alpha == metal_pixel_alpha_opaque;
+    const bool apart = alpha == metal_pixel_alpha_straight;
     const bool encoded = transferred(color.destination.encoding);
-    const auto stored = [&](const float3 rgb, const float weight, const float alpha) {
-        const float4 code(weight * signal_of(rgb, color), alpha);
-        const auto decode = [&](const float3 held) { return encoded ? srgb_decoded(held / weight) : held; };
-        return color.levels > 0.0F ? quantized_associated(code, color.levels, sample_sequence(at, color.frame, 0U).triple(0U) - 0.5F, decode) : code;
-    };
-    switch (color.destination.alpha) {
-    case metal_pixel_alpha_premultiplied: {
-        const float held = encoded || color.peak() > 0.0F ? translucency(light.a) : 1.0F;
-        return stored(light.rgb / held, opacity * held, opacity * light.a);
-    }
-    case metal_pixel_alpha_straight:
-        return float4(stored(straight ? light.rgb : unpremultiply(light).rgb, 1.0F, 1.0F).rgb, opacity * light.a);
-    case metal_pixel_alpha_opaque:
-        return stored(opacity * light.rgb, 1.0F, 1.0F);
-    }
+    const bool associated = !straight && !opaque && (apart || encoded || color.peak() > 0.0F);
+    const float held = associated ? translucency(light.a) : 1.0F;
+    const float weight = opaque || apart ? 1.0F : opacity * held;
+    const float covered = opaque ? 1.0F : opacity * light.a;
+    const float4 code(weight * signal_of(light.rgb * (opaque ? opacity : 1.0F / held), color), apart ? 1.0F : covered);
+    const auto decode = [&](const float3 stored) { return encoded ? srgb_decoded(stored / weight) : stored; };
+    const float4 shown = color.levels > 0.0F ? quantized_associated(code, color.levels, sample_sequence(at, color.frame, 0U).triple(0U) - 0.5F, decode) : code;
+    return float4(shown.rgb, apart ? covered : shown.a);
 }
 
 auto converted(const float4 stored, const Present_color color, const uint2 at) -> float4 {
     const auto transfer = transfer_only(color.source);
-    const bool straight = transfer.alpha == metal_pixel_alpha_straight && color.destination.alpha == metal_pixel_alpha_straight;
-    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == color.destination.alpha && color.peak() <= 0.0F;
+    const bool straight = transfer.alpha == metal_pixel_alpha_straight && target_alpha(color) == metal_pixel_alpha_straight;
+    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == target_alpha(color) && color.peak() <= 0.0F;
     const auto light = [&] { return straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer); };
     return unchanged ? float4(stored.rgb, transfer.alpha == metal_pixel_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, 1.0F, at, straight);
 }
@@ -154,7 +156,7 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, constan
                                     : decode(source.sample(linear, at, metal::level(0.0F)));
         return mapped_color(light, color, uniforms.opacity, pixel);
     };
-    return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(color.destination.alpha == metal_pixel_alpha_opaque));
+    return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(target_alpha(color) == metal_pixel_alpha_opaque));
 }
 
 template <typename Sheet, typename... Held>
@@ -282,11 +284,9 @@ INSTANTIATE_KERNEL("present_convert_array", present_convert, metal::texture2d_ar
     return surface_depth(color.r) ? placed() : float4(0.0F);
 }
 
-[[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
-
 [[kernel]] void depth_meters(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> distances [[texture(1)]], constant Depth_meters& parameters [[buffer(0)]]) {
-    transfer_pixel(output, distances, [&](const float4 pixel, const uint2) { return float4(float3(surface_depth(pixel.r) ? pixel.r * parameters.meters : INFINITY), 1.0F); });
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant metal_depth_coding& coding [[buffer(0)]]) {
+    transfer_pixel(output, depth, [&](const float4 pixel, const uint2) { return float4(float3(metal_depth_coding(coding)(pixel.r)), 1.0F); });
 }
 
 [[kernel]] void unit_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sums [[texture(1)]]) {

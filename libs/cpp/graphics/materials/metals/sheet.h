@@ -358,7 +358,7 @@ inline auto material_profile::operator()(const Surface_state held) const -> Surf
         const Surface_location stock{float3(down.value + coil * unit_draws(words).x, rib.girth, held.stock.point.z), unrolled(0U, held.stock.dx.z), unrolled(1U, held.stock.dy.z)};
         return held.raised(rib.height + fasteners.head(radius, fasteners.radius).height + lapped(end, end_lap) + lapped(edge, side_lap) + canned)
             .with<&Surface_state::stock, &Surface_state::period, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(
-                stock, float2(0.0F), max(held.edge, max(-abs(end), -abs(edge))), fixed ? own.x : words.x, held.constituent + uint(fixed));
+                stock, float2(0.0F), max(held.edge, max(max(-abs(end), -abs(edge)), -abs(radius - fasteners.radius))), fixed ? own.x : words.x, held.constituent + uint(fixed));
     };
     return pitch > 0.0F && sheet_width > 0.0F ? rolled() : held;
 }

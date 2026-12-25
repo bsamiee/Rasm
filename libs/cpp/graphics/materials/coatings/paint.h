@@ -186,7 +186,7 @@ PRESET material_paint material_paint_peeling_plaster = {
 PRESET material_paint material_paint_peeling_steel = {.primer = material_coating_red_oxide, .color = material_coating_enamel};
 PRESET material_paint material_paint_alligatored = {
     .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0283F}, {pigment_yellow_ochre, 0.1189F}}, .thickness = 0.0014F, .leveling = 0.02F, .cling = 0.4F, .unevenness = 0.12F, .reach = 0.1F, .roughness = 0.4F, .haze = 0.87F, .haze_spread = 0.26F, .ior = 1.5F, .chalking = 0.25F},
-        .cracks = {.filling = {.body = {.color = {0.045F, 0.036F, 0.027F, 1.0F}, .roughness = 0.9F, .ior = 1.5F}, .opacity = 0.75F},
+        .cracks = {.filling = {.body = {.color = {0.045F, 0.036F, 0.027F}, .roughness = 0.9F, .ior = 1.5F}, .opacity = 0.75F},
             .walls = {.amplitude = 0.0016F, .reach = 0.03F, .hurst = 0.8F, .ductility = 1.0F}, .across = 0.045F, .along = 0.09F, .turn = 0.45F, .spread = 0.6F, .bend = 0.4F, .share = 1.0F, .aperture = 0.0035F, .aperture_spread = 0.4F, .scaling = 1.3F, .divisions = 7U, .division = 0.92F, .rounding = 0.05F, .seed = 64U},
         .loss = {.rolling = 0.0016F},
         .seed = 65U}};

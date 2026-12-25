@@ -1,7 +1,6 @@
 #pragma once
 
 #include "parameter.h"
-#include "primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,6 +12,10 @@ typedef struct metal_fiber {
 } metal_fiber;
 
 static_assert(sizeof(metal_fiber) == 16U && alignof(metal_fiber) == 4U);
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET metal_fiber metal_fiber_hair = {.roughness = 0.3F, .spread = 0.3F, .ior = 1.55F, .tilt = 0.035F};
 
 #ifdef __METAL_VERSION__
 #include "surface_layers.h"

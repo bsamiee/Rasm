@@ -31,11 +31,17 @@ struct Site {
 
     auto half_size() const -> float2 { return 0.5F * extent(); }
 
+    auto side() const -> float { return metal::min(extent().x, extent().y); }
+
+    auto texel() const -> float2 { return (position - bounds.xy) / pixel; }
+
     auto center() const -> half4 { return color; }
 
     auto straight(const uint index) const -> float4 { return unpremultiply(float4(colors[index])); }
 
     auto light(const uint index) const -> float3 { return display_decoded(straight(index).rgb, encoding); }
+
+    auto ink(const uint index) const -> float4 { return unpremultiply(linear(colors[index])); }
 
     auto linear(const half4 stored) const -> float4 { return display_decoded_premultiplied(float4(stored), encoding); }
 
@@ -175,35 +181,4 @@ template <typename Color>
 [[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Scatter_reader<Color> read, const float2 site) -> metal::float2x2 {
     const auto attractor = [&](const metal_varying_parameters number, const float2 at) { return read.at(read.placement.attractor, number, at); };
     return metal::float2x2(scatter_pull(scatter, attractor, site), scatter_stream(scatter, read, site));
-}
-
-struct Sampled_scatter_reader {
-    metal::texture2d<half> coverage;
-    float2 extent;
-    float side;
-    float2 margin;
-
-    [[gnu::always_inline]] auto sample(const float2 site) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const float2 uv = 0.5F + site * (side / metal::max(extent, float2(1e-4F)));
-        const float2 mapped = (uv + margin) / (1.0F + 2.0F * margin);
-        return float4(coverage.sample(linear, mapped));
-    }
-
-    template <int Lane>
-    [[gnu::always_inline]] auto at(const metal_varying_parameters number, const float2 site) const -> float {
-        return number.least == 1.0F ? number.value : varied(number.value, number.least, sample(site)[Lane]);
-    }
-};
-
-[[gnu::always_inline]] static inline auto scatter_density(const metal_scatter_parameters scatter, const Sampled_scatter_reader read, const float2 site) -> float {
-    return read.at<0>(scatter.density, site);
-}
-
-[[gnu::always_inline]] static inline auto scatter_values(const metal_scatter_parameters scatter, const Sampled_scatter_reader read, const float2 site) -> float2 {
-    return float2(read.at<1>(scatter.size, site), read.at<2>(scatter.gain, site));
-}
-
-[[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Sampled_scatter_reader read, const float2 site) -> metal::float2x2 {
-    return metal::float2x2(scatter_pull(scatter, [&](const metal_varying_parameters number, const float2 at) { return read.at<3>(number, at); }, site), float2(0.0F));
 }

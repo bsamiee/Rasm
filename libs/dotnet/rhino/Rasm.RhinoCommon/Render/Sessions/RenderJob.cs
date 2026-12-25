@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Engines;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
@@ -298,6 +299,7 @@ public sealed unsafe record RenderJob {
 
     public IO<T> Run<T>(RhinoDoc doc, Func<RenderSession, IO<T>> finished)
         => (from valid in IO.lift(Framing)
+            from formed in MetalMaterial.Ready(doc)
             from parent in IO.env
             from scope in use(() => EnvIO.New(token: parent.Token))
             let serial = doc.RuntimeSerialNumber

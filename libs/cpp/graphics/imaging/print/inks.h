@@ -81,7 +81,8 @@ static inline auto product(const Band_spectrum a, const Band_spectrum b) -> Band
     return a.mapped(b, [](const float4 x, const float4 y) { return x * y; });
 }
 
-static inline auto sampled_bands(const constant metal_sampled_spectrum& curve) -> Band_spectrum {
+template <typename Curve>
+static inline auto sampled_bands(const Curve& curve) -> Band_spectrum {
     const auto seen = [&](const float4 length) { return curve({length, 0.0F}); };
     return {seen(shorter_band_centers), seen(longer_band_centers)};
 }

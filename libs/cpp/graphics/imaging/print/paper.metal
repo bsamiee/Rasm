@@ -72,7 +72,7 @@
     const float3 aged = metal::pow(float3(sheet.age.color), form.browning);
     const auto shown = [&] { return 1.0F - stock.show_through * metal::saturate(filmed_at(float2(-form.picture.x, form.picture.y)).total()); };
     const float behind = stock.show_through > 0.0F ? shown() : 1.0F;
-    const Band_spectrum paper = product(sampled_bands(process.stock.reflectance), Band_spectrum::reflecting(aged * (formed * behind * (1.0F - stock.fleck_depth * flecked))));
+    const Band_spectrum paper = product(sheet_bands(process.stock), Band_spectrum::reflecting(aged * (formed * behind * (1.0F - stock.fleck_depth * flecked))));
 
     const float3 color = printed_reflectance(paper, process.count, [&](const uint plate) { return solved_ink(inks, plate); }, near, wide).color() * (1.0F - form.charred);
 

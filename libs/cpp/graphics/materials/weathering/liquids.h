@@ -16,7 +16,8 @@ typedef enum material_liquid_constituent : uint32_t { material_liquid_constituen
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_foam {
-    simd_float4 color COLOR("Color of a dry raft of bubbles, linear Rec.709, and the share of light it turns back");
+    packed_float3 color COLOR("Color of a dry raft of bubbles, linear Rec.709");
+    float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that raft turns back");
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the liquid a raft covers at its edge, 0 for none");
     float parting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of liquid by which rafts have parted, 0 keeping them everywhere alike");
@@ -66,7 +67,7 @@ inline auto material_foam::operator()(const Surface_state wet, const float depth
             return inside.value > 0.0F ? max(over, sqrt(max(inside * (place.radius * place.radius), pixel * pixel))) : over;
         };
         const Dual<2> domes = strewn<2>(Strewing{.share = packed * float(bubble > 0.0F), .size = bubble, .least = 0.0F}, wet.site, branch(seed, 3U), Dual<2>(0.0F), domed, [](const Dual<2> over, const Dual<2> drawn_domes, const Strewn_level sieve) { return over + drawn_domes * sieve.seen; });
-        const Surface_state covered = wet.replaced(dielectric_surface(color.rgb, roughness), lace * color.a, material_liquid_constituent_foam);
+        const Surface_state covered = wet.replaced(dielectric_surface(float3(color), roughness), lace * returned, material_liquid_constituent_foam);
         return covered.with<&Surface_state::coat>(covered.coat + domes * lace);
     };
     return amount > 0.0F && depth > 0.0F ? floating() : wet;
@@ -76,7 +77,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const Dual<2> water = held.surroundings.water;
     const Dual<2> above = held.coat - level;
     const Dual<2> ground = select(above, min(above, 0.0F) - water, water.value > 0.0F);
-    const float steepness = metal::length(inclination(ground, held.site));
+    const float steepness = metal::length(metric_slope(held.site, ground).xy);
     const float lifted = 2.0F * capillary * metal::sin(0.5F * (metal::atan(steepness) - contact));
     const Dual<2> meniscus = exp(min((ground - lifted) * (1.0F / metal::max(capillary * steepness, FLT_EPSILON)), 0.0F)) * lifted;
     const Dual<2> standing = meniscus - ground;
@@ -104,7 +105,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET material_foam material_foam_surf = {.color = {0.86F, 0.88F, 0.88F, 0.95F}, .amount = 0.95F, .parting = 0.8F, .reach = 0.02F, .raft = 0.35F, .hole = 0.05F, .bubble = 0.004F, .roughness = 0.5F};
+PRESET material_foam material_foam_surf = {.color = {0.86F, 0.88F, 0.88F}, .returned = 0.95F, .amount = 0.95F, .parting = 0.8F, .reach = 0.02F, .raft = 0.35F, .hole = 0.05F, .bubble = 0.004F, .roughness = 0.5F};
 
 PRESET material_liquid material_liquid_puddle = {.body = material_medium_water, .level = 0.002F, .film = 2.0e-5F, .wave = 2.0e-5F, .wavelength = 0.03F, .contact = 0.35F, .capillary = 0.0027F, .rise = 0.012F, .porosity = 0.35F};
 PRESET material_liquid material_liquid_pool = {.body = material_medium_water, .level = 1.2F, .wave = 0.012F, .wavelength = 0.4F, .contact = 0.35F, .capillary = 0.0027F, .rise = 0.05F, .porosity = 0.1F};

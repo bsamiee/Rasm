@@ -93,11 +93,11 @@ namespace shading {
 
 struct Light_sample {
     float3 direction;
-    float distance;
     float3 radiance;
+    float distance;
     float density;
 
-    static auto absent(const float3 direction) -> Light_sample { return {direction, INFINITY, float3(0.0F), 0.0F}; }
+    static auto absent(const float3 direction) -> Light_sample { return {direction, float3(0.0F), INFINITY, 0.0F}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -188,7 +188,7 @@ struct Environment {
         const uint2 size = texture_extent(held.radiance);
         const float lit = held.radiance.read(metal::min(uint2(at * float2(size)), size - 1U)).a;
         const float mean = held.radiance.read(uint2(0U), held.radiance.get_num_mip_levels() - 1U).a;
-        return {direction, INFINITY, float3(held.gain) * filtered_radiance(held.radiance, at), safe_div(lit, mean) * isotropic_share};
+        return {direction, float3(held.gain) * filtered_radiance(held.radiance, at), INFINITY, safe_div(lit, mean) * isotropic_share};
     }
 
     auto found(const float3, const float3 direction) const -> Light_sample { return shone(direction, octahedral_position(inward(direction))); }
@@ -266,7 +266,7 @@ struct Light {
         const float squared = metal::length_squared(offset);
         const float distance = metal::sqrt(squared);
         const float facing = -metal::dot(area, offset);
-        const auto lit = [&] { return Light_sample{offset / distance, distant() ? INFINITY : distance, emitted(facing / (distance * metal::length(area)), at), squared * distance / facing}; };
+        const auto lit = [&] { return Light_sample{offset / distance, emitted(facing / (distance * metal::length(area)), at), distant() ? INFINITY : distance, squared * distance / facing}; };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
 

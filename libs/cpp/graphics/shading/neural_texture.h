@@ -14,14 +14,13 @@ typedef struct metal_neural_texture {
 #ifdef __METAL_VERSION__
     metal::texture2d_array<half> fine;
     metal::texture2d_array<half> coarse;
-    device uchar* weights;
+    device half* weights;
 #else
     uint64_t fine MEANING("Two layers of four numbers, a fourth of the maps along each edge, with mips");
     uint64_t coarse MEANING("Two layers of four numbers, an eighth of the maps along each edge, with mips");
     uint64_t weights MEANING("Address of half weights in the layout of a neural network of 48 inputs");
 #endif
     metal_neural_network network;
-    uint32_t reserved;
 
 #ifdef __METAL_VERSION__
     template <int Width = 32>
@@ -29,7 +28,7 @@ typedef struct metal_neural_texture {
 #endif
 } metal_neural_texture;
 
-static_assert(sizeof(metal_neural_texture) == 48U && alignof(metal_neural_texture) == 8U);
+static_assert(sizeof(metal_neural_texture) == 40U && alignof(metal_neural_texture) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,6 +54,6 @@ inline auto metal_neural_texture::operator()(const float2 uv, const metal::gradi
     const half4 angle(half2(metal::cospi(2.0F * phase)), half2(metal::sinpi(2.0F * phase)));
     const metal::array<half4, neural_texture_inputs / 4U> features = {
         {corner(0U), corner(1U), corner(2U), corner(3U), corner(4U), corner(5U), corner(6U), corner(7U), broad(0U), broad(1U), angle, half4(half(lod - level), half3(0.0H))}};
-    return shading::Neural_network<half, Width>{{network, weights}}(features);
+    return shading::Neural_network<Width>{{network, weights}}(features);
 }
 #endif

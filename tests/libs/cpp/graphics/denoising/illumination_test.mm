@@ -33,7 +33,7 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
     const bool paired = GENERATE(false, true);
     CAPTURE(paired);
     @autoreleasepool {
-        const auto gpu = checked(test::metal::Compute_harness::open());
+        const auto gpu = checked(test::metal::Compute_harness::open({}));
         const id<MTLCommandQueue> queue = [gpu.device() newCommandQueue];
         const auto plane = [&](MTLPixelFormat format, auto sample) {
             const auto pixels = std::views::indices(side * side) | std::views::transform(sample) | std::ranges::to<std::vector>();

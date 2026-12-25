@@ -13,7 +13,7 @@
 #include "surface.hpp"
 
 extern "C" {
-#include "graphics/imaging/finish/drafting.h"
+#include "graphics/imaging/print/drafting.h"
 }
 
 namespace imaging {

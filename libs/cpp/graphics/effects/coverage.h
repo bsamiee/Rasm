@@ -9,6 +9,7 @@
 
 #include "../shading/blend.h"
 #include "../shading/color.h"
+#include "../shading/parameter.h"
 #include "../shading/primitives.h"
 #include "../shading/scatter.h"
 
@@ -71,6 +72,7 @@ typedef struct shader_limit {
     shader_coverage coverage;
     float mix;
     Blending_parameters blending;
+    float least MEANING("Share of the effect that stays where the coverage ends");
 } shader_limit;
 
 typedef struct shader_luma_sampling {

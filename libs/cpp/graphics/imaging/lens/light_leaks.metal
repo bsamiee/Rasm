@@ -8,8 +8,8 @@
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     constant Light_leak& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
+    const Light_leak leak = settings;
     const float2 extent = float2(texture_extent(output));
     const float4 under = clamped(picture, int2(pixel));
-    const float amount = leaked_light(shading::sample_position(pixel) / extent, extent.x / extent.y, settings.light);
-    output.write(float4(under.rgb + float3(settings.color) * (amount * under.a), under.a), pixel);
+    output.write(float4(under.rgb + under.a * leak(shading::sample_position(pixel) / extent, extent.x / extent.y), under.a), pixel);
 }

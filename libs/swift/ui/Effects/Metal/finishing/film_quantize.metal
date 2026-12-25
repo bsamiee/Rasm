@@ -2,7 +2,7 @@
 
 #include "effect.h"
 #include "graphics/effects/media.h"
-#include "graphics/imaging/finish/dither.h"
+#include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/media/film_damage.h"
 #include "graphics/imaging/media/glitch.h"
 #include "graphics/imaging/media/grain.h"

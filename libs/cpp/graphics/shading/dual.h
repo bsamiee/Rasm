@@ -27,14 +27,14 @@ template <int L, typename T, typename Lane>
 
 template <int N>
 struct Dual {
-    float value;
     metal::vec<float, N> slope;
     metal::matrix<float, N, N> curvature;
+    float value;
     float variance;
     float slope_variance;
 
     Dual(const float level = 0.0F, const metal::vec<float, N> rate = 0.0F, const metal::matrix<float, N, N> bend = metal::matrix<float, N, N>(0.0F), const float lost = 0.0F, const float lost_slope = 0.0F)
-        : value(level), slope(rate), curvature(bend), variance(lost), slope_variance(lost_slope) {}
+        : slope(rate), curvature(bend), value(level), variance(lost), slope_variance(lost_slope) {}
 
     static auto variable(const float level, const int axis) -> Dual {
         return {level, lanes_of<N, float>([&](const int lane) { return lane == axis; })};
@@ -226,7 +226,7 @@ static inline auto coverage(const Dual<N> distance, const float blend = 0.0F) ->
 
 template <int N>
 static inline auto gradient(const Dual<N> level) -> Dual_vector<N, N> {
-    return Dual_vector<N, N>::made([&](const int axis) { return Dual<N>(level.slope[axis], level.curvature[axis]); });
+    return Dual_vector<N, N>::made([&](const int axis) { return Dual<N>(level.slope[axis], level.curvature[axis], metal::matrix<float, N, N>(0.0F), level.slope_variance / float(N)); });
 }
 
 template <int Rank, int L, int N>

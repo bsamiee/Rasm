@@ -57,6 +57,15 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto uneven(const Dual<2> field) -> Unevenness { return {field.value, metal::saturate(1.0F - field.variance)}; }
+
+static inline auto exceeding(const Dual<2> field, const float threshold, const float blend = 0.0F) -> Dual<2> {
+    constexpr float densest = 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F;
+    const float deviation = metal::sqrt(field.variance + (metal::length_squared(field.slope) + blend * blend) / 12.0F + FLT_MIN);
+    const float beyond = (threshold - field.value) / deviation;
+    return field.mapped(normal_survival(beyond), densest * metal::exp(-0.5F * beyond * beyond) / deviation);
+}
+
 static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     constexpr float palest = 0.98F;
     const float3 held = metal::min(color, palest);
@@ -66,6 +75,7 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
 inline auto material_spots::settled(const Surface_state held, const float kept) const -> Surface_state {
     constexpr float least = 0.5F;
     constexpr float outline = 0.6F;
+    constexpr float widest = 2.0F;
 
     struct Gathered {
         float cover = 0.0F;
@@ -78,7 +88,8 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
     const Surface_location at{run(held.stock.point), run(held.stock.dx), run(held.stock.dy)};
     const float formed = depth > 0.0F ? metal::smoothstep(0.5F * depth, depth, held.coat.value - held.height.value) : 1.0F;
     const auto scattered = [&] {
-        const Dual<2> ragged = raggedness > 0.0F ? ruggedness(at, size, outline, branch(seed, 1U)) * raggedness : Dual<2>();
+        const float stray = metal::min(widest * raggedness, 1.0F - 0.5F * grading);
+        const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
         const auto painted = [&](const Gathered before, const Strewn<2> spot) {
             const Dual<2> distance = length(spot.local) + ragged;
             const float cover = coverage((distance - 1.0F) * spot.radius, grading * spot.radius).value;
@@ -91,7 +102,7 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
             const float open = 1.0F - before.cover;
             return Gathered{before.cover + open * (lost + level.seen * drawn.cover), before.tone + open * (0.5F * lost + level.seen * drawn.tone), before.rise + drawn.rise * level.seen + level.bowls(relief)};
         };
-        const Strewing law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U};
+        const Strewing law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
         return strewn<2>(law, at, seed, Gathered{}, painted, joined);
     };
     const auto spotted = [&] {
@@ -111,9 +122,9 @@ inline auto material_spots::operator()(const Surface_state held) const -> Surfac
 
 inline auto material_matrix::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> rough = ruggedness(held.stock, pitch, persistence, branch(seed, 1U)) * (relief * (1.0F - skin * (1.0F - held.wear)));
-    const float tone = mottle * (ruggedness(held.stock, patch, marbling, branch(seed, 2U)).value - 0.5F * mottle);
+    const Dual<2> mixed = ruggedness(held.stock, patch, marbling, branch(seed, 2U));
     auto surface = dielectric_surface();
-    surface.base = float4(tinted(float3(color), float3(metal::exp(tone))), 1.0F);
+    surface.base = float4(tinted(float3(color), float3(uneven(mixed)(mottle))), 1.0F);
     surface.diffuse_roughness = roughness;
     surface.roughness = roughness;
     return held.with<&Surface_state::surface, &Surface_state::pores>(surface, porosity).raised(rough) >> sand >> grit;

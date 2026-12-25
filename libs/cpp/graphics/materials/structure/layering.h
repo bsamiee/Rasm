@@ -5,7 +5,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_fold_generations = 3, material_fold_octaves = 12, material_sequence_doublings = 16 };
+enum { material_fold_generations = 3, material_fold_octaves = 12, material_rhythm_doublings = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,9 +22,12 @@ typedef struct material_fold {
     uint32_t octaves PARAMETER(parameter_unit_one, 0, material_fold_octaves, "Halvings of the wavelength, none leaving the layers flat");
 } material_fold;
 
-typedef struct material_sequence {
-    simd_float4 contrast PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Coefficient of variation of each constituent's concentration between layers");
-    simd_float4 coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that variation each thicker group takes, layers of a group being alike at 1");
+typedef struct material_variation {
+    float contrast PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Coefficient of variation of a constituent's concentration between layers");
+    float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that variation each thicker group takes, layers of a group being alike at 1");
+} material_variation;
+
+typedef struct material_rhythm {
     float thickness PARAMETER(parameter_unit_meter, 0.000001F, 10.0F, "Mean thickness of a layer");
     float variation PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Coefficient of variation of the thickness") USUAL(0.3F, 1.0F);
     float correlation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness variation each thicker group takes, neighbors being alike at 1") USUAL(0.1F, 0.5F);
@@ -32,14 +35,14 @@ typedef struct material_sequence {
     float pinching PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Greatest change of thickness and concentration along a layer over their deviation between layers, wedging it out") USUAL(0.0F, 1.5F);
     float gradation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thinner half of a group over which its contact with the other half grades") USUAL(0.0F, 0.4F);
     float fading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side a contact grades to: the layer above at 1, sharp at its base, the layer below at -1, both alike at 0");
-    uint32_t doublings PARAMETER(parameter_unit_one, 0, material_sequence_doublings, "Halvings from the thickest group down to a layer");
+    uint32_t doublings PARAMETER(parameter_unit_one, 0, material_rhythm_doublings, "Halvings from the thickest group down to a layer");
     uint32_t seed MEANING("Draw of the sequence");
-} material_sequence;
+} material_rhythm;
 
 typedef struct material_layering {
     material_fold folds[material_fold_generations];
-    material_sequence beds;
-    material_sequence laminae;
+    material_rhythm beds;
+    material_rhythm laminae;
     float inclination PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Angle from the block's depth to the pole of the layers, 0 cutting along them");
     float azimuth PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the pole across the block's face");
     float curvature PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Curvature of the first layer about the hinge, 0 growing planes and more growing rings");
@@ -49,8 +52,8 @@ typedef struct material_layering {
     float wander PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Spread of the dip direction between beds");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
-    auto operator()(struct Strata_point at) const -> struct Layered;
-    auto operator()(struct Surface_location stock) const -> struct Layered;
+    auto bed(const struct Strata_point at, const struct Gradings graded) const -> struct Layer;
+    auto operator()(const struct Strata_point at, const struct Gradings bedded, const struct Gradings laminated) const -> struct Layered;
 #endif
 } material_layering;
 
@@ -59,6 +62,15 @@ typedef struct material_layering {
 #include "../../shading/dual.h"
 #include "../../shading/noise.h"
 #include "../../shading/surface_location.h"
+
+struct Gradings {
+    float4 contrast;
+    float4 coherence;
+
+    static auto of(const material_variation first = {0.0F, 0.0F}, const material_variation second = {0.0F, 0.0F}, const material_variation third = {0.0F, 0.0F}, const material_variation fourth = {0.0F, 0.0F}) -> Gradings {
+        return {float4(first.contrast, second.contrast, third.contrast, fourth.contrast), float4(first.coherence, second.coherence, third.coherence, fourth.coherence)};
+    }
+};
 
 struct Strata_point {
     Dual<3> along;
@@ -192,15 +204,15 @@ static inline auto group_variance(const T variation, const T share, const uint s
     return step == last ? left : left * share;
 }
 
-static inline auto grouped(const material_sequence sequence, const Strata_point at, const float depth, const uint field) -> Layer_group {
-    const Steps<material_sequence_doublings> steps(sequence.doublings);
+static inline auto grouped(const material_rhythm sequence, const Gradings gradings, const Strata_point at, const float depth, const uint field) -> Layer_group {
+    const Steps<material_rhythm_doublings> steps(sequence.doublings);
     const auto deviation = [](const auto variance) { return metal::sqrt(metal::exp(variance) - 1.0F); };
     const auto standard = [](const auto draw) { return metal::sqrt(3.0F) * (2.0F * draw - 1.0F); };
     const float pixel = at.blur(at.depth);
     const auto shown = [&](const float thickness) { return metal::saturate(thickness / pixel - 1.0F); };
 
     const float size = (sequence.thickness > 0.0F ? sequence.thickness : 1.0F / FLT_EPSILON) * metal::exp2(float(steps.count));
-    const float4 rich = group_variance(sequence.contrast, sequence.coherence, 0U, steps.count);
+    const float4 rich = group_variance(gradings.contrast, gradings.coherence, 0U, steps.count);
     const float loose = group_variance(sequence.variation, sequence.correlation, 0U, steps.count);
     const auto boundary = [&](const float index) { return size * (index + metal::clamp(M_SQRT1_2_F * deviation(loose) * standard(unit_draws(int2(int(index), 0), field).x), -0.5F, 0.5F)); };
     const float nearest = metal::rint(depth / size);
@@ -209,7 +221,7 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
     const Layer_group group{.base = boundary(first),
         .roof = boundary(first + 1.0F),
         .grade = 1.0F + whole * metal::clamp(deviation(rich) * standard(unit_draws(int2(int(first), 1), field)), -1.0F, 1.0F),
-        .unseen = log_variance(sequence.contrast) - rich * (whole * whole),
+        .unseen = log_variance(gradings.contrast) - rich * (whole * whole),
         .resolved = whole,
         .index = int(first),
         .key = branch(field, as_type<uint>(int(first)))};
@@ -218,7 +230,7 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
     const auto halved = [&](const uint step, const Layer_group held) {
         const Dual<3> body = held.roof - held.base;
-        const float4 mineral = group_variance(sequence.contrast, sequence.coherence, step + 1U, steps.count);
+        const float4 mineral = group_variance(gradings.contrast, gradings.coherence, step + 1U, steps.count);
         const float spread = group_variance(sequence.variation, sequence.correlation, step + 1U, steps.count);
         const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
         const Dual<3> share = saturate((change + standard(unit_draws(uint2(held.key)).x)) * (0.5F * gain * deviation(spread)) + 0.5F);
@@ -243,8 +255,8 @@ static inline auto grouped(const material_sequence sequence, const Strata_point 
     return fold(steps, group, halved, [](const Layer_group held) { return held.resolved > 0.0F; });
 }
 
-static inline auto layer(const material_sequence sequence, const Strata_point at, const uint field) -> Layer {
-    const Layer_group own = grouped(sequence, at, at.depth.value, field);
+static inline auto layer(const material_rhythm sequence, const Gradings gradings, const Strata_point at, const uint field) -> Layer {
+    const Layer_group own = grouped(sequence, gradings, at, at.depth.value, field);
     const Dual<3> above = at.depth - own.base;
     const Dual<3> below = own.roof - at.depth;
     const Dual<3> thickness = own.roof - own.base;
@@ -252,7 +264,7 @@ static inline auto layer(const material_sequence sequence, const Strata_point at
     const Dual<3> margin = select(above, below, upper);
     const float unit = safe_div(1.0F, metal::length(margin.slope), 1.0F);
     const float inside = metal::saturate(0.5F + margin.value / at.blur(margin));
-    const auto beyond = [&] { return grouped(sequence, at, at.depth.value + (upper ? 2.0F : -2.0F) * margin.value, field).grade; };
+    const auto beyond = [&] { return grouped(sequence, gradings, at, at.depth.value + (upper ? 2.0F : -2.0F) * margin.value, field).grade; };
     return {.height = above,
         .place = above / max(thickness, FLT_EPSILON),
         .contact = margin * unit,
@@ -274,15 +286,14 @@ static inline auto dipping(const material_layering layers, const Strata_point at
     return {run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, run.strike, run.bulge, run.pixel};
 }
 
-inline auto material_layering::operator()(const Strata_point at) const -> Layered {
-    const uint stream = branch(seed, beds.seed);
-    const Layer bed = layer(beds, at, stream);
-    const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
-    const Layer lamina = layer(laminae, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : stream, laminae.seed));
-    const float seen = dipped ? metal::saturate(2.0F * bed.contact.value / at.blur(bed.contact)) : 1.0F;
-    return {at, bed, lamina, bed.grade * metal::mix(float4(1.0F), lamina.grade, seen), bed.unseen + metal::mix(log_variance(laminae.contrast), lamina.unseen, seen * seen)};
-}
+inline auto material_layering::bed(const Strata_point at, const Gradings graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
-inline auto material_layering::operator()(const Surface_location stock) const -> Layered { return (*this)(restored(*this, stock)); }
+inline auto material_layering::operator()(const Strata_point at, const Gradings bedded, const Gradings laminated) const -> Layered {
+    const Layer bed = this->bed(at, bedded);
+    const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
+    const Layer lamina = layer(laminae, laminated, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : branch(seed, beds.seed), laminae.seed));
+    const float seen = dipped ? metal::saturate(2.0F * bed.contact.value / at.blur(bed.contact)) : 1.0F;
+    return {at, bed, lamina, bed.grade * metal::mix(float4(1.0F), lamina.grade, seen), bed.unseen + metal::mix(log_variance(laminated.contrast), lamina.unseen, seen * seen)};
+}
 
 #endif

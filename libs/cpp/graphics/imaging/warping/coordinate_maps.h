@@ -235,9 +235,22 @@ static inline auto traced(const Shaken_map_parameters record, const float2 at, c
     return float3(transform(record.placed) * float3(moved, 1.0F), 1.0F);
 }
 
+struct Grid_shifts {
+    metal_table_texture points;
+    float2 last;
+
+    auto get_width() const -> uint { return points.get_width(); }
+
+    auto get_height() const -> uint { return points.get_height(); }
+
+    auto read(const uint2 at) const -> float4 { return points.read(at) - float4(float2(at) / last, 0.0F, 0.0F); }
+};
+
 static inline auto traced(const Grid_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
-    const float2 lookup = at / frame.output * float2(texture_extent(record.points) - 1U) + 0.5F;
-    return float3(sampled(record.points, lookup, {metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}).xy * frame.source, 1.0F);
+    const float2 place = at / frame.output;
+    const Grid_shifts shifts{record.points, float2(metal::max(texture_extent(record.points), 2U) - 1U)};
+    const float2 shift = sampled(shifts, place * shifts.last + 0.5F, {metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}).xy;
+    return float3((place + shift) * frame.source, 1.0F);
 }
 
 template <typename... Records>

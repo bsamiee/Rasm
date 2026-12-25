@@ -43,7 +43,8 @@ typedef struct material_texel {
     float constituent;
     float region;
     packed_float2 runoff;
-    packed_float2 reserved;
+    float washed;
+    float reserved;
 } material_texel;
 
 typedef enum material_property : uint32_t {
@@ -128,6 +129,7 @@ typedef enum material_property : uint32_t {
     material_property_loose STORED(loose) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of loose matter") = 90U,
     material_property_water STORED(water) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of standing water") = 91U,
     material_property_runoff STORED(runoff) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Water leaving to the right and down") = 96U,
+    material_property_washed STORED(washed) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What water carried here, in the unit of the property it was taken from") = 98U,
 
     // --- [IDENTITY]
 
@@ -152,7 +154,9 @@ static_assert(sizeof(material_texel) == 400U && alignof(material_texel) == 16U);
 static_assert(__builtin_offsetof(material_texel, height) == 272U && __builtin_offsetof(material_texel, pores) == 304U);
 static_assert(__builtin_offsetof(material_texel, sky) == 336U && __builtin_offsetof(material_texel, element) == 368U);
 
-enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
+enum { material_texel_rows = 25U };
+
+static_assert(material_texel_rows * sizeof(packed_float4) == sizeof(material_texel));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

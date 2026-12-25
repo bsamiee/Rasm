@@ -27,7 +27,6 @@ target_sources(
                 environment/sky.h
                 environment/volumes.h
                 environment/water.h
-                finishing.h
                 glass.h
                 ground_cover.h
                 illumination.h

@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_leaf {
+typedef struct ROLE(finish, 0.3F) material_metal_leaf {
     metal_conductor metal MEANING("Measured index and extinction of the metal by wavelength");
     material_tarnish tarnish MEANING("Film the metal grows in air");
     material_units leaves MEANING("Part of each leaf the next ones leave bare, its breaks tearing the leaf along its laps");
@@ -30,11 +30,11 @@ typedef struct ROLE(finish, 0.3F) material_leaf {
     float burnished PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from the roughness of the ground to that of the stone the leaf was pressed");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the stone leaves") USUAL(0.03F, 0.2F);
     STAGE
-} material_leaf;
+} material_metal_leaf;
 
 typedef struct ROLE(finish, 0.3F) material_gilding {
     material_coating bole MEANING("Clay or oil size that holds the leaf and shows where it is lost");
-    material_leaf leaf;
+    material_metal_leaf leaf;
     STAGE
 } material_gilding;
 
@@ -42,7 +42,7 @@ typedef struct ROLE(finish, 0.3F) material_gilding {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_leaf::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_metal_leaf::operator()(const Surface_state held) const -> Surface_state {
     constexpr float micrometer = 1.0e-6F;
     constexpr float round_trip = 4.0F * math_tau;
     const auto laid = [&] {
@@ -121,20 +121,20 @@ PRESET material_fronts material_fronts_rubbing = {.preference = {.edge = 3.0F, .
         .tolerance = {.size = {0.001F, 0.001F}, .turn = 0.012F, .wander = 1.5e-4F, .reach = 0.02F, .raggedness = 0.5F, .drift = 0.003F, .span = 0.6F}, \
         .edge = {.breaks = {.share = 0.05F, .size = 0.003F, .slope = 1.0e-4F, .jag = 0.3F, .raggedness = 0.55F, .halvings = 2U}, .width = 4.0e-4F, .depth = 3.0e-6F, .fullness = 2.0F}}
 
-PRESET material_leaf material_leaf_burnished_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.02F), .losses = material_fronts_holidays, .dose = 1.0F, .burnishing = material_strokes_agate, .burnished = 0.95F, .roughness = 0.05F};
-PRESET material_leaf material_leaf_matte_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.02F), .losses = material_fronts_holidays, .dose = 1.0F};
-PRESET material_leaf material_leaf_rubbed_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.06F), .losses = material_fronts_rubbing, .dose = 3.0F, .burnishing = material_strokes_agate, .burnished = 0.6F, .roughness = 0.1F};
-PRESET material_leaf material_leaf_silver = {LEAF(conductor_silver, 0.088F, 0.2F, 0.012F), .tarnish = material_tarnish_handled, .losses = material_fronts_holidays, .dose = 1.0F, .burnishing = material_strokes_agate, .burnished = 0.9F, .roughness = 0.06F};
-PRESET material_leaf material_leaf_composition = {LEAF(conductor_brass_85_15, 0.133F, 0.5F, 0.004F), .tarnish = material_tarnish_fresh, .losses = material_fronts_holidays, .dose = 1.5F};
+PRESET material_metal_leaf material_metal_leaf_burnished_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.02F), .losses = material_fronts_holidays, .dose = 1.0F, .burnishing = material_strokes_agate, .burnished = 0.95F, .roughness = 0.05F};
+PRESET material_metal_leaf material_metal_leaf_matte_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.02F), .losses = material_fronts_holidays, .dose = 1.0F};
+PRESET material_metal_leaf material_metal_leaf_rubbed_gold = {LEAF(conductor_gold, 0.074F, 0.12F, 0.06F), .losses = material_fronts_rubbing, .dose = 3.0F, .burnishing = material_strokes_agate, .burnished = 0.6F, .roughness = 0.1F};
+PRESET material_metal_leaf material_metal_leaf_silver = {LEAF(conductor_silver, 0.088F, 0.2F, 0.012F), .tarnish = material_tarnish_silver, .losses = material_fronts_holidays, .dose = 1.0F, .burnishing = material_strokes_agate, .burnished = 0.9F, .roughness = 0.06F};
+PRESET material_metal_leaf material_metal_leaf_composition = {LEAF(conductor_brass_85_15, 0.133F, 0.5F, 0.004F), .tarnish = material_tarnish_brass, .losses = material_fronts_holidays, .dose = 1.5F};
 
 #undef LEAF
 
 // --- [GILDING]
 
-PRESET material_gilding material_gilding_water = {.bole = material_coating_red_bole, .leaf = material_leaf_burnished_gold};
-PRESET material_gilding material_gilding_oil = {.bole = material_coating_oil_size, .leaf = material_leaf_matte_gold};
-PRESET material_gilding material_gilding_antique = {.bole = material_coating_red_bole, .leaf = material_leaf_rubbed_gold};
-PRESET material_gilding material_gilding_silver = {.bole = material_coating_black_bole, .leaf = material_leaf_silver};
-PRESET material_gilding material_gilding_dutch_metal = {.bole = material_coating_red_bole, .leaf = material_leaf_composition};
+PRESET material_gilding material_gilding_water = {.bole = material_coating_red_bole, .leaf = material_metal_leaf_burnished_gold};
+PRESET material_gilding material_gilding_oil = {.bole = material_coating_oil_size, .leaf = material_metal_leaf_matte_gold};
+PRESET material_gilding material_gilding_antique = {.bole = material_coating_red_bole, .leaf = material_metal_leaf_rubbed_gold};
+PRESET material_gilding material_gilding_silver = {.bole = material_coating_black_bole, .leaf = material_metal_leaf_silver};
+PRESET material_gilding material_gilding_dutch_metal = {.bole = material_coating_red_bole, .leaf = material_metal_leaf_composition};
 
 #endif

@@ -20,6 +20,7 @@ module ImagingLayout {
     header "color/blue_noise.h"
     header "color/channels.h"
     header "color/composite.h"
+    header "color/dither.h"
     header "color/gain_maps.h"
     header "color/gamuts.h"
     header "color/grading.h"
@@ -30,6 +31,11 @@ module ImagingLayout {
     header "color/steps.h"
     header "color/tone.h"
     header "color/transfers.h"
+
+    // --- [DEPTH]
+
+    header "depth/reprojection.h"
+    header "depth/visibility.h"
 
     // --- [FILTERS]
 
@@ -48,13 +54,6 @@ module ImagingLayout {
     header "filters/morphology.h"
     header "filters/outlines.h"
     header "filters/neural_network.h"
-
-    // --- [FINISHING]
-
-    header "finish/dither.h"
-    header "finish/drafting.h"
-    header "finish/reprojection.h"
-    header "finish/visibility.h"
 
     // --- [LENS]
 
@@ -97,6 +96,7 @@ module ImagingLayout {
 
     // --- [PRINT]
 
+    header "print/drafting.h"
     header "print/engraving.h"
     header "print/inks.h"
     header "print/paper.h"
@@ -120,7 +120,6 @@ module ImagingLayout {
     header "relief/conversion.h"
     header "relief/domain.h"
     header "relief/exposure.h"
-    header "relief/layering.h"
     header "relief/profiles.h"
     header "relief/regions.h"
     header "relief/transport.h"

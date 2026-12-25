@@ -184,21 +184,21 @@ static inline auto coat_layer(const metal_surface_properties surface, const meta
 // --- [BASE]
 
 struct Substance {
-    Hazy_facets facets;
-    Interface interface;
+    float3 tint;
+    float3 buried;
+    float3 depth;
+    float4 indices;
     Conductor conductor;
     Phasor conductor_index;
-    float conducting;
-    float conductance;
-    float3 tint;
     Rough_diffuse opaque;
     Sheet interior;
-    float3 buried;
+    Hazy_facets facets;
+    Interface interface;
+    float conducting;
+    float conductance;
     float transmitting;
     float walled;
-    float3 depth;
     float index;
-    float4 indices;
 
     auto clear() const -> float { return (1.0F - conducting) * transmitting; }
 
@@ -365,6 +365,14 @@ struct Base {
         const Sheet cloud = clouded * thickness > 0.0F ? glass().cloud(thickness, slant(ratio)) * clouded : Sheet{};
         const Conductor conductor{surface.conductor.rgb, float3(surface.edge)};
         return {
+            .tint = surface.specular.rgb,
+            .buried = body.reflected * float(passage.walked),
+            .depth = metal::mix(glass().extinction * thickness, tint_depth(), metal::max(thin, float(surface.transmission_depth <= 0.0F))),
+            .indices = metal::select(indices, 1.0F / indices, bool4(within)),
+            .conductor = conductor,
+            .conductor_index = surface.film_weight * surface.film_thickness * surface.conductor.a > 0.0F ? conductor.refractive_index(interface.light.at) : Phasor(1.0F),
+            .opaque = {surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy())), surface.diffuse_roughness},
+            .interior = leaf + cloud + body * float(!passage.walked),
             .facets =
                 {
                     .core = Microfacets::rough(surface.roughness, surface.anisotropy, passage.variance),
@@ -372,19 +380,11 @@ struct Base {
                     .haze = surface.haze,
                 },
             .interface = interface,
-            .conductor = conductor,
-            .conductor_index = surface.film_weight * surface.film_thickness * surface.conductor.a > 0.0F ? conductor.refractive_index(interface.light.at) : Phasor(1.0F),
             .conducting = surface.conductor.a,
             .conductance = surface.conductor_weight,
-            .tint = surface.specular.rgb,
-            .opaque = {surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy())), surface.diffuse_roughness},
-            .interior = leaf + cloud + body * float(!passage.walked),
-            .buried = body.reflected * float(passage.walked),
             .transmitting = surface.transmission.a,
             .walled = walled,
-            .depth = metal::mix(glass().extinction * thickness, tint_depth(), metal::max(thin, float(surface.transmission_depth <= 0.0F))),
             .index = metal::select(ratio, 1.0F / ratio, within),
-            .indices = metal::select(indices, 1.0F / indices, bool4(within)),
         };
     }
 
@@ -522,13 +522,15 @@ struct Over<Layer<Lobe>, Below> {
             const auto exchanged = [&](const float3 entering, const float3 out) { return Energy{.upward = entering * out * settling.reflected, .downward = entering * settling.transmitted}; };
 
             const float3 inward = coverage * crossing * leaving;
-            const Sheet first{1.0F - coverage + inward * leaving * (1.0F - trap.mean), 1.0F - coverage + inward};
+            const float3 outward = leaving * (1.0F - trap.mean);
+            const Sheet first{1.0F - coverage + inward * outward, 1.0F - coverage + inward};
             const float3 through = coverage * layer.lobe.entered(cosine) * layer.passed(index, cosine);
             const Energy repeated = exchanged(through * trap.held(layer.lobe, seen[0], cosine), float3(1.0F));
             const Energy own = layer.own(coverage * (1.0F - layer.lobe.entered(cosine)), passage.variance);
             const auto emerging = [&](const uint medium, const Energy sum) {
+                const Energy leaves = seen[medium].outgoing;
                 const float3 share = Lobes::reaching(medium, through, coverage);
-                return sum + seen[medium].outgoing * Sheet{share, share};
+                return sum + with<&Energy::upward>(leaves * Sheet{share, share}, leaves.upward * Lobes::reaching(medium, through * outward, coverage));
             };
             return {
                 .top = layer,

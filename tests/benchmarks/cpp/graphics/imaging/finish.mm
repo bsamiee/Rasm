@@ -19,8 +19,8 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/finish/dither.h"
-#include "graphics/imaging/finish/jpeg.h"
+#include "graphics/imaging/color/dither.h"
+#include "graphics/imaging/media/jpeg.h"
 #include "graphics/imaging/media/film_damage.h"
 #include "graphics/imaging/media/grain.h"
 #include "graphics/imaging/media/sensors.h"
@@ -212,7 +212,7 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
     register_workload(context, "imaging/finish/palette/blue_noise", palette_blue_noise, colors);
     register_workload(context, "imaging/media/picture_damage", picture_damage);
-    register_workload(context, "imaging/finish/jpeg", jpeg, Parameter{.name = "generations", .values = jpeg_generations});
+    register_workload(context, "imaging/media/jpeg", jpeg, Parameter{.name = "generations", .values = jpeg_generations});
     register_workload(context, "imaging/finish/camera_noise", camera_noise);
     register_workload(context, "imaging/media/tape_play", signal("tape_play"));
     register_workload(context, "imaging/media/video_demodulate", signal("video_demodulate"));

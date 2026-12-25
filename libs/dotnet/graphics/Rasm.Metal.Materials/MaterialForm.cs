@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Rasm.Imaging.Materials;
 using Rasm.Imaging.Shading;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -8,7 +9,7 @@ using Rasm.Skia.Interfaces;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Metal.Materials;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,8 +24,7 @@ public static class MaterialForm {
 
     private static Group<MaterialDesign> Step(MaterialDesign design, MaterialStep step)
         => new(Presets(step.Place, step.Stage, "Preset", preset => new JsonObject { ["stage"] = Stated(step.Stage), ["base"] = preset }).ToSeq()
-            + Rows(step, step.Stage, "", design.Base(step.Place).Bind(name => toSeq(step.Stage.Presets).Find(preset => preset.Name == name)))
-            + step.With.Map<Row<MaterialDesign>>(held => Step(design, held))) {
+            + Rows(step, "") + step.With.Map<Row<MaterialDesign>>(held => Step(design, held))) {
             Name = Titled(step.Stage.Name), Key = new Key.Named(step.Place),
             Actions = [.. Second(step), Row.Change<MaterialDesign>("Remove", held => held.Edit(step.Place, null))],
         };
@@ -45,25 +45,26 @@ public static class MaterialForm {
 
     // --- [CONTROLS]
 
-    private static Seq<Row<MaterialDesign>> Rows(MaterialStep step, MaterialStage stage, string within, Option<MaterialPreset> preset)
-        => toSeq(stage.Parameters).Filter(static parameter => !parameter.Path.Contains('.', StringComparison.Ordinal)).Bind(parameter => Controls(step, $"{within}{parameter.Path}", parameter))
-            + toSeq(stage.Parts).Filter(static part => !part.Path.Contains('.', StringComparison.Ordinal)).Bind(part => MaterialDesign.Part(stage, part.Path).ToSeq().Bind(inner => {
-                string path = $"{within}{part.Path}";
-                string name = Titled(preset.Bind(held => held.Names.TryGetValue(path, out string? stated) ? Some(stated) : None).IfNone(part.Path));
-                return Presets($"{step.Place}.{path}", inner, name, static held => JsonValue.Create(held)).ToSeq()
-                    .Add(new Group<MaterialDesign>(Rows(step, inner, $"{path}.", preset)) { Name = name, Key = new Key.Named($"{step.Place}.{path}[]"), Folded = true });
+    private static Seq<Row<MaterialDesign>> Rows(MaterialStep step, string within)
+        => toSeq(step.Stage.Parameters).Filter(parameter => Directly(within, parameter.Path)).Bind(parameter => Controls(step, parameter, within.Length))
+            + toSeq(step.Stage.Parts).Filter(part => Directly(within, part.Path)).Bind(part => MaterialListing.Current.Stage(part.Part).ToSeq().Bind(inner => {
+                string name = Titled(step.Names.TryGetValue(part.Path, out string? stated) ? stated : part.Path[within.Length..]);
+                return Presets($"{step.Place}.{part.Path}", inner, name, static held => JsonValue.Create(held)).ToSeq()
+                    .Add(new Group<MaterialDesign>(Rows(step, $"{part.Path}.")) { Name = name, Key = new Key.Named($"{step.Place}.{part.Path}[]"), Folded = true });
             }));
 
-    private static Seq<Row<MaterialDesign>> Controls(MaterialStep step, string path, MaterialParameter parameter) {
-        string place = $"{step.Place}.{path}";
-        string name = Titled(parameter.Path);
+    private static bool Directly(string within, string path) => path.StartsWith(within, StringComparison.Ordinal) && !path.AsSpan(within.Length).Contains('.');
+
+    private static Seq<Row<MaterialDesign>> Controls(MaterialStep step, MaterialParameter parameter, int within) {
+        string place = $"{step.Place}.{parameter.Path}";
+        string name = Titled(parameter.Path[within..]);
         double factor = Factor(parameter.Unit);
         return parameter switch {
             { Color: true } => Held("", name, static lanes => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]),
                     static (lanes, color) => [color.RgbLinear.R, color.RgbLinear.G, color.RgbLinear.B, .. lanes.Skip(3)], new Domain<Unicolour>.Any())
                 .Cons(toSeq(Enumerable.Range(3, parameter.Lanes - 3)).Map(lane => Number(lane, $"[{lane}]", parameter.Meaning))),
             { Cases: { IsEmpty: false } cases } => [Held("", name, static lanes => (int)lanes[0], static (_, value) => [value], new Domain<int>.Offered(toSeq(cases).Map(static held => (int)held.Value))) with {
-                Face = (_, value) => new Item<int>(Titled(toSeq(cases).Find(held => held.Value == value).Map(held => MaterialDesign.Named(parameter, held)).IfNone(""))),
+                Face = (_, value) => new Item<int>(Titled(toSeq(cases).Find(held => held.Value == value).Map(parameter.Named).IfNone(""))),
             }],
             { Lanes: 1 } => [Number(0, "", name)],
             _ => toSeq("XYZW").Take(parameter.Lanes).Map((axis, lane) => Number(lane, $"[{lane}]", $"{name} {axis}")),
@@ -73,15 +74,17 @@ public static class MaterialForm {
             => Held(suffix, title, lanes => lanes[lane] * factor, (lanes, shown) => lanes.SetItem(lane, shown / factor), new Domain<double>.Measured(Scaled(parameter)));
 
         Field<MaterialDesign, T> Held<T>(string suffix, string title, Func<Arr<double>, T> read, Func<Arr<double>, T, Arr<double>> write, Domain<T> domain) where T : notnull
-            => new(Edited($"{place}{suffix}", title, design => design.Lanes(step, path, parameter).Map(read),
-                (design, next) => design.Edit(place, Stated(parameter, write(design.Lanes(step, path, parameter).IfNone(() => design.Standard(step, path, parameter)), next))), domain).Member with {
-                Default = Some<Func<MaterialDesign, Option<T>>>(design => Some(read(design.Standard(step, path, parameter)))),
+            => new(Edited($"{place}{suffix}", title, design => Now(design).Bind(held => design.Lanes(held, parameter)).Map(read),
+                (design, next) => design.Edit(place, Stated(parameter, write(Now(design).Bind(held => design.Lanes(held, parameter)).IfNone(() => design.Standard(step, parameter)), next))), domain).Member with {
+                Default = Some<Func<MaterialDesign, Option<T>>>(design => Some(read(design.Standard(step, parameter)))),
             }) { Help = Some(parameter.Meaning) };
+
+        Option<MaterialStep> Now(MaterialDesign design) => design.Steps.TraverseDepth().Find(held => string.Equals(held.Place, step.Place, StringComparison.Ordinal));
     }
 
     public static JsonNode Stated(MaterialParameter parameter, Arr<double> lanes) {
         JsonNode Lane(double lane) => parameter.Scalar is material_scalar.float32 ? (float)lane : (long)lane;
-        return (parameter.Lanes, toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map(held => MaterialDesign.Named(parameter, held)).ToNullable()) switch {
+        return (parameter.Lanes, toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map(parameter.Named).ToNullable()) switch {
             (1, { } name) => name,
             (1, _) => Lane(lanes[0]),
             _ => new JsonArray([.. lanes.Map(Lane)]),

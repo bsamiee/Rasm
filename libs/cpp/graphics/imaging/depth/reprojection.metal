@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/finish/reprojection.h"
+#include "graphics/imaging/depth/reprojection.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"

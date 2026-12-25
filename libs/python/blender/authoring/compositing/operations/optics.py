@@ -9,7 +9,7 @@ import msgspec
 
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.datablocks.ids.marks import Key
-from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.array_api import ExpressionNamespace, EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, switched
 from rasm.nodes.expressions.terms import Expr, math, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.geometry.matrices import inverted, transformed
@@ -18,7 +18,6 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.arithmetic import Namespace
 from rasm.rasters.geometry.panoramas import ImagePoint
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -42,7 +41,7 @@ IRIS: Final = InterfacePanel.of(
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type PointMap = Callable[[ImagePoint[Expr], Namespace[Expr, Expr]], ImagePoint[Expr]]
+type PointMap = Callable[[ImagePoint[Expr], ExpressionNamespace], ImagePoint[Expr]]
 
 
 class Sighted(msgspec.Struct, frozen=True, kw_only=True, eq=False):

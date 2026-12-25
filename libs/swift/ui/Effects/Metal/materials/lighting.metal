@@ -7,13 +7,11 @@
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
 #include "graphics/imaging/lens/flares.h"
-#include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "surface.h"
@@ -61,15 +59,14 @@ struct Lens_flare {
 
     auto operator()(const Site at) const -> half4 {
         const float side = metal::rsqrt(metal::length_squared(float2(record.frame.rows[0])));
-        const float2 extent = at.extent();
-        const float4 primary = unpremultiply(at.linear(at.colors[0U]));
-        const float4 ghost_tint = unpremultiply(at.linear(at.colors[1U]));
+        const float4 primary = at.ink(0U);
+        const float4 ghost_tint = at.ink(1U);
         const Flare_colors colors{at.items<float4>()};
         const auto spectrum = [&](const Flare_ramp ramp, const float place) {
             const float4 tint = ramp.first == record.spectra.ghosts.first ? ghost_tint : primary;
             return float4(ramp_sample(colors, ramp.first, ramp.count, ramp.offset, place).rgb * tint.rgb, tint.a);
         };
-        const float3 light = flare_light(record, float3((at.position - at.bounds.xy) * (side / metal::min(extent.x, extent.y)), side), spectrum).rgb;
+        const float3 light = flare_light(record, float3((at.position - at.bounds.xy) * (side / at.side()), side), spectrum).rgb;
         return metal::any(light > 0.0F) ? at.shown(at.linear(at.color) + float4(light, 0.0F)) : at.color;
     }
 };
@@ -119,24 +116,6 @@ struct Backlit_tile {
     }
 };
 
-struct Ambient_wash {
-    shader_ambient_wash record;
-
-    auto operator()(const Site at) const -> half4 {
-        const auto site = [&](const uint i) { return i == 0U ? record.first : record.second; };
-        const auto lab = [&](const uint i) {
-            const float4 linear = unpremultiply(at.linear(at.colors[i]));
-            return float4(rgb_to_oklab(linear.rgb), linear.a);
-        };
-        const metal::array<float4, 2> tints{lab(0U), lab(1U)};
-        const float hue = polar_lab(tints[0U].xyz, 0.0F).z;
-        const auto color = [&](const uint i) { return float4(polar_lab(tints[i].xyz, hue), tints[i].w); };
-        const float2 aspect = at.extent() / metal::min(at.extent().x, at.extent().y);
-        const float4 wash = color_field_shade(at.uv(), aspect, record.falloff, hue, 0.0F, 2U, site, color);
-        return at.shown(blend_normal_premul(at.linear(at.color), premultiply(wash, record.opacity)));
-    }
-};
-
 struct Gathered_light {
     shader_gathered_light record;
 
@@ -170,5 +149,4 @@ INSTANTIATE_EFFECT("lens_flare", half4, Lens_flare);
 INSTANTIATE_EFFECT("god_rays", SwiftUI::Layer, God_rays);
 INSTANTIATE_IMAGE_EFFECT("rim_light", SwiftUI::Layer, Rim_light);
 INSTANTIATE_IMAGE_EFFECT("backlit_tile", half4, Backlit_tile);
-INSTANTIATE_IMAGE_EFFECT("ambient_wash", half4, Ambient_wash);
 INSTANTIATE_IMAGE_EFFECT("gathered_light", SwiftUI::Layer, Gathered_light);

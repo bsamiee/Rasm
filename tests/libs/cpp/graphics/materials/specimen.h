@@ -45,7 +45,7 @@ inline auto specimen_ground::operator()(const Surface_state held) const -> Surfa
     next.pores = next.moisture = next.oxide = next.deposit = next.wear = state * share.value;
     next.element = hashed(unit, 0U).x;
     next.surroundings.sky = float4(0.0F, 0.0F, 1.0F, 1.0F - shelter * (1.0F - share.value));
-    next.surroundings.convexity = float2(swell.value * relief * rate * rate);
+    next.surroundings.shapes[0].convexity = float2(swell.value * relief * rate * rate);
     next.surroundings.runoff = float2(1.0F - share.value);
     next.surroundings.loose = (1.0F - share) * relief;
     next.surroundings.water = (1.0F - share) * (0.5F * relief);

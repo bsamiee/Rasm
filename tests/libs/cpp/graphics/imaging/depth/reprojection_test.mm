@@ -14,7 +14,7 @@
 #include "surface.hpp"
 
 extern "C" {
-#include "graphics/imaging/finish/reprojection.h"
+#include "graphics/imaging/depth/reprojection.h"
 }
 
 namespace imaging {

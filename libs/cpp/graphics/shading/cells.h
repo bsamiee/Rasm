@@ -201,6 +201,7 @@ struct Cellular {
     template <typename T, typename Step, typename Bound>
     auto searched(const metal::vec<float, L> around, const T start, const Step step, const Bound bound) const -> T {
         constexpr uint widest = 2U * uint(cell_window) + 2U;
+        constexpr uint most = widest * (Rank > 1 ? widest : 1U) * (Rank > 2 ? widest : 1U) * (Rank > 3 ? widest : 1U);
         const auto ranked = [](const metal::vec<int, L> lanes) { return lanes_of<L, int>([&](const int axis) { return axis < Rank ? lanes[axis] : 0; }); };
         const metal::vec<int, L> middle = metal::vec<int, L>(metal::floor(around));
         const T inner = neighborhood<Rank>(start, [&](const T held, const metal::vec<int, L> offset) { return step(held, middle + offset); });
@@ -214,7 +215,7 @@ struct Cellular {
             const auto offset = lanes_of<L, int>([&](const int axis) { return low[axis] + int(index / stride(axis) % count[axis]); });
             return metal::all(metal::abs(offset - middle) <= 1) ? held : step(held, offset);
         };
-        return metal::any(low < middle - 1 || high > middle + 1) ? fold(Steps<widest * widest * widest * widest>(stride(Rank)), inner, outer) : inner;
+        return metal::any(low < middle - 1 || high > middle + 1) ? fold(Steps<most>(stride(Rank)), inner, outer) : inner;
     }
 
     // --- [DISTANCES]

@@ -108,9 +108,9 @@
     };
     const Plate_films tones = process.separation.trap > 0.0F ? trapped() : own;
 
-    const auto threshold = [&](const float2 cell) { return thresholds.sample(tiled, cell).xyz; };
     const auto exposed = [&](const uint index) {
         const Print_screen screen = process.plates[index].screen;
+        const auto threshold = [&](const float2 cell) { return metal::is_null_texture(thresholds) ? drawn_order(screen.dot, cell) : thresholds.sample(tiled, cell).xyz; };
         const float reach = screen.tool / texel;
         const auto rounded = [&] {
             constexpr uint taps = 32U;
@@ -124,10 +124,7 @@
             return Plate_tone{sums.x / sums.w, sums.yz / sums.w * 6.0F / screen.tool};
         };
         const Plate_tone tone = reach > 0.5F ? rounded() : Plate_tone{tones[index], float2(0.0F)};
-        const auto made = [&] {
-            return screen.ruling > 0.0F ? screened_edge(screen, threshold, point, tone, texel, branch(process.seed, index)) : cut_edge({tone.level, tone.slope * texel}, metal::max(reach, 0.5F));
-        };
-        return index < process.count ? made() : 0.5F;
+        return index < process.count ? screened_edge(screen, threshold, point, tone, texel, branch(process.seed, index)) : 0.5F;
     };
     output[0].write(float4(exposed(0U), exposed(1U), exposed(2U), exposed(3U)), position);
     each(Steps<1U>(uint(!metal::is_null_texture(output[1]))), [&](const uint) { output[1].write(float4(exposed(4U), exposed(5U), exposed(6U), exposed(7U)), position); });

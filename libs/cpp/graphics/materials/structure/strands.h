@@ -28,6 +28,8 @@ typedef struct material_strands {
     float effaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand lost where a deeper or higher one crosses it, 0 piling both up and 1 leaving the deeper alone, as a later cut does");
     uint32_t seed MEANING("Draw of the field");
 #ifdef __METAL_VERSION__
+    template <uint32_t Candidates>
+    auto drawn(const struct Strand_guide guide) const -> struct Strand_sample;
     auto operator()(const struct Strand_guide guide) const -> struct Strand_sample;
 #endif
 } material_strands;
@@ -110,12 +112,15 @@ static inline auto round_guide(const Surface_location at, const float2 center) -
 }
 
 static inline auto swept_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
+    constexpr float widest = M_PI_F / 3.0F;
+    const float2 border = bearing(widest);
     const Strand_guide path = straight_guide(at, angle);
-    const float reach = metal::min(metal::abs(path.across.value / radius), 1.0F - FLT_EPSILON);
-    const float sine = metal::copysign(reach, path.across.value);
-    const float cosine = metal::sqrt((1.0F - reach) * (1.0F + reach));
-    const float rate = sine / cosine;
-    return {path.across.mapped(radius * metal::asin(sine), 1.0F / cosine, rate / (radius * cosine * cosine)), path.along - path.across.mapped(radius * cosine, -rate, -1.0F / (radius * cosine * cosine * cosine)), false};
+    const float lane = metal::rint(path.along.value / (2.0F * border.y * radius));
+    const float sine = path.along.value / radius - 2.0F * border.y * lane;
+    const float cosine = metal::sqrt((1.0F - sine) * (1.0F + sine));
+    const float bend = 1.0F / (radius * cosine * cosine * cosine);
+    const Dual<2> bow = path.along.mapped(radius * (cosine - border.x), -sine / cosine, -bend);
+    return {path.along.mapped(radius * (2.0F * widest * lane + metal::asin(sine)), 1.0F / cosine, sine * bend), path.across - bow * metal::cospi(lane), false};
 }
 
 // --- [POPULATIONS]
@@ -147,7 +152,8 @@ static inline auto roughened(const metal_surface_properties surface, const float
     return next;
 }
 
-inline auto material_strands::operator()(const Strand_guide guide) const -> Strand_sample {
+template <uint32_t Candidates>
+inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sample {
     const auto populated = [&]() -> Strand_sample {
         constexpr float finest = 0x1p-6F;
         constexpr float handover = 0.25F;
@@ -172,7 +178,7 @@ inline auto material_strands::operator()(const Strand_guide guide) const -> Stra
         const float2 turned = bearing(2.0F * orientation) * (alignment * alignment * metal::cos(crossing));
         const float cutting = metal::min(metal::rsqrt(section.shoulder), 1.0F);
         const float met = density * (1.0F - sparing * 2.0F * cutting * (1.0F - cutting));
-        const float shown = metal::mix(1.0F, (1.0F - metal::exp(-met)) / met, effaced);
+        const float shown = metal::mix(1.0F, safe_div(1.0F - metal::exp(-met), met, 1.0F), effaced);
         const float power = 2.0F * density * shown * section.power(1.0F) * bounded_moment(2.0F * depth_spread - width_spread) / bounded_moment(width_spread) * (depth * depth) / (width * width);
         const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);
         const float raised = density * metal::sqrt(shown) * depth * section.rise(1.0F) * bounded_moment(depth_spread + width_spread) / bounded_moment(width_spread) * (1.0F - (1.0F - squared_fullness) * taper) / (1.0F - 0.5F * taper);
@@ -185,102 +191,112 @@ inline auto material_strands::operator()(const Strand_guide guide) const -> Stra
             const float asked = scale / (crowded * share);
             const float farthest = reached_by(guide.closed ? fan : orientation_spread * metal::rsqrt(float(directions)));
             const float thinned = scale > 1.0F ? metal::min(coarse_directions / float(directions), 1.0F) : 1.0F;
-            const float spacing = metal::max(asked / thinned, (2.0F * farthest * scale + pixel) / (0.5F * float(material_strand_candidates) * share - 2.0F));
+            const float spacing = metal::max(asked / thinned, (2.0F * farthest * scale + pixel) / (0.5F * float(Candidates) * share - 2.0F));
             const float drawn = asked / spacing;
             const float kept = weight * metal::min(metal::rsqrt(scale * metal::max(1.0F, pixel / longest) * drawn), 1.0F);
             const float left = whole - kept * drawn;
 
-            const auto family = [&](const uint index, const Strand_sample others) {
+            struct Family {
+                uint count;
+                uint key;
+                float side;
+                float reach;
+                float beyond;
+                float lowest;
+                float3 rank;
+                float3 bin;
+                float2 lattice;
+                metal::float2x2 frame;
+            };
+
+            const auto family = [&](const uint index) -> Family {
                 const float side = (float(index % sides) - 0.5F * float(sides - 1U)) * crossing;
                 const float3 rank = (float(index / sides) + float3(0.0F, 0.5F, 1.0F)) / float(directions);
                 const float3 bin = orientation_spread * float3(bounded_draw(rank.x), bounded_draw(rank.y), bounded_draw(rank.z));
-                const float level_angle = guide.closed ? 0.0F : orientation + side + bin.y;
                 const float reach = guide.closed ? farthest : reached_by(metal::max(bin.y - bin.x, bin.z - bin.y));
                 const float beyond = reach * scale + 0.5F * pixel;
-                const auto axes = rotation(level_angle);
+                const auto axes = rotation(guide.closed ? 0.0F : orientation + side + bin.y);
                 const float2 lattice = float2(guide.along.value, guide.across.value) * axes;
-                const metal::float2x2 frame = metric * axes;
                 const float lowest = metal::ceil((lattice.y - beyond) / spacing - 1.0F);
                 const float lines = metal::floor((lattice.y + beyond) / spacing) - lowest + 1.0F;
-                const uint key = pcg(uint3(seed, index, as_type<uint>(scale))).x;
-
-                return fold(Steps<material_strand_candidates>(2.0F * lines), others, [&](const uint candidate, const Strand_sample sum) {
-                    const float line = lowest + float(candidate >> 1U);
-                    const float circuit = math_tau * (line + 0.5F) * spacing;
-                    const float sites = guide.closed ? metal::ceil(circuit / columns) : 0.0F;
-                    const float position = guide.closed ? lattice.x * sites : lattice.x / columns;
-                    const float site = metal::floor(position - 0.5F) + float(candidate & 1U);
-                    const int column = int(guide.closed ? site - sites * metal::floor(site / sites) : site);
-                    const bool distinct = !guide.closed || (line >= 0.0F && (sites > 1.0F || (candidate & 1U) == 0U));
-                    const uint4 words = pcg(uint4(as_type<uint2>(int2(column, int(line))), key, 0U));
-                    const auto draws = paired_draws(words);
-                    const float4 first = draws[0];
-                    const float4 second = draws[1];
-                    const auto richness = [&] {
-                        const int bundle = int(metal::floor((line + 0.5F) * spacing / (2.5F * reach * scale)));
-                        return metal::fast::exp2(density_spread * (bounded_draw(unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~key))).x) - 1.0F)) / bounded_moment(density_spread);
-                    };
-                    const float full_length = columns * metal::fast::exp2(length_spread * (bounded_draw(first.z) - 1.0F));
-                    const float occupancy = (guide.closed ? metal::max(full_length, circuit / sites) / columns : 1.0F) * (density_spread > 0.0F ? richness() : 1.0F);
-                    const float radius = (line + first.y) * spacing;
-                    const float drop = lattice.y - radius;
-
-                    const auto strand = [&]() -> Strand_sample {
-                        const float size = bounded_draw(first.w);
-                        const float half_length = 0.5F * full_length;
-                        const float half_width = 0.5F * width * scale * metal::fast::exp2(width_spread * size);
-                        const float lean = orientation_spread * bounded_draw(metal::mix(rank.x, rank.z, second.y)) + (guide.closed ? orientation + side : -bin.y);
-                        const float bent = (curvature + curvature_spread * bounded_draw(second.z)) / scale;
-                        const float shift = position - site - first.x;
-                        const float apart = guide.closed ? shift - sites * metal::round(shift / sites) : 0.0F;
-                        const float turn = guide.closed ? math_tau * apart / sites : 0.0F;
-                        const auto heading = rotation(float2(metal::fast::cos(lean), metal::fast::sin(lean)));
-                        const float2 local = float2(guide.closed ? turn * guide.across.value : shift * columns, drop) * heading;
-                        const metal::float2x2 steps = metal::float2x2(frame[0] + turn * frame[1], frame[1]) * heading;
-                        const float arch = bent * local.x;
-                        const float slant = metal::fast::rsqrt(1.0F + arch * arch);
-                        const bool wrapped = 2.0F * metal::abs(apart) > metal::abs(local.x) / half_length;
-                        const float run = wrapped ? 2.0F * apart : local.x / half_length;
-                        const float2 pace = metal::copysign(1.0F, run) * (wrapped ? 2.0F * sites * guide.along.slope : steps[0] / half_length);
-                        const float closing = metal::max3(taper, metal::min(metal::length(pace), 1.0F), FLT_EPSILON);
-                        const float end = metal::saturate((1.0F - metal::abs(run)) / closing);
-                        const float fullness = end * end * (3.0F - 2.0F * end);
-                        const float2 ending = pace * (-6.0F * end * (1.0F - end) / closing);
-                        const float narrowing = slant / (half_width * metal::max(fullness, finest));
-                        const float t = (local.y - 0.5F * arch * local.x) * narrowing;
-                        const float2 pinch = slant * slant * arch * bent * steps[0] + ending * (fullness > finest ? 1.0F / fullness : 0.0F);
-                        const float2 grade = (steps[1] - arch * steps[0]) * narrowing - metal::clamp(t, -1.0F, 1.0F) * pinch;
-                        const float span = metal::max(metal::length(grade), finest);
-                        const float2 reached = metal::clamp(t + float2(-0.5F, 0.5F) * span, -1.0F, 1.0F);
-
-                        const auto cut = [&]() -> Strand_sample {
-                            const float whole_ends = (1.0F - 0.5F * taper) / (1.0F - 0.5F * closing);
-                            const float peak = depth * whole_ends * metal::fast::exp2(depth_spread * size);
-                            const float rise = peak * fullness;
-                            const float mean_level = (section.rise(reached.y) - section.rise(reached.x)) / span;
-                            const float mean_slope = (section.level(reached.y) - section.level(reached.x)) / span;
-                            const float mean_power = (section.power(reached.y) - section.power(reached.x)) / span;
-                            const float mean_bend = (section.slope(reached.y) - section.slope(reached.x)) / span;
-                            const float lost = shown * kept * rise * rise * metal::max(scale * scale * mean_power / whole_ends - kept * mean_slope * mean_slope, 0.0F);
-                            const Dual<2> height(rise * mean_level, rise * mean_slope * grade + ending * (peak * mean_level), Dual<2>::outer(grade, grade * (rise * mean_bend)));
-                            const Strand_sample own{height * kept,
-                                lost * outer(grade, grade),
-                                1.0F - kept * metal::min(whole_ends * (reached.y - reached.x) / span, 1.0F),
-                                safe_normalize(steps[0] + arch * steps[1]),
-                                float2(run, t),
-                                second.w * weight,
-                                words.x};
-                            const Dual<2> lesser = metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height;
-                            const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
-                            const Strand_sample piled = sum + own;
-                            return alike ? with<&Strand_sample::height>(piled, piled.height - lesser * effaced) : piled;
-                        };
-                        return fullness > 0.0F && reached.y > reached.x ? cut() : sum;
-                    };
-                    return distinct && second.x < occupancy && metal::abs(drop) < beyond ? strand() : sum;
-                });
+                return {Steps<Candidates>(2.0F * lines).count, pcg(uint3(seed, index, as_type<uint>(scale))).x, side, reach, beyond, lowest, rank, bin, lattice, metric * axes};
             };
-            return fold(Steps<2 * material_strand_directions>(sides * directions), Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, family) + Strand_sample{Dual<2>(raised * left)};
+            const auto candidate = [&](const Family among, const uint item, const Strand_sample sum) __attribute__((always_inline)) {
+                const float line = among.lowest + float(item >> 1U);
+                const float circuit = math_tau * (line + 0.5F) * spacing;
+                const float sites = guide.closed ? metal::ceil(circuit / columns) : 0.0F;
+                const float position = guide.closed ? among.lattice.x * sites : among.lattice.x / columns;
+                const float site = metal::floor(position - 0.5F) + float(item & 1U);
+                const int column = int(guide.closed ? site - sites * metal::floor(site / sites) : site);
+                const bool distinct = !guide.closed || (line >= 0.0F && (sites > 1.0F || (item & 1U) == 0U));
+                const uint4 words = pcg(uint4(as_type<uint2>(int2(column, int(line))), among.key, 0U));
+                const auto draws = paired_draws(words);
+                const float4 first = draws[0];
+                const float4 second = draws[1];
+                const auto richness = [&] {
+                    const int bundle = int(metal::floor((line + 0.5F) * spacing / (2.5F * among.reach * scale)));
+                    return metal::fast::exp2(density_spread * (bounded_draw(unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~among.key))).x) - 1.0F)) / bounded_moment(density_spread);
+                };
+                const float full_length = columns * metal::fast::exp2(length_spread * (bounded_draw(first.z) - 1.0F));
+                const float occupancy = (guide.closed ? metal::max(full_length, circuit / sites) / columns : 1.0F) * (density_spread > 0.0F ? richness() : 1.0F);
+                const float radius = (line + first.y) * spacing;
+                const float drop = among.lattice.y - radius;
+
+                const auto strand = [&]() -> Strand_sample {
+                    const float size = bounded_draw(first.w);
+                    const float half_length = 0.5F * full_length;
+                    const float half_width = 0.5F * width * scale * metal::fast::exp2(width_spread * size);
+                    const float lean = orientation_spread * bounded_draw(metal::mix(among.rank.x, among.rank.z, second.y)) + (guide.closed ? orientation + among.side : -among.bin.y);
+                    const float bent = (curvature + curvature_spread * bounded_draw(second.z)) / scale;
+                    const float shift = position - site - first.x;
+                    const float apart = guide.closed ? shift - sites * metal::round(shift / sites) : 0.0F;
+                    const float turn = guide.closed ? math_tau * apart / sites : 0.0F;
+                    const auto heading = rotation(float2(metal::fast::cos(lean), metal::fast::sin(lean)));
+                    const float2 local = float2(guide.closed ? turn * guide.across.value : shift * columns, drop) * heading;
+                    const metal::float2x2 steps = metal::float2x2(among.frame[0] + turn * among.frame[1], among.frame[1]) * heading;
+                    const float arch = bent * local.x;
+                    const float slant = metal::fast::rsqrt(1.0F + arch * arch);
+                    const bool wrapped = 2.0F * metal::abs(apart) > metal::abs(local.x) / half_length;
+                    const float run = wrapped ? 2.0F * apart : local.x / half_length;
+                    const float2 pace = metal::copysign(1.0F, run) * (wrapped ? 2.0F * sites * guide.along.slope : steps[0] / half_length);
+                    const float closing = metal::max3(taper, metal::min(metal::length(pace), 1.0F), FLT_EPSILON);
+                    const float end = metal::saturate((1.0F - metal::abs(run)) / closing);
+                    const float fullness = end * end * (3.0F - 2.0F * end);
+                    const float2 ending = pace * (-6.0F * end * (1.0F - end) / closing);
+                    const float narrowing = slant / (half_width * metal::max(fullness, finest));
+                    const float t = (local.y - 0.5F * arch * local.x) * narrowing;
+                    const float2 pinch = slant * slant * arch * bent * steps[0] + ending * (fullness > finest ? 1.0F / fullness : 0.0F);
+                    const float2 grade = (steps[1] - arch * steps[0]) * narrowing - metal::clamp(t, -1.0F, 1.0F) * pinch;
+                    const float span = metal::max(metal::length(grade), finest);
+                    const float2 reached = metal::clamp(t + float2(-0.5F, 0.5F) * span, -1.0F, 1.0F);
+
+                    const auto cut = [&]() -> Strand_sample {
+                        const float whole_ends = (1.0F - 0.5F * taper) / (1.0F - 0.5F * closing);
+                        const float peak = depth * whole_ends * metal::fast::exp2(depth_spread * size);
+                        const float rise = peak * fullness;
+                        const float mean_level = (section.rise(reached.y) - section.rise(reached.x)) / span;
+                        const float mean_slope = (section.level(reached.y) - section.level(reached.x)) / span;
+                        const float mean_power = (section.power(reached.y) - section.power(reached.x)) / span;
+                        const float mean_bend = (section.slope(reached.y) - section.slope(reached.x)) / span;
+                        const float lost = shown * kept * rise * rise * metal::max(scale * scale * mean_power / whole_ends - kept * mean_slope * mean_slope, 0.0F);
+                        const Dual<2> height(rise * mean_level, rise * mean_slope * grade + ending * (peak * mean_level), Dual<2>::outer(grade, grade * (rise * mean_bend)));
+                        const Strand_sample own{height * kept,
+                            lost * outer(grade, grade),
+                            1.0F - kept * metal::min(whole_ends * (reached.y - reached.x) / span, 1.0F),
+                            safe_normalize(steps[0] + arch * steps[1]),
+                            float2(run, t),
+                            second.w * weight,
+                            words.x};
+                        const Dual<2> lesser = metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height;
+                        const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
+                        const Strand_sample piled = sum + own;
+                        return alike ? with<&Strand_sample::height>(piled, piled.height - lesser * effaced) : piled;
+                    };
+                    return fullness > 0.0F && reached.y > reached.x ? cut() : sum;
+                };
+                return distinct && second.x < occupancy && metal::abs(drop) < among.beyond ? strand() : sum;
+            };
+            return fold_groups(Steps<Candidates + 2U * material_strand_directions>(), sides * directions, Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, family, candidate) + Strand_sample{Dual<2>(raised * left)};
         };
 
         const float doubling = metal::max(metal::log2(pixel / (handover * reached_by(guide.closed ? fan : orientation_spread * metal::rsqrt(float(directions))))), 0.0F);
@@ -290,7 +306,9 @@ inline auto material_strands::operator()(const Strand_guide guide) const -> Stra
         const Strand_sample both = weights.y > 0.0F ? near + level(2.0F * scale, weights.y, 0.0F) : near;
         return with<&Strand_sample::spread, &Strand_sample::clear>(both, metal::max(both.spread, float3(0.0F, 0.0F, -INFINITY)), metal::saturate(both.clear));
     };
-    return density * width * length > 0.0F ? populated() : empty_strands();
+    return metal::min3(density, width, length) > 0.0F ? populated() : empty_strands();
 }
+
+inline auto material_strands::operator()(const Strand_guide guide) const -> Strand_sample { return drawn<material_strand_candidates>(guide); }
 
 #endif

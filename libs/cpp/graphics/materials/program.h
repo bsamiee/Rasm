@@ -7,7 +7,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_field_lane_each = 4, material_field_lane_luminance = 5 };
+enum { material_field_lane_each = 4, material_field_lane_luminance = 5, material_curve_knots = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,6 +20,19 @@ typedef enum material_field_kind : uint32_t {
     material_field_kind_cavity,
     material_field_kind_curvature
 } material_field_kind;
+
+typedef struct material_knot {
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the field gives");
+    float taken PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the control takes there");
+} material_knot;
+
+typedef struct material_curve {
+    material_knot knots MEANING("Points of the curve by rising share. Two at one share make a step, or a corner where they are one point")[material_curve_knots];
+    uint32_t count PARAMETER(parameter_unit_one, 0, material_curve_knots, "Points in use, below 2 for a straight line");
+#ifdef __METAL_VERSION__
+    auto operator()(const float share) const -> float3;
+#endif
+} material_curve;
 
 typedef struct material_field {
 #ifdef __METAL_VERSION__
@@ -37,6 +50,8 @@ typedef struct material_field {
     uint32_t seed;
     float least;
     float most;
+    material_curve curve MEANING("Way the control follows the field between its ends");
+    uint32_t reserved;
 } material_field;
 
 typedef struct material_varying {
@@ -49,7 +64,7 @@ typedef struct material_varying {
     material_field field;
 } material_varying;
 
-static_assert(sizeof(material_field) == 56U && sizeof(material_varying) == 104U);
+static_assert(sizeof(material_curve) == 68U && sizeof(material_field) == 128U && sizeof(material_varying) == 176U);
 
 #ifdef __METAL_VERSION__
 
@@ -72,14 +87,35 @@ struct Texel {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TEXELS]
+// --- [CURVES]
 
-static inline auto metric_slope(const Surface_location at, const Dual<2> relief) -> float3 {
-    const metal::float3x3 axes = surface_axes(at);
-    const float across = safe_div(relief.slope.x, metal::length(at.dx));
-    const float down = safe_div(relief.slope.y - across * metal::dot(at.dy, axes[0]), metal::dot(at.dy, axes[1]));
-    return float3(across, down, safe_div(relief.slope_variance, 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy))));
+inline auto material_curve::operator()(const float share) const -> float3 {
+    const uint last = metal::min(count, uint(material_curve_knots)) - 1U;
+    const auto knot = [&](const uint index) { return float2(knots[index].share, knots[index].taken); };
+    const auto drawn = [&] {
+        const uint from = fold(Steps<material_curve_knots - 2>(last - 1U), 0U, [&](const uint index, const uint held) { return knots[index + 1U].share <= share ? index + 1U : held; });
+        const float2 start = knot(from);
+        const float2 span = knot(from + 1U) - start;
+        const float2 before = start - knot(metal::max(from, 1U) - 1U);
+        const float2 after = knot(metal::min(from + 2U, last)) - knot(from + 1U);
+        const float steepness = safe_div(span.y, span.x);
+        const auto joined = [&](const float2 beside) {
+            const float other = beside.y / beside.x;
+            const float parabola = (steepness * beside.x + other * span.x) / (beside.x + span.x);
+            return beside.x > 0.0F ? (metal::sign(steepness) + metal::sign(other)) * metal::min3(metal::abs(steepness), metal::abs(other), 0.5F * metal::abs(parabola)) : steepness;
+        };
+        const float2 rates(joined(before), joined(after));
+        const float t = metal::saturate(safe_div(share - start.x, span.x, 1.0F));
+        const float2 excess(rates.x - steepness, rates.x + rates.y - 2.0F * steepness);
+        const bool inside = share >= start.x && share < start.x + span.x;
+        const float rate = rates.x + t * (3.0F * t * excess.y - 2.0F * (excess.x + excess.y));
+        const float bend = safe_div(6.0F * t * excess.y - 2.0F * (excess.x + excess.y), span.x);
+        return float3(start.y + span.x * t * (rates.x + t * (t * excess.y - excess.x - excess.y)) + (span.x > 0.0F ? 0.0F : t * span.y), float2(rate, bend) * float(inside));
+    };
+    return count > 1U ? drawn() : float3(share, 1.0F, 0.0F);
 }
+
+// --- [TEXELS]
 
 static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
     const auto around = held.surroundings;
@@ -103,13 +139,14 @@ static inline auto texel_of(const Surface_state held, const float coverage) -> m
         .coverage = coverage,
         .sky = around.sky.xyz,
         .visibility = around.sky.w,
-        .convexity = around.convexity,
+        .convexity = around.shapes[0].convexity,
         .loose = around.loose.value,
         .water = around.water.value,
         .element = float2(uint2(held.element, held.element >> 16U) & 0xFFFFU),
         .constituent = float(held.constituent),
         .region = float(around.region),
         .runoff = around.runoff,
+        .washed = around.washed,
     };
 }
 

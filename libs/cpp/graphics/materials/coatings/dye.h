@@ -42,6 +42,7 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/procedural.h"
+#include "../../shading/strewing.h"
 #include "../../shading/pigment.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,7 +64,7 @@ inline auto material_dye::operator()(const Surface_state held) const -> Surface_
 }
 
 inline auto material_fading::operator()(const Surface_state held) const -> Surface_state {
-    const float crown = metal::saturate(held.surroundings.convexity.x * crest);
+    const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const float dose = uneven(held.stock.point, reach, 0.5F, unevenness, held.stock.footprint(), seed) * (exposure * held.surroundings.sky.w + rubbing * crown);
     const float3 bare = absorption_ratio(undyed.rgb);
     return redyed(held, [&](const float3 own) { return bare + (own - bare) * metal::exp(-dose); });
@@ -73,14 +74,15 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     constexpr float smallest = 0.3F;
     constexpr float broad = 0.7F;
     constexpr float fine = 0.15F;
-    const float widest = metal::min(size, 0.5F * spacing / (1.0F + 1.5F * raggedness));
-    const float left = strewn(held.stock, spacing, Steps<1U>(), seed, 0.0F, [&](const Scattered_place place, const float sum) {
-        const float radius = widest * metal::mix(smallest, 1.0F, place.draw.z * place.draw.z);
-        const float2 offset(place.along.value, place.across.value);
-        const float stray = gradient_noise(branch(seed, 1U))(offset / (broad * radius) + 7.0F * place.draw.xy).value + 0.4F * gradient_noise(branch(seed, 2U))(offset / (fine * radius)).value;
-        const float inside = radius * (1.0F + raggedness * stray) - metal::length(offset);
+    const auto spilled = [&](const float sum, const Strewn<2> spill) {
+        const float2 offset = spill.local.value();
+        const float stray = gradient_noise(branch(seed, 1U))(offset / broad + 7.0F * spill.draw.yz).value + 0.4F * gradient_noise(branch(seed, 2U))(offset / fine).value;
+        const float inside = spill.radius * (1.0F + raggedness * stray - metal::length(offset));
         const float edge = metal::max(fine * rim, held.stock.footprint());
         return sum + metal::smoothstep(-edge, edge, inside) * (strength + tide * metal::exp(-metal::max(inside, 0.0F) / rim));
+    };
+    const float left = strewn<2>(Strewing{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness}, held.stock, seed, 0.0F, spilled, [&](const float before, const float drawn, const Strewn_level level) {
+        return before + metal::mix(level.share * strength, drawn, level.seen);
     });
     return redyed(held, [&](const float3 own) { return own + left * absorption_ratio(color.rgb); });
 }

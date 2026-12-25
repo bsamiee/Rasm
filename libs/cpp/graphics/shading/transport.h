@@ -66,6 +66,15 @@ static inline auto survival_integral(const T depth) -> T {
     return survival_integral(depth, T(metal::exp(-depth)));
 }
 
+static inline auto absorbed_moments(const float depth) -> float2 {
+    constexpr float shallowest = 0.05F;
+    const float transmission = metal::exp(-depth);
+    const float survived = survival_integral(depth, transmission) - transmission;
+    const float2 shallow = depth * metal::fma(depth, metal::fma(depth, float2(1.0F / 8.0F, 1.0F / 10.0F), float2(-1.0F / 3.0F, -1.0F / 4.0F)), float2(1.0F / 2.0F, 1.0F / 3.0F));
+    const float2 thick(survived, 2.0F * survived / metal::max(depth, FLT_MIN) - transmission);
+    return metal::select(thick, shallow, depth < shallowest);
+}
+
 struct Ray_interval {
     float first;
     float last;
@@ -84,14 +93,16 @@ struct Ray_path {
 };
 
 struct Segment {
-    float first;
-    float width;
-    float place;
-    float3 depth;
-    float3 transmission;
-    float draw;
+    float first = 0.0F;
+    float width = 1.0F;
+    float place = 0.0F;
+    float3 before = float3(0.0F);
+    float3 depth = float3(0.0F);
+    float draw = 0.0F;
 
-    auto attenuated() const -> float3 { return width * survival_integral(depth, transmission); }
+    auto attenuated(const float3 rate = float3(1.0F)) const -> float3 { return width * metal::exp(-rate * before) * survival_integral(rate * depth); }
+
+    auto within(const float share) const -> Segment { return {.first = metal::fma(share, width, first), .place = metal::fma(share, width, first), .before = metal::fma(depth, share, before), .draw = draw}; }
 };
 
 struct Transported {
@@ -117,6 +128,26 @@ struct Optical_depths {
     float visible = 1.0F;
 
     auto means() const -> float2 { return float2(channel_mean(toward), channel_mean(beyond)); }
+};
+
+struct Traversal {
+    Transported light = Transported::clear();
+    float3 depth = float3(0.0F);
+
+    template <typename Source>
+    auto through(const Medium medium, const float first, const float place, const float width, const float draw, const Source source) const -> Traversal {
+        const float3 taken = medium.extinction() * width;
+        const auto crossed = [&] {
+            const Segment segment{first, width, place, depth, taken, draw};
+            const float3 passed = metal::exp(-taken);
+            const float opacity = 1.0F - channel_mean(passed);
+            const float2 inside = absorbed_moments(channel_mean(taken)) * float2(width, width * width);
+            const float2 moments(metal::fma(first, opacity, inside.x), first * metal::fma(first, opacity, 2.0F * inside.x) + inside.y);
+            const float3 arriving = medium.emission * segment.attenuated() + source(medium, segment);
+            return Traversal{{light.radiance + arriving, light.transmission * passed, light.moments + channel_mean(light.transmission) * moments}, depth + taken};
+        };
+        return metal::any(taken > 0.0F) || metal::any(medium.emission > 0.0F) ? crossed() : *this;
+    }
 };
 
 struct Daylight {
@@ -165,15 +196,6 @@ static inline auto step_edge(const float share, const float growth, const float 
 
 // --- [ATTENUATION]
 
-static inline auto absorbed_moments(const float depth) -> float2 {
-    constexpr float shallowest = 0.05F;
-    const float transmission = metal::exp(-depth);
-    const float survived = survival_integral(depth, transmission) - transmission;
-    const float2 shallow = depth * metal::fma(depth, metal::fma(depth, float2(1.0F / 8.0F, 1.0F / 10.0F), float2(-1.0F / 3.0F, -1.0F / 4.0F)), float2(1.0F / 2.0F, 1.0F / 3.0F));
-    const float2 thick(survived, 2.0F * survived / metal::max(depth, FLT_MIN) - transmission);
-    return metal::select(thick, shallow, depth < shallowest);
-}
-
 static inline auto exponential_depth(const float extinction, const float origin, const float slope, const Ray_interval interval) -> float {
 #pragma METAL fp math_mode(safe)
     const float length = interval.length();
@@ -190,12 +212,13 @@ struct Diffusion {
     float3 transport;
     float3 albedo;
     float3 decay;
+    float3 redirected;
 
     static auto through(const Medium medium, const float3 asymmetry) -> Diffusion {
         const float3 albedo = safe_div(medium.scattering, medium.extinction());
         const float3 forward = metal::max(asymmetry, 0.0F);
         const float3 transport = metal::max(1.0F - albedo * forward, FLT_EPSILON);
-        return {transport, albedo * (1.0F - forward) / transport, metal::sqrt(3.0F * (1.0F - albedo) / transport)};
+        return {transport, albedo * (1.0F - forward) / transport, metal::sqrt(3.0F * (1.0F - albedo) / transport), 1.0F - forward};
     }
 };
 
@@ -249,16 +272,19 @@ static inline auto point_glow(const Diffusion diffusion, const Optical_depths de
 }
 
 template <typename Phase, typename Glow>
-static inline auto scattered_toward(const Phase phase, const Diffusion diffusion, const Optical_depths depths, const float cosine, const uint octaves, const Glow glow) -> float3 {
+static inline auto scattered_toward(
+    const Phase phase, const Diffusion diffusion, const Optical_depths depths, const float cosine, const uint octaves, const Glow glow, const Segment segment = Segment{}) -> float3 {
     const Steps<metal_march_most_octaves> steps(octaves);
-    const float3 direct = metal::exp(-depths.toward);
+    const auto carried = [&](const float3 rate) { return metal::exp(-rate * depths.toward) * segment.attenuated(rate); };
+    const float3 direct = carried(float3(1.0F));
     const float3 asymmetry = metal::max(phase.asymmetry(), 0.0F);
     const metal::float2x3 spread = fold(steps, metal::float2x3(direct, direct * phase(cosine)), [&](const uint octave, const metal::float2x3 held) {
         const float3 rate = metal::powr(diffusion.transport, float3(float(octave + 1U) / float(steps.count)));
-        const float3 passed = metal::exp(-rate * depths.toward);
+        const float3 passed = carried(rate);
         return metal::float2x3(passed, held[1] + (passed - held[0]) * draine(cosine, metal::powr(asymmetry, 1.0F / rate), 0.0F));
     });
-    return depths.visible * (spread[1] + (octaves > 0U ? isotropic_phase * glow() : float3(0.0F)));
+    const auto diffused = [&] { return isotropic_phase * diffusion.redirected * segment.attenuated(diffusion.transport) * glow(); };
+    return depths.visible > 0.0F ? depths.visible * (spread[1] + (octaves > 0U ? diffused() : float3(0.0F))) : float3(0.0F);
 }
 
 // --- [LIGHTS]
@@ -271,9 +297,9 @@ static inline auto distant_scattering(const metal_distant_light light, const Pha
         const auto lit = [&] {
             const Optical_depths depths = shadow(origin + ray * segment.place, toward, INFINITY);
             const Diffusion diffusion = Diffusion::through(medium, phase.asymmetry());
-            return scattered_toward(phase, diffusion, depths, metal::dot(ray, toward), octaves, [&] { return Slab::holding(diffusion, depths).beam(); });
+            return scattered_toward(phase, diffusion, depths, metal::dot(ray, toward), octaves, [&] { return Slab::holding(diffusion, depths).beam(); }, segment);
         };
-        return metal::any(scattered > 0.0F) ? scattered * lit() * segment.attenuated() : float3(0.0F);
+        return metal::any(scattered > 0.0F) ? scattered * lit() : float3(0.0F);
     };
 }
 
@@ -314,9 +340,9 @@ static inline auto local_scattering(const metal_local_light light, const Phase p
             const auto glowing = [&] {
                 const Optical_depths depths = shadow(point, heading, metal::length(toward));
                 const Diffusion diffusion = Diffusion::through(medium, phase.asymmetry());
-                return scattered_toward(phase, diffusion, depths, metal::dot(ray, heading), octaves, [&] { return point_glow(diffusion, depths); });
+                return scattered_toward(phase, diffusion, depths, metal::dot(ray, heading), octaves, [&] { return point_glow(diffusion, depths); }, segment.within(relative));
             };
-            return cone > 0.0F ? cone * glowing() * metal::exp(-segment.depth * relative) * (falloff / density) : float3(0.0F);
+            return cone > 0.0F ? cone * glowing() * (falloff / density) : float3(0.0F);
         };
         return metal::any(scattered > 0.0F) ? scattered * lit() : float3(0.0F);
     };
@@ -355,24 +381,45 @@ static inline auto optical_depth(const Ray_path path, const Steps<Most> steps, c
         path, steps, growth, offset, float3(0.0F), [&](const uint, const float3 held, const float, const float place, const float width) { return held + media(place, width).extinction() * width; });
 }
 
+static inline auto reaching(const metal_march_parameters march, const float3 transport) -> metal_march_parameters {
+    const float slowest = metal::min3(transport.x, transport.y, transport.z);
+    return {march.samples, march.octaves, march.growth, march.octaves > 0U ? metal::powr(march.cutoff, 1.0F / slowest) : march.cutoff};
+}
+
+static inline auto unfinished(const float cutoff) {
+    return [=](const Traversal held) { return metal::max3(held.light.transmission.x, held.light.transmission.y, held.light.transmission.z) > cutoff; };
+}
+
+static inline auto spread_draw(const float draw, const uint index) -> float { return metal::fract(draw + float(index) * (math_golden_angle / math_tau)); }
+
 template <typename Media, typename Source, typename... Record>
 static inline auto transported(const Ray_path path, const metal_march_parameters march, const float2 draws, const Media media, const Source source, const Record... record) -> Transported {
-    const auto advance = [&](const uint index, const Transported held, const float first, const float place, const float width) {
-        const Medium medium = media(place, width);
-        const float3 depth = medium.extinction() * width;
-        const auto crossed = [&] {
-            const float3 transmission = metal::exp(-depth);
-            const Segment segment{first, width, place, depth, transmission, metal::fract(draws.y + float(index) * (math_golden_angle / math_tau))};
-            const float opacity = 1.0F - channel_mean(transmission);
-            const float2 inside = absorbed_moments(channel_mean(depth)) * float2(width, width * width);
-            const float2 moments(metal::fma(first, opacity, inside.x), first * metal::fma(first, opacity, 2.0F * inside.x) + inside.y);
-            return held.then({medium.emission * segment.attenuated() + source(medium, segment), transmission, moments});
-        };
-        const Transported passed = metal::any(depth > 0.0F) || metal::any(medium.emission > 0.0F) ? crossed() : held;
-        return (record(index, passed), ..., passed);
+    const auto advance = [&](const uint index, const Traversal held, const float first, const float place, const float width) {
+        const Traversal passed = held.through(media(place, width), first, place, width, spread_draw(draws.y, index), source);
+        return (record(index, passed.light), ..., passed);
     };
-    const auto continuing = [&](const Transported held) { return metal::max3(held.transmission.x, held.transmission.y, held.transmission.z) > march.cutoff; };
-    return marched(path, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, Transported::clear(), advance, continuing);
+    return marched(path, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, Traversal{}, advance, unfinished(march.cutoff)).light;
+}
+
+template <uint Most, typename Field, typename Source>
+static inline auto traced(const Field field, const Ray view, const Ray_path path, const Steps<Most> steps, const metal_march_parameters march, const float2 draws, const Source source) -> Transported {
+    constexpr float least_stride = 0.6F;
+
+    struct Traveller {
+        Traversal held;
+        float travelled;
+    };
+
+    const float length = path.length();
+    const auto advance = [&](const uint index, const Traveller at) {
+        const float place = path.at(at.travelled);
+        const auto [medium, stride] = field.strode(view.origin + view.direction * place, place, channel_mean(at.held.depth));
+        const float owed = length * step_edge(float(index + 1U) / float(steps.count), march.growth) - at.travelled;
+        const float width = metal::min(metal::max(stride * metal::mix(least_stride, 1.0F, spread_draw(draws.x, index)), owed), length - at.travelled);
+        return Traveller{at.held.through(medium, place, place, width, spread_draw(draws.y, index), source), at.travelled + width};
+    };
+    const auto continuing = [&, open = unfinished(march.cutoff)](const Traveller at) { return at.travelled < length && open(at.held); };
+    return fold(length > 0.0F ? steps : Steps<Most>(0U), Traveller{}, advance, continuing).held.light;
 }
 
 // --- [FIELDS]

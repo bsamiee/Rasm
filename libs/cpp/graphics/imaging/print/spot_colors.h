@@ -10,6 +10,7 @@
 #include "../../shading/gradient_noise.h"
 #include "../../shading/perceptual.h"
 #include "../../shading/sampling.h"
+#include "../color/steps.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -76,6 +77,7 @@ typedef struct Print_press {
 
 typedef struct Paper_stock {
     metal_sampled_spectrum reflectance MEANING("Reflectance of the bare sheet");
+    packed_float3 density MEANING("Optical density of the stock's own dye in red, green and blue light, 0 for the sheet as measured");
     float scattering PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean distance light travels sideways inside the sheet") USUAL(3.0E-5F, 1.5E-4F);
     float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Standard deviation of the surface's height");
     float tooth_size PARAMETER(parameter_unit_meter, 1.0E-5F, 0.01F, "Distance between fibers, crests or wires");
@@ -101,12 +103,21 @@ typedef struct Print_process {
     Paper_stock stock;
 } Print_process;
 
+typedef struct Halftone {
+    metal_table_texture first MEANING("Films of the first four plates over every color, as `separation_table` solves them");
+    metal_table_texture second MEANING("Films of the plates beyond four");
+    metal_table_texture inks MEANING("Solved inks and the register of their plates, as `ink_films` writes them");
+    packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters");
+    Print_process process;
+} Halftone;
+
+static_assert(sizeof(Halftone) == 2072U && alignof(Halftone) == 8U && __builtin_offsetof(Halftone, process) == 32U);
 static_assert(ink_table_width == ink_table_bands + 1U);
-static_assert(sizeof(Print_plate) == 216U && alignof(Print_plate) == 4U);
+static_assert(sizeof(Print_plate) == 220U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Print_separation) == 24U && sizeof(Film_variation) == 16U);
 static_assert(sizeof(Print_press) == 104U && __builtin_offsetof(Print_press, mottle) == 56U);
-static_assert(sizeof(Paper_stock) == 120U && alignof(Paper_stock) == 4U);
-static_assert(sizeof(Print_process) == 1996U && __builtin_offsetof(Print_process, count) == 1728U && __builtin_offsetof(Print_process, stock) == 1876U);
+static_assert(sizeof(Paper_stock) == 132U && alignof(Paper_stock) == 4U);
+static_assert(sizeof(Print_process) == 2040U && __builtin_offsetof(Print_process, count) == 1760U && __builtin_offsetof(Print_process, stock) == 1908U);
 
 // --- [PROCESSES]
 
@@ -207,7 +218,8 @@ struct Printed_light {
 
 // --- [OVERPRINTS]
 
-static inline auto solved_ink(const metal::texture2d<float, metal::access::read> inks, const uint plate) -> Ink_layer {
+template <typename Table>
+static inline auto solved_ink(const Table inks, const uint plate) -> Ink_layer {
     const auto band = [&](const uint column) { return inks.read(uint2(column, plate)); };
     return {{band(0U), band(1U)}, {band(2U), band(3U)}};
 }
@@ -232,6 +244,11 @@ static inline auto printed_reflectance(const Band_spectrum paper, const uint cou
     const Printed_light light = fold(Steps<print_limit_plates>(count), Printed_light{1.0F, 1.0F, 0.0F}, over);
     const Band_spectrum returned = product(paper, light.turned).mapped([](const float4 again) { return 1.0F / (1.0F - again); });
     return light.turned + product(product(paper, returned), product(light.near, light.wide));
+}
+
+template <typename Stock>
+static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
+    return product(sampled_bands(stock.reflectance), Band_spectrum::reflecting(metal::exp10(-float3(stock.density))));
 }
 
 // --- [VARIATION]
@@ -272,11 +289,56 @@ static inline auto spread_tone(const Print_screen screen, const float tone, cons
     return metal::saturate(tone + spread * screen.ruling / meters_per_inch * dot_perimeter(tone));
 }
 
+template <typename Table>
+static inline auto separated(const float3 color, const Table first, const Table second) -> Plate_films {
+    const float3 at = metal::sqrt(metal::saturate(color)) * float(separation_table_side - 1U);
+    const uint3 low = uint3(metal::min(metal::floor(at), float(separation_table_side - 2U)));
+    const auto looked = [&](const Table table) {
+        const auto corner = [&](const uint3 step) { return table.read(uint2(low.x + step.x + separation_table_side * (low.y + step.y), low.z + step.z)); };
+        return table_missing(table) ? float4(0.0F) : tetrahedral(at - float3(low), corner);
+    };
+    return {looked(first), looked(second)};
+}
+
 // --- [REGISTER]
 
 static inline auto plate_register(const constant Print_plate& plate, const constant Print_press& press, const uint field) -> float3 {
     const float4 drawn = normal_draws(int4(0), field);
     return float3(float2(plate.offset) + press.misregistration * drawn.xy, plate.turn + press.skew * drawn.z);
+}
+
+static inline auto registered(const float2 point, const float4 placed, const float stretch) -> float2 { return rotation(-placed.w) * (point - placed.yz) / (1.0F + stretch); }
+
+// --- [HALFTONE]
+
+template <typename Table>
+static inline auto halftone_from(const float4 color, const float2 point, const device Halftone& halftone, const Table first, const Table second, const Table inks) -> float4 {
+    const device Print_process& process = halftone.process;
+    const float texel = process.texel_size;
+    const float2 place = point * texel + float2(halftone.corner);
+    const Plate_films tones = separated(color.rgb, first, second);
+    const auto struck = [&](const uint index) {
+        const Print_screen screen = process.plates[index].screen;
+        const auto printed = [&] {
+            const float2 at = registered(place, inks.read(uint2(ink_table_bands, index)), process.plates[index].stretch);
+            const auto order = [&](const float2 cell) { return drawn_order(screen.dot, cell); };
+            const float edge = screened_edge(screen, order, at, {tones[index], float2(0.0F)}, texel, branch(process.seed, index));
+            const float share = screened_coverage(screen, edge, edge * texel - process.press.spread, process.press.spread, texel, texel);
+            const float scattered = metal::exp(-math_tau * process.stock.scattering * screen.ruling / meters_per_inch);
+            return float2(share, metal::mix(tones[index], share, scattered));
+        };
+        return index < process.count ? printed() : float2(0.0F);
+    };
+    const metal::array<float2, print_limit_plates> films{{struck(0U), struck(1U), struck(2U), struck(3U), struck(4U), struck(5U), struck(6U), struck(7U)}};
+    const auto gathered = [&](const uint side) {
+        return Plate_films{float4(films[0U][side], films[1U][side], films[2U][side], films[3U][side]), float4(films[4U][side], films[5U][side], films[6U][side], films[7U][side])};
+    };
+    const Band_spectrum light = printed_reflectance(sheet_bands(process.stock), process.count, [&](const uint plate) { return solved_ink(inks, plate); }, gathered(0U), gathered(1U));
+    return float4(light.color(), color.a);
+}
+
+static inline auto halftone_applied(const float4 color, const float2 point, const device Halftone& halftone) -> float4 {
+    return halftone_from(color, point, halftone, halftone.first, halftone.second, halftone.inks);
 }
 
 #endif

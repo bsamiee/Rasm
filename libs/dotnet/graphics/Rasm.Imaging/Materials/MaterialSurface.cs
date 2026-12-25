@@ -26,15 +26,15 @@ public sealed class MaterialSurface {
     // --- [STAGES]
 
     public static MaterialSurface Of<TStage>(TStage controls, params ReadOnlySpan<MaterialVarying<TStage>> varying) where TStage : unmanaged
-        => Formed(controls, varying, before: None, second: None);
+        => Staged(controls, varying, before: None, second: None);
 
     public MaterialSurface Then<TStage>(TStage controls, params ReadOnlySpan<MaterialVarying<TStage>> varying) where TStage : unmanaged
-        => Formed(controls, varying, before: this, second: None);
+        => Staged(controls, varying, before: this, second: None);
 
     public MaterialSurface Joined<TStage>(MaterialSurface second, TStage controls, params ReadOnlySpan<MaterialVarying<TStage>> varying) where TStage : unmanaged
-        => Formed(controls, varying, before: this, second);
+        => Staged(controls, varying, before: this, second);
 
-    private static MaterialSurface Formed<TStage>(TStage controls, ReadOnlySpan<MaterialVarying<TStage>> varying, Option<MaterialSurface> before, Option<MaterialSurface> second)
+    private static MaterialSurface Staged<TStage>(TStage controls, ReadOnlySpan<MaterialVarying<TStage>> varying, Option<MaterialSurface> before, Option<MaterialSurface> second)
         where TStage : unmanaged
         => new(typeof(TStage), [.. MemoryMarshal.AsBytes(new ReadOnlySpan<TStage>(in controls))], toSeq(varying.ToArray()).Map(static held => (held.Control, held.Image)).Strict(), before, second);
 
@@ -68,6 +68,9 @@ public sealed class MaterialSurface {
     // --- [ORDER]
 
     public Seq<MaterialSurface> Ordered => Following([]);
+
+    public MaterialSurface Formed
+        => MaterialListing.Current.Stage(Stage.Name).Filter(static stage => stage.Role is material_role.wear).Bind(_ => Before).Map(static before => before.Formed).IfNone(this);
 
     private Seq<MaterialSurface> Following(Seq<MaterialSurface> formed)
         => formed.Exists(held => ReferenceEquals(held, this)) ? formed

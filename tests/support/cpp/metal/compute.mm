@@ -1,5 +1,7 @@
 #include "metal/compute.hpp"
 
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
 #include <stdckdint.h>
 
 #include <atomic>
@@ -219,12 +221,27 @@ auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool
 
 namespace {
 
-auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& library_path) -> std::expected<id<MTLLibrary>, Compute_error> {
-    return require(!library_path.empty(), Compute_failure::library, "Missing metallib path").and_then([device, &library_path] {
-        NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:library_path.c_str() isDirectory:NO relativeToURL:nil];
-        NSError* error = nil;
-        const auto library = [device newLibraryWithURL:url error:&error];
-        return present(library, Compute_failure::library, library_path.string(), error);
+auto stated_layout() -> std::string_view {
+    constexpr std::size_t digits = 16U;
+    unsigned long size = 0U;
+    const auto* const stated = getsectiondata(reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(0U)), "__TEXT", "__layout", &size);
+    return stated == nullptr ? std::string_view{} : std::string_view{reinterpret_cast<const char*>(stated), std::min<std::size_t>(size, digits)};
+}
+
+auto alike(id<MTLLibrary> _Nonnull library, const std::filesystem::path& path) -> std::expected<id<MTLLibrary>, Compute_error> {
+    const auto layout = stated_layout();
+    return require(!layout.empty() && [library.functionNames containsObject:ns_string(std::format("layout_{}", layout))],
+        Compute_failure::library,
+        std::format("{} was built from other sources than this program, which states layout '{}'", path.string(), layout))
+        .transform([library] { return library; });
+}
+
+auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& path) -> std::expected<id<MTLLibrary>, Compute_error> {
+    NSError* error = nil;
+    const auto made = path.empty() ? [device newLibraryWithSource:@"" options:nil error:&error]
+                                   : [device newLibraryWithURL:[NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:NO relativeToURL:nil] error:&error];
+    return present(made, Compute_failure::library, path.string(), error).and_then([&path](id<MTLLibrary> library) {
+        return path.empty() ? std::expected<id<MTLLibrary>, Compute_error>{library} : alike(library, path);
     });
 }
 

@@ -384,8 +384,7 @@ Tags:
       Fields:
           - { Name: standard_offset, SwiftName: standardOffset }
           - { Name: alternate_offset, SwiftName: alternateOffset }
-    - { Name: metal_light_leak_parameters, SwiftName: LightLeakParameters }
-    - { Name: Light_leak, SwiftName: ColoredLightLeakParameters }
+    - { Name: Light_leak, SwiftName: LightLeakParameters }
     - { Name: Engraving, SwiftName: EngravingParameters }
     - Name: Render_occlusion
       SwiftName: OcclusionRenderingParameters
@@ -569,12 +568,6 @@ Tags:
           - { Name: raised_yarn, SwiftName: raisedYarn }
           - { Name: recessed_yarn, SwiftName: recessedYarn }
     - { Name: Kuwahara_finish_parameters, SwiftName: KuwaharaFinishParameters }
-    - Name: Box_moments_parameters
-      SwiftName: BoxMomentsParameters
-      Fields:
-          - { Name: square_values, SwiftName: squareValues }
-    - { Name: Kuwahara_quadrants_parameters, SwiftName: KuwaharaQuadrantParameters }
-    - { Name: Kuwahara_quadrants_varied_parameters, SwiftName: KuwaharaQuadrantVariedParameters }
     - { Name: Kuwahara_sectors_parameters, SwiftName: KuwaharaSectorParameters }
     - { Name: Brush_resolve_parameters, SwiftName: BrushResolveParameters }
     - { Name: Outline_claim, SwiftName: OutlineClaim }
@@ -676,7 +669,6 @@ Tags:
           - { Name: world_to_clip, SwiftName: worldToClip }
           - { Name: sheet_depth, SwiftName: sheetDepth }
           - { Name: silhouette_threshold, SwiftName: silhouetteThreshold }
-    - { Name: Depth_meters, SwiftName: DepthMeters }
     - { Name: World_position_parameters, SwiftName: WorldPositionParameters }
 
     # --- [PROCEDURAL]
@@ -785,9 +777,7 @@ Tags:
     - { Name: Relief_exposure, SwiftName: ReliefExposure }
     - { Name: Relief_curvature, SwiftName: ReliefCurvature }
     - { Name: Relief_downslope, SwiftName: ReliefDownslope }
-    - { Name: Relief_layering, SwiftName: ReliefLayering }
     - { Name: Relief_boundary, SwiftName: ReliefBoundary }
-    - { Name: Relief_profile, SwiftName: ReliefProfile }
     - { Name: Region_rule, SwiftName: RegionRule }
     - { Name: Region_piece, SwiftName: RegionPiece }
     - { Name: Region_tally, SwiftName: RegionTally }
@@ -797,7 +787,6 @@ Tags:
       Fields:
           - { Name: half_extent, SwiftName: halfExtent }
     - { Name: Region_stock, SwiftName: RegionStock }
-    - { Name: Region_variation, SwiftName: RegionVariation }
     - { Name: Transport_code, SwiftName: TransportMode, EnumKind: CFClosedEnum }
     - { Name: Relief_transport, SwiftName: ReliefTransport }
     - { Name: Relief_weathering, SwiftName: ReliefWeathering }

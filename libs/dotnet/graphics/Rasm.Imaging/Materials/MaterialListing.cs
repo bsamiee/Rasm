@@ -25,11 +25,34 @@ public sealed record MaterialParameter(
     public Option<float> Most { get; init; }
     public Option<float> UsualLeast { get; init; }
     public Option<float> UsualMost { get; init; }
+
+    public string Named(MaterialCase held) => held.Name[Enumeration.Map(static name => name.Length + 1).IfNone(0)..];
+
+    public Option<MaterialCase> Case(string name) => toSeq(Cases).Find(held => string.Equals(Named(held), name, StringComparison.Ordinal));
+
+    public double[] Read(ReadOnlySpan<byte> record) {
+        double[] lanes = new double[Lanes];
+        ignore(Scalar switch {
+            material_scalar.float32 => Copied<float, double>(record[Offset..], lanes),
+            material_scalar.uint32 => Copied<uint, double>(record[Offset..], lanes),
+            material_scalar.int32 => Copied<int, double>(record[Offset..], lanes),
+            material_scalar.uint16 => Copied<ushort, double>(record[Offset..], lanes),
+            material_scalar.uint8 => Copied<byte, double>(record[Offset..], lanes),
+        });
+        return lanes;
+
+        static Unit Copied<TLane, TValue>(ReadOnlySpan<byte> bytes, Span<TValue> values) where TLane : unmanaged, INumberBase<TLane> where TValue : unmanaged, INumberBase<TValue> {
+            TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, TLane>(bytes)[..values.Length], values);
+            return unit;
+        }
+    }
 }
 
 public sealed record MaterialPreset(string Name, ImmutableDictionary<string, ImmutableArray<double>> Values) {
     public Option<string> Source { get; init; }
     public ImmutableDictionary<string, string> Names { get; init; } = ImmutableDictionary<string, string>.Empty;
+
+    public Option<Arr<double>> Lanes(string path) => Values.TryGetValue(path, out ImmutableArray<double> lanes) ? Some(toArr(lanes)) : None;
 }
 
 public sealed record MaterialMember(string Path, int Offset, string Part);
@@ -39,9 +62,11 @@ public sealed record MaterialStage(
     public material_role Role { get; init; }
     public int Surfaces { get; init; }
     public float Width { get; init; }
+
+    public Option<MaterialPreset> Preset(string name) => toSeq(Presets).Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
 }
 
-public sealed record MaterialListing(string Digest, ImmutableArray<MaterialStage> Stages, ImmutableArray<MaterialStage> Parts, ImmutableArray<MaterialChannel> Channels) {
+public sealed record MaterialListing(string Digest, JsonElement Interface, ImmutableArray<MaterialStage> Stages, ImmutableArray<MaterialStage> Parts, ImmutableArray<MaterialChannel> Channels) {
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         Converters = { new JsonStringEnumConverter(), new OptionConverterFactory() },
@@ -64,7 +89,7 @@ public sealed record MaterialListing(string Digest, ImmutableArray<MaterialStage
 
     internal static TRecord Preset<TRecord>(string name) where TRecord : unmanaged {
         MaterialStage stage = Current.Stage(typeof(TRecord).Name).IfNone(static () => throw new MissingManifestResourceException(typeof(TRecord).Name));
-        ImmutableDictionary<string, ImmutableArray<double>> values = stage.Presets.First(held => string.Equals(held.Name, name, StringComparison.Ordinal)).Values;
+        ImmutableDictionary<string, ImmutableArray<double>> values = stage.Preset(name).IfNone(() => throw new MissingManifestResourceException(name)).Values;
         byte[] record = new byte[stage.Size];
         _ = toSeq(stage.Parameters).Fold(unit, (_, parameter) => values.GetValueOrDefault(parameter.Path, []).AsSpan() switch {
             [] => unit,

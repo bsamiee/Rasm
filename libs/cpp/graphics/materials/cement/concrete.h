@@ -156,7 +156,7 @@ inline auto material_paste::operator()(const Surface_state held) const -> Surfac
     const float share = patched(shaded, 0U);
     const float milk = laitance * patched(laitance, 1U);
     const Dual<2> speck = flour + relief > 0.0F ? ruggedness(held.site, grain * coarsest, persistence, branch(seed, 1U)) : Dual<2>();
-    const float3 tone = metal::mix(cement.color.rgb, float3(shade), share) * metal::exp(flour * speck.value + mottling * clouds.shift.z * share);
+    const float3 tone = metal::mix(float3(cement.color), float3(shade), share) * metal::exp(flour * speck.value + mottling * clouds.shift.z * share);
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         recolored(surfaced(cement), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
     return held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(speck * relief);
@@ -240,7 +240,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const float lost = leakage > 0.0F ? leak * metal::exp(metal::min(panel.state.edge.value, 0.0F) / leakage) : 0.0F;
         const float tone = lognormal(batch, standard) * (1.0F + absorbed * thirst * print.value) * (1.0F + lost);
         const Surface_state face = panel.state.with<&Surface_state::surface>(retoned(panel.state.surface, tone, release)).raised(print * grain + sawn * saw);
-        const auto run = recolored(surfaced(fin, held.surface), metal::mix(face.surface.base.rgb, fin.color.rgb, fin_share));
+        const auto run = recolored(surfaced(fin, held.surface), metal::mix(face.surface.base.rgb, float3(fin.color), fin_share));
         return pointed(face, joint.bedded(panel.state).with<&Surface_state::surface>(run)).with<&Surface_state::stock>(held.stock);
     };
     return metal::all(panels.size > 0.0F) ? printed() : held;
@@ -354,31 +354,31 @@ inline auto material_concrete::operator()(const Surface_state held) const -> Sur
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-#define PASTE(red, green, blue) {.color = {red, green, blue, 0.0F}, .roughness = 0.86F, .ior = 1.52F}
+#define PASTE(red, green, blue) {.color = {red, green, blue}, .roughness = 0.86F, .ior = 1.52F}
 #define SHEETS(shape, across, up, line, stand) {.size = {(across) - (line), (up) - (line)}, .joint = {line, line}, .depth = 0.0006F, .cell = shape, .cut = {20.0F, 20.0F, 1.0F}, .tolerance = {.thickness = stand, .wander = 0.0002F, .reach = 0.05F, .span = 1.0F}, .edge = material_edge_square, .turns = 1U, .seed = 4U}
 #define FIN {.recess = -0.0006F, .fullness = 2.0F, .feather = 1.0F}
 #define AIR(amount) {.grading = material_grading_trapped_air, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.25F, .segregation = 0.8F, .seed = 8U}
 #define SKIN .flour = 0.04F, .grain = 0.0006F, .relief = 0.00002F
 
-PRESET material_ties material_ties_plugged = {.spacing = {0.6F, 0.6F}, .origin = {0.3F, 0.3F}, .radius = 0.014F, .taper = 0.85F, .depth = 0.02F, .halo = 0.01F, .tone = -0.12F, .tolerance = 0.001F, .plug = {.color = {0.42F, 0.41F, 0.39F, 1.0F}, .roughness = 0.8F, .ior = 1.52F, .relief = -0.004F}, .plugged = 0.95F, .seed = 7U};
+PRESET material_ties material_ties_plugged = {.spacing = {0.6F, 0.6F}, .origin = {0.3F, 0.3F}, .radius = 0.014F, .taper = 0.85F, .depth = 0.02F, .halo = 0.01F, .tone = -0.12F, .tolerance = 0.001F, .plug = {.color = {0.42F, 0.41F, 0.39F}, .roughness = 0.8F, .ior = 1.52F, .relief = -0.004F}, .plugged = 0.95F, .seed = 7U};
 
 PRESET material_concrete material_concrete_steel_formed = {
     .paste = {.cement = PASTE(0.545F, 0.535F, 0.512F), .shade = {0.40F, 0.365F, 0.325F}, .shaded = 0.33F, .cloud = 0.7F, .stretch = 1.8F, .contrast = 0.35F, SKIN, .laitance = 0.25F, .seed = 1U},
     .lifts = {.height = 0.8F, .variation = 0.3F, .slump = 0.05F, .reach = 0.7F, .tone = 0.025F, .bleed = -0.05F, .depth = 0.05F, .seed = 2U},
-    .form = {.panels = SHEETS(material_cell_stack, 2.4F, 1.2F, 0.0012F, 0.0003F), .joint = FIN, .fin = {.color = {0.5F, 0.49F, 0.47F, 1.0F}, .roughness = 0.9F, .ior = 1.52F}, .fin_share = 0.5F, .ring = 0.005F, .batch = 0.02F, .leakage = 0.008F, .leak = -0.08F, .release = 0.05F},
+    .form = {.panels = SHEETS(material_cell_stack, 2.4F, 1.2F, 0.0012F, 0.0003F), .joint = FIN, .fin = {.color = {0.5F, 0.49F, 0.47F}, .roughness = 0.9F, .ior = 1.52F}, .fin_share = 0.5F, .ring = 0.005F, .batch = 0.02F, .leakage = 0.008F, .leak = -0.08F, .release = 0.05F},
     .dressing = {.air = AIR(0.004F)}
 };
 PRESET material_concrete material_concrete_plywood_formed = {
     .paste = {.cement = PASTE(0.49F, 0.094F, 0.041F), .shade = {0.35F, 0.058F, 0.025F}, .shaded = 0.3F, .cloud = 0.9F, .stretch = 1.6F, .contrast = 0.3F, SKIN, .laitance = 0.08F, .seed = 5U},
     .lifts = {.height = 0.9F, .variation = 0.3F, .slump = 0.06F, .reach = 0.8F, .tone = 0.02F, .bleed = -0.06F, .depth = 0.05F, .seed = 6U},
-    .form = {.panels = SHEETS(material_cell_stack, 0.9F, 1.8F, 0.0015F, 0.0005F), .joint = FIN, .fin = {.color = {0.36F, 0.06F, 0.027F, 1.0F}, .roughness = 0.9F, .ior = 1.52F}, .fin_share = 0.6F, .ring = 0.012F, .thirst = 0.03F, .batch = 0.05F, .leakage = 0.012F, .leak = -0.15F, .release = 0.18F},
+    .form = {.panels = SHEETS(material_cell_stack, 0.9F, 1.8F, 0.0015F, 0.0005F), .joint = FIN, .fin = {.color = {0.36F, 0.06F, 0.027F}, .roughness = 0.9F, .ior = 1.52F}, .fin_share = 0.6F, .ring = 0.012F, .thirst = 0.03F, .batch = 0.05F, .leakage = 0.012F, .leak = -0.15F, .release = 0.18F},
     .ties = {.spacing = {0.45F, 0.6F}, .origin = {0.225F, 0.3F}, .radius = 0.0125F, .taper = 0.8F, .depth = 0.012F, .halo = 0.012F, .tone = -0.2F, .tolerance = 0.001F, .sleeve = 0.65F, .sleeve_depth = 0.02F, .breaks = {.share = 0.2F, .size = 0.006F, .slope = 0.3F, .jag = 0.2F, .raggedness = 0.6F, .halvings = 1U}, .seed = 7U},
     .dressing = {.air = AIR(0.002F)}
 };
 PRESET material_concrete material_concrete_board_marked = {
     .paste = {.cement = PASTE(0.212F, 0.203F, 0.186F), .shade = {0.142F, 0.13F, 0.118F}, .shaded = 0.32F, .cloud = 0.4F, .stretch = 0.55F, .contrast = 0.3F, SKIN, .laitance = 0.12F, .seed = 9U},
     .lifts = {.height = 0.5F, .variation = 0.4F, .slump = 0.03F, .reach = 0.8F, .tone = 0.04F, .bleed = -0.08F, .depth = 0.04F, .seed = 10U},
-    .form = {.panels = SHEETS(material_cell_running, 3.6F, 0.2F, 0.0025F, 0.0011F), .joint = FIN, .fin = {.color = {0.17F, 0.16F, 0.145F, 1.0F}, .roughness = 0.95F, .ior = 1.52F}, .fin_share = 0.6F, .grain = 0.00022F, .ring = 0.006F, .knot_spacing = 1.6F, .knot = 0.022F, .saw = 0.00006F, .saw_spacing = 0.0036F, .thirst = -0.07F, .batch = 0.07F, .leakage = 0.012F, .leak = -0.16F},
+    .form = {.panels = SHEETS(material_cell_running, 3.6F, 0.2F, 0.0025F, 0.0011F), .joint = FIN, .fin = {.color = {0.17F, 0.16F, 0.145F}, .roughness = 0.95F, .ior = 1.52F}, .fin_share = 0.6F, .grain = 0.00022F, .ring = 0.006F, .knot_spacing = 1.6F, .knot = 0.022F, .saw = 0.00006F, .saw_spacing = 0.0036F, .thirst = -0.07F, .batch = 0.07F, .leakage = 0.012F, .leak = -0.16F},
     .dressing = {.air = AIR(0.004F)}
 };
 PRESET material_concrete material_concrete_trowelled = {

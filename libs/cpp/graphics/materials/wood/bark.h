@@ -12,13 +12,18 @@
 
 typedef enum material_bark_part : uint32_t { material_bark_part_scale, material_bark_part_break } material_bark_part;
 
+typedef struct material_periderms {
+    material_rhythm rhythm;
+    material_variation shade MEANING("Change of the depth of color from layer to layer");
+} material_periderms;
+
 typedef struct ROLE(substance, 1.0F) material_bark {
     material_matrix skin MEANING("Weathered face of a scale, its grit being lenticels, which the growing stem stretches around it");
     material_matrix cork MEANING("Broken cork in a furrow and on the edge of a scale");
     packed_float3 fresh COLOR("Color of a face the scale above has just left, linear Rec.709");
     float fresh_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that face") USUAL(0.4F, 0.95F);
     material_fractures furrows MEANING("Cracks the growing stem opens along it, spaced around it and then along it, no divisions and no sheets for a smooth bark");
-    material_sequence periderms MEANING("Layers of cork laid down one under another, the first grade being depth of color, a thickness of 0 for bark in one layer");
+    material_periderms periderms MEANING("Layers of cork laid down one under another, a thickness of 0 for bark in one layer");
     material_fold shedding MEANING("Depth to which scales have fallen, its wavelength running around the stem and its hinge along it");
     material_growth growth MEANING("Moss, lichen or algae on the finished bark, an age of 0 for none");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the stem on the surface, 1.57 for a standing tree");
@@ -64,7 +69,7 @@ inline auto material_bark::scaled(const Dual<2> loss, const Dual<2> around, cons
     const auto parted = [&]() -> Bark_scale {
         const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
         const auto seated = [&](const Dual<2> at) { return Dual<3>(at.value, pixel * at.slope, metal::float3x3(pixel * at.curvature[0], pixel * at.curvature[1], float3(0.0F)), at.variance); };
-        const Layer scale = layer(periderms, Strata_point{seated(around), seated(loss), seated(up), 0.0F, pixel}, branch(seed, 2U));
+        const Layer scale = layer(periderms.rhythm, Gradings::of(periderms.shade), Strata_point{seated(around), seated(loss), seated(up), 0.0F, pixel}, branch(seed, 2U));
         const Dual<2> place = along(scale.place, pixel[0], pixel[1]);
         const float thickness = safe_div(scale.height.value, scale.place.value);
         const float grade = metal::sqrt(safe_div(metal::length_squared(loss.slope), 0.5F * (metal::length_squared(around.slope) + metal::length_squared(up.slope))));
@@ -90,7 +95,7 @@ inline auto material_bark::scaled(const Dual<2> loss, const Dual<2> around, cons
             .fresh = metal::mix(mean * mean, metal::exp(-aging * (draw.y + place.value)), scale.resolved),
             .shade = scale.grade.x};
     };
-    return periderms.thickness > 0.0F ? parted() : Bark_scale{loss, 0.0F, 0.0F, 1.0F};
+    return periderms.rhythm.thickness > 0.0F ? parted() : Bark_scale{loss, 0.0F, 0.0F, 1.0F};
 }
 
 inline auto material_bark::operator()(const Surface_state held) const -> Surface_state {
@@ -174,10 +179,10 @@ PRESET material_matrix material_matrix_cork_natural MEANING("Color: darker tenth
 
 // --- [LAYERS]
 
-PRESET material_sequence material_periderms_corky = {.contrast = {0.2F}, .coherence = {0.2F}, .thickness = 0.003F, .variation = 0.7F, .correlation = 0.2F, .extent = 15.0F, .pinching = 1.0F, .doublings = 2U};
-PRESET material_sequence material_periderms_scaly = {.contrast = {0.12F}, .coherence = {0.2F}, .thickness = 0.0011F, .variation = 0.8F, .correlation = 0.2F, .extent = 60.0F, .pinching = 0.8F, .doublings = 2U};
-PRESET material_sequence material_periderms_papery = {.contrast = {0.1F}, .coherence = {0.2F}, .thickness = 0.0001F, .variation = 0.4F, .correlation = 0.2F, .extent = 200.0F, .doublings = 1U};
-PRESET material_sequence material_periderms_cork_years MEANING("Years of 1 to 3 mm: cork facades review, PMC11396231") = {.contrast = {0.15F}, .coherence = {0.2F}, .thickness = 0.002F, .variation = 0.3F, .correlation = 0.2F, .extent = 20.0F, .pinching = 0.8F, .doublings = 2U};
+PRESET material_periderms material_periderms_corky = {.rhythm = {.thickness = 0.003F, .variation = 0.7F, .correlation = 0.2F, .extent = 15.0F, .pinching = 1.0F, .doublings = 2U}, .shade = {.contrast = 0.2F, .coherence = 0.2F}};
+PRESET material_periderms material_periderms_scaly = {.rhythm = {.thickness = 0.0011F, .variation = 0.8F, .correlation = 0.2F, .extent = 60.0F, .pinching = 0.8F, .doublings = 2U}, .shade = {.contrast = 0.12F, .coherence = 0.2F}};
+PRESET material_periderms material_periderms_papery = {.rhythm = {.thickness = 0.0001F, .variation = 0.4F, .correlation = 0.2F, .extent = 200.0F, .doublings = 1U}, .shade = {.contrast = 0.1F, .coherence = 0.2F}};
+PRESET material_periderms material_periderms_cork_years MEANING("Years of 1 to 3 mm: cork facades review, PMC11396231") = {.rhythm = {.thickness = 0.002F, .variation = 0.3F, .correlation = 0.2F, .extent = 20.0F, .pinching = 0.8F, .doublings = 2U}, .shade = {.contrast = 0.15F, .coherence = 0.2F}};
 
 // --- [TREES]
 

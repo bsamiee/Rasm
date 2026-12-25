@@ -334,6 +334,22 @@ struct Reader {
             made.path = text_of(path);
             return path != nil ? std::expected<void, Refusal>{} : refused(at, std::format("is {}, no path", shown(value)));
         };
+        const auto curve = [&](id value, const std::string& at) -> std::expected<void, Refusal> {
+            NSArray* const list = as<NSArray>(value);
+            const auto knots = std::span{held.curve.knots};
+            const auto knot = [&](std::size_t index) {
+                const auto spot = std::format("{}[{}]", at, index);
+                return lanes_of(list[index], spot, 2U).and_then([&](packed_float4 found) -> std::expected<void, Refusal> {
+                    const auto before = index > 0U ? knots[index - 1U].share : 0.0F;
+                    const bool rising = found.x >= before && found.x <= 1.0F && found.y >= 0.0F && found.y <= 1.0F;
+                    knots[index] = {.share = found.x, .taken = found.y};
+                    return rising ? std::expected<void, Refusal>{} : refused(spot, std::format("is {}, no point from [{}, 0] to [1, 1]", shown(list[index]), written(before)));
+                });
+            };
+            held.curve.count = static_cast<std::uint32_t>(list.count);
+            return list.count < 2U || list.count > knots.size() ? refused(at, std::format("needs 2 to {} points, not {}", knots.size(), shown(value)))
+                                                                : every(std::views::indices(std::size_t{list.count}), knot);
+        };
         return every(pairs(stated), [&](const std::pair<std::string, id>& row) {
             const auto& [key, value] = row;
             const auto at = joined(place, key);
@@ -347,6 +363,7 @@ struct Reader {
                    : key == "most"     ? real(value, at, held.most)
                    : key == "octaves"  ? count(value, at, held.octaves)
                    : key == "seed"     ? count(value, at, held.seed)
+                   : key == "curve"    ? curve(value, at)
                    : key == "offset"   ? lanes_of(value, at, 3U).transform([&](packed_float4 found) { held.offset = {found.x, found.y, found.z}; })
                                        : refused(at, "is no value of a field");
         });
@@ -664,6 +681,12 @@ struct Writer {
         whole("seed", held.seed);
         real("least", held.least);
         real("most", held.most);
+        add(held.curve.count > 1U, "curve", [&] {
+            return block('[',
+                std::span{held.curve.knots}.first(held.curve.count) | std::views::transform([](const material_knot& knot) static { return std::format("[{}, {}]", written(knot.share), written(knot.taken)); })
+                    | std::ranges::to<std::vector>(),
+                ']', indent + step);
+        });
         return block('{', rows, '}', indent);
     }
 

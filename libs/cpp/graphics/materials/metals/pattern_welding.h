@@ -28,7 +28,7 @@ typedef struct ROLE(substance, 0.08F) material_pattern_welded_steel {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_pattern_weld::operator()(const Surface_state held) const -> Surface_state {
-    const Layer layer = billet(held.stock).bed;
+    const Layer layer = billet.bed(restored(billet, held.stock), Gradings::of());
     const bool taken = (layer.index & 1) != 0;
     const Dual<2> beyond = along(layer.contact, held.stock) * (taken ? -1.0F : 1.0F);
     const Dual<2> bitten = mix(Dual<2>(0.5F), coverage(beyond, undercut), layer.resolved);

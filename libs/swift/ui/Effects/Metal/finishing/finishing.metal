@@ -31,15 +31,16 @@ struct Gain_view {
 };
 
 struct Leak_view {
-    metal_light_leak_parameters record;
+    Light_leak record;
 
     auto operator()(const Site at) const -> half4 {
         const auto exposed = [&] {
             const float2 extent = at.extent();
             const float4 source = at.linear(at.color);
-            return at.shown(float4(source.rgb + at.linear(at.colors[0]).rgb * (leaked_light(at.uv(), extent.x / extent.y, record) * source.a), source.a));
+            const Light_leak leak = with<&Light_leak::color>(record, metal::packed_float3(at.linear(at.colors[0]).rgb));
+            return at.shown(float4(source.rgb + source.a * leak(at.uv(), extent.x / extent.y), source.a));
         };
-        return record.exposure > 0.0F && record.lobes > 0U ? exposed() : at.color;
+        return record.exposure > 0.0F && record.openings > 0U ? exposed() : at.color;
     }
 };
 

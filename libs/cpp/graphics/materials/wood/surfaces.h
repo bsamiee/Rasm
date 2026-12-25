@@ -47,6 +47,7 @@ typedef struct material_greying {
     float erosion PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth washed out of the softest wood, the grain standing up as ridges") USUAL(0.0F, 0.002F);
     float opening PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Depth of a check over its width") USUAL(1.0F, 10.0F);
     float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Width of a place the weather reached more or less") USUAL(0.02F, 1.0F);
+    float patch_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Length of such a place along the stem over its width") USUAL(1.0F, 10.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the weather between those places, soft wood taking more of it");
 } material_greying;
 
@@ -54,7 +55,7 @@ typedef struct material_oiling {
     packed_float3 tint COLOR("Color light keeps on one pass through the oil in wood of half its volume, linear Rec.709");
     packed_float3 filler COLOR("Color of the lime, wax or stain rubbed into the pores");
     float filling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of the pores it fills");
-    float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollow volume the oil fills");
+    float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollow volume the oil fills, the walls of an open pore drinking first");
     float deepening PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Extra absorption of hollow wood once oil stops it from scattering") USUAL(0.3F, 1.5F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the skin rubbed oil leaves") USUAL(0.2F, 0.5F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it reflects in a second, wider lobe") USUAL(0.4F, 0.9F);
@@ -112,9 +113,9 @@ PRESET material_charring material_charring_alligator = {.color = {0.012F, 0.0115
     .depth = 0.0012F, .degree = 1.0F, .crown = 0.0011F, .reach = 0.004F};
 PRESET material_charring material_charring_brushed = {.color = {0.014F, 0.013F, 0.0125F}, .roughness = 0.6F, .depth = 0.0009F, .degree = 0.82F};
 PRESET material_greying material_greying_silver MEANING("Color of spruce after a year outdoors, Maderas 19(2) 2017") = {.color = {0.239F, 0.217F, 0.193F}, .roughness = 0.82F, .mildew = {0.045F, 0.043F, 0.040F}, .mildew_share = 0.3F,
-    .checks = {.pitch = 0.05F, .height = 0.019F, .width = 0.0009F, .spread = 1.0F}, .degree = 0.94F, .erosion = 0.0007F, .opening = 4.0F, .patch = 0.08F, .unevenness = 0.35F};
+    .checks = {.pitch = 0.05F, .height = 0.019F, .width = 0.0009F, .spread = 1.0F}, .degree = 0.94F, .erosion = 0.0007F, .opening = 4.0F, .patch = 0.08F, .patch_length = 4.0F, .unevenness = 0.35F};
 PRESET material_greying material_greying_fresh MEANING("Color of larch after a year outdoors, Maderas 19(2) 2017") = {.color = {0.197F, 0.172F, 0.155F}, .roughness = 0.7F, .mildew = {0.06F, 0.05F, 0.04F}, .mildew_share = 0.05F,
-    .checks = {.pitch = 0.1F, .height = 0.018F, .width = 0.0005F, .spread = 1.0F}, .degree = 0.35F, .erosion = 0.00018F, .opening = 4.0F, .patch = 0.12F, .unevenness = 0.4F};
+    .checks = {.pitch = 0.1F, .height = 0.018F, .width = 0.0005F, .spread = 1.0F}, .degree = 0.35F, .erosion = 0.00018F, .opening = 4.0F, .patch = 0.12F, .patch_length = 4.0F, .unevenness = 0.4F};
 PRESET material_oiling material_oiling_linseed = {.tint = {0.97F, 0.86F, 0.66F}, .uptake = 0.8F, .deepening = 1.2F, .roughness = 0.34F, .haze = 0.75F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_hardwax = {.tint = {0.99F, 0.94F, 0.83F}, .uptake = 0.55F, .deepening = 0.9F, .roughness = 0.4F, .haze = 0.83F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_limed = {.tint = {1.0F, 0.98F, 0.94F}, .filler = {0.72F, 0.70F, 0.66F}, .filling = 0.7F, .uptake = 0.35F, .deepening = 0.5F, .roughness = 0.45F, .haze = 0.83F, .haze_spread = 1.0F};
@@ -190,7 +191,7 @@ static inline auto charred(const material_charring burn, const Grown wood, const
 static inline auto greyed(const material_greying weather, const Grown wood, const uint field) -> Grown {
     const Grain_point at = wood.grain;
     const Dual<2> soft = wood.softness();
-    const float cloud = weather.unevenness * gradient_noise(branch(field, 1U)).scaled(float3(0.25F, 1.0F, 1.0F) / weather.patch)(at.location().point).value / noise_deviation;
+    const float cloud = weather.unevenness * gradient_noise(branch(field, 1U)).scaled(float3(1.0F / weather.patch_length, 1.0F, 1.0F) / weather.patch)(at.location().point).value / noise_deviation;
     const float reached = metal::saturate(weather.degree * (1.0F + cloud + weather.unevenness * (soft.value - 0.5F)));
     const Opening check = rays_cut(weather.checks, at, branch(field, 2U));
     const float open = metal::saturate(check.share);
@@ -201,7 +202,7 @@ static inline auto greyed(const material_greying weather, const Grown wood, cons
 }
 
 static inline auto oiled(const material_oiling oil, const Grown wood) -> Grown {
-    const float soaked = oil.uptake * (1.0F - wood.solid);
+    const float soaked = oil.uptake * metal::mix(1.0F - wood.solid, 1.0F, wood.pore.share);
     const float skinned = oil.uptake * (1.0F - wood.pore.share);
     const auto held = wood.state.surface;
     const float3 deepened = deep_reflectance(absorption_ratio(held.base.rgb) * (1.0F + oil.deepening * soaked), float3(1.0F)) * metal::powr(float3(oil.tint), 2.0F * soaked);

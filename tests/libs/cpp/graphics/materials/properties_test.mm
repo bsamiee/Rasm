@@ -56,10 +56,12 @@ constexpr Region first_square{.texel = 0x1p-9F, .width = 32U, .height = 32U};
 constexpr Region first_tile{.texel = 0x1p-9F, .width = 32U, .height = 32U, .overlap = 0x1p-6F, .tiles = true};
 
 constexpr Relief_weathering rates{
-    .domain = {}, .drift = {0.0F, 1.0F}, .rain = 0.002F, .evaporation = 1.0F, .fall = 0.002F, .repose = 0.6F, .strength = 1.5F, .mobility = 0.8F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 40.0F
+    .domain = {}, .drift = {0.0F, 1.0F}, .steps = 16U, .rain = 0.002F, .evaporation = 1.0F, .fall = 0.002F, .repose = 0.6F, .strength = 1.5F, .mobility = 0.8F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 40.0F
 };
 
-constexpr material_environment weather{.weathering = &rates, .weathering_steps = 16U, .sky_radius = 0.05F, .curvature_radius = 0.005F, .sky_slices = 8U, .sky_steps = 16U};
+constexpr Relief_exposure sky{.domain = {}, .radius = 0.05F, .slices = 8U, .steps = 16U};
+
+constexpr material_environment weather{.passes = {.exposure = &sky, .weathering = &rates, .finest = 0.005F}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

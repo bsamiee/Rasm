@@ -246,6 +246,17 @@ static inline auto pixel_offset(const uint2 position, const float2 extent) -> fl
 
 static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }
 
+// --- [CHOICES]
+
+template <auto First, auto... Rest, typename Code, typename Then>
+[[gnu::always_inline]] static inline auto chosen(const Code code, const Then then) {
+    if constexpr (sizeof...(Rest) == 0) {
+        return then(metal::integral_constant<decltype(First), First>{});
+    } else {
+        return code == First ? then(metal::integral_constant<decltype(First), First>{}) : chosen<Rest...>(code, then);
+    }
+}
+
 // --- [ITERATION]
 
 template <uint Most>

@@ -9,6 +9,8 @@
 
 enum { present_most_sections = 256, present_most_samples = 32 };
 
+enum { present_constant_alpha };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Present_half_plane {
@@ -54,14 +56,9 @@ typedef struct World_position_parameters {
     metal_packed_float4x4 axes;
 } World_position_parameters;
 
-typedef struct Depth_meters {
-    float meters;
-} Depth_meters;
-
 static_assert(sizeof(Present_half_plane) == 16U && alignof(Present_half_plane) == 4U);
 static_assert(sizeof(Present_uniforms) == 80U && alignof(Present_uniforms) == 4U);
 static_assert(sizeof(Present_color) == 32U && alignof(Present_color) == 4U);
 static_assert(sizeof(Present_projected_uniforms) == 316U && alignof(Present_projected_uniforms) == 4U);
 static_assert(__builtin_offsetof(Present_projected_uniforms, presentation) == sizeof(Present_projected_uniforms) - sizeof(Present_uniforms));
 static_assert(sizeof(World_position_parameters) == 216U && alignof(World_position_parameters) == 4U);
-static_assert(sizeof(Depth_meters) == 4U && alignof(Depth_meters) == 4U);

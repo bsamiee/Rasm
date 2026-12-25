@@ -15,6 +15,7 @@ enum { material_vein_generations = 5, material_fleck_kinds = 2, material_fleck_l
 
 typedef struct ROLE(substance, 0.3F) material_ground {
     material_layering foliation MEANING("Layers that carry the impurity");
+    material_variation grading MEANING("Change of the impurity from layer to layer");
     material_constituent matrix MEANING("Mineral of the body");
     material_constituent impurity MEANING("Mineral dispersed in it");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the impurity");
@@ -41,6 +42,8 @@ typedef struct ROLE(finish, 0.3F) material_flecks {
     float elongation PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Breadth over length");
     float shell PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the breadth the wall takes, 1 for a solid fleck");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Wander of the outline over the length");
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Frayed outline at 0, one that bends in wide sweeps at 1");
+    float ductility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Kinks of the outline sharp at 0 and flowing at 1");
     float grading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length over which the edge fades into the rock");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the host color a fleck hides");
     uint32_t seed MEANING("Draw of the block");
@@ -75,8 +78,10 @@ struct Fleck_cover {
 };
 
 struct Overlay {
-    float4 color = 0.0F;
-    float4 radius = 0.0F;
+    float3 color = 0.0F;
+    float3 path = 0.0F;
+    float hidden = 0.0F;
+    float scattered = 0.0F;
     float conducting = 0.0F;
     float index = 0.0F;
     float gloss = 0.0F;
@@ -85,11 +90,14 @@ struct Overlay {
     Dual<2> rise;
 
     auto over(const material_constituent below, const float share, const float opacity = 1.0F) const -> Overlay {
-        const float colored = (1.0F - color.a) * share * opacity;
+        const float colored = (1.0F - hidden) * share * opacity;
+        const float turned = colored * below.scattering;
         const float glossed = (1.0F - covered) * share;
         const float squared = below.roughness * below.roughness;
-        return {.color = color + colored * float4(below.color.rgb * kept, 1.0F),
-            .radius = radius + colored * below.radius.a * float4(below.radius.rgb, 1.0F),
+        return {.color = color + colored * float3(below.color) * kept,
+            .path = path + turned * float3(below.free_path),
+            .hidden = hidden + colored,
+            .scattered = scattered + turned,
             .conducting = conducting + colored * below.metalness,
             .index = index + glossed * below.ior,
             .gloss = gloss + glossed * squared * squared,
@@ -98,14 +106,15 @@ struct Overlay {
             .rise = rise};
     }
 
-    auto open() const -> bool { return metal::min(color.a, covered) < 1.0F - least_share; }
+    auto open() const -> bool { return metal::min(hidden, covered) < 1.0F - least_share; }
 
     auto constituent() const -> material_constituent {
-        return {.color = color / color.a,
-            .radius = float4(safe_div(float3(radius.rgb), float3(radius.a)), radius.a / color.a),
+        return {.color = color / hidden,
+            .free_path = safe_div(path, float3(scattered)),
+            .scattering = scattered / hidden,
             .roughness = metal::sqrt(metal::sqrt(gloss / covered)),
             .ior = index / covered,
-            .metalness = conducting / color.a,
+            .metalness = conducting / hidden,
             .relief = 0.0F};
     }
 };
@@ -114,7 +123,7 @@ struct Overlay {
 
 inline auto material_ground::mineral(const Surface_location at, const uint element, const float strain) const -> material_constituent {
     enum Stream : uint { clouds = 1U, crystals };
-    const Layered layers = foliation(at);
+    const Layered layers = foliation(restored(foliation, at), Gradings::of(), Gradings::of(grading));
     const float blur = at.footprint();
     const Unevenness cloudy = wander<5U>(layers.point.position() / float3(stretch, 1.0F, stretch), cloud, brownian, 1.0F, blur, branch(seed, clouds)).uneven(0);
     const float own = normal_quantile(unit_draws(pcg(uint4(element, seed, 0U, 0U))).x);
@@ -129,7 +138,6 @@ inline auto material_ground::operator()(const Surface_state held) const -> Surfa
 
 inline auto material_flecks::cover(const Surface_location at) const -> float {
     constexpr uint outlines = 2U;
-    constexpr float outline = 0.7F;
     const float hollow = 1.0F - shell;
     const float filled_share = (1.0F - hollow * hollow * hollow) * elongation * elongation;
     const auto painted = [&](const Fleck_cover held, const Strewn<3> fleck) {
@@ -140,7 +148,7 @@ inline auto material_flecks::cover(const Surface_location at) const -> float {
     };
     const auto merged = [&](const Fleck_cover held, const Fleck_cover placed, const Strewn_level level) {
         const auto outlined = [&] {
-            const float ragged = raggedness > 0.0F ? raggedness * level.size * metal::clamp(wander<4U>(at.point, level.size, outline, outline, at.footprint(), branch(seed, outlines)).shift.x, -0.5F, 0.5F) : 0.0F;
+            const float ragged = raggedness > 0.0F ? raggedness * level.size * metal::clamp(wander<4U>(at.point, level.size, hurst, ductility, at.footprint(), branch(seed, outlines)).shift.x, -0.5F, 0.5F) : 0.0F;
             return coverage(placed.edge + ragged, grading * level.size).value;
         };
         const float seen = placed.edge.value < level.size ? outlined() : 0.0F;
@@ -186,7 +194,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
         return flecked.over(ground.mineral(at.stock, at.element, at.strain), 1.0F);
     };
     const Overlay whole = rock.above.open() ? grounded() : rock.above;
-    const uint kind = uint(rock.above.color.a > 0.5F);
+    const uint kind = uint(rock.above.hidden > 0.5F);
     return sawn.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(whole.constituent(), held.surface), kind).raised(whole.rise) >> finish;
 }
 
@@ -194,10 +202,10 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-#define CALCITE(red, green, blue) {.color = {red, green, blue, 1.0F}, .radius = {4.6e-4F, 3.8e-4F, 3.3e-4F, 1.0F}, .ior = 1.6F}
-#define CLOUDED(red, green, blue) {.color = {red, green, blue, 1.0F}, .radius = {1.5e-4F, 1.5e-4F, 1.5e-4F, 1.0F}, .roughness = 0.03F, .ior = 1.6F}
-#define STAINED(red, green, blue) {.color = {red, green, blue, 1.0F}, .radius = {2.0e-4F, 1.2e-4F, 0.6e-4F, 1.0F}, .roughness = 0.03F, .ior = 1.6F}
-#define DENSE(red, green, blue) {.color = {red, green, blue, 1.0F}, .roughness = 0.03F, .ior = 1.57F}
+#define CALCITE(red, green, blue) {.color = {red, green, blue}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F}
+#define CLOUDED(red, green, blue) {.color = {red, green, blue}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}
+#define STAINED(red, green, blue) {.color = {red, green, blue}, .free_path = {2.0e-4F, 1.2e-4F, 0.6e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}
+#define DENSE(red, green, blue) {.color = {red, green, blue}, .roughness = 0.03F, .ior = 1.57F}
 #define BRITTLE(stray, wavelength) .walls = {.amplitude = stray, .reach = wavelength, .hurst = 0.8F, .ductility = 0.3F}
 #define DUCTILE(stray, wavelength) .walls = {.amplitude = stray, .reach = wavelength, .hurst = 0.85F, .ductility = 0.9F}
 #define STRIKING(apart, length, heading, tilt) .across = apart, .along = length, .down = 0.85F * (length), .attitude = {.strike = heading, .lean = tilt}
@@ -208,7 +216,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
 #define SEAMED(width, variation) .margin_width = width, .margin_spread = variation
 #define ALTERED(red, green, blue, strength, distance) .alteration = {red, green, blue, strength}, .alteration_reach = distance, .alteration_spread = 0.95F
 #define BANDED(width, contrast) .band = width, .banding = contrast
-#define FOLIATED(strike, layer, deviation) .foliation = {.laminae = {.contrast = {deviation, 0.0F, 0.0F, 0.0F}, .coherence = {0.3F, 0.0F, 0.0F, 0.0F}, .thickness = layer, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F, .azimuth = (strike) + 1.5708F}
+#define FOLIATED(strike, layer, deviation) .foliation = {.laminae = {.thickness = layer, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F, .azimuth = (strike) + 1.5708F}, .grading = {.contrast = deviation, .coherence = 0.3F}
 #define FLOWED(heading, rise, length, distance, breadth, travel) .flow = {.folds = {{.amplitude = rise, .wavelength = length, .hinge = 1.5F * (length), .persistence = length, .roughness = 0.35F, .octaves = 2U}}, .shear = {.spacing = distance, .width = breadth, .spread = 0.4F, .strain = travel, .scatter = 0.8F}, .attitude = {.strike = heading, .lean = 0.3F}, .seed = 1U}
 #define POLISHED .slabs = {.kerf = 0.024F}, .finish = {.roughness = 0.08F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 #define CLOUDY(contrast, size, length) .clouding = contrast, .cloud = size, .stretch = length
@@ -223,8 +231,8 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
 PRESET material_veined material_veined_carrara = {
     POLISHED, FLOWED(0.95F, 0.03F, 0.45F, 0.3F, 0.1F, 1.7F),
     .ground = {FOLIATED(0.95F, 0.004F, 0.5F), .matrix = CALCITE(0.78F, 0.775F, 0.76F), .impurity = CLOUDED(0.19F, 0.2F, 0.22F), .share = 0.11F, CLOUDY(0.9F, 0.6F, 2.0F), .straining = 0.6F, .grain = 0.0007F, .sparkle = 0.05F, .seed = 2U},
-    .flecks = {{.body = CLOUDED(0.2F, 0.21F, 0.23F), .share = 0.03F, .size = 0.008F, .least = 0.3F, .levels = 3U, .elongation = 0.45F, .shell = 1.0F, .raggedness = 0.8F, .grading = 0.5F, .opacity = 0.6F, .seed = 3U},
-        {.body = STAINED(0.62F, 0.46F, 0.2F), .share = 0.0006F, .size = 0.003F, .least = 0.4F, .levels = 1U, .elongation = 0.7F, .shell = 1.0F, .raggedness = 0.6F, .grading = 0.4F, .opacity = 0.7F, .seed = 4U}},
+    .flecks = {{.body = CLOUDED(0.2F, 0.21F, 0.23F), .share = 0.03F, .size = 0.008F, .least = 0.3F, .levels = 3U, .elongation = 0.45F, .shell = 1.0F, .raggedness = 0.8F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.5F, .opacity = 0.6F, .seed = 3U},
+        {.body = STAINED(0.62F, 0.46F, 0.2F), .share = 0.0006F, .size = 0.003F, .least = 0.4F, .levels = 1U, .elongation = 0.7F, .shell = 1.0F, .raggedness = 0.6F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.4F, .opacity = 0.7F, .seed = 4U}},
     .veins = {{.fractures = {LINED(CLOUDED(0.36F, 0.37F, 0.4F), CLOUDED(0.2F, 0.21F, 0.23F), 0.4F, BANDED(0.0008F, 0.4F), SEAMED(0.0002F, 0.95F), ALTERED(0.55F, 0.57F, 0.61F, 0.7F, 0.002F), .batter = 1.0F),
                   DUCTILE(0.007F, 0.06F), STRIKING(0.11F, 0.36F, 0.95F, 0.3F), DIVIDED(12U, 0.45F), OPENED(0.34F, 0.0022F, 0.7F), ZONED(0.3F, 1.5F), .bias = 0.5F, .rounding = 0.04F, .seed = 6U}, .carried = 1U},
         {.fractures = {LINED(CLOUDED(0.33F, 0.34F, 0.37F), CLOUDED(0.17F, 0.18F, 0.2F), 0.45F, BANDED(0.0015F, 0.6F), SEAMED(0.0003F, 1.1F), ALTERED(0.5F, 0.51F, 0.55F, 0.75F, 0.006F), .batter = 1.0F, .feathering = 0.6F),
@@ -272,8 +280,8 @@ PRESET material_veined material_veined_arabescato = {
 PRESET material_veined material_veined_nero_marquina = {
     POLISHED,
     .ground = {FOLIATED(0.2F, 0.01F, 0.3F), .matrix = DENSE(0.016F, 0.016F, 0.017F), .impurity = DENSE(0.12F, 0.12F, 0.12F), .share = 0.12F, CLOUDY(1.2F, 0.10F, 1.3F), .grain = 0.0012F, .sparkle = 0.12F, .seed = 2U},
-    .flecks = {{.body = CLOUDED(0.5F, 0.49F, 0.47F), .share = 0.05F, .size = 0.030F, .least = 0.3F, .levels = 3U, .elongation = 0.5F, .shell = 0.35F, .raggedness = 0.25F, .grading = 0.08F, .opacity = 0.8F, .seed = 4U},
-        {.body = CLOUDED(0.24F, 0.24F, 0.24F), .share = 0.10F, .size = 0.012F, .least = 0.3F, .levels = 3U, .elongation = 0.35F, .shell = 1.0F, .raggedness = 0.5F, .grading = 0.3F, .opacity = 0.55F, .seed = 3U}},
+    .flecks = {{.body = CLOUDED(0.5F, 0.49F, 0.47F), .share = 0.05F, .size = 0.030F, .least = 0.3F, .levels = 3U, .elongation = 0.5F, .shell = 0.35F, .raggedness = 0.25F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.08F, .opacity = 0.8F, .seed = 4U},
+        {.body = CLOUDED(0.24F, 0.24F, 0.24F), .share = 0.10F, .size = 0.012F, .least = 0.3F, .levels = 3U, .elongation = 0.35F, .shell = 1.0F, .raggedness = 0.5F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.3F, .opacity = 0.55F, .seed = 3U}},
     .veins = {{.fractures = {LINED(CLOUDED(0.3F, 0.3F, 0.31F), DENSE(0.1F, 0.1F, 0.1F), 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F),
                   BRITTLE(0.012F, 0.15F), STRIKING(0.10F, 0.8F, 1.45F, 0.2F), CROSSING(3U, 0.25F), OPENED(0.2F, 0.0012F, 0.8F), ZONED(0.5F, 0.5F), .seed = 5U}},
         {.fractures = {LINED(CLOUDED(0.42F, 0.42F, 0.43F), DENSE(0.12F, 0.12F, 0.12F), 0.9F, BANDED(0.001F, 0.6F), .batter = 0.5F),
@@ -317,7 +325,7 @@ PRESET material_veined material_veined_emperador = {
 
 PRESET material_veined material_veined_verde_guatemala = {
     POLISHED,
-    .ground = {FOLIATED(2.0F, 0.01F, 0.5F), .matrix = {.color = {0.024F, 0.062F, 0.032F, 1.0F}, .radius = {1.0e-4F, 2.0e-4F, 1.0e-4F, 0.4F}, .ior = 1.56F}, .impurity = DENSE(0.009F, 0.02F, 0.011F), .share = 0.4F, CLOUDY(1.35F, 0.3F, 1.8F), .variety = 0.45F, .grain = 0.0009F, .sparkle = 0.06F, .seed = 2U},
+    .ground = {FOLIATED(-4.2831853F, 0.01F, 0.5F), .matrix = {.color = {0.024F, 0.062F, 0.032F}, .free_path = {1.0e-4F, 2.0e-4F, 1.0e-4F}, .scattering = 0.4F, .ior = 1.56F}, .impurity = DENSE(0.009F, 0.02F, 0.011F), .share = 0.4F, CLOUDY(1.35F, 0.3F, 1.8F), .variety = 0.45F, .grain = 0.0009F, .sparkle = 0.06F, .seed = 2U},
     .veins = {{.fractures = {LINED(CLOUDED(0.06F, 0.14F, 0.065F), DENSE(0.012F, 0.024F, 0.013F), 0.7F, BANDED(0.001F, 0.7F), .clarity = 0.006F, .batter = 0.7F),
                   BRITTLE(0.015F, 0.3F), STRIKING(0.2F, 1.1F, 1.7F, 0.9F), CROSSING(2U, 0.45F), OPENED(0.36F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 15U}},
         {.fractures = {CORED(CLOUDED(0.07F, 0.16F, 0.075F), CLOUDED(0.2F, 0.32F, 0.18F), DENSE(0.012F, 0.024F, 0.013F), 0.8F, 0.35F, BANDED(0.0015F, 0.8F), SEAMED(0.0007F, 0.95F), .clarity = 0.015F, .batter = 0.9F, .feathering = 0.8F),

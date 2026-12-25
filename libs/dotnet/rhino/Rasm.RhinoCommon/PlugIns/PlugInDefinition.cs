@@ -122,6 +122,7 @@ public sealed record PlugInDefinition {
     public Seq<OutputFolder> AssemblyFolders { get; init; }
     public Seq<CommandDefinition> Commands { get; init; }
     public Seq<HostView> Views { get; init; }
+    public Seq<Registration> Registered { get; init; }
     public Option<RuiFile> Toolbars { get; init; }
     public Option<DisplayModeSpec> Modes { get; init; }
     public Seq<RhinoTheme> Themes { get; init; }
@@ -154,12 +155,12 @@ public sealed record PlugInDefinition {
                    .Bind(baseFolder => FolderPath.From(Path.Join([baseFolder.To(), .. segments.Map(static segment => segment.To())]))),
            }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
-           from scanned in Registrations.Register(plugIn, registered)
+           from scanned in Registrations.Register(plugIn, registered + Registered)
            from endpoints in ComputeEndpoint.Register(Endpoints)
            from commands in CommandDefinition.Register(session, plugIn, Commands)
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
            from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()
-           from effects in when(registered.Exists(static registration => registration is Registration.Scan { Scanner: var scanner } && scanner == Scanner.Effects), EffectList.Following).As()
+           from effects in when((registered + Registered).Exists(static registration => registration is Registration.Scan { Scanner: var scanner } && scanner == Scanner.Effects), EffectList.Following).As()
            from modes in Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
            from scheme in Scheme.Active

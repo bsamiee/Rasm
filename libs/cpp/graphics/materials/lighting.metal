@@ -30,76 +30,65 @@ constexpr constant float shortest_step = 0x1p-18F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Body {
-    Medium medium;
-    float asymmetry;
-    bool diffusing;
-
-    static auto of(const Scattering_body body, const bool diffusing) -> Body { return {extinguishing(body.extinction, body.albedo), body.asymmetry, diffusing}; }
-
-    auto scatters() const -> bool { return metal::any(medium.scattering > 0.0F); }
-};
-
-struct Path {
-    float3 origin;
-    float3 direction;
-    float3 throughput;
-    float3 radiance;
-    float3 entry;
-    float density;
-    float crossed;
-    float strength;
-    Body body;
-    uint bounce;
-    uint walked;
-    bool alive;
-};
-
 struct Patch {
     Tangent_plane plane;
     float3 point;
     float2 place;
     float extent;
+    float radius = 0.0F;
 };
 
 struct Shading_point {
     Lit_texel texel;
-    float3 point;
-    float extent;
+    Patch patch;
 
-    auto lifted(const float3 direction) const -> float3 { return ::shading::lifted(point, metal::copysign(1.0F, metal::dot(direction, texel.outward)) * texel.outward, shortest_step * extent); }
+    auto strand() const -> bool { return patch.radius > 0.0F; }
+
+    auto agrees(const float3 direction) const -> bool { return strand() || texel.agrees(direction); }
+
+    auto lifted(const float3 direction) const -> float3 {
+        const float3 across = direction - metal::dot(direction, patch.plane.across) * patch.plane.across;
+        const float chord = metal::max(-2.0F * safe_div(metal::dot(across, texel.outward), metal::length_squared(across)), 0.0F) * float(strand());
+        const float3 outward = texel.outward + chord * across;
+        return ::shading::lifted(patch.point + chord * patch.radius * direction, metal::copysign(1.0F, metal::dot(direction, outward)) * outward, shortest_step * patch.extent);
+    }
 };
 
 struct Leaving {
-    Lit_texel from;
+    Shading_point from;
     Sampled next;
     bool emerging;
 
-    auto outside() const -> bool { return metal::dot(next.direction, from.outward) > 0.0F; }
+    auto outside() const -> bool { return from.strand() || metal::dot(next.direction, from.texel.outward) > 0.0F; }
 
-    auto straight() const -> bool { return from.pane() && !outside(); }
+    auto straight() const -> bool { return from.texel.pane() && !outside(); }
 
     auto throughput() const -> float3 { return float(next.enters || from.agrees(next.direction)) * next.throughput; }
 
     auto direction(const float3 travelled) const -> float3 {
-        const float risen = float(next.enters) * metal::max(metal::dot(next.direction, from.outward), 0.0F);
-        return metal::select(next.direction - 2.0F * risen * from.outward, travelled, straight());
+        const float risen = float(next.enters) * metal::max(metal::dot(next.direction, from.texel.outward), 0.0F);
+        return metal::select(next.direction - 2.0F * risen * from.texel.outward, travelled, straight());
     }
 
-    auto body(const Body held) const -> Body {
-        const Base base{from.surface, from.frame};
-        const bool passes = !outside() && from.surface.thin_wall < 0.5F;
-        const auto beyond = [&] { return passes && from.front && !emerging ? Body::of(base.glass(), false) : passes || emerging ? Body{} : held; };
-        return next.enters ? Body::of(base.flesh(), true) : beyond();
+    auto surrounded(const material_path path) const -> material_path {
+        const metal_surface_properties surface = from.texel.surface;
+        const Base base{surface, from.texel.frame};
+        const bool passes = !outside() && surface.thin_wall < 0.5F;
+        const bool open = !next.enters && (emerging || (passes && !from.texel.front));
+        const auto within = [&](const Scattering_body body) {
+            const Medium medium = extinguishing(body.extinction, body.albedo);
+            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, medium.absorption, medium.scattering, body.asymmetry);
+        };
+        const bool bounded = next.enters || (passes && !open);
+        return open ? within({}) : bounded ? within(next.enters ? base.flesh() : base.glass()) : path;
     }
 };
 
 using Ray_hit = metal::raytracing::intersection_result<metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data>;
 
 struct Flight {
-    Path path;
+    material_path path;
     Ray_hit hit;
-    bool scattered;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -156,19 +145,23 @@ auto strand_patch(const device material_part& part, const uint segment, const fl
         .point = center + radius * frame[2],
         .place = along([](const device material_strand_point& at) { return float2(at.place); }),
         .extent = metal::length(center) + radius,
+        .radius = radius,
     };
 }
 
 auto shaded_by(const device material_part& part, const Patch patch, const float3 toward) -> Shading_point {
-    return {Lit_texel::facing(texel_at(part, patch.place, metal::make_integer_sequence<uint, shaded_rows>{}), patch.plane, toward), patch.point, patch.extent};
+    return {Lit_texel::facing(texel_at(part, patch.place, metal::make_integer_sequence<uint, shaded_rows>{}), patch.plane, toward), patch};
 }
+
+auto medium_around(const material_path path) -> Medium { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
+
+auto holds(const material_path path, const material_path_state state) -> bool { return (path.state & state) != 0U; }
 
 // --- [LAYERS]
 
+template <typename Response>
 struct Lit_surface {
-    decltype(viewed(layered(metal_surface_properties{}, metal::float3x3(1.0F), metal::float3x3(1.0F)), Passage{})) response;
-
-    [[gnu::noinline]] static auto seen(const Lit_texel at, const Passage passage) -> Lit_surface { return {viewed(layered(at.surface, at.frame, at.coat_frame), passage)}; }
+    Response response;
 
     [[gnu::noinline]] auto scattered(const float3 light) const thread -> Scattered { return response.evaluate(light); }
 
@@ -176,6 +169,16 @@ struct Lit_surface {
         return response.sample(random, [&](const float3 light) { return scattered(light); });
     }
 };
+
+template <typename Response>
+Lit_surface(Response) -> Lit_surface<Response>;
+
+[[gnu::noinline]] auto seen(const Lit_texel at, const Passage passage) { return Lit_surface{viewed(layered(at.surface, at.frame, at.coat_frame), passage)}; }
+
+[[gnu::noinline]] auto seen(const metal_fiber optics, const Shading_point at, const Passage passage) {
+    const float4 color = at.texel.surface.base;
+    return Lit_surface{viewed(Fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward}, passage)};
+}
 
 auto matte() -> metal_surface_properties { return with<&metal_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
 
@@ -220,10 +223,10 @@ struct Scene {
         return open ? shadow.passed : float3(0.0F);
     }
 
-    auto surface(const Ray_hit hit, const Path path, const float3 toward) const -> Shading_point {
+    auto surface(const Ray_hit hit, const material_path path, const float3 toward) const -> Shading_point {
         const device material_part& part = parts[hit.geometry_id];
         const bool strand = hit.type == metal::raytracing::intersection_type::curve;
-        const auto fiber = [&] { return strand_patch(part, hit.primitive_id, hit.curve_parameter, path.origin + hit.distance * path.direction); };
+        const auto fiber = [&] { return strand_patch(part, hit.primitive_id, hit.curve_parameter, float3(path.origin) + hit.distance * float3(path.direction)); };
         return shaded_by(part, strand ? fiber() : triangle_patch(part, hit.primitive_id, hit.triangle_barycentric_coord), toward);
     }
 
@@ -231,33 +234,34 @@ struct Scene {
 
     auto lamps() const -> Lamps { return {lights, metal::min(view->light_count, uint(metal_most_lamps))}; }
 
-    auto limited(const Path path, const float3 light) const -> Path {
-        const float3 carried = path.throughput * light;
+    auto gained(const material_path path, const float3 light) const -> material_path {
+        const float3 carried = float3(path.throughput) * light;
         const float peak = metal::max3(carried.x, carried.y, carried.z);
-        return with<&Path::radiance>(path, path.radiance + (path.bounce > 0U && peak > view->shot.brightest ? carried * (view->shot.brightest / peak) : carried));
+        return with<&material_path::radiance>(path, float3(path.radiance) + (path.bounce > 0U && peak > view->shot.brightest ? carried * (view->shot.brightest / peak) : carried));
     }
 
-    template <typename... Light>
-    auto illuminated(const thread Lit_surface& lit, const Shading_point at, const Light... sources) const -> float3 {
+    template <typename Response, typename... Light>
+    auto illuminated(const thread Lit_surface<Response>& lit, const Shading_point at, const Light... sources) const -> float3 {
         const auto shone = [&](const Light_sample light) {
-            const bool behind_pane = at.texel.pane() && metal::dot(light.direction, at.texel.outward) < 0.0F;
+            const bool behind_pane = !at.strand() && at.texel.pane() && metal::dot(light.direction, at.texel.outward) < 0.0F;
             const auto seen = [&] {
                 const Scattered scattered = lit.scattered(light.direction);
                 const float3 value = scattered.value * light.radiance / (scattered.density + light.density);
                 return metal::any(value > 0.0F) ? value * visible(at.lifted(light.direction), light.direction, light.distance * (1.0F - 0x1p-10F)) : float3(0.0F);
             };
-            return light.density > 0.0F && at.texel.agrees(light.direction) && !behind_pane ? seen() : float3(0.0F);
+            return light.density > 0.0F && at.agrees(light.direction) && !behind_pane ? seen() : float3(0.0F);
         };
         return (... + shone(sources));
     }
 
-    auto arriving(const Path path, const float distance) const -> float3 {
+    auto arriving(const material_path path, const float distance) const -> float3 {
         const bool viewed = path.density == INFINITY;
-        const float3 scattered_at = path.origin - path.crossed * path.direction;
+        const float3 direction(path.direction);
+        const float3 scattered_at = float3(path.origin) - path.crossed * direction;
         const float2 interval(path.crossed, path.crossed + distance);
-        const float3 shone = viewed ? float3(0.0F) : lamps().balanced(scattered_at, path.direction, interval, path.density, path.strength);
+        const float3 shone = viewed ? float3(0.0F) : lamps().balanced(scattered_at, direction, interval, path.density, path.strength);
         const auto open = [&] {
-            const Light_sample sky = Environment{view->environment}.found(scattered_at, path.direction);
+            const Light_sample sky = Environment{view->environment}.found(scattered_at, direction);
             return viewed ? sky.radiance : path.density / (path.density + sky.density) * sky.radiance;
         };
         return distance < INFINITY ? shone : shone + open();
@@ -265,121 +269,133 @@ struct Scene {
 
     // --- [BODIES]
 
-    auto flown(const Path path, const uint key) const -> Flight {
-        const Medium medium = path.body.medium;
+    auto flown(const material_path path, const uint key) const -> Flight {
+        const Medium medium = medium_around(path);
         const float3 extinction = medium.extinction();
+        const bool scatters = metal::any(medium.scattering > 0.0F);
         const float4 random = unit_draws(pcg(uint4(key, 0U, 0U, 0U)));
-        const float3 weight = path.throughput * medium.scattering / metal::max(extinction, FLT_MIN);
+        const float3 weight = float3(path.throughput) * medium.scattering / metal::max(extinction, FLT_MIN);
         const float3 share = safe_div(weight, float3(weight.x + weight.y + weight.z), float3(1.0F / 3.0F));
         const float chosen = random.x < share.x ? extinction.x : random.x < share.x + share.y ? extinction.y : extinction.z;
-        const float free = path.body.scatters() ? -metal::log(random.y) / metal::max(chosen, FLT_MIN) : INFINITY;
+        const float free = scatters ? -metal::log(random.y) / metal::max(chosen, FLT_MIN) : INFINITY;
         const Ray_hit hit = met(path.origin, path.direction, free, key);
         const bool scattered = missed(hit) && free < INFINITY;
         const float3 kept = metal::exp(-extinction * (missed(hit) ? metal::min(free, FLT_MAX) : hit.distance));
-        const float3 passed = scattered ? medium.scattering * kept : kept;
-        const float density = path.body.scatters() ? metal::max(metal::dot(share, scattered ? extinction * kept : kept), FLT_MIN) : 1.0F;
-        const Path reached = with<&Path::throughput>(path, path.throughput * passed / density);
+        const float density = scatters ? metal::max(metal::dot(share, scattered ? extinction * kept : kept), FLT_MIN) : 1.0F;
+        const material_path reached = with<&material_path::throughput>(path, float3(path.throughput) * (scattered ? medium.scattering * kept : kept) / density);
         const auto turned = [&] {
-            const float3 direction = cone_sample(basis(path.direction), forward_cosine(path.body.asymmetry, random.z), random.w);
-            return with<&Path::origin, &Path::direction, &Path::walked>(reached, path.origin + free * path.direction, direction, path.walked + 1U);
+            const float3 direction = cone_sample(basis(path.direction), forward_cosine(path.asymmetry, random.z), random.w);
+            return with<&material_path::origin, &material_path::direction, &material_path::walked, &material_path::state>(
+                reached, float3(path.origin) + free * float3(path.direction), direction, path.walked + 1U, material_path_state(path.state | material_path_state_scattered));
         };
-        return {scattered ? turned() : reached, hit, scattered};
+        const auto landed = [&] {
+            const auto crossed = scatters ? reached : gained(reached, arriving(reached, hit.distance));
+            return missed(hit) ? with<&material_path::state>(crossed, material_path_state_ended) : crossed;
+        };
+        return {scattered ? turned() : landed(), hit};
     }
 
-    auto diffused(const Path path, const uint key) const -> Flight {
-        const Ray_hit near = met(path.origin, path.entry, INFINITY, key);
-        const Ray_hit far = met(path.origin, -path.entry, INFINITY, key);
-        const auto depth = [&](const Ray_hit hit) { return path.body.medium.extinction() * (missed(hit) ? FLT_MAX : hit.distance); };
-        const Slab slab = Slab::holding(Diffusion::through(path.body.medium, path.body.asymmetry), {depth(near), depth(far), 1.0F, 1.0F});
-        const float3 front = missed(near) ? float3(0.0F) : path.throughput * slab.above;
-        const float3 back = missed(far) ? float3(0.0F) : path.throughput * slab.below;
+    auto diffused(const material_path path, const uint key) const -> Flight {
+        const float3 entry(path.entry);
+        const Medium medium = medium_around(path);
+        const Ray_hit near = met(path.origin, entry, INFINITY, key);
+        const Ray_hit far = met(path.origin, -entry, INFINITY, key);
+        const auto depth = [&](const Ray_hit hit) { return medium.extinction() * (missed(hit) ? FLT_MAX : hit.distance); };
+        const Slab slab = Slab::holding(Diffusion::through(medium, float3(path.asymmetry)), {depth(near), depth(far), 1.0F, 1.0F});
+        const float3 front = missed(near) ? float3(0.0F) : float3(path.throughput) * slab.above;
+        const float3 back = missed(far) ? float3(0.0F) : float3(path.throughput) * slab.below;
         const float2 weight(rec709_luma(front), rec709_luma(back));
         const float portion = safe_div(weight.x, weight.x + weight.y, 1.0F);
         const bool returned = unit_draws(pcg(uint4(key, 0U, 0U, 0U))).x < portion;
-        const float3 throughput = returned ? front / metal::max(portion, FLT_MIN) : back / (1.0F - portion);
-        return {with<&Path::direction, &Path::throughput, &Path::alive>(path, returned ? path.entry : -path.entry, throughput, weight.x + weight.y > 0.0F), returned ? near : far, false};
-    }
-
-    auto travelled(const Path path, const uint key) const -> Flight {
-        const uint left = metal::max(metal::subsat(view->shot.scatterings, path.walked), 1U);
-        const auto step = [&](const uint index, const Flight held) { return flown(held.path, pcg(uint3(key, index, 2U)).x); };
-        const Flight walked = fold(Steps<material_most_scatterings>(left), Flight{path, {}, true}, step, [](const Flight held) { return held.scattered; });
-        return walked.scattered ? diffused(walked.path, key) : walked;
+        const auto state = weight.x + weight.y > 0.0F ? material_path_state(path.state & ~material_path_state_scattered) : material_path_state_ended;
+        return {with<&material_path::direction, &material_path::throughput, &material_path::state>(
+                    path, returned ? entry : -entry, returned ? front / metal::max(portion, FLT_MIN) : back / (1.0F - portion), state),
+            returned ? near : far};
     }
 
     // --- [SURFACES]
 
-    template <typename Draws, typename Record>
-    auto shaded(const Path path, const Ray_hit hit, const Draws draws, const Record record) const -> Path {
-        const bool emerging = path.body.diffusing;
-        const Shading_point at = surface(hit, path, float(!emerging) * -path.direction);
-        const Lit_texel texel = emerging ? with<&Lit_texel::surface, &Lit_texel::variance>(at.texel, matte(), 0.0F) : at.texel;
-        path.bounce == 0U ? record(at) : void();
-        const uint first = 3U * path.bounce + 1U;
-        const float4 choice = draws(first);
-        const float4 placed = draws(first + 1U);
-        const float4 drawn = draws(first + 2U);
-        const Passage passage = texel.passage(emerging ? texel.frame[2] : -path.direction, view->shot.exterior_ior);
-        const Lit_surface lit = Lit_surface::seen(texel, with<&Passage::spectrum>(passage, wavelength_bundle(choice.x, 0.0F)));
-        const Lamps::Choice lamp = lamps().sample(at.point, float3(placed.zw, drawn.w));
-        const float3 direct = illuminated(lit, {texel, at.point, at.extent}, Environment{view->environment}.sample(at.point, placed.xy), lamp.light);
+    template <typename Response>
+    auto left(const thread Lit_surface<Response>& lit, const material_path path, const Shading_point at, const bool emerging, const float distance, const metal::float3x4 random) const -> material_path {
+        const Lamps::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
+        const float3 direct = illuminated(lit, at, Environment{view->environment}.sample(at.patch.point, random[1].xy), lamp.light);
         const float3 emitted = safe_div(lit.response.emitted(), float3(view->shot.white_luminance));
-
-        const Leaving leaving{texel, lit.sample(drawn.xyz), emerging};
+        const Leaving leaving{at, lit.sample(random[2].xyz), emerging};
         const float3 direction = leaving.direction(path.direction);
-        const float3 kept = path.throughput * leaving.throughput();
+        const float3 kept = float3(path.throughput) * leaving.throughput();
         const float strongest = metal::max3(kept.x, kept.y, kept.z);
         const float survival = metal::max(metal::min(strongest, 1.0F), float(path.bounce < certain_bounces));
+        const bool straight = leaving.straight();
+        const bool alive = strongest > 0.0F && random[0].y < survival;
+        const material_path body = leaving.surrounded(path);
         return {
             .origin = at.lifted(direction),
+            .density = straight ? path.density : leaving.next.density,
             .direction = direction,
+            .crossed = float(straight) * (path.crossed + distance),
             .throughput = kept / metal::max(survival, FLT_MIN),
-            .radiance = limited(path, direct + emitted).radiance,
-            .entry = texel.outward,
-            .density = leaving.straight() ? path.density : leaving.next.density,
-            .crossed = float(leaving.straight()) * (path.crossed + hit.distance),
-            .strength = leaving.straight() ? path.strength : lamp.strength,
-            .body = leaving.body(path.body),
+            .strength = straight ? path.strength : lamp.strength,
+            .radiance = gained(path, direct + emitted).radiance,
+            .asymmetry = body.asymmetry,
+            .entry = at.texel.outward,
             .bounce = path.bounce + 1U,
+            .absorption = body.absorption,
             .walked = path.walked,
-            .alive = strongest > 0.0F && choice.y < survival,
+            .scattering = body.scattering,
+            .state = material_path_state(uint(alive) * (material_path_state_alive | uint(leaving.next.enters) * material_path_state_buried)),
         };
+    }
+
+    template <typename Draws, typename Record>
+    auto shaded(const material_path path, const Ray_hit hit, const Draws draws, const Record record) const -> material_path {
+        const bool emerging = holds(path, material_path_state_buried);
+        const Shading_point met = surface(hit, path, float(!emerging) * -float3(path.direction));
+        const Shading_point at = emerging ? with<&Shading_point::texel>(met, with<&Lit_texel::surface, &Lit_texel::variance>(met.texel, matte(), 0.0F)) : met;
+        path.bounce == 0U ? record(at) : void();
+        const uint first = 3U * path.bounce + 1U;
+        const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
+        const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->shot.exterior_ior);
+        const auto strand = [&] { return left(seen(parts[hit.geometry_id].fiber, at, passage), path, at, false, hit.distance, random); };
+        const auto layers = [&] { return left(seen(at.texel, with<&Passage::spectrum>(passage, wavelength_bundle(random[0].x, 0.0F))), path, at, emerging, hit.distance, random); };
+        return at.strand() ? strand() : layers();
     }
 
     // --- [TRACING]
 
-    template <typename Record>
-    auto traced(const uint2 pixel, const Record record) const -> Path {
+    auto draws(const uint2 pixel) const {
+        const Sample_sequence sequence = sample_sequence(pixel, view->shot.frame, view->shot.seed);
+        return [=](const uint dimension) { return float4(sequence(0U, 2U * dimension).square, sequence(0U, 2U * dimension + 1U).square); };
+    }
+
+    auto opened(const uint2 pixel) const -> material_path {
         const material_shot shot = view->shot;
         const material_camera camera = shot.camera;
-        const Sample_sequence sequence = sample_sequence(pixel, shot.frame, shot.seed);
-        const uint key = pcg(uint4(pixel, shot.frame, shot.seed)).x;
-        const auto draws = [&](const uint dimension) { return float4(sequence(0U, 2U * dimension).square, sequence(0U, 2U * dimension + 1U).square); };
-        const float2 shift = metal::any(metal::isnan(float2(shot.jitter))) ? draws(0U).xy - 0.5F : float2(shot.jitter);
+        const float2 shift = metal::any(metal::isnan(float2(shot.jitter))) ? draws(pixel)(0U).xy - 0.5F : float2(shot.jitter);
         const float2 screen = clip_to_ndc(sample_position(pixel) + shift, float2(uint2(view->size.x, view->size.y)));
         const float3 aside = screen.x * float3(camera.across) + screen.y * float3(camera.up);
-        const Path first{
+        return {
             .origin = float3(camera.eye) + (1.0F - camera.perspective) * aside,
-            .direction = safe_normalize(float3(camera.forward) + camera.perspective * aside),
-            .throughput = 1.0F,
-            .radiance = 0.0F,
-            .entry = 0.0F,
             .density = INFINITY,
-            .crossed = 0.0F,
-            .strength = 0.0F,
-            .body = {},
-            .bounce = 0U,
-            .walked = 0U,
-            .alive = true,
+            .direction = safe_normalize(float3(camera.forward) + camera.perspective * aside),
+            .throughput = float3(1.0F),
+            .state = material_path_state_alive,
         };
-        const uint bounces = metal::min(shot.bounces, uint(material_most_bounces));
-        const auto surfaced = [&](const uint, const Path path) {
-            const Flight flight = travelled(path, pcg(uint3(key, path.bounce, 1U)).x);
-            const bool landed = !missed(flight.hit);
-            const Path arrived = path.body.scatters() ? flight.path : limited(flight.path, arriving(flight.path, landed ? flight.hit.distance : INFINITY));
-            return landed && arrived.alive && path.bounce <= bounces ? shaded(arrived, flight.hit, draws, record) : with<&Path::alive>(arrived, false);
+    }
+
+    template <typename Record>
+    auto traced(const uint2 pixel, const material_path start, const Record record) const -> material_path {
+        const material_shot shot = view->shot;
+        const uint key = pcg(uint4(pixel, shot.frame, shot.seed)).x;
+        const auto step = [&](const uint, const material_path path) {
+            const uint drawn = pcg(uint4(key, path.bounce, path.walked, 1U)).x;
+            const bool spent = path.walked >= shot.scatterings && holds(path, material_path_state_scattered);
+            const Flight flight = spent ? diffused(path, drawn) : flown(path, drawn);
+            const bool lands = holds(flight.path, material_path_state_alive) && !missed(flight.hit);
+            const bool strays = holds(flight.path, material_path_state_scattered) && missed(flight.hit);
+            const auto stopped = [&] { return strays ? flight.path : with<&material_path::state>(flight.path, material_path_state_ended); };
+            return lands && path.bounce <= shot.bounces ? shaded(flight.path, flight.hit, draws(pixel), record) : stopped();
         };
-        return fold(Steps<uint(material_most_bounces) + 2U>(bounces + 2U), first, surfaced, [](const Path path) { return path.alive; });
+        return fold(Steps<material_path_steps>(), start, step, [](const material_path path) { return holds(path, material_path_state_alive); });
     }
 };
 
@@ -447,29 +463,42 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const device material_part* parts [[buffer(1)]],
     constant material_view& view [[buffer(2)]],
     constant metal_light* lights [[buffer(3)]],
-    constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]]) {
+    constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
+    device material_path* paths [[buffer(5)]]) {
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
+    const float2 size = float2(uint2(view.size.x, view.size.y));
+    device material_path& stored = paths[(pixel.y - view.row) * view.size.x + pixel.x];
+    const Scene scene{&view, parts, lights, mesh, openings};
     const auto record = [&](const Shading_point at) {
         const auto guided = [&] {
-            const bool found = at.extent > 0.0F;
-            const float3 now = found ? projected(view.shot.camera, at.point) : float3(0.0F);
-            const float3 then = found ? projected(view.shot.previous, at.point) : float3(0.0F);
+            const bool found = at.patch.extent > 0.0F;
+            const float3 now = found ? projected(view.shot.camera, at.patch.point) : float3(0.0F);
+            const float3 then = found ? projected(view.shot.previous, at.patch.point) : float3(0.0F);
             const metal::float2x3 colors = at.texel.reflectances();
             normals.write(float4(at.texel.frame[2], 0.0F), target);
             diffuse.write(float4(colors[0], 1.0F), target);
             specular.write(float4(colors[1], 1.0F), target);
             depths.write(float4(now.z), target);
-            motions.write(float4((then.xy - now.xy) * float2(0.5F, -0.5F) * float2(uint2(view.size.x, view.size.y)), 0.0F, 0.0F), target);
+            motions.write(float4((then.xy - now.xy) * float2(0.5F, -0.5F) * size, 0.0F, 0.0F), target);
             roughness.write(float4(at.texel.surface.roughness), target);
         };
         metal::is_null_texture(normals) ? void() : guided();
     };
-    const Path path = Scene{&view, parts, lights, mesh, openings}.traced(pixel, record);
-    path.bounce == 0U ? record(Shading_point{}) : void();
-    const float4 seen(path.radiance, float(path.bounce > 0U));
-    const float4 before = view.shot.frame > 0U ? gathered.read(target) : float4(0.0F);
-    gathered.write(before + ((present(seen) ? seen : float4(0.0F)) - before) / (float(view.shot.frame) + 1.0F), target);
+    const auto gather = [&](const material_path path) {
+        path.bounce == 0U ? record(Shading_point{}) : void();
+        const float4 seen(float3(path.radiance), float(path.bounce > 0U));
+        const float4 before = view.shot.frame > 0U ? gathered.read(target) : float4(0.0F);
+        gathered.write(before + ((present(seen) ? seen : float4(0.0F)) - before) / (float(view.shot.frame) + 1.0F), target);
+    };
+    const auto advanced = [&](const material_path start) {
+        const material_path path = scene.traced(pixel, start, record);
+        const bool ended = !holds(path, material_path_state_alive) || view.round + 1U >= view.rounds;
+        stored = ended ? material_path{} : path;
+        ended ? gather(path) : void();
+    };
+    const material_path held = view.round == 0U ? scene.opened(pixel) : material_path(stored);
+    holds(held, material_path_state_alive) ? advanced(held) : void();
 }
 
 [[kernel]] void material_rows_compared(const metal::texture2d_array<float, metal::access::read> rows [[texture(0)]],

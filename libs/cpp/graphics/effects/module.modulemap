@@ -17,7 +17,6 @@ module EffectsLayout {
     header "interface.h"
     header "background.h"
     header "ground_cover.h"
-    header "finishing.h"
     header "procedural.h"
     header "transitions.h"
     header "particles.h"

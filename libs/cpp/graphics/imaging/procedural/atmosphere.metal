@@ -12,53 +12,6 @@
 #include "graphics/shading/transport.h"
 #include "graphics/shading/varying.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto starfield_radiance(constant Starfield_layer& parameters, const metal_table_texture colors, const float2 position, const float fallback_pixel) -> float3 {
-    const metal::float3x2 frame = transform(parameters.frame);
-    const float2 at = frame * float3(position, 1.0F);
-    const float transformed_pixel = noise_footprint(frame);
-    const float pixel = transformed_pixel > 0.0F && metal::isfinite(transformed_pixel) ? transformed_pixel : fallback_pixel;
-    const uint field = seeded(parameters.stars.population.elements.seed);
-    const metal::float3x2 within = transform(parameters.within);
-    const Scatter_frame read{within};
-    const uint palette_size = colors.get_width();
-    const uint star_colors = metal::min(parameters.star_colors, palette_size);
-    const auto palette = [&](const uint sample) { return premultiply(colors.read(uint2(sample, 0U))).rgb; };
-    const auto tint = [&](const float draw) __attribute__((always_inline)) { return star_palette(star_colors, draw, palette); };
-    const auto cloud = [&](const metal_noise_source_parameters source, const uint lane) { return metal::saturate(noise_sample(source, float4(at, 0.0F, 0.0F), branch(field, lane), pixel).value); };
-    const bool glowing = parameters.nebula_gain > 0.0F && parameters.nebula_density > 0.0F && star_colors < palette_size;
-    const bool dusty = parameters.dust > 0.0F;
-    const metal_varying_parameters density = parameters.stars.population.elements.density;
-    const bool aligned = (glowing && parameters.nebula_alignment > 0.0F) || (dusty && parameters.dust_alignment > 0.0F);
-    const float2 uv = within * float3(at, 1.0F);
-    const float body = aligned ? metal::saturate(varied(metal_varying_parameters{density.coverage, 1.0F, density.least}, uv)) : 1.0F;
-    const auto envelope = [&](const metal_table_texture mask, const float influence) {
-        const float coverage = metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, uv);
-        return metal::mix(1.0F, body, influence) * coverage;
-    };
-    const auto emission = [&] {
-        const float weight = envelope(parameters.nebula_mask, parameters.nebula_alignment);
-        const auto lit = [&] {
-            const float level = cloud(parameters.nebula, 3U);
-            const float3 radiance = star_palette(palette_size - star_colors, level, [&](const uint index) { return palette(star_colors + index); });
-            return radiance * (smootherstep(metal::saturate(1.0F - parameters.nebula_density), 1.0F, level) * parameters.nebula_gain * metal::fast::powr(weight, parameters.nebula_power));
-        };
-        return weight > 0.0F ? lit() : float3(0.0F);
-    };
-    const auto absorption = [&] {
-        const float strength = envelope(parameters.dust_mask, parameters.dust_alignment);
-        const auto optical_depth = [&] {
-            const float level = cloud(parameters.dust_noise, 4U);
-            const float band = parameters.dust_band.x < parameters.dust_band.y ? metal::smoothstep(parameters.dust_band.x, parameters.dust_band.y, level) : metal::step(parameters.dust_band.x, level);
-            return (parameters.dust * strength * band) * float3(parameters.extinction);
-        };
-        return strength > 0.0F ? metal::fast::exp(-optical_depth()) : float3(1.0F);
-    };
-    const float3 stars = star_colors > 0U ? star_field(parameters.stars, at, pixel, read, tint) : float3(0.0F);
-    return (stars + (glowing ? emission() : float3(0.0F))) * (dusty ? absorption() : float3(1.0F));
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void fog_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -90,8 +43,13 @@ static inline auto starfield_radiance(constant Starfield_layer& parameters, cons
 }
 
 [[kernel]] void starfield_layer(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal_table_texture colors [[texture(1)]], constant Starfield_layer& parameters [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal_table_texture colors [[texture(1)]], constant Starfield_layer& sky [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
-    output.write(float4(starfield_radiance(parameters, colors, shading::sample_position(position), 1.0F / float(metal::min(extent.x, extent.y))), parameters.dimming), position);
+    const metal::float3x2 frame = transform(sky.frame);
+    const float footprint = noise_footprint(frame);
+    const float pixel = footprint > 0.0F && metal::isfinite(footprint) ? footprint : 1.0F / float(metal::min(extent.x, extent.y));
+    const auto palette = [&](const uint index) { return premultiply(colors.read(uint2(index, 0U))).rgb; };
+    const float3 light = starfield_radiance(sky, frame * float3(shading::sample_position(position), 1.0F), pixel, colors.get_width(), Scatter_frame{transform(sky.within)}, palette);
+    output.write(float4(light, sky.dimming), position);
 }

@@ -196,7 +196,10 @@ struct Glazed {
             const Glass glass{
                 held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, 4U>{})
             };
-            const float4 under = blend_normal_premul(site.linear(at.center()), glass.inks[shader_glass_ink_shadow] * shadow);
+            const float4 ground = site.linear(at.center());
+            const float4 shade = glass.inks[shader_glass_ink_shadow];
+            const float3 tint = float3(held.transmittance) / metal::max(metal::max3(held.transmittance.x, held.transmittance.y, held.transmittance.z), FLT_MIN);
+            const float4 under(ground.rgb * (1.0F - shadow * (1.0F - (1.0F - shade.a) * tint)) + shadow * shade.rgb, metal::mix(ground.a, 1.0F, shadow * shade.a));
             const auto seen = [&]() -> Lit_matter {
                 const Lit_matter through = glass(pane.form, site.position, site.pixel, pane.content);
                 const float3 streak = pane.streak * glass.illumination.mirrored(pane.form.surface.normal.z, held.lens.reference()) * glass.inks[shader_glass_ink_rim].rgb;

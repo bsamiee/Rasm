@@ -5,6 +5,10 @@
 #include "../shading/surface_properties.h"
 #include "texel.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_shape_scales = 4, material_shape_octaves = 2 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum material_role : uint32_t {
@@ -28,17 +32,43 @@ struct Surface_state;
 
 #ifdef __METAL_VERSION__
 
+#include "../imaging/relief/domain.h"
 #include "../shading/dual.h"
 #include "../shading/surface_location.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto metric_slope(const Surface_location at, const Dual<2> relief) -> float3 {
+    const metal::float3x3 axes = surface_axes(at);
+    const float across = safe_div(relief.slope.x, metal::length(at.dx));
+    const float down = safe_div(relief.slope.y - across * metal::dot(at.dy, axes[0]), metal::dot(at.dy, axes[1]));
+    return float3(across, down, safe_div(relief.slope_variance, 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy))));
+}
+
+// --- [STATE]
+
+struct Surface_shape {
+    float2 slope;
+    float2 convexity;
+};
+
 struct Surface_surroundings {
     float4 sky;
-    float2 convexity;
+    metal::array<Surface_shape, material_shape_scales> shapes;
+    float finest;
     float2 runoff;
     Dual<2> loose;
     Dual<2> water;
     Dual<2> worn;
+    float washed;
     uint region;
+
+    auto shape(const float reach) const -> Surface_shape {
+        const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
+        const uint below = metal::min(uint(scale), uint(material_shape_scales - 2));
+        const auto between = [&](const auto part) { return metal::mix(shapes[below].*part, shapes[below + 1U].*part, scale - float(below)); };
+        return {between(&Surface_shape::slope), between(&Surface_shape::convexity)};
+    }
 };
 
 struct Surface_state {
@@ -63,6 +93,10 @@ struct Surface_state {
     template <auto... Member, typename... Values>
     auto with(const Values... values) const -> Surface_state {
         return ::with<Member...>(*this, values...);
+    }
+
+    auto shape(const float reach) const -> Surface_shape {
+        return surroundings.finest > 0.0F ? surroundings.shape(reach) : Surface_shape{metric_slope(site, height).xy, surroundings.shapes[0].convexity};
     }
 
     auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {

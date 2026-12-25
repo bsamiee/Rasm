@@ -48,7 +48,7 @@ typedef struct material_sett {
     uint8_t dyes PARAMETER(parameter_unit_one, 0, 6, "Dye of each run of yarns, 0 the yarn's own color")[material_sett_runs];
     uint8_t counts PARAMETER(parameter_unit_one, 0, 255, "Yarns in each run")[material_sett_runs];
     uint32_t runs PARAMETER(parameter_unit_one, 0, 16, "Runs in the order, 0 for one color");
-    uint32_t mirrored MEANING("1 where the order turns back at its ends, as a tartan does");
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the order turns back at its ends, as a tartan does");
 } material_sett;
 
 typedef struct material_yarns {
@@ -68,11 +68,11 @@ typedef struct ROLE(substance, 0.02F) material_weave {
     material_draft pattern MEANING("Interlacing inside the figure");
     material_weave_figure figure;
     material_hairs hairs;
-    simd_float4 dyes COLOR("Colors the setts name, linear Rec.709")[material_sett_dyes];
+    packed_float3 dyes COLOR("Colors the setts name, linear Rec.709")[material_sett_dyes];
     float rise PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height a long float gains over its cloth, in yarn diameters per yarn it passes") USUAL(0.0F, 0.4F);
     float distortion PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the grid from straight lines") USUAL(0.0F, 0.001F);
     float distortion_reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which the grid strays") USUAL(0.01F, 0.2F);
-    uint32_t reverse MEANING("1 shows the back");
+    uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
     uint32_t seed MEANING("Draw of the cloth");
     STAGE
 } material_weave;
@@ -106,7 +106,7 @@ static inline auto sett_yarns(const material_sett sett) -> uint {
     return fold(Steps<material_sett_runs>(sett.runs), 0U, [&](const uint run, const uint sum) { return sum + sett.counts[run]; }) * (sett.mirrored != 0U ? 2U : 1U);
 }
 
-static inline auto sett_mean(const material_sett sett, const float3 own, const simd_float4* const palette, const float2 ends) -> float3 {
+static inline auto sett_mean(const material_sett sett, const float3 own, const packed_float3* const palette, const float2 ends) -> float3 {
     const auto ordered = [&](const float period) {
         const float2 turns = metal::floor(ends / period);
         const float2 inside = ends - period * turns;
@@ -116,7 +116,7 @@ static inline auto sett_mean(const material_sett sett, const float3 own, const s
             const auto reached = [&](const float start) { return metal::clamp(inside - start, 0.0F, count); };
             const float2 part = reached(held.w) + (sides - 1.0F) * reached(period - held.w - count);
             const uint dye = metal::min(uint(sett.dyes[run]), uint(material_sett_dyes));
-            return float4(held.rgb + (sides * count * (turns.y - turns.x) + part.y - part.x) * (dye == 0U ? own : palette[dye - 1U].rgb), held.w + count);
+            return float4(held.rgb + (sides * count * (turns.y - turns.x) + part.y - part.x) * (dye == 0U ? own : float3(palette[dye - 1U])), held.w + count);
         };
         return fold(Steps<material_sett_runs>(sett.runs), float4(0.0F), summed).rgb / (ends.y - ends.x);
     };
@@ -163,10 +163,10 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     const float2 crimps = float2(warp.crimp, weft.crimp) / metal::max(warp.crimp + weft.crimp, FLT_MIN);
     const float2 bending = 0.5F * (pressed.x + pressed.y) * crimps;
     const auto stray = [&](const uint axis) { return distortion / noise_deviation * gradient_noise(branch(seed, axis))(held.stock.point.xy / distortion_reach).value; };
-    const float2 strayed = distortion > 0.0F ? float2(stray(1U), stray(2U)) : float2(0.0F);
+    const float2 strayed = distortion * distortion_reach > 0.0F ? float2(stray(1U), stray(2U)) : float2(0.0F);
     const auto dyed = [&](const uint side, const float2 ends) {
         const material_yarns& system = side == 0U ? warp : weft;
-        return sett_mean(system.sett, system.yarn.color.rgb, dyes, back && side == 0U ? -ends.yx : ends);
+        return sett_mean(system.sett, float3(system.yarn.color), dyes, back && side == 0U ? -ends.yx : ends);
     };
 
     const auto near = [&](const float2 straight, const float pixel) {
@@ -225,7 +225,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
             const float2 step = side == 0U ? pitch.yx : pitch;
             const float2 place = side == 0U ? point.yx : point;
             const float count = width / step.y;
-            const float streak = gradient_noise(branch(seed, side + 3U))(float2(place.y / (2.0F * width), place.x / (10.0F * system.yarn.reach + width))).value / noise_deviation;
+            const float streak = gradient_noise(branch(seed, side + 3U))(float2(place.y / (2.0F * width), place.x / (system.yarn.drift * system.yarn.reach + width))).value / noise_deviation;
             const float3 color = dyed(side, place.y / step.y + 0.5F * count * float2(-1.0F, 1.0F)) * metal::exp(system.yarn.shade * streak * metal::rsqrt(count));
             return yarn_averaged(system.yarn, color, side == 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F), M_PI_F * bending[side] / step.x * metal::sqrt(0.5F * laced[side + 1U]), system.compression) * areas[side];
         };
@@ -239,8 +239,8 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
 // --- [PRESETS] -------------------------------------------------------------------------
 
 PRESET material_weave material_weave_hessian = {
-    .warp = {.yarn = material_yarn_jute, .pitch = 0.00156F, .crimp = 0.5F, .compression = 0.5F},
-    .weft = {.yarn = material_yarn_jute, .pitch = 0.00143F, .crimp = 0.5F, .compression = 0.5F},
+    .warp = {.yarn = material_yarn_jute, .pitch = 0.00156F, .crimp = 0.5F, .compression = 0.2F},
+    .weft = {.yarn = material_yarn_jute, .pitch = 0.00143F, .crimp = 0.5F, .compression = 0.2F},
     .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
     .hairs = material_hairs_jute,
     .distortion = 0.0002F,
@@ -259,8 +259,8 @@ PRESET material_weave material_weave_linen = {
 };
 
 PRESET material_weave material_weave_canvas = {
-    .warp = {.yarn = {.color = {0.56F, 0.5F, 0.4F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00035F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -380.0F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 560.0F, .unevenness = 0.1F, .looseness = 0.22F}, .pitch = 0.000435F, .crimp = 0.5F, .compression = 0.3F},
-    .weft = {.yarn = {.color = {0.56F, 0.5F, 0.4F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00041F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -380.0F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 560.0F, .unevenness = 0.1F, .looseness = 0.22F}, .pitch = 0.000556F, .crimp = 0.5F, .compression = 0.3F},
+    .warp = {.yarn = {.color = {0.56F, 0.5F, 0.4F}, .fiber = material_fiber_cotton, .diameter = 0.00035F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -380.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 560.0F, .unevenness = 0.1F, .looseness = 0.22F}, .pitch = 0.000435F, .crimp = 0.5F, .compression = 0.3F},
+    .weft = {.yarn = {.color = {0.56F, 0.5F, 0.4F}, .fiber = material_fiber_cotton, .diameter = 0.00041F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -380.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 560.0F, .unevenness = 0.1F, .looseness = 0.22F}, .pitch = 0.000556F, .crimp = 0.5F, .compression = 0.3F},
     .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
     .hairs = material_hairs_cotton,
     .distortion = 0.0001F,
@@ -269,15 +269,15 @@ PRESET material_weave material_weave_canvas = {
 };
 
 PRESET material_weave material_weave_poplin = {
-    .warp = {.yarn = {.color = {0.8F, 0.82F, 0.85F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .pitch = 0.00018F, .crimp = 0.77F, .compression = 0.3F},
-    .weft = {.yarn = {.color = {0.8F, 0.82F, 0.85F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .pitch = 0.00023F, .crimp = 0.23F, .compression = 0.3F},
+    .warp = {.yarn = {.color = {0.8F, 0.82F, 0.85F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .pitch = 0.00018F, .crimp = 0.77F, .compression = 0.3F},
+    .weft = {.yarn = {.color = {0.8F, 0.82F, 0.85F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .pitch = 0.00023F, .crimp = 0.23F, .compression = 0.3F},
     .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
     .seed = 1U
 };
 
 PRESET material_weave material_weave_organza = {
-    .warp = {.yarn = {.color = {0.85F, 0.82F, 0.76F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.00007F, .reach = 0.012F, .shade = 0.03F, .wander = 0.06F, .twist = 900.0F, .unevenness = 0.04F}, .pitch = 0.00025F, .crimp = 0.5F, .compression = 0.1F},
-    .weft = {.yarn = {.color = {0.85F, 0.82F, 0.76F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.00007F, .reach = 0.012F, .shade = 0.03F, .wander = 0.06F, .twist = 900.0F, .unevenness = 0.04F}, .pitch = 0.00028F, .crimp = 0.5F, .compression = 0.1F},
+    .warp = {.yarn = {.color = {0.85F, 0.82F, 0.76F}, .fiber = material_fiber_polyester, .diameter = 0.00007F, .reach = 0.012F, .drift = 5.3F, .shade = 0.03F, .wander = 0.06F, .twist = 900.0F, .unevenness = 0.04F}, .pitch = 0.00025F, .crimp = 0.5F, .compression = 0.1F},
+    .weft = {.yarn = {.color = {0.85F, 0.82F, 0.76F}, .fiber = material_fiber_polyester, .diameter = 0.00007F, .reach = 0.012F, .drift = 5.3F, .shade = 0.03F, .wander = 0.06F, .twist = 900.0F, .unevenness = 0.04F}, .pitch = 0.00028F, .crimp = 0.5F, .compression = 0.1F},
     .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
     .distortion = 0.0001F,
     .distortion_reach = 0.02F,
@@ -285,8 +285,8 @@ PRESET material_weave material_weave_organza = {
 };
 
 PRESET material_weave material_weave_denim = {
-    .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F, 1.0F}, .blend = {0.045F, 0.062F, 0.1F, 0.1F}, .core = {0.34F, 0.36F, 0.37F, 0.03F}, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
-    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
+    .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F}, .blend = {0.045F, 0.062F, 0.1F}, .blend_share = 0.1F, .core = {0.34F, 0.36F, 0.37F}, .core_share = 0.03F, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .drift = 5.3F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
+    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
     .ground = {.crossings = {0xBDE7U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_cotton,
     .rise = 0.04F,
@@ -296,8 +296,8 @@ PRESET material_weave material_weave_denim = {
 };
 
 PRESET material_weave material_weave_denim_back = {
-    .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F, 1.0F}, .blend = {0.045F, 0.062F, 0.1F, 0.1F}, .core = {0.34F, 0.36F, 0.37F, 0.03F}, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
-    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
+    .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F}, .blend = {0.045F, 0.062F, 0.1F}, .blend_share = 0.1F, .core = {0.34F, 0.36F, 0.37F}, .core_share = 0.03F, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .drift = 5.3F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
+    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
     .ground = {.crossings = {0xBDE7U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_cotton,
     .rise = 0.04F,
@@ -308,8 +308,8 @@ PRESET material_weave material_weave_denim_back = {
 };
 
 PRESET material_weave material_weave_denim_washed = {
-    .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F, 1.0F}, .blend = {0.045F, 0.062F, 0.1F, 0.1F}, .core = {0.34F, 0.36F, 0.37F, 0.5F}, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
-    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
+    .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F}, .blend = {0.045F, 0.062F, 0.1F}, .blend_share = 0.1F, .core = {0.34F, 0.36F, 0.37F}, .core_share = 0.5F, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .drift = 5.3F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
+    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
     .ground = {.crossings = {0xBDE7U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_cotton,
     .rise = 0.04F,
@@ -319,8 +319,8 @@ PRESET material_weave material_weave_denim_washed = {
 };
 
 PRESET material_weave material_weave_herringbone = {
-    .warp = {.yarn = {.color = {0.15F, 0.155F, 0.165F, 1.0F}, .blend = {0.33F, 0.31F, 0.28F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.00066F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -140.0F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 210.0F, .unevenness = 0.12F, .looseness = 0.65F}, .pitch = 0.00076F, .crimp = 0.5F, .compression = 0.35F},
-    .weft = {.yarn = {.color = {0.32F, 0.275F, 0.215F, 1.0F}, .blend = {0.16F, 0.18F, 0.2F, 0.25F}, .fiber = material_fiber_wool, .diameter = 0.00066F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -140.0F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 210.0F, .unevenness = 0.12F, .looseness = 0.65F}, .pitch = 0.0008F, .crimp = 0.5F, .compression = 0.35F},
+    .warp = {.yarn = {.color = {0.15F, 0.155F, 0.165F}, .blend = {0.33F, 0.31F, 0.28F}, .blend_share = 0.3F, .fiber = material_fiber_wool, .diameter = 0.00066F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -140.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 210.0F, .unevenness = 0.12F, .looseness = 0.65F}, .pitch = 0.00076F, .crimp = 0.5F, .compression = 0.35F},
+    .weft = {.yarn = {.color = {0.32F, 0.275F, 0.215F}, .blend = {0.16F, 0.18F, 0.2F}, .blend_share = 0.25F, .fiber = material_fiber_wool, .diameter = 0.00066F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -140.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 210.0F, .unevenness = 0.12F, .looseness = 0.65F}, .pitch = 0.0008F, .crimp = 0.5F, .compression = 0.35F},
     .ground = {.crossings = {0x66CCC333U, 0x3CCC6666U, 0x99999933U}, .ends = 24U, .picks = 4U},
     .hairs = material_hairs_wool,
     .seed = 1U
@@ -331,7 +331,7 @@ PRESET material_weave material_weave_houndstooth = {
     .weft = {.yarn = material_yarn_tweed, .sett = {.dyes = {1U, 2U}, .counts = {4U, 4U}, .runs = 2U}, .pitch = 0.00105F, .crimp = 0.5F, .compression = 0.35F},
     .ground = {.crossings = {0x9C63U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_wool,
-    .dyes = {{0.62F, 0.59F, 0.52F, 1.0F}, {0.018F, 0.016F, 0.017F, 1.0F}},
+    .dyes = {{0.62F, 0.59F, 0.52F}, {0.018F, 0.016F, 0.017F}},
     .distortion = 0.0003F,
     .distortion_reach = 0.02F,
     .seed = 1U
@@ -342,7 +342,7 @@ PRESET material_weave material_weave_royal_stewart = {
     .weft = {.yarn = material_yarn_worsted, .sett = {.dyes = {1U, 2U, 3U, 5U, 3U, 6U, 3U, 4U, 1U, 3U, 1U, 6U}, .counts = {36U, 4U, 6U, 2U, 2U, 2U, 2U, 8U, 4U, 2U, 2U, 2U}, .runs = 12U, .mirrored = 1U}, .pitch = 0.00045F, .crimp = 0.5F, .compression = 0.38F},
     .ground = {.crossings = {0x9C63U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_wool,
-    .dyes = {{0.3F, 0.012F, 0.015F, 1.0F}, {0.01F, 0.016F, 0.075F, 1.0F}, {0.012F, 0.011F, 0.012F, 1.0F}, {0.01F, 0.075F, 0.028F, 1.0F}, {0.62F, 0.4F, 0.03F, 1.0F}, {0.62F, 0.6F, 0.55F, 1.0F}},
+    .dyes = {{0.3F, 0.012F, 0.015F}, {0.01F, 0.016F, 0.075F}, {0.012F, 0.011F, 0.012F}, {0.01F, 0.075F, 0.028F}, {0.62F, 0.4F, 0.03F}, {0.62F, 0.6F, 0.55F}},
     .seed = 1U
 };
 
@@ -351,20 +351,20 @@ PRESET material_weave material_weave_black_watch = {
     .weft = {.yarn = material_yarn_worsted, .sett = {.dyes = {1U, 2U, 1U, 2U, 1U, 2U, 3U, 2U, 3U, 2U, 1U, 2U, 1U}, .counts = {24U, 4U, 4U, 4U, 4U, 20U, 24U, 6U, 24U, 20U, 22U, 4U, 4U}, .runs = 13U, .mirrored = 1U}, .pitch = 0.00045F, .crimp = 0.5F, .compression = 0.38F},
     .ground = {.crossings = {0x9C63U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_wool,
-    .dyes = {{0.008F, 0.018F, 0.055F, 1.0F}, {0.01F, 0.009F, 0.01F, 1.0F}, {0.008F, 0.05F, 0.026F, 1.0F}},
+    .dyes = {{0.008F, 0.018F, 0.055F}, {0.01F, 0.009F, 0.01F}, {0.008F, 0.05F, 0.026F}},
     .seed = 1U
 };
 
 PRESET material_weave material_weave_satin = {
-    .warp = {.yarn = {.color = {0.55F, 0.42F, 0.3F, 1.0F}, .fiber = material_fiber_silk, .diameter = 0.00008F, .reach = 0.03F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000074F, .crimp = 0.2F, .compression = 0.5F, .bloom = 0.2F},
-    .weft = {.yarn = {.color = {0.55F, 0.42F, 0.3F, 1.0F}, .fiber = material_fiber_silk, .diameter = 0.00021F, .reach = 0.03F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000222F, .crimp = 0.8F, .compression = 0.4F},
+    .warp = {.yarn = {.color = {0.55F, 0.42F, 0.3F}, .fiber = material_fiber_silk, .diameter = 0.00008F, .reach = 0.03F, .drift = 5.3F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000074F, .crimp = 0.2F, .compression = 0.5F, .bloom = 0.2F},
+    .weft = {.yarn = {.color = {0.55F, 0.42F, 0.3F}, .fiber = material_fiber_silk, .diameter = 0.00021F, .reach = 0.03F, .drift = 5.3F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000222F, .crimp = 0.8F, .compression = 0.4F},
     .ground = {.crossings = {0xFDBFF7FEU, 0xDFFB7FEFU}, .ends = 8U, .picks = 8U},
     .seed = 1U
 };
 
 PRESET material_weave material_weave_damask = {
-    .warp = {.yarn = {.color = {0.34F, 0.005F, 0.02F, 1.0F}, .fiber = material_fiber_silk, .diameter = 0.00012F, .reach = 0.03F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000128F, .crimp = 0.25F, .compression = 0.5F, .bloom = 0.2F},
-    .weft = {.yarn = {.color = {0.34F, 0.005F, 0.02F, 1.0F}, .fiber = material_fiber_silk, .diameter = 0.00022F, .reach = 0.03F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000279F, .crimp = 0.75F, .compression = 0.4F, .bloom = 0.2F},
+    .warp = {.yarn = {.color = {0.34F, 0.005F, 0.02F}, .fiber = material_fiber_silk, .diameter = 0.00012F, .reach = 0.03F, .drift = 5.3F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000128F, .crimp = 0.25F, .compression = 0.5F, .bloom = 0.2F},
+    .weft = {.yarn = {.color = {0.34F, 0.005F, 0.02F}, .fiber = material_fiber_silk, .diameter = 0.00022F, .reach = 0.03F, .drift = 5.3F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000279F, .crimp = 0.75F, .compression = 0.4F, .bloom = 0.2F},
     .ground = {.crossings = {0xFDBFF7FEU, 0xDFFB7FEFU}, .ends = 8U, .picks = 8U},
     .pattern = {.crossings = {0x2400801U, 0x20048010U}, .ends = 8U, .picks = 8U},
     .figure = {.rows = {0xE0000FF0U, 0x70000FF0U, 0x3C0007F8U, 0xE0001FCU, 0x78001FFU, 0x1C003FFU, 0xE003FFU, 0x7003FFU, 0x3801FFU, 0x1C00E7U, 0xE0007U, 0xF0003U, 0x70000U, 0x78000U, 0x40038000U, 0xE003C000U, 0xF003C000U, 0xF001C000U, 0xF8E1E000U, 0xFBF0E000U, 0xFFE8F000U, 0xFFDC7000U, 0xFFBC3800U, 0xFF7C1C00U, 0xFEF80E00U, 0x1DF80700U, 0x3F00380U, 0xE3FC01E0U, 0xE3FF0070U, 0xD9FF803CU, 0xB9FFC00EU, 0x79FF8007U}, .extent = {0.045F, 0.06F}},
@@ -373,12 +373,12 @@ PRESET material_weave material_weave_damask = {
 };
 
 PRESET material_weave material_weave_brocade = {
-    .warp = {.yarn = {.color = {0.02F, 0.045F, 0.1F, 1.0F}, .fiber = material_fiber_silk, .diameter = 0.00012F, .reach = 0.03F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000167F, .crimp = 0.3F, .compression = 0.4F},
-    .weft = {.yarn = {.color = {0.02F, 0.045F, 0.1F, 1.0F}, .fiber = material_fiber_silk, .diameter = 0.00015F, .reach = 0.03F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .sett = {.dyes = {0U, 1U}, .counts = {1U, 1U}, .runs = 2U}, .pitch = 0.00014F, .crimp = 0.7F, .compression = 0.45F, .bloom = 0.4F},
+    .warp = {.yarn = {.color = {0.02F, 0.045F, 0.1F}, .fiber = material_fiber_silk, .diameter = 0.00012F, .reach = 0.03F, .drift = 5.3F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .pitch = 0.000167F, .crimp = 0.3F, .compression = 0.4F},
+    .weft = {.yarn = {.color = {0.02F, 0.045F, 0.1F}, .fiber = material_fiber_silk, .diameter = 0.00015F, .reach = 0.03F, .drift = 5.3F, .shade = 0.03F, .wander = 0.03F, .twist = 40.0F, .unevenness = 0.05F}, .sett = {.dyes = {0U, 1U}, .counts = {1U, 1U}, .runs = 2U}, .pitch = 0.00014F, .crimp = 0.7F, .compression = 0.45F, .bloom = 0.4F},
     .ground = {.crossings = {0xF7AAFE55U, 0xFDAABF55U, 0x7FAAEF55U, 0xDFAAFB55U}, .ends = 8U, .picks = 16U},
     .pattern = {.crossings = {0x8AA0155U, 0x2AA4055U, 0x80AA1055U, 0x20AA0455U}, .ends = 8U, .picks = 16U},
     .figure = {.rows = {0xE0000FF0U, 0x70000FF0U, 0x3C0007F8U, 0xE0001FCU, 0x78001FFU, 0x1C003FFU, 0xE003FFU, 0x7003FFU, 0x3801FFU, 0x1C00E7U, 0xE0007U, 0xF0003U, 0x70000U, 0x78000U, 0x40038000U, 0xE003C000U, 0xF003C000U, 0xF001C000U, 0xF8E1E000U, 0xFBF0E000U, 0xFFE8F000U, 0xFFDC7000U, 0xFFBC3800U, 0xFF7C1C00U, 0xFEF80E00U, 0x1DF80700U, 0x3F00380U, 0xE3FC01E0U, 0xE3FF0070U, 0xD9FF803CU, 0xB9FFC00EU, 0x79FF8007U}, .extent = {0.05F, 0.066F}},
-    .dyes = {{0.62F, 0.4F, 0.1F, 1.0F}},
+    .dyes = {{0.62F, 0.4F, 0.1F}},
     .rise = 0.1F,
     .seed = 1U
 };
@@ -393,8 +393,8 @@ PRESET material_weave material_weave_waffle = {
 };
 
 PRESET material_weave material_weave_basket = {
-    .warp = {.yarn = {.color = {0.6F, 0.55F, 0.48F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.0002F, .reach = 0.012F, .shade = 0.08F, .wander = 0.2F, .twist = 40.0F, .unevenness = 0.12F}, .pitch = 0.00021F, .crimp = 0.5F, .compression = 0.3F},
-    .weft = {.yarn = {.color = {0.1F, 0.1F, 0.105F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.0002F, .reach = 0.012F, .shade = 0.08F, .wander = 0.2F, .twist = 40.0F, .unevenness = 0.12F}, .pitch = 0.00021F, .crimp = 0.5F, .compression = 0.3F},
+    .warp = {.yarn = {.color = {0.6F, 0.55F, 0.48F}, .fiber = material_fiber_polyester, .diameter = 0.0002F, .reach = 0.012F, .drift = 5.3F, .shade = 0.08F, .wander = 0.2F, .twist = 40.0F, .unevenness = 0.12F}, .pitch = 0.00021F, .crimp = 0.5F, .compression = 0.3F},
+    .weft = {.yarn = {.color = {0.1F, 0.1F, 0.105F}, .fiber = material_fiber_polyester, .diameter = 0.0002F, .reach = 0.012F, .drift = 5.3F, .shade = 0.08F, .wander = 0.2F, .twist = 40.0F, .unevenness = 0.12F}, .pitch = 0.00021F, .crimp = 0.5F, .compression = 0.3F},
     .ground = {.crossings = {0xC0007FFFU, 0xF0001FFFU, 0xFC0007FFU, 0xFF0001FFU, 0xFFC0007FU, 0xFFF0001FU, 0xFFFC0007U, 0x7FFF0001U, 0x1FFFC000U, 0x7FFF000U, 0x1FFFC00U, 0x7FFF00U, 0x1FFFC0U, 0x7FFF0U, 0xFFFE0000U, 0x3FFF8000U, 0xFFFE000U, 0x3FFF800U, 0xFFFE00U, 0x3FFF80U, 0xFFFE0U, 0x3FFF8U, 0x8000FFFEU, 0xE0003FFFU, 0xF8000FFFU, 0xFE0003FFU, 0xFF8000FFU, 0xFFE0003FU, 0xFU}, .ends = 30U, .picks = 30U},
     .hairs = material_hairs_lint,
     .rise = 0.08F,

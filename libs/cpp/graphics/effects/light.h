@@ -25,33 +25,40 @@ enum { shader_foil_orders = 2, shader_coat_directions = 16, shader_most_gather_r
 
 // --- [FINISHES]
 
-typedef enum shader_foil_pattern : uint32_t {
-    shader_foil_pattern_rainbow,
-    shader_foil_pattern_etched,
-    shader_foil_pattern_liquid,
-    shader_foil_pattern_cracked_ice,
-    shader_foil_pattern_cosmos,
-    shader_foil_pattern_galaxy,
-    shader_foil_pattern_sunburst
-} shader_foil_pattern;
+typedef struct shader_foil_relief {
+    packed_float2 lines MEANING("Radians of a wave across the short side, along each axis");
+    float arms MEANING("Waves around the middle");
+    float winding MEANING("Radians those arms turn for each doubling of the distance from the middle");
+    float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance from the middle over which the waves set in");
+    float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which the waves die away outward") USUAL(0.0F, 8.0F);
+    float waves MEANING("Turns the crossed waves and arms give the grooves");
+    float clouds MEANING("Turns smooth noise gives them");
+    float facets MEANING("Turns each facet of cracked ice gives them");
+    float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise and facets across the short side") USUAL(1.0F, 32.0F);
+} shader_foil_relief;
 
 typedef struct shader_foil {
     shader_scatter stars;
     simd_float4 light;
     simd_float2 center;
     simd_float2 hue;
-    float scale;
+    shader_foil_relief relief;
+    metal_grating grating;
     float intensity;
     float phase;
-    float depth;
     float roughness;
-    uint32_t seed;
-    shader_foil_pattern pattern;
     float softness;
-    metal_grating grating;
-    packed_float4 motif MEANING("Lines per side, arms, radius of the core and share of a turn the pattern gives the grooves");
     float rocking MEANING("Slope the sheet rocks by over a cycle of the phase");
+    float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of a second set of grooves across the first, whose rainbow rolls against it as the sheet rocks");
+    uint32_t seed;
 } shader_foil;
+
+PRESET shader_foil_relief shader_foil_relief_flat = {.grain = 1.0F};
+PRESET shader_foil_relief shader_foil_relief_etched = {.lines = {36.0F, 36.0F}, .waves = 0.25F, .grain = 1.0F};
+PRESET shader_foil_relief shader_foil_relief_liquid = {.clouds = 0.35F, .grain = 9.0F};
+PRESET shader_foil_relief shader_foil_relief_cracked_ice = {.facets = 1.0F, .grain = 7.5F};
+PRESET shader_foil_relief shader_foil_relief_spiral = {.arms = 3.0F, .winding = 3.0F, .core = 0.015F, .fading = 3.0F, .waves = 0.3F, .grain = 1.0F};
+PRESET shader_foil_relief shader_foil_relief_sunburst = {.arms = 24.0F, .core = 0.1F, .waves = 0.44F, .grain = 1.0F};
 
 typedef struct shader_glitter {
     shader_scatter flakes;
@@ -96,7 +103,7 @@ typedef struct shader_glare {
     float star MEANING("Light of the arms beside that of the halo");
 } shader_glare;
 
-static_assert(sizeof(shader_foil) == 592U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_foil_relief) == 40U && sizeof(shader_foil) == 608U && alignof(shader_foil) == 16U);
 static_assert(sizeof(shader_glitter) == 544U && alignof(shader_glitter) == 16U);
 static_assert(sizeof(shader_coat) == 132U && alignof(shader_coat) == 4U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
@@ -139,13 +146,6 @@ typedef struct shader_backlit_tile {
     float rounding;
 } shader_backlit_tile;
 
-typedef struct shader_ambient_wash {
-    simd_float2 first;
-    simd_float2 second;
-    float falloff;
-    float opacity;
-} shader_ambient_wash;
-
 typedef struct shader_gathered_light {
     float reach MEANING("Points a ray travels");
     float intensity;
@@ -165,7 +165,6 @@ static_assert(__builtin_offsetof(shader_light_spread, join) == 64U && __builtin_
 static_assert(sizeof(shader_god_rays) == 288U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, march) == 64U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
-static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
 static_assert(sizeof(shader_gathered_light) == 40U && alignof(shader_gathered_light) == 4U);
 
 // --- [LAYER_STYLES]

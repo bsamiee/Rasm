@@ -1,5 +1,5 @@
 #include "graphics/imaging/analysis/statistics.h"
-#include "graphics/imaging/finish/dither.h"
+#include "graphics/imaging/color/dither.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"

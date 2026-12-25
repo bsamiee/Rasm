@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Rasm.Storage.Files;
 using Rasm.Imaging.Color;
@@ -52,13 +53,14 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             select new MaterialTexture(role, new ContentSource.Image(file)) {
                 Amount = role is TextureType.PBR_Displacement ? Some<Either<double, UnitsNet.Length>>(heightSpan) : None,
                 Edits = [
-                    Step.Of<RenderContent>(static image => image.SetParameter("treat-as-linear", value: true)),
+                    Step.Of<RenderContent>(image => image.SetParameter("treat-as-linear", !role.Colored)),
                     Step.Of<RenderContent>(static image => image.SetParameter("use-alpha-channel", value: false)),
                     projection.Applied,
                 ],
             });
 
-    private static Fin<PixelFrame> Evaluated(MaterialMaps maps, TextureType role, UnitsNet.Length heightSpan, float turns, UnitsNet.Luminance whiteLuminance) {
+    public static Fin<PixelFrame> Evaluated(
+        MaterialMaps maps, TextureType role, UnitsNet.Length heightSpan = default, float turns = 0f, UnitsNet.Luminance whiteLuminance = default) {
         float span = (float)heightSpan.Meters;
         float white = (float)whiteLuminance.CandelasPerSquareMeter;
         return role switch {
@@ -97,9 +99,22 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
         float Height(float meters) => float.Clamp(0.5f + meters / span, 0f, 1f);
 
-        PixelFrame Color(Func<metal_surface_properties, Vector3> value)
-            => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding), texel => new Vector4(value(texel.surface), 1f));
+        Fin<PixelFrame> Color(Func<metal_surface_properties, Vector3> value)
+            => Displayed(maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding), texel => new Vector4(value(texel.surface), 1f)));
 
         PixelFrame Scalar(Func<material_texel, float> value) => maps.Evaluate(new PixelContent.Values(), texel => new Vector4(new Vector3(value(texel)), 1f));
+    }
+    private static Fin<PixelFrame> Displayed(PixelFrame light) {
+        Vector4[] shown = new Vector4[light.Extent.Width * light.Extent.Height];
+        return light.CopyStraightTo(shown, ColorEncoding.Srgb).Map(_ => new PixelFrame(default, light.Extent, light.Extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
+            block => shown.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class TextureTypeContent {
+    extension(TextureType role) {
+        public bool Colored => role is TextureType.Diffuse or TextureType.PBR_BaseColor or TextureType.PBR_SubsurfaceScattering or TextureType.PBR_Emission;
     }
 }
