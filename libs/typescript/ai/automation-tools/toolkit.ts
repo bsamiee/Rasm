@@ -5,10 +5,11 @@ import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import type { ServerHandle } from '@rasm/mcp/server';
+import type { Handle } from '@rasm/mcp/handle';
+import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, Context, Deferred, Duration, Effect, Layer, Option, type Path, Record, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Layer, Option, type Path, Record, Struct } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import type { Command } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
@@ -26,7 +27,7 @@ import { Tools } from '#/tools';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | ServerHandle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<ServerHandle>) => Context.merge(built, request)));
+const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(built, request)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,13 +56,11 @@ const AutomationToolkit = {
     layer: ({ descriptions, ...given }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof ReturnType<typeof toolkit>['tools'], typeof Tools.execute_script.name>, string>>> } & Partial<(typeof Integration)['Service']> = {}): Layer.Layer<
         never,
         Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
-        Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof ShownImages.LongestSide> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>
+        Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof ShownImages.LongestSide> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>
     > => {
         const integration = { ...Integration.defaultValue(), ...given };
         const tools = toolkit(integration.render !== undefined);
-        const registered = ToolCall.register(tools, { descriptions: { ...descriptions, [Tools.execute_script.name]: integration.script.description }, alwaysLoad: [Tools.applications.name, 'view', Tools.inspect.name, Tools.act.name] });
-        return registered.pipe(
-            Layer.effectDiscard,
+        return Server.toolkit(tools, { descriptions: { ...descriptions, [Tools.execute_script.name]: integration.script.description } }).pipe(
             Layer.provide(tools.toLayer(handlers)),
             Layer.merge(notices),
             Layer.provide(Target.layer),
@@ -83,29 +82,20 @@ const AutomationToolkit = {
     }) =>
         Launchd.use(({ identifier, version, executable, address, descriptors, exitTimeout, preferences }) => {
             const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
-            return Deferred.make<AutomationClient['Service']>().pipe(
-                Effect.flatMap((startedClient) =>
-                    Cli.serve({
-                        manifest: { description, version, identifier },
-                        instructions,
-                        settings: [...AutomationToolkit.settings, ...(settings ?? Array.empty<never>())],
-                        address,
-                        descriptors,
-                        gracefulShutdownTimeout: exitWindow,
-                        provider: preferences,
-                        app: app({ identifier }).pipe(
-                            Layer.provideMerge(
-                                AutomationClient.make(executable, Record.getSomes({ forceKillAfter: exitWindow })).pipe(
-                                    Effect.tap((client) => Deferred.succeed(startedClient, client)),
-                                    Layer.effect(AutomationClient),
-                                ),
-                            ),
-                        ),
-                        ending: Effect.flatMap(Deferred.await(startedClient), Struct.get('ended')),
-                        telemetry: NodeTelemetry.layerSystem,
-                    }),
-                ),
-            );
+            return Cli.serve({
+                identifier,
+                version,
+                description,
+                instructions: instructions.join('\n'),
+                settings: [...AutomationToolkit.settings, ...(settings ?? Array.empty<never>())],
+                address: Option.getOrUndefined(address),
+                descriptors: Option.getOrUndefined(descriptors),
+                gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
+                provider: preferences,
+                registrations: Layer.provideMerge(app({ identifier }), AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow }))),
+                ending: AutomationClient.use(Struct.get('ended')),
+                telemetry: NodeTelemetry.layerSystem,
+            });
         }).pipe(Effect.provide(darwin)),
 };
 

@@ -71,55 +71,51 @@ const notices = Layer.effectDiscard(
                 }),
             ),
         );
-        yield* server.events({
-            stream,
-            route: ({ event: { instance, sequence, at, change }, before: { applications, targets }, url, isStalled, notice }, state) => {
-                const target = Context.get(state, Target);
-                const isTarget = HashSet.has(target.leased, instance);
-                const read = state.pipe(
-                    Context.get(ApplicationInterface.Current),
-                    Option.filter((held) => held.instance === instance),
+        yield* server.deliver(stream, ({ event: { instance, sequence, at, change }, before: { applications, targets }, url, isStalled, notice }, state) => {
+            const target = Context.get(state, Target);
+            const isTarget = HashSet.has(target.leased, instance);
+            const read = state.pipe(
+                Context.get(ApplicationInterface.Current),
+                Option.filter((held) => held.instance === instance),
+            );
+            const isRead = (container: number) =>
+                Option.exists(read, ({ snapshots }) =>
+                    snapshots.pipe(
+                        HashMap.get(container),
+                        Option.exists((snapshot) => sequence <= snapshot.sequence),
+                    ),
                 );
-                const isRead = (container: number) =>
-                    Option.exists(read, ({ snapshots }) =>
-                        snapshots.pipe(
-                            HashMap.get(container),
-                            Option.exists((snapshot) => sequence <= snapshot.sequence),
-                        ),
-                    );
-                const notify = ({ otherAgent = false, ...kept }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) =>
-                    Option.some({ ...Struct.pick(kept, ['state']), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...Struct.pick(kept, ['key']) } });
-                const whenStalled = () => (isStalled ? notify() : Option.none());
-                const changed = Change.matchOrElse(
-                    {
-                        opened: ({ container, kind }) => (isDialog(kind) || (isWindow(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
-                        closed: ({ _tag, container, kind, front }) => {
-                            const facts = [_tag, DateTime.formatIso(at), ...Array.fromNullishOr(front)];
-                            const next = Option.match(read, { onNone: () => state, onSome: (held) => Context.add(state, ApplicationInterface.Current, Option.some(held.close({ sequence, ref: container, facts }))) });
-                            const isShown = (isDialog(kind) || (isTarget && (isWindow(kind) || front !== undefined))) && !isRead(container);
-                            const drivesFront = ({ leases }: TargetState) => leases.some((each) => applications.pipe(HashMap.get(each.instance), Option.flatMap(Struct.get('name')), Option.contains(front)));
-                            const otherAgent = front !== undefined && Array.countBy(targets, drivesFront) > (drivesFront(target) ? 1 : 0);
-                            return isShown ? notify({ state: next, otherAgent }) : Option.some({ state: next });
-                        },
-                        prompting: ({ container }) => notify({ key: `${instance}/${container}` }),
-                        consenting: () => notify(),
-                        hidden: () => (isTarget && !targets.some(({ leases }) => leases.some((each) => each._tag === 'launching' && each.instance === instance)) ? notify() : Option.none()),
-                        status: ({ status }) => (isStalled === (status._tag === 'unresponsive') ? Option.none() : notify({ key: instance })),
-                        announced: () => (isTarget ? notify() : Option.none()),
-                        reported: whenStalled,
-                        sampled: whenStalled,
-                        exited: ({ termination }) => {
-                            const isPending = termination.reportPending === true;
-                            const isQuitting = target.isQuitting(instance);
-                            const isExpected = isQuitting && termination._tag === 'status' && termination.status === 0 && !isPending && termination.report === undefined;
-                            const next = isPending ? state : Context.add(state, Target, target.without([instance]));
-                            return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.isQuitting(instance)) });
-                        },
+            const notify = ({ otherAgent = false, ...kept }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) => Option.some({ ...Struct.pick(kept, ['state']), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...Struct.pick(kept, ['key']) } });
+            const whenStalled = () => (isStalled ? notify() : Option.none());
+            const changed = Change.matchOrElse(
+                {
+                    opened: ({ container, kind }) => (isDialog(kind) || (isWindow(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
+                    closed: ({ _tag, container, kind, front }) => {
+                        const facts = [_tag, DateTime.formatIso(at), ...Array.fromNullishOr(front)];
+                        const next = Option.match(read, { onNone: () => state, onSome: (held) => Context.add(state, ApplicationInterface.Current, Option.some(held.close({ sequence, ref: container, facts }))) });
+                        const isShown = (isDialog(kind) || (isTarget && (isWindow(kind) || front !== undefined))) && !isRead(container);
+                        const drivesFront = ({ leases }: TargetState) => leases.some((each) => applications.pipe(HashMap.get(each.instance), Option.flatMap(Struct.get('name')), Option.contains(front)));
+                        const otherAgent = front !== undefined && Array.countBy(targets, drivesFront) > (drivesFront(target) ? 1 : 0);
+                        return isShown ? notify({ state: next, otherAgent }) : Option.some({ state: next });
                     },
-                    () => Option.none(),
-                );
-                return target.isAttached({ instance, url }) ? changed(change) : Option.none();
-            },
+                    prompting: ({ container }) => notify({ key: `${instance}/${container}` }),
+                    consenting: () => notify(),
+                    hidden: () => (isTarget && !targets.some(({ leases }) => leases.some((each) => each._tag === 'launching' && each.instance === instance)) ? notify() : Option.none()),
+                    status: ({ status }) => (isStalled === (status._tag === 'unresponsive') ? Option.none() : notify({ key: instance })),
+                    announced: () => (isTarget ? notify() : Option.none()),
+                    reported: whenStalled,
+                    sampled: whenStalled,
+                    exited: ({ termination }) => {
+                        const isPending = termination.reportPending === true;
+                        const isQuitting = target.isQuitting(instance);
+                        const isExpected = isQuitting && termination._tag === 'status' && termination.status === 0 && !isPending && termination.report === undefined;
+                        const next = isPending ? state : Context.add(state, Target, target.without([instance]));
+                        return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.isQuitting(instance)) });
+                    },
+                },
+                () => Option.none(),
+            );
+            return target.isAttached({ instance, url }) ? changed(change) : Option.none();
         });
     }),
 );

@@ -1,7 +1,7 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, Layer, Option, Predicate, Record, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
@@ -30,8 +30,8 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
         return {
             toolSpecs: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
             logs: (row: Listed) => Effect.map(installation.logs(row), Option.toArray),
-            route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
-                const [handle, known] = yield* Effect.all([ServerHandle.current, catalog.byBundle]);
+            route: Effect.fnUntraced(function* <Offer extends { readonly peer: { readonly application: UxpPeer['application'] } }>(offers: Array.NonEmptyReadonlyArray<Offer>) {
+                const [handle, known] = yield* Effect.all([Handle.current, catalog.byBundle]);
                 const targeted = yield* handle.pipe(
                     Option.map((state) => state.get(Target)),
                     Effect.transposeOption,
@@ -39,10 +39,10 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                 const selected = Option.flatMap(targeted, Struct.get('target'));
                 const target = selected.pipe(
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
-                    Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),
+                    Option.flatMap((row) => Array.findFirst(offers, ({ peer }) => UxpPeer.runsIn(row)(peer))),
                 );
                 return yield* Effect.fromOption(target, () => {
-                    const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
+                    const names = Array.dedupe(offers.map(({ peer: { application } }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
                     return McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${disjunction.format(names)}` });
                 });
             }),

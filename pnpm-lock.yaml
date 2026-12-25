@@ -1859,24 +1859,12 @@ importers:
 
   libs/typescript/ai/mcp:
     dependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@effect/sql-sqlite-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
-      '@rasm/database':
-        specifier: workspace:*
-        version: link:../../data/database
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
-      '@rasm/rpc':
-        specifier: workspace:*
-        version: link:../../network/rpc
       '@rasm/search':
         specifier: workspace:*
         version: link:../../text/search
@@ -1884,6 +1872,12 @@ importers:
         specifier: workspace:*
         version: link:../../observability/telemetry
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)

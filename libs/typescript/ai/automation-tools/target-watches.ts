@@ -29,10 +29,9 @@ class TargetWatches extends Context.Service<TargetWatches>()('@rasm/automation-t
             PubSub.unbounded<{ readonly row: Instance; readonly failure: Failure }>(),
             FiberMap.make<Id>(),
         ]);
-        yield* server.events({
-            stream: Stream.fromPubSub(failed),
-            route: ({ row, failure }, state) => (Context.get(state, TargetState.Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()),
-        });
+        yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, state) =>
+            Context.get(state, TargetState.Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none(),
+        );
         yield* Stream.zipLatestAll(server.states(TargetState.Current), client.instances.changes, client.connections, SubscriptionRef.changes(attempts)).pipe(
             Stream.map(([targets, instances, connection, counts]): Plan => {
                 const attached = instances.running.filter((row) => targets.some((target) => target.isAttached(row)));

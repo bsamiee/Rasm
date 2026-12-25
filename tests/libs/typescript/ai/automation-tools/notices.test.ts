@@ -4,7 +4,7 @@ import { Target } from '@rasm/automation-tools/target';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { DateTime, Deferred, Effect, Fiber, Schema, Struct } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
@@ -17,7 +17,7 @@ const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(Instan
 
 const decodeNotice = Schema.decodeUnknownEffect(Schema.toCodecJson(Notice), { onExcessProperty: 'error' });
 const decodeHeard = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
-const held = ServerHandle.use((handle) => handle.get(Target));
+const held = Handle.use((handle) => handle.get(Target));
 const heard = ({ result }: { readonly result: { readonly structuredContent?: unknown } }) => Effect.flatMap(decodeHeard(result.structuredContent), ({ notices = [] }) => Effect.forEach(notices, (each) => decodeNotice(each)));
 
 // --- [FIXTURES] ------------------------------------------------------------------------

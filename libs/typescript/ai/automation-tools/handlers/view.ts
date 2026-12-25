@@ -2,8 +2,8 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Effect, HashMap, Match, Number, Option, Predicate, Result, Struct, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
@@ -80,7 +80,7 @@ const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space,
         return [{ frames: taken.map(Result.map(Struct.omit(['png']))) }];
     });
     const everything = Effect.gen(function* () {
-        const held = yield* ServerHandle.use((handle) => handle.get(Target));
+        const held = yield* Handle.use((handle) => handle.get(Target));
         return yield* Option.isSome(held.target) ? captureTarget((each) => windowsUnder(each, (state) => Instance.windows(state).flatMap(({ presented, number }) => (presented ? [number] : [])))) : screen;
     });
     const document = Effect.gen(function* () {

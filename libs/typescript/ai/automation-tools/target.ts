@@ -6,8 +6,9 @@ import { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server, ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
+import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Layer, Number, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -27,11 +28,11 @@ const isWatched = Schema.is(Instance.Watched);
 const isInterrupting = Instance.State.matchOrElse({ running: ({ status, windows }) => windows.some(Struct.get('prompting')) || status._tag === 'unresponsive', failed: Function.constFalse }, Function.constTrue);
 const hasPresence = Instance.State.matchOrElse({ running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.exists(Option.flatMap(Option.fromUndefinedOr(statusItems), Result.getSuccess), Number.isGreaterThan(0)) }, Function.constFalse);
 
-const change = (step: (state: TargetState) => TargetState) => ServerHandle.use((handle) => handle.update(TargetState.Current, step));
+const change = (step: (state: TargetState) => TargetState) => Handle.use((handle) => handle.update(TargetState.Current, step));
 
 const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given: string, prefer?: HashSet.HashSet<string>) => Effect.Effect<Application, E, R>) =>
     Effect.fnUntraced(function* (given: string) {
-        const [catalog, handle, client] = yield* Effect.all([ApplicationCatalog, ServerHandle, AutomationClient]);
+        const [catalog, handle, client] = yield* Effect.all([ApplicationCatalog, Handle, AutomationClient]);
         const current = yield* handle.get(TargetState.Current);
         const row = yield* lookup(catalog)(
             Option.getOrElse(current.bundleOf(given), () => given),
@@ -94,10 +95,10 @@ const Target = Object.assign(TargetState.Current, {
             Layer.effectDiscard(
                 Effect.gen(function* () {
                     const [client, catalog, server] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server]);
-                    yield* server.persist(TargetState.Current.key, TargetState.Current, TargetState);
+                    yield* server.persist(TargetState.Current, TargetState);
                     const bundles = yield* catalog.byBundle;
-                    yield* server.events({
-                        stream: client.instances.changes.pipe(
+                    yield* server.deliver(
+                        client.instances.changes.pipe(
                             Stream.mapAccum(
                                 () => Option.none<Instances>(),
                                 (previous, current) => {
@@ -108,20 +109,20 @@ const Target = Object.assign(TargetState.Current, {
                                 },
                             ),
                         ),
-                        route: ({ current, isFirst, ...listing }, context) => {
+                        ({ current, isFirst, ...listing }, context) => {
                             const state = Context.get(context, TargetState.Current);
                             const lost = isFirst ? HashMap.toEntries(state.known).filter(([instance]) => !current.isRunning(instance)) : [];
                             const next = state.without(lost.map(([instance]) => instance)).listed(listing);
                             const events = lost.map(([instance, bundle]) => ({ application: Option.match(Record.get(bundles, bundle), { onNone: () => bundle, onSome: Struct.get('name') }), instance, change: { _tag: 'gone' } }));
                             return Equal.equals(next, state) ? Option.none() : Option.some({ state: Context.add(context, TargetState.Current, next), ...(Array.isReadonlyArrayNonEmpty(events) && { notice: { event: events } }) });
                         },
-                    });
+                    );
                 }),
             ),
         ),
     ),
     current: Effect.gen(function* () {
-        const [catalog, client, handle, watches] = yield* Effect.all([ApplicationCatalog, AutomationClient, ServerHandle, TargetWatches]);
+        const [catalog, client, handle, watches] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle, TargetWatches]);
         const [state, instances, listed] = yield* Effect.all([handle.get(TargetState.Current), client.instances.get, catalog.byBundle]);
         const found = Option.flatMap(state.target, ({ bundle, instance }) => Option.all({ row: Record.get(listed, bundle), seen: Option.filter(instances.get(instance), Instance.isAlive) }));
         const last = Option.flatMap(Option.firstSomeOf([Option.map(state.target, Struct.get('bundle')), state.named]), (bundle) => Record.get(listed, bundle));
@@ -144,14 +145,14 @@ const Target = Object.assign(TargetState.Current, {
         return new ApplicationInterface({ row, live });
     }),
     set: Effect.fnUntraced(function* ({ row, instance }: { readonly row: Application; readonly instance: Instance['instance'] }) {
-        const [client, handle] = yield* Effect.all([AutomationClient, ServerHandle]);
+        const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
         const before = yield* handle.get(TargetState.Current);
         const { href } = row.url;
         yield* change((state) => state.with({ target: Option.some({ bundle: href, instance }), named: Option.some(href), attached: HashSet.add(state.attached, href), seen: HashMap.set(state.seen, instance, href), opened: HashSet.add(state.opened, instance) }));
         return yield* Effect.onError(client.watch({ instance, mode: 'active' }), () => change(({ leases }) => new TargetState({ ...before, leases })));
     }),
     ends: Effect.gen(function* () {
-        const [client, state, bundles] = yield* Effect.all([AutomationClient, ServerHandle.use((handle) => handle.get(TargetState.Current)), ApplicationCatalog.use(Struct.get('byBundle'))]);
+        const [client, state, bundles] = yield* Effect.all([AutomationClient, Handle.use((handle) => handle.get(TargetState.Current)), ApplicationCatalog.use(Struct.get('byBundle'))]);
         const named = Option.flatMap(state.target, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => interrupted(client, name, instance)));
         return Option.getOrElse(named, () => Stream.never);
     }),

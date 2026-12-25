@@ -9,7 +9,7 @@ import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { Array, Deferred, Duration, Effect, Fiber, Option, Predicate, Ref, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { TestClock } from 'effect/testing';
@@ -17,13 +17,13 @@ import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const state = ServerHandle.use((handle) => handle.get(Target));
+const state = Handle.use((handle) => handle.get(Target));
 const decodeDictionary = Schema.decodeEffect(Schema.toCodecJson(Installation.ScriptingDictionary));
 const encodeApplications = Schema.encodeEffect(Tools.applications.successSchema);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, installation, instance, open, supervised } = FakeApplication;
+const { container, installation, instance, open, supervised, targetedBefore } = FakeApplication;
 const { LaunchEvent } = AutomationRpcs;
 const launching = ({ instance: id, identifier, state: reached }: Instance, { until = Effect.void, ...found }: { readonly until?: Effect.Effect<unknown>; readonly created?: boolean; readonly replacedOnDisk?: boolean } = {}) =>
     Stream.make(LaunchEvent.cases.launched.make({ instance: id, identifier, created: true, replacedOnDisk: false, ...found })).pipe(Stream.concat(Stream.fromEffectDrain(until)), Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state: reached }))));
@@ -49,14 +49,9 @@ it.effect('reopens an application when open is given the instance id of a proces
     Effect.gen(function* () {
         const gone = Instance.fields.instance.make('321@654');
         const relaunched = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('777@888') }));
-        const held = { bundle: installation.url.href, instance: gone };
-        const restored = {
-            handle: '019b76da-a800-7000-8000-000000000456',
-            body: ServerHandleStore.Record.make({ state: { [Target.key]: { target: held, named: installation.url.href, attached: [installation.url.href], seen: [[gone, installation.url.href]], departed: [], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }),
-        };
         const listing = yield* Deferred.make<Effect.Success<ReturnType<typeof open>>['list']>();
         const { run, list, states } = yield* open({
-            restored,
+            restored: yield* targetedBefore(gone),
             catalog: { findUnclaimed: (query) => (query === installation.url.href ? Effect.succeed(installation) : Effect.die(new Error(`unexpected query: ${query}`))) },
             client: { watch: () => Effect.succeed(relaunched) },
             launch: ({ url }) => {

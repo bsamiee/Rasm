@@ -1,11 +1,10 @@
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { CompiledScript } from '@rasm/extendscript/compiled-script';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { products } from '#/products';
 
@@ -63,26 +62,24 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly layer = Layer.effect(this, this.make);
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
     static readonly checked: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
-    static readonly resources = Effect.gen(function* () {
-        const { index, declaration } = yield* Declarations;
+    static readonly resources = Declarations.useSync(({ index, declaration }) => {
         const completeHost = () => Effect.succeed([...Host.literals]);
-        yield* Resource.register`object-model/${McpSchema.param('host', Host)}`({
+        const listed = Server.resource`object-model/${McpSchema.param('host', Host)}`({
             name: 'object-model',
             description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
             schema: Declaration,
-            changes: Stream.empty,
             completion: { host: completeHost },
             content: (_, host) => index(host),
         });
-        yield* Resource.register`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
+        const described = Server.resource`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
             name: 'object-model-declaration',
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
-            changes: Stream.empty,
             completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
             content: (_, host, name) => declaration(host, name),
         });
-    });
+        return Layer.merge(listed, described);
+    }).pipe(Layer.unwrap);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

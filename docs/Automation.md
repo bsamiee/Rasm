@@ -139,14 +139,14 @@ Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
 2. Swift pushes each event, and `client.ts` publishes it on `changes`
 3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
-4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
+4. `registry.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
 
 ## [08]-[CHANGES]
 
 Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
-- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
+- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`, and when notices reach an agent -> `libs/typescript/ai/mcp/run-tool-call.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
 - Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`

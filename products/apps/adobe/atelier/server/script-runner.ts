@@ -5,7 +5,7 @@ import { ExtendScript } from '@rasm/extendscript/script';
 import type { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { UxpScript } from '@rasm/extendscript/uxp-script';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import type { Peer } from '@rasm/rpc/transport/peer';
 import { SearchError } from '@rasm/search/errors';

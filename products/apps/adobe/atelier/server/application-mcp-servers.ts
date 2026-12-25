@@ -2,8 +2,8 @@ import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Upstream } from '@rasm/mcp/client/upstream';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import { ToolCall } from '@rasm/mcp/tool-call';
+import { Upstream } from '@rasm/mcp/upstream';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Duration, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, Tuple } from 'effect';
 import { Host } from 'effect/net';
@@ -34,7 +34,7 @@ const ApplicationMcpServers = {
                     Array.map(([row, served]: readonly [Listed, (typeof SERVED)[string]]) => {
                         const ports = (instances: Instances) => Result.transposeMapOption(Array.head(instances.of(row).here), ({ listeningPorts }) => listeningPorts);
                         const host = (open: Option.Option<readonly number[]>) => Option.flatMap(open, (held) => Array.findFirst(served.hosts, ({ port }) => held.includes(port)));
-                        return Upstream.fromHttp({
+                        return Upstream.http({
                             peer: { application: row.url },
                             key: `${served.path} in ${row.url.href}`,
                             label: `${served.path} in ${row.name}`,

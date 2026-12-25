@@ -1,6 +1,8 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Array, Effect, Layer, Number, Option, Record, Ref, Schema, Struct } from 'effect';
+import { Annotations } from '@rasm/mcp/annotations';
+import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
+import { Array, Context, Effect, Layer, Number, Option, Record, Ref, Schema, Struct } from 'effect';
 import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
@@ -13,7 +15,8 @@ const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schem
 const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
 const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
 const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
-const Pair = Toolkit.make(Tool.make('described', { description: 'Own words', success: Schema.String }), Tool.make('plain', { description: 'Own words', success: Schema.String }));
+const Pair = Toolkit.make(Tool.make('described', { description: 'Own words', success: Schema.String }).annotate(Annotations.AlwaysLoad, true), Tool.make('plain', { description: 'Own words', success: Schema.String }));
+const Raw = Toolkit.make(Tool.dynamic('raw', { description: 'Takes a JSON Schema known at run time', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, success: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -125,7 +128,7 @@ describe('tool calls through the server', () => {
         'names the invalid value in the union member whose fields match, without invoking the tool',
         Effect.fnUntraced(function* () {
             const calls = yield* Ref.make(0);
-            const { client } = yield* SampleServer.connect(Layer.effectDiscard(ToolCall.register(Choice)).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
+            const { client } = yield* SampleServer.connect(Server.toolkit(Choice).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
             const accepted = yield* client.callTool({ name: 'choice', arguments: { item: { label: 'chosen', count: 7 } } });
             const [leading, body] = SampleServer.lines(accepted);
             const handle = yield* Effect.fromOption(SampleServer.issued(leading));
@@ -136,28 +139,48 @@ describe('tool calls through the server', () => {
     );
 
     it.live(
-        'adds the description and the always-load mark of registration to the tool each names, leaving its sibling as declared',
+        'words what a handler refuses inside a parameter as it words a refused parameter',
         Effect.fnUntraced(function* () {
-            const { client } = yield* SampleServer.connect(Layer.effectDiscard(ToolCall.register(Pair, { descriptions: { described: 'Extra detail' }, alwaysLoad: ['described'] })).pipe(Layer.provide(Pair.toLayer({ described: () => Effect.succeed('ok'), plain: () => Effect.succeed('ok') }))));
+            const Nested = Toolkit.make(Tool.make('plan', { parameters: Schema.Struct({ steps: Schema.String }), success: Schema.String, failure: McpSchema.InvalidParams }));
+            const decodeSteps = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Union([Schema.Struct({ press: Schema.String }), Schema.Struct({ type: Schema.String, times: Schema.Int })]))));
+            const { client } = yield* SampleServer.connect(Server.toolkit(Nested).pipe(Layer.provide(Nested.toLayer({ plan: ({ steps }) => decodeSteps(steps).pipe(Effect.mapBoth({ onFailure: ({ issue }) => ToolCall.invalidParams(issue), onSuccess: ({ length }) => String(length) })) }))));
+            const refused = yield* client.callTool({ name: 'plan', arguments: { steps: '[{"press":"a"},{"type":"b","times":"twice"}]' } });
+            assert.isTrue(refused.isError);
+            assert.include(SampleServer.lines(refused).join('\n'), String.raw`at [1][\"times\"]`);
+        }),
+    );
+
+    it.live(
+        'adds a description to the tool it names, the annotations of a registration to every tool, and marks for loading the tool that asks for it',
+        Effect.fnUntraced(function* () {
+            const { client } = yield* SampleServer.connect(Server.toolkit(Pair, { descriptions: { described: 'Extra detail' }, annotations: Context.make(Annotations.ResultLimit, 1200) }).pipe(Layer.provide(Pair.toLayer({ described: () => Effect.succeed('ok'), plain: () => Effect.succeed('ok') }))));
             const { tools } = yield* client.listTools();
             assert.deepStrictEqual(
                 Array.map(
                     Array.filter(tools, ({ name }) => Object.hasOwn(Pair.tools, name)),
-                    ({ name, description, _meta }) => [name, description, _meta?.['anthropic/alwaysLoad']],
+                    ({ name, description, _meta }) => [name, description, _meta],
                 ),
                 [
-                    ['described', 'Own words\nExtra detail', true],
-                    ['plain', 'Own words', undefined],
+                    ['described', 'Own words\nExtra detail', { 'anthropic/maxResultSizeChars': 1200, 'anthropic/alwaysLoad': true }],
+                    ['plain', 'Own words', { 'anthropic/maxResultSizeChars': 1200 }],
                 ],
             );
         }),
     );
 
-    it.effect(
-        'refuses client input outside a tool call',
+    it.live(
+        'lists a tool of a schema known at run time with its own fields beside the handle, and hands it every argument but the handle',
         Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(ToolCall.use(({ input }) => input(McpSchema.InputRequired.make({ requestState: 'none' }))));
-            assert.deepStrictEqual([refused._tag, refused.message], ['InternalError', 'client input: unsupported outside a tool call']);
+            const given = yield* Ref.make<unknown>(undefined);
+            const { client } = yield* SampleServer.connect(Server.toolkit(Raw).pipe(Layer.provide(Raw.toLayer({ raw: (query) => Effect.as(Ref.set(given, query), 'answered') }))));
+            const { tools } = yield* client.listTools();
+            const listed = yield* Effect.fromOption(Array.findFirst(tools, ({ name }) => name === 'raw'));
+            assert.deepStrictEqual([Record.keys(listed.inputSchema.properties ?? {}).toSorted(), listed.inputSchema.required], [['handle', 'query'], ['query']]);
+            const answered = yield* client.callTool({ name: 'raw', arguments: { query: 'lines', depth: 2 } });
+            const [line, text] = SampleServer.lines(answered);
+            assert.deepStrictEqual([answered.isError, text, yield* Ref.get(given)], [false, 'answered', { query: 'lines', depth: 2 }]);
+            yield* client.callTool({ name: 'raw', arguments: { query: 'kept', handle: yield* Effect.fromOption(SampleServer.issued(line)) } });
+            assert.deepStrictEqual(yield* Ref.get(given), { query: 'kept' });
         }),
     );
 

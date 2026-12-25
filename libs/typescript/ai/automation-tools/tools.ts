@@ -13,7 +13,8 @@ import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Server, ServerHandle } from '@rasm/mcp/server';
+import { Annotations } from '@rasm/mcp/annotations';
+import { Handle } from '@rasm/mcp/handle';
 import { Array, Context, Effect, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
@@ -132,7 +133,7 @@ const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, sever
 
 // --- [TOOLS]
 
-const shared = { failure: Schema.ErrorInstance(), dependencies: [ServerHandle] };
+const shared = { failure: Schema.ErrorInstance(), dependencies: [Handle] };
 const isIdentified = Schema.is(Shown.pick(['document', 'object']));
 const isObject = Schema.is(Shown.pick(['object']));
 const isRectangle = Schema.is(Rectangle);
@@ -191,8 +192,8 @@ const applications = Tool.make('applications', {
     }),
     ...shared,
 })
-    .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false)))
-    .annotate(Server.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
+    .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false), Context.add(Annotations.AlwaysLoad, true)))
+    .annotate(Annotations.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or rectangles as images or key frames. Use the returned image ID for pixel coordinates.',
     parameters: parameters(Shown),
@@ -203,7 +204,7 @@ const view = Tool.make('view', {
         ...condition,
     }),
     ...shared,
-}).annotate(Tool.Destructive, false);
+}).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true)));
 const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
     parameters: Schema.Struct({
@@ -234,7 +235,7 @@ const inspect = Tool.make('inspect', {
         ...condition,
     }),
     ...shared,
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Server.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
+}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
 
 const Tools = {
     applications,
@@ -266,7 +267,8 @@ const Tools = {
     }).annotateMerge(
         Context.make(Tool.Destructive, true).pipe(
             Context.add(Tool.OpenWorld, false),
-            Context.add(Server.Instructions, [
+            Context.add(Annotations.AlwaysLoad, true),
+            Context.add(Annotations.Instructions, [
                 `A failed step's reason names the next call: ${(
                     [
                         { reasons: ['notOpen', 'absent', 'undelivered'], next: inspect.name },

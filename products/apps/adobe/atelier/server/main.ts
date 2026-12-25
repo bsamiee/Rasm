@@ -7,8 +7,8 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.n
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Upstream } from '@rasm/mcp/client/upstream';
-import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
+import { PeerTools } from '@rasm/mcp/peer-tools';
+import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { lookup } from '@rasm/search/lookup';
@@ -43,16 +43,12 @@ Cli.run(
             Layer.unwrap(
                 Effect.gen(function* () {
                     const [path, applications] = yield* Effect.all([Path.Path, Applications]);
-                    const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools.Rpcs] });
+                    const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
                     type Connected = Effect.Success<typeof links.current>[number];
-                    yield* Upstream.serve(
-                        [
-                            Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }),
-                            ApplicationMcpServers.upstreams,
-                        ],
+                    const upstreams = Upstream.layer(
+                        [Upstream.peers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), ApplicationMcpServers.upstreams],
                         { route: applications.route },
                     );
-                    yield* Declarations.resources;
                     const matching =
                         <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
                         (peer: Connected) =>
@@ -79,7 +75,7 @@ Cli.run(
                                     operate: client.operate,
                                 })),
                             ),
-                    });
+                    }).pipe(Layer.merge(upstreams), Layer.merge(Declarations.resources));
                 }),
             ).pipe(
                 Layer.provide(

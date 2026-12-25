@@ -8,7 +8,7 @@ import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import type { ServerHandle } from '@rasm/mcp/server';
+import type { Handle } from '@rasm/mcp/handle';
 import { Array, type Duration, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
@@ -208,7 +208,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
     };
 });
 
-const inspect = Effect.fnUntraced(function* (given: Given): Effect.fn.Return<Tool.Success<typeof Tools.inspect>, Error, ApplicationCatalog | AutomationClient | Host | InterfaceMaps | ServerHandle | TargetWatches | Scope.Scope> {
+const inspect = Effect.fnUntraced(function* (given: Given): Effect.fn.Return<Tool.Success<typeof Tools.inspect>, Error, ApplicationCatalog | AutomationClient | Host | InterfaceMaps | Handle | TargetWatches | Scope.Scope> {
     const target = yield* Target.current;
     const shown = yield* given.at === undefined ? inspectTree(target, given) : inspectPoint(target, given, given.at);
     return { ...shown, ...(yield* Target.condition([target.live.instance])) };

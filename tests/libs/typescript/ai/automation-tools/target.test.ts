@@ -8,29 +8,19 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { Deferred, Effect, Fiber, HashSet, Option, Record, Ref, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const state = ServerHandle.use((handle) => handle.get(Target));
+const state = Handle.use((handle) => handle.get(Target));
 const decodeUnwatched = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Struct({ application: Schema.String, instance: Instance.fields.instance, change: Schema.TaggedStruct('unwatched', { failure: Schema.String }) })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { installation, instance, open, window } = FakeApplication;
+const { installation, instance, open, targetedBefore, window } = FakeApplication;
 const unwatched = Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: instance.state, listeningPorts: Result.succeed([]) });
-const restored = {
-    handle: '019b76da-a800-7000-8000-000000000777',
-    body: ServerHandleStore.Record.make({
-        state: { [Target.key]: { target: { bundle: installation.url.href, instance: instance.instance }, named: installation.url.href, attached: [installation.url.href], seen: [[instance.instance, installation.url.href]], departed: [], opened: [instance.instance] } },
-        dropped: 0,
-        notices: [],
-        calls: 1,
-        running: [],
-    }),
-};
 const application = (name: string, stated: Partial<typeof installation> = {}) =>
     ApplicationCatalog.Application.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, product: name, channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular', ...stated });
 const runs = ({ identifier, name, url }: typeof installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
@@ -148,7 +138,7 @@ it.effect('watches a target again on the call after one whose watch failed, and 
         const refused = AutomationError.of({ _tag: 'unanswered' }, 'watch');
         const replies = yield* Ref.make([Effect.fail(refused)]);
         const { run, list } = yield* open({
-            restored,
+            restored: yield* targetedBefore(instance.instance),
             client: {
                 watch: () =>
                     replies.pipe(
@@ -171,7 +161,7 @@ it.effect('waits for the first watch of a restored target, and fails where the p
     Effect.gen(function* () {
         const watched = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const { run, list } = yield* open({ restored, client: { watch: () => Deferred.succeed(watched, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(instance)) } });
+        const { run, list } = yield* open({ restored: yield* targetedBefore(instance.instance), client: { watch: () => Deferred.succeed(watched, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(instance)) } });
         yield* list([unwatched]);
         const waiting = yield* Effect.forkChild(run(Target.current.pipe(Effect.flip, Effect.scoped)));
         yield* Deferred.await(watched);
@@ -187,13 +177,7 @@ it.effect('waits for the first watch of a restored target, and fails where the p
 it.effect('clears a restored target whose process is gone, and reports it gone', () =>
     Effect.gen(function* () {
         const gone = Instance.fields.instance.make('321@654');
-        const ended = { bundle: installation.url.href, instance: gone };
-        const { run, states } = yield* open({
-            restored: {
-                handle: '019b76da-a800-7000-8000-000000000123',
-                body: ServerHandleStore.Record.make({ state: { [Target.key]: { target: ended, named: installation.url.href, attached: [installation.url.href], seen: [[gone, installation.url.href]], departed: [], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }),
-            },
-        });
+        const { run, states } = yield* open({ restored: yield* targetedBefore(gone) });
         yield* states(Target).pipe(
             Stream.filter((targets) => targets.some(({ target, opened }) => Option.isNone(target) && !HashSet.has(opened, gone))),
             Stream.runHead,

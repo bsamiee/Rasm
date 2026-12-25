@@ -8,8 +8,9 @@ import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server, ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
+import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Context, Duration, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
@@ -57,7 +58,7 @@ const defaultFor = Effect.fnUntraced(function* (documents: readonly URL[]) {
     return yield* Predicate.isTupleOf(defaults, 1) ? Effect.succeed(defaults[0].url.href) : McpSchema.InvalidParams.make({ message: `application required, documents open by default in ${namesOf(defaults)}, every document opens in ${namesOf(every)}` });
 });
 const open = Effect.fnUntraced(function* ({ application, documents = [], activate = false, ...given }: Given) {
-    const [client, handle, { call }] = yield* Effect.all([AutomationClient, ServerHandle, ToolCall]);
+    const [client, handle, { call }] = yield* Effect.all([AutomationClient, Handle, ToolCall]);
     const row = yield* Target.findUnclaimed(application ?? (yield* defaultFor(documents)));
     yield* handle.set(LatestOpen, { call });
     const stillLatest = Effect.filterOrFail(
@@ -91,7 +92,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
 // --- [CLOSING]
 
 const close = Effect.fnUntraced(function* ({ application: named, wait = Duration.infinity, ...given }: Given) {
-    const [client, handle] = yield* Effect.all([AutomationClient, ServerHandle]);
+    const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
     const row = yield* Option.fromUndefinedOr(named).pipe(Option.map(Target.findUnclaimed), Effect.transposeOption);
     const [instances, target] = yield* Effect.all([client.instances.get, handle.get(Target)]);
     const { matched, foreign } = Option.match(row, { onNone: () => ({ matched: instances.running.filter(({ instance }) => HashSet.has(target.opened, instance)), foreign: [] }), onSome: (application) => target.matching(instances, application) });
@@ -116,7 +117,7 @@ const close = Effect.fnUntraced(function* ({ application: named, wait = Duration
 // --- [LISTING]
 
 const describe = Effect.fnUntraced(function* (application: string) {
-    const [client, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMaps, ServerHandle, Target.find(application)]);
+    const [client, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle, Target.find(application)]);
     const [dictionary, mapped, instances, target] = yield* Effect.all([Option.isNone(row.drivenBy) ? client.dictionary({ url: row.url }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone, maps.read(row.identifier).pipe(AutomationError.toResult), client.instances.get, handle.get(Target)]);
     const opening = Option.flatMap(Option.flatMap(dictionary, Result.getSuccess), Struct.get('open'));
     const scripted = Option.contains(row.scriptable, true) ? dictionary : Option.none();
@@ -131,7 +132,7 @@ const describe = Effect.fnUntraced(function* (application: string) {
 });
 
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Given) {
-    const [catalog, client, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, ServerHandle]);
+    const [catalog, client, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
     const [bundles, instances, target, listings, registered] = yield* Effect.all([catalog.byBundle, client.instances.get, handle.get(Target), Effect.forEach(documents, (document) => client.installationsOpening({ document })), client.installed.get]);
     const entries = Record.values(bundles);
     const openers = Array.groupBy(

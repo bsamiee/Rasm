@@ -1,31 +1,33 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { Upstream } from '@rasm/mcp/client/upstream';
-import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import { PeerTools } from '@rasm/mcp/peer-tools';
+import { ToolCall } from '@rasm/mcp/tool-call';
+import { Upstream } from '@rasm/mcp/upstream';
 import { Peer } from '@rasm/rpc/transport/peer';
-import { Array, Effect, Layer, Option, Queue, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Effect, Layer, Option, Queue, Ref, Schema, Stream, SubscriptionRef } from 'effect';
 import { McpSchema, Tool, Toolkit } from 'effect/ai';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { SampleServer } from '#/sample-server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Event extends Schema.Opaque<Event>()(Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) })) {}
-const EventRpcs = RpcGroup.make(Rpc.make('events', { success: Event, error: Schema.ErrorInstance(), stream: true }));
+const EventRpcs = RpcGroup.make(Rpc.make('events', { success: Upstream.Event, error: Schema.ErrorInstance(), stream: true }));
 const Plugin = Toolkit.make(Tool.make('unique', { description: 'Plugin-only tool', parameters: Schema.Struct({ destination: Schema.optionalKey(Schema.String) }), success: Schema.String }), Tool.make('ask_peer', { description: 'Requests more input', success: Schema.String, failure: McpSchema.InputRequired }));
 const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ upstream: Schema.String, event: Schema.String, target: Schema.String, detail: Schema.Json })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const linked = Effect.fnUntraced(function* ({ silent = [], route = (offered) => Effect.succeed(Array.headNonEmpty(offered)) }: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: Parameters<typeof Upstream.serve<[string], never>>[1]['route'] } = {}) {
-    const [calls, events] = yield* Effect.all([Ref.make(Array.empty<string>()), Queue.unbounded<Event>()]);
-    const requests = new Set(PeerTools.Rpcs.requests.keys());
+const linked = Effect.fnUntraced(function* ({
+    silent = [],
+    route,
+}: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: (offers: Array.NonEmptyReadonlyArray<Upstream<string>>, given: Readonly<Record<string, unknown>>) => Effect.Effect<Upstream<string>, McpSchema.InvalidParams> } = {}) {
+    const [calls, events] = yield* Effect.all([Ref.make(Array.empty<string>()), Queue.unbounded<typeof Upstream.Event.Type>()]);
+    const requests = new Set(PeerTools.requests.keys());
     const connect = Effect.fnUntraced(function* (answer: string, identity: string = 'Host') {
-        const client = yield* RpcTest.makeClient(PeerTools.Rpcs.merge(EventRpcs)).pipe(
+        const client = yield* RpcTest.makeClient(PeerTools.merge(EventRpcs)).pipe(
             Effect.provide(
                 Layer.merge(
-                    PeerTools.toLayer(Plugin).pipe(
+                    PeerTools.toolkit(Plugin).pipe(
                         Layer.provide(
                             Plugin.toLayer({
                                 unique: Effect.fnUntraced(function* () {
@@ -43,11 +45,11 @@ const linked = Effect.fnUntraced(function* ({ silent = [], route = (offered) => 
                 ),
             ),
         );
-        return new Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs | typeof EventRpcs>, string>({ key: `ext in ${identity}`, identity, requests, client, disconnect: () => Effect.void });
+        return new Peer<RpcGroup.Rpcs<typeof PeerTools | typeof EventRpcs>, string>({ key: `ext in ${identity}`, identity, requests, client, disconnect: () => Effect.void });
     });
     const first = yield* connect('own');
     const peers = yield* SubscriptionRef.make<readonly (typeof first)[]>([first]);
-    const proxy = Upstream.serve<Array.NonEmptyReadonlyArray<string>, never>(Array.append(silent, Upstream.fromPeers(SubscriptionRef.changes(peers), { label: Struct.get('key'), events: (peer) => peer.client.events() })), { route }).pipe(Layer.effectDiscard);
+    const proxy = Upstream.layer([Upstream.peers(SubscriptionRef.changes(peers), { events: (peer) => peer.client.events() }), ...silent], { route });
     const { client } = yield* SampleServer.connect(proxy);
     yield* SampleServer.relisted(client, SampleServer.names(client), Array.contains('unique'));
     const [line] = SampleServer.lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }));
@@ -98,7 +100,7 @@ describe('linked plugin', () => {
     it.effect(
         'refuses a tool the peer does not serve, naming the tools it does',
         Effect.fnUntraced(function* () {
-            const rpc = yield* RpcTest.makeClient(PeerTools.Rpcs).pipe(Effect.provide(PeerTools.toLayer(Plugin).pipe(Layer.provide(Plugin.toLayer({ unique: () => Effect.succeed('ok'), ask_peer: () => Effect.succeed('ok') })))));
+            const rpc = yield* RpcTest.makeClient(PeerTools).pipe(Effect.provide(PeerTools.toolkit(Plugin).pipe(Layer.provide(Plugin.toLayer({ unique: () => Effect.succeed('ok'), ask_peer: () => Effect.succeed('ok') })))));
             const unknown = yield* Effect.flip(rpc['tools/call']({ name: 'missing_tool', arguments: {}, context: { clientId: 1, protocolVersion: '2025-11-25', clientCapabilities: {} } }));
             assertInstanceOf(unknown, McpSchema.InvalidParams);
             assert.include(unknown.message, 'unique');
@@ -124,15 +126,24 @@ describe('linked plugin', () => {
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const options = yield* Ref.make<readonly string[]>([]);
                 const { client, handle, peers, connect, calls } = yield* linked({
-                    route: (offered, given) =>
-                        Ref.set(options, offered).pipe(
-                            Effect.andThen(Schema.decodeUnknownEffect(Schema.Literals(['Host', 'Second']))(given['destination'])),
-                            Effect.mapError(() => McpSchema.InvalidParams.make({ message: 'unknown destination' })),
+                    route: (offers, given) =>
+                        Ref.set(
+                            options,
+                            offers.map(({ peer }) => peer),
+                        ).pipe(
+                            Effect.andThen(
+                                Effect.fromOption(
+                                    Array.findFirst(offers, ({ peer }) => peer === given['destination']),
+                                    () => McpSchema.InvalidParams.make({ message: `unique: no peer named so, serving in ${offers.map(({ peer }) => peer).join(', ')}` }),
+                                ),
+                            ),
                         ),
                 });
                 const own = yield* SubscriptionRef.get(peers);
                 yield* SubscriptionRef.set(peers, [...own, yield* connect('other', 'Second')]);
                 yield* settle;
+                const refused = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
+                assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
                 const selected = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Second' } });
                 assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls), (yield* Ref.get(options)).toSorted()], [false, ['other', 'first block', 'second block'], ['other'], ['Host', 'Second']]);
             }),

@@ -17,17 +17,17 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server, ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
+import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, type Exit, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Path, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpSchema, type McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
-import { Jwk } from 'effect/jose';
+import { KeyValueStore } from 'effect/persistence';
 import type { Rpc, RpcGroup } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Probe = Toolkit.make(Tool.make('probe', { description: 'Observes a fake application', parameters: Tool.EmptyParams, success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [ServerHandle] }));
+const Probe = Toolkit.make(Tool.make('probe', { description: 'Observes a fake application', parameters: Tool.EmptyParams, success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [Handle] }));
 const Completed = Schema.Struct({ handle: Schema.optionalKey(Schema.String), complete: Schema.Literal(true) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,22 +81,25 @@ const FakeApplication: {
         readonly client?: { readonly [R in Exclude<RpcGroup.Rpcs<typeof AutomationRpcs>, { readonly _tag: 'launch' | 'subscribe' }> as R['_tag']]?: (payload: Rpc.Payload<R>) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>> };
         readonly catalog?: Partial<ApplicationCatalog['Service']>;
         readonly launch?: (payload: Rpc.Payload<Extract<RpcGroup.Rpcs<typeof AutomationRpcs>, { readonly _tag: 'launch' }>>) => Stream.Stream<typeof AutomationRpcs.LaunchEvent.Type>;
-        readonly restored?: { readonly handle: string; readonly body: typeof ServerHandleStore.Record.Type };
-        readonly install?: Layer.Layer<never, Error, AutomationClient | ApplicationCatalog | Host | Cli | Path.Path | FileSystem.FileSystem | Context.Service.Identifier<typeof ShownImages.LongestSide> | Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>>;
+        readonly restored?: { readonly handle: string; readonly store: Layer.Layer<KeyValueStore.KeyValueStore> };
+        readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>;
+        readonly install?: Layer.Layer<never, Error, AutomationClient | ApplicationCatalog | Host | Cli | Path.Path | FileSystem.FileSystem | Context.Service.Identifier<typeof ShownImages.LongestSide> | Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>>;
     }) => Effect.Effect<
         {
             readonly run: <A, E>(
-                task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMaps | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>,
+                task: Effect.Effect<A, E, Server | Handle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMaps | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>,
             ) => Effect.Effect<{ readonly value: A; readonly result: McpSchema.CallToolResult }, E | Error | McpSchema.McpErrorBase>;
             readonly client: McpTest.Client;
             readonly list: (rows: readonly Instance[]) => Effect.Effect<void>;
             readonly publish: (event: InstanceEvent) => Effect.Effect<void>;
             readonly watches: SubscriptionRef.SubscriptionRef<readonly Parameters<AutomationClient['Service']['watch']>[0][]>;
             readonly states: Server['Service']['states'];
+            readonly handle: Effect.Effect<string, Error>;
         },
         Error,
         Scope.Scope
     >;
+    readonly targetedBefore: (id: Instance['instance']) => Effect.Effect<{ readonly handle: string; readonly store: Layer.Layer<KeyValueStore.KeyValueStore> }, Error | McpSchema.McpErrorBase, Scope.Scope>;
 } = {
     installation,
     instance,
@@ -108,7 +111,7 @@ const FakeApplication: {
     supervised: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
     container: (ref, locator, options) => InterfaceElement.cases.container.make({ ref, locator, kind: 'window', ...options }),
     control: (ref, locator, { text, ...options }) => InterfaceElement.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
-    open: Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed({ sequence: 0, elements: [] }), client = {}, catalog: overrides = {}, launch = () => Stream.die(new Error('unexpected launch')), restored, install } = {}) {
+    open: Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed({ sequence: 0, elements: [] }), client = {}, catalog: overrides = {}, launch = () => Stream.die(new Error('unexpected launch')), restored, store = restored?.store, install } = {}) {
         const [pushes, watches, stored] = yield* Effect.all([Queue.unbounded<typeof AutomationRpcs.Event.Type>(), SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]), Ref.make(map)]);
         const handlers = AutomationRpcs.toLayer({
             installations: unexpected,
@@ -164,9 +167,9 @@ const FakeApplication: {
             Context.add(Path.Path, path),
             Context.add(SecureRandom.SecureRandom, random),
             Context.add(ShownImages.LongestSide, 640),
-            Context.add(Cli, { logs: '/synthetic/logs', state, cache: (owner, kind) => `${owner}/${kind}`, user: { username: 'artist', homedir: '/Users/artist' } }),
+            Context.add(Cli, { identifier: 'test.automation', logs: '/synthetic/logs', state, cache: (owner, kind) => `${owner}/${kind}` }),
         );
-        const pending = yield* Queue.unbounded<Effect.Effect<void, never, ServerHandle | Server | Layer.Success<typeof Target.layer>>>();
+        const pending = yield* Queue.unbounded<Effect.Effect<void, never, Handle | Server | Layer.Success<typeof Target.layer>>>();
         const handler = Effect.gen(function* () {
             yield* Effect.flatten(Queue.take(pending));
             return { complete: true };
@@ -175,28 +178,17 @@ const FakeApplication: {
         const registration = Layer.unwrap(
             Effect.all([Server, Effect.context<Server | Layer.Success<typeof Target.layer>>()]).pipe(
                 Effect.tap(([server]) => Deferred.succeed(service, server)),
-                Effect.map(([, built]) => Layer.effectDiscard(ToolCall.register(Probe)).pipe(Layer.provide(Probe.toLayer({ probe: () => Effect.updateContext(handler, (request) => Context.merge(built, request)) })))),
+                Effect.map(([, built]) => Server.toolkit(Probe).pipe(Layer.provide(Probe.toLayer({ probe: () => Effect.updateContext(handler, (request) => Context.merge(built, request)) })))),
             ),
         );
         const app =
             install === undefined
                 ? Layer.merge(registration, notices).pipe(Layer.provide(Target.layer), Layer.provide(Layer.succeedContext(services)))
                 : Layer.merge(Server.use((server) => Deferred.succeed(service, server)).pipe(Layer.effectDiscard), install).pipe(Layer.provide([Layer.succeedContext(services), layer]));
-        const scheme = yield* Server.scheme('test-automation');
-        const persisted = Layer.effect(ServerHandleStore, Jwk.generateSecret('dir').pipe(Effect.map((secret) => ServerHandleStore.of({ open: () => Effect.succeed({ secret, sequence: 0, entries: restored === undefined ? [] : [restored], sync: () => Effect.void }) })))).pipe(
-            Layer.provide([layerAead, layerSecureRandom]),
-        );
-        const connected = yield* McpTest.makeClient(
-            Server.make({ retention: Duration.minutes(5), limit: 64, within: Duration.minutes(1), implementation: { name: scheme, version: '1.0.0' } }).pipe(
-                Effect.flatMap((server) => server.install(app)),
-                Layer.effectDiscard,
-                Layer.provide([layerAead, layerSecureRandom, persisted]),
-                Layer.orDie,
-            ),
-            { protocols: [McpProtocol.v2025_11_25] },
-        );
+        const server = Server.layer({ name: 'test-automation', version: '1.0.0', retention: Duration.minutes(5), notices: 64, answerWithin: Duration.minutes(1), registrations: app, store });
+        const connected = yield* McpTest.makeClient(server.pipe(Layer.provide([layerAead, layerSecureRandom]), Layer.orDie), { protocols: [McpProtocol.v2025_11_25] });
         const handle = yield* Ref.make<string | undefined>(restored?.handle);
-        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMaps | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>) {
+        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | Handle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMaps | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>) {
             const done = yield* Deferred.make<Exit.Exit<A, E>>();
             const action = task.pipe(
                 Effect.provideContext(services),
@@ -211,7 +203,18 @@ const FakeApplication: {
             yield* Ref.set(handle, yield* Effect.fromNullishOr(completed.handle ?? prior));
             return { value: yield* Deferred.await(done).pipe(Effect.flatten), result };
         });
-        return { run, client: connected, list, publish: (event) => Queue.offer(pushes, AutomationRpcs.Event.cases.changed.make({ read: Result.succeed(event) })).pipe(Effect.asVoid), watches, states: (yield* Deferred.await(service)).states };
+        return { run, client: connected, list, publish: (event) => Queue.offer(pushes, AutomationRpcs.Event.cases.changed.make({ read: Result.succeed(event) })).pipe(Effect.asVoid), watches, states: (yield* Deferred.await(service)).states, handle: Effect.flatMap(Ref.get(handle), Effect.fromNullishOr) };
+    }),
+    targetedBefore: Effect.fnUntraced(function* (id) {
+        const store = Layer.succeedContext(yield* Layer.build(KeyValueStore.layerMemory));
+        const handle = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const { run, handle: issued } = yield* FakeApplication.open({ store });
+                yield* run(Target.set({ row: installation, instance: id }));
+                return yield* issued;
+            }),
+        );
+        return { handle, store };
     }),
 };
 

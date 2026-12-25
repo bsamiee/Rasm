@@ -1,12 +1,14 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { assert, describe, it } from '@effect/vitest';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server, ServerHandle } from '@rasm/mcp/server';
-import { Array, Cause, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream, Struct } from 'effect';
+import { Annotations } from '@rasm/mcp/annotations';
+import { Handle } from '@rasm/mcp/handle';
+import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
+import { Array, Cause, Context, Deferred, Duration, Effect, Fiber, Formatter, Layer, Logger, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stdio, Stream, Struct } from 'effect';
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
-import { HttpRouter, HttpServer } from 'effect/http';
+import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { Host } from 'effect/net';
-import { TestClock } from 'effect/testing';
+import { TestClock, TestConsole } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,30 +18,27 @@ const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Ca
 const Pending = Schema.fromJsonString(Schema.Struct({ pending: Schema.Array(Call) }));
 const Finished = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ finished: Schema.Struct({ ...Call.fields, isError: Schema.optionalKey(Schema.Boolean), text: Schema.Array(Schema.String).pipe(Schema.optionalKey), interrupted: Schema.optionalKey(Schema.Boolean) }) })) }));
 const Jobs = Toolkit.make(Tool.make('work', { success: Schema.String }), Tool.make('await_work', { success: Schema.String }));
-const Reserved = Toolkit.make(
-    Tool.make('input_reserved', { parameters: Schema.Struct({ handle: Schema.String }), success: Schema.String }),
-    Tool.make('output_reserved', { success: Schema.Struct({ notices: Schema.Array(Schema.String) }) }),
-    Tool.make('admitted', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String }),
-);
 const Selection = Context.Reference<string>('test/mcp/selection', { defaultValue: () => 'unselected' });
 const Counter = Context.Reference<number>('test/mcp/counter', { defaultValue: () => 0 });
 class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ value: Schema.String, key: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.String), increment: Schema.optionalKey(Schema.Boolean) })) {}
 const Leading = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.Int) }));
 const NoticeTools = Toolkit.make(
-    Tool.make('select', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [ServerHandle] }),
-    Tool.make('read_selection', { success: Schema.String, dependencies: [ServerHandle] }),
-    Tool.make('read_counter', { success: Schema.Int, dependencies: [ServerHandle] }),
-    Tool.make('hold_selection', { parameters: Schema.Struct({ next: Schema.optionalKey(Schema.String) }), success: Schema.String, dependencies: [ServerHandle] }),
+    Tool.make('select', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Handle] }),
+    Tool.make('read_selection', { success: Schema.String, dependencies: [Handle] }),
+    Tool.make('read_counter', { success: Schema.Int, dependencies: [Handle] }),
+    Tool.make('hold_selection', { parameters: Schema.Struct({ next: Schema.optionalKey(Schema.String) }), success: Schema.String, dependencies: [Handle] }),
 );
 const Instructed = Schema.Struct({ result: Schema.Struct({ instructions: Schema.String }) });
 const Problem = Schema.Struct({ type: Schema.Literal('about:blank'), status: Schema.Literal(403), title: Schema.Literal('Forbidden') });
 const OriginRefused = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Null, error: Schema.Struct({ code: Schema.Literal(-32_600), message: Schema.String }) });
+const Refusal = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.NullOr(Schema.Int), error: Schema.Struct({ code: Schema.Int, message: Schema.String }) });
 const ProgressTool = Toolkit.make(Tool.make('calculation', { success: Schema.String }));
 const Toggled = Toolkit.make(Tool.make('toggled', { success: Schema.String }));
 const Progress = Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag), params: McpSchema.ProgressNotification.payloadSchema.mapFields(Struct.pick(['progressToken', 'progress', 'total'])) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const readAnswer = Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.String, result: McpSchema.CallToolResult }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -47,7 +46,7 @@ const readAnswer = Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Li
 const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: McpProtocol.v2025_11_25.protocolVersion, capabilities: {}, clientInfo: { name: 'gate', version: '1.0.0' } } } as const;
 const registering = <E>(add: (server: McpServer.McpServer['Service']) => Effect.Effect<void, E>) => Layer.effectDiscard(McpServer.McpServer.use(add));
 const Registrations = [
-    { registered: 'tool', changed: 'tools', registrations: (annotations: Context.Context<never>) => Layer.effectDiscard(ToolCall.register(Toggled, { annotations })).pipe(Layer.provide(Toggled.toLayer({ toggled: () => Effect.succeed('ok') }))) },
+    { registered: 'tool', changed: 'tools', registrations: (annotations: Context.Context<never>) => Server.toolkit(Toggled, { annotations }).pipe(Layer.provide(Toggled.toLayer({ toggled: () => Effect.succeed('ok') }))) },
     {
         registered: 'resource',
         changed: 'resources',
@@ -63,21 +62,21 @@ const Registrations = [
 ] as const;
 
 const jobs = Effect.fnUntraced(function* () {
-    const [ended, started, done, waiting, finalized] = yield* Effect.all([Queue.unbounded<string>(), Deferred.make<void>(), Deferred.make<string>(), Deferred.make<void>(), Deferred.make<void>()]);
-    const registrations = Layer.effectDiscard(ToolCall.register(Jobs)).pipe(
+    const [ended, started, done, waiting] = yield* Effect.all([Queue.unbounded<string>(), Deferred.make<void>(), Deferred.make<string>(), Deferred.make<void>()]);
+    const registrations = Server.toolkit(Jobs).pipe(
         Layer.provide(
             Jobs.toLayer({
                 work: Effect.fnUntraced(function* () {
                     const call = yield* ToolCall;
                     yield* call.returnEarly(Stream.fromQueue(ended));
                     yield* Deferred.succeed(started, undefined);
-                    return yield* Deferred.await(done).pipe(Effect.ensuring(Deferred.succeed(finalized, undefined)));
+                    return yield* Deferred.await(done);
                 }),
                 await_work: () => Deferred.succeed(waiting, undefined).pipe(Effect.andThen(ToolCall.use(({ awaitRunning }) => awaitRunning)), Effect.as('ready')),
             }),
         ),
     );
-    return { registrations, ended, started, done, waiting, finalized };
+    return { registrations, ended, started, done, waiting };
 });
 
 const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typeof SampleServer.connect>>['client']) {
@@ -87,24 +86,22 @@ const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typ
     return yield* Effect.fromOption(SampleServer.issued(line));
 });
 
-const noticeSession = Effect.fnUntraced(function* (limit: number) {
+const noticeSession = Effect.fnUntraced(function* (notices: number) {
     const [events, entered, finish, processed] = yield* Effect.all([Queue.unbounded<Notice>(), Deferred.make<void>(), Deferred.make<void>(), Queue.unbounded<string>()]);
-    const tools = Layer.effectDiscard(ToolCall.register(NoticeTools)).pipe(
+    const tools = Server.toolkit(NoticeTools).pipe(
         Layer.provide(
             NoticeTools.toLayer({
-                select: ({ value }) => ServerHandle.use(({ set }) => set(Selection, value)).pipe(Effect.as(value)),
-                read_selection: () => ServerHandle.use(({ get }) => get(Selection)),
-                read_counter: () => ServerHandle.use(({ get }) => get(Counter)),
-                hold_selection: ({ next }) => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finish)), Effect.andThen(ServerHandle.use(({ get, set }) => (next === undefined ? get(Selection) : set(Selection, next).pipe(Effect.as(next)))))),
+                select: ({ value }) => Handle.use(({ set }) => set(Selection, value)).pipe(Effect.as(value)),
+                read_selection: () => Handle.use(({ get }) => get(Selection)),
+                read_counter: () => Handle.use(({ get }) => get(Counter)),
+                hold_selection: ({ next }) => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finish)), Effect.andThen(Handle.use(({ get, set }) => (next === undefined ? get(Selection) : set(Selection, next).pipe(Effect.as(next)))))),
             }),
         ),
     );
-    const { client, server } = yield* SampleServer.connect(tools, { limit });
-    yield* server.events({
-        stream: Stream.fromQueue(events).pipe(Stream.flatMap((event) => Stream.concat(Stream.succeed(event), Stream.fromEffectDrain(Queue.offer(processed, event.value))))),
-        route: ({ value, key, target, increment }, state) =>
-            target === undefined || Context.get(state, Selection) === target ? Option.some({ notice: { event: value, ...(key !== undefined && { key }) }, ...(increment === true && { state: Context.add(state, Counter, Context.get(state, Counter) + 1) }) }) : Option.none(),
-    });
+    const { client, server } = yield* SampleServer.connect(tools, { notices });
+    yield* server.deliver(Stream.fromQueue(events).pipe(Stream.flatMap((event) => Stream.concat(Stream.succeed(event), Stream.fromEffectDrain(Queue.offer(processed, event.value))))), ({ value, key, target, increment }, state) =>
+        target === undefined || Context.get(state, Selection) === target ? Option.some({ notice: { event: value, ...(key !== undefined && { key }) }, ...(increment === true && { state: Context.add(state, Counter, Context.get(state, Counter) + 1) }) }) : Option.none(),
+    );
     return {
         client,
         entered,
@@ -131,7 +128,7 @@ describe('detached calls', () => {
         SampleServer.supervised(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const job = yield* jobs();
-                const { client } = yield* SampleServer.connect(job.registrations, { within: Duration.seconds(2) });
+                const { client } = yield* SampleServer.connect(job.registrations, { answerWithin: Duration.seconds(2) });
                 const handle = yield* begin(client);
                 const running = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle } }));
                 yield* Deferred.await(job.started);
@@ -174,23 +171,6 @@ describe('detached calls', () => {
                 assert.deepStrictEqual(SampleServer.lines(yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'later' } })), ['later']);
             }),
         ),
-    );
-
-    it.effect(
-        'drains a detached handler and reports its interruption to a later call',
-        Effect.fnUntraced(function* () {
-            const job = yield* jobs();
-            const { client, server } = yield* SampleServer.connect(job.registrations);
-            const handle = yield* begin(client);
-            const call = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle } }));
-            yield* Deferred.await(job.started);
-            yield* Queue.offer(job.ended, 'later');
-            assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(yield* Fiber.join(call))[0]), { early: { call: 2, tool: 'work', ended: 'later' } });
-            yield* server.drain;
-            assert.isTrue(yield* Deferred.isDone(job.finalized));
-            const [leading, value] = SampleServer.lines(yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'after drain' } }));
-            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(leading), value], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, 'after drain']);
-        }),
     );
 });
 
@@ -342,12 +322,12 @@ describe('keep-alive progress', () => {
         'advances idle progress after one minute and offsets the next report under a numeric token',
         Effect.fnUntraced(function* () {
             const [started, resume] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const registrations = Layer.effectDiscard(ToolCall.register(ProgressTool)).pipe(
+            const registrations = Server.toolkit(ProgressTool).pipe(
                 Layer.provide(
                     ProgressTool.toLayer({ calculation: () => ToolCall.use(({ progress }) => progress({ progress: 3, total: 10 }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Deferred.await(resume)), Effect.andThen(progress({ progress: 5, total: 10 })), Effect.as('complete'))) }),
                 ),
             );
-            const { client } = yield* SampleServer.connect(registrations, { within: Duration.minutes(5) });
+            const { client } = yield* SampleServer.connect(registrations, { answerWithin: Duration.minutes(5) });
             const pending = yield* Effect.forkChild(client.callTool({ name: 'calculation', arguments: {}, _meta: { progressToken: 81 } }));
             yield* Deferred.await(started);
             const first = yield* Queue.take(client.notifications);
@@ -370,7 +350,7 @@ describe('visibility of registrations', () => {
         SampleServer.supervised(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const shown = yield* Ref.make(true);
-                const { client, server } = yield* SampleServer.connect(registrations(Context.make(Server.Visibility, Ref.get(shown))));
+                const { client, server } = yield* SampleServer.connect(registrations(Context.make(Annotations.Visibility, Ref.get(shown))));
                 const heard = Effect.andThen(settle, Queue.clear(client.notifications)).pipe(Effect.map((notifications) => Array.map(notifications, Struct.get('method'))));
                 yield* heard;
                 const announced = yield* Effect.forEach([false, false, true, true], (visible) => Ref.set(shown, visible).pipe(Effect.andThen(server.notifyListChanged), Effect.andThen(heard)));
@@ -382,53 +362,176 @@ describe('visibility of registrations', () => {
 });
 
 describe('server name', () => {
-    it.effect.each(['a', 'mcp+v1.2-beta'] as const)('accepts RFC 3986 scheme %s', (candidate) =>
-        Effect.map(Server.scheme(candidate), (decoded) => {
-            assert.strictEqual<string>(decoded, candidate);
+    const uriUnder = (name: string) => Server.useSync(({ uri }) => uri('note')).pipe(Effect.provide(Server.layer({ name, version: '1.0.0', registrations: Layer.empty })), Effect.provide([McpServer.McpServer.layer, layerAead, layerSecureRandom]));
+
+    it.effect.each(['a', 'mcp+v1.2-beta'] as const)('addresses resources under %s, a scheme of RFC 3986', (name) =>
+        Effect.map(uriUnder(name), (uri) => {
+            assert.strictEqual(uri, `${name}://note`);
         }),
     );
 
-    it.effect.each(['', '1abc', 'bad_name', 'has space', 'a:b'] as const)('refuses %j, no RFC 3986 scheme', (candidate) =>
-        Server.scheme(candidate).pipe(
-            Effect.flip,
-            Effect.map(({ message }) => assert.include(message, 'Expected a string matching the RegExp')),
-        ),
+    it.effect.each(['', '1abc', 'bad_name', 'has space', 'a:b'] as const)('refuses %j, no scheme of RFC 3986', (name) =>
+        Effect.map(Effect.flip(uriUnder(name)), ({ message }) => {
+            assert.strictEqual(message, `name: ${name} is no URI scheme, use letters, digits, "+", "-" and "." after a letter`);
+        }),
     );
 });
 
 describe('endpoint whose application fails to start', () => {
-    it.live(
-        'answers a request with an internal error naming the failure, a notification with 202, and GET and DELETE with 503',
+    it.effect(
+        'logs the failure once and answers a request with it, a notification with 202, a body of no JSON with a parse error, and GET and DELETE with 503',
         Effect.fnUntraced(function* () {
-            const [name, address] = yield* Effect.all([Server.scheme('sample'), Effect.fromResult(Host.hostPortFromString('192.0.2.10:7000'))]);
-            const { handler, dispose } = HttpRouter.toWebHandler(
-                Server.routes({ name, version: '1.0.0' }, { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1), address, hosts: [], instructions: [] }, new Cause.IllegalArgumentError('sample failed to open').pipe(Layer.effectDiscard)).pipe(
-                    Layer.provide(McpServer.McpServer.layer),
-                    Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices]),
-                ),
-                { disableLogger: true },
-            );
+            const logged = yield* Queue.unbounded<string>();
+            const failure = Cause.fail(new Cause.IllegalArgumentError('sample failed to open'));
+            const { handler, dispose } = HttpRouter.toWebHandler(Server.layerUnavailable(failure).pipe(Layer.provide([HttpServer.layerServices, Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])])), { disableLogger: true });
             yield* Effect.addFinalizer(() => Effect.promise(dispose));
-            const answered = yield* Effect.promise(() => handler(new Request('http://localhost/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":47,"method":"ping"}' })));
-            const error = yield* Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Literal(47), error: Schema.Struct({ code: Schema.Int, message: Schema.String }) }))(yield* Effect.promise(() => answered.json()));
-            assert.strictEqual(error.error.code, -32_603);
-            assert.include(error.error.message, 'sample failed to open');
-            assert.strictEqual((yield* Effect.promise(() => handler(new Request('http://localhost/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' })))).status, 202);
-            assert.strictEqual((yield* Effect.promise(() => handler(new Request('http://localhost/')))).status, 503);
-            assert.strictEqual((yield* Effect.promise(() => handler(new Request('http://localhost/', { method: 'DELETE' })))).status, 503);
+            const send = (method: string, body?: string) => Effect.promise(() => handler(new Request('http://localhost/mcp', { method, headers: { 'content-type': 'application/json' }, ...(body !== undefined && { body }) })));
+            const refused = (body: string) =>
+                send('POST', body).pipe(
+                    Effect.flatMap((response) => Effect.promise(() => response.json())),
+                    Effect.flatMap(Schema.decodeUnknownEffect(Refusal)),
+                );
+            const named = yield* refused('{"jsonrpc":"2.0","id":47,"method":"ping"}');
+            assert.deepStrictEqual([named.id, named.error.code], [47, -32_603]);
+            assert.include(named.error.message, 'sample failed to open');
+            assert.deepStrictEqual(yield* refused('{"jsonrpc":'), { jsonrpc: '2.0', id: null, error: { code: -32_700, message: 'POST /mcp holds no JSON-RPC message' } });
+            const silent = yield* Effect.forEach([send('POST', '{"jsonrpc":"2.0","method":"notifications/initialized"}'), send('GET'), send('DELETE')], Effect.map(Struct.get('status')));
+            assert.deepStrictEqual(silent, [202, 503, 503]);
+            const lines = yield* Queue.clear(logged);
+            assert.strictEqual(lines.length, 1);
+            assert.include(lines[0], 'sample failed to open');
         }),
     );
 });
 
-describe('reserved fields', () => {
+describe('endpoint beside other routes', () => {
     it.live(
-        'excludes tools declaring server-owned fields while admitting an ordinary tool',
+        'refuses a foreign Host at its own path and leaves it to the route beside it',
         Effect.fnUntraced(function* () {
-            const { client } = yield* SampleServer.connect(Layer.effectDiscard(ToolCall.register(Reserved)).pipe(Layer.provide(Reserved.toLayer({ input_reserved: () => Effect.succeed('not admitted'), output_reserved: () => Effect.succeed({ notices: [] }), admitted: ({ value }) => Effect.succeed(value) }))));
+            const address = yield* Effect.fromResult(Host.hostPortFromString('192.0.2.10:7000'));
+            const routes = Layer.merge(Server.layerHttp({ name: 'beside', version: '1.0.0', path: '/agents', address, registrations: Layer.empty }), HttpRouter.add('GET', '/health', HttpServerResponse.text('up')));
+            const { handler, dispose } = HttpRouter.toWebHandler(routes.pipe(Layer.provide([HttpServer.layerServices, layerAead, layerSecureRandom])), { disableLogger: true });
+            yield* Effect.addFinalizer(() => Effect.promise(dispose));
+            const status = (request: Request) =>
+                Effect.map(
+                    Effect.promise(() => handler(request)),
+                    Struct.get('status'),
+                );
+            const body = yield* encodeJson(INITIALIZE);
+            const initialize = (host: string) => new Request('http://localhost/agents', { method: 'POST', headers: { host, accept: 'application/json, text/event-stream', 'content-type': 'application/json' }, body });
+            assert.deepStrictEqual(yield* Effect.all([status(initialize('attacker.example')), status(initialize('192.0.2.10:7000')), status(new Request('http://localhost/health', { headers: { host: 'attacker.example' } }))]), [403, 200, 200]);
+        }),
+    );
+});
+
+describe('endpoint bound to the standard port of a scheme', () => {
+    it.live.each([
+        { address: '192.0.2.10:80', origin: 'http://192.0.2.10' },
+        { address: '192.0.2.10:443', origin: 'https://192.0.2.10' },
+        { address: '192.0.2.10:7000', origin: 'http://192.0.2.10:7000' },
+    ])(
+        'answers at $address the Host and Origin a browser writes for $origin, and no other host',
+        Effect.fnUntraced(function* ({ address, origin }) {
+            const bound = yield* Effect.fromResult(Host.hostPortFromString(address));
+            const { handler, dispose } = HttpRouter.toWebHandler(Server.layerHttp({ name: 'bound', version: '1.0.0', address: bound, registrations: Layer.empty }).pipe(Layer.provide([HttpServer.layerServices, layerAead, layerSecureRandom])), { disableLogger: true });
+            yield* Effect.addFinalizer(() => Effect.promise(dispose));
+            const body = yield* encodeJson(INITIALIZE);
+            const status = (from: URL) =>
+                Effect.map(
+                    Effect.promise(() => handler(new Request('http://localhost/mcp', { method: 'POST', headers: { host: from.host, origin: from.origin, accept: 'application/json, text/event-stream', 'content-type': 'application/json' }, body }))),
+                    Struct.get('status'),
+                );
+            assert.deepStrictEqual(yield* Effect.all([status(new URL(origin)), status(new URL('http://attacker.example'))]), [200, 403]);
+        }),
+    );
+});
+
+describe('server over standard streams', () => {
+    it.live(
+        'states its instructions at initialize, and answers a call with a handle beside the result',
+        Effect.fnUntraced(function* () {
+            const [input, output] = yield* Effect.all([Queue.unbounded<string>(), Queue.unbounded<string | Uint8Array>()]);
+            const streams = Stdio.layerTest({ stdin: Stream.encodeText(Stream.fromQueue(input)), stdout: () => Sink.forEach((chunk) => Queue.offer(output, chunk)) });
+            const registrations = Server.toolkit(Toggled).pipe(Layer.provide(Toggled.toLayer({ toggled: () => Effect.succeed('ok') })));
+            yield* Server.layerStdio({ name: 'streams', version: '1.0.0', instructions: 'Read one line at a time', registrations }).pipe(Layer.provide([streams, layerAead, layerSecureRandom]), Layer.build);
+            const asked = Effect.fnUntraced(function* (message: Schema.Json) {
+                yield* Queue.offer(input, `${yield* encodeJson(message)}\n`);
+                const [answer] = yield* Stream.fromQueue(output).pipe(
+                    Stream.map((chunk) => (Predicate.isString(chunk) ? chunk : new TextDecoder().decode(chunk))),
+                    Stream.splitLines,
+                    Stream.take(1),
+                    Stream.runCollect,
+                    (lines) => SampleServer.awaited(lines, 'no line answers'),
+                );
+                return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(answer);
+            });
+            const { result } = yield* Effect.flatMap(asked(INITIALIZE), Schema.decodeUnknownEffect(Instructed));
+            assert.strictEqual(result.instructions, 'Read one line at a time');
+            yield* Queue.offer(input, '{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+            const [line, text] = SampleServer.lines((yield* Effect.flatMap(asked({ jsonrpc: '2.0', id: 'call', method: 'tools/call', params: { name: 'toggled', arguments: {} } }), readAnswer)).result);
+            assert.deepStrictEqual([Option.isSome(SampleServer.issued(line)), text], [true, 'ok']);
+        }),
+    );
+});
+
+describe('fields the server adds to every tool', () => {
+    it.effect.each([
+        { side: 'parameters', field: 'handle', tool: Tool.make('claimed', { parameters: Schema.Struct({ handle: Schema.String }), success: Schema.String }) },
+        { side: 'result', field: 'notices', tool: Tool.make('claimed', { success: Schema.Struct({ notices: Schema.Array(Schema.String) }) }) },
+    ])('stops a server whose tool declares $field in its $side', ({ field, tool }) => {
+        const registration = { tool: McpSchema.Tool.make({ name: tool.name, inputSchema: Tool.getJsonSchema(tool), outputSchema: Tool.getJsonSchemaFromSchema(tool.successSchema) }), annotations: Context.empty(), handle: () => Effect.die(new Error('never registered')) };
+        return SampleServer.connect(registering((server) => server.addTool(registration))).pipe(
+            Effect.sandbox,
+            Effect.flip,
+            Effect.map((cause) => assert.include(Cause.pretty(cause), `tool claimed: ${field} belongs to the server, which adds it to every tool`)),
+        );
+    });
+
+    it.effect(
+        'leaves out, with an error in the log, a tool of a source declaring one, and lists the tool beside it',
+        Effect.fnUntraced(function* () {
+            const offered = (name: string, field: string) => McpSchema.Tool.make({ name, inputSchema: { type: 'object', properties: { [field]: { type: 'string' } } } });
+            const source = McpServer.toolSource({ owns: (name) => name === 'claimed' || name === 'admitted', list: Effect.succeed([offered('claimed', 'handle'), offered('admitted', 'value')]), call: (name) => Effect.succeed(McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: name })] })) });
+            const { client } = yield* SampleServer.connect(source);
             const tools = yield* SampleServer.names(client);
-            assert.deepStrictEqual([tools.includes('input_reserved'), tools.includes('output_reserved'), tools.includes('admitted')], [false, false, true]);
-            const normal = yield* client.callTool({ name: 'admitted', arguments: { value: 'normal' } });
-            assert.deepStrictEqual([normal.isError, SampleServer.lines(normal)[1]], [false, 'normal']);
+            assert.deepStrictEqual([tools.includes('claimed'), tools.includes('admitted')], [false, true]);
+            assert.include(Formatter.format(yield* TestConsole.logLines), 'tool left out, the server adds handle to every tool');
+        }),
+    );
+});
+
+describe('middleware of an application', () => {
+    it.effect(
+        'runs on a list of tools once for each tool that states a visibility, and once on a call',
+        Effect.fnUntraced(function* () {
+            const runs = yield* Ref.make<readonly string[]>([]);
+            const counting = McpServer.middleware((effect, { method }) => Effect.andThen(Ref.update(runs, Array.append<string>(method)), effect), { global: true });
+            const tools = Toolkit.make(...Array.makeBy(8, (index) => Tool.make(`tool_${index}`, { success: Schema.String })), Tool.make('shown', { success: Schema.String }).annotate(Annotations.Visibility, Effect.succeed(true)));
+            const answers = Record.map(tools.tools, () => () => Effect.succeed('ok'));
+            const { client } = yield* SampleServer.connect(Layer.merge(counting, Server.toolkit(tools).pipe(Layer.provide(tools.toLayer(answers)))));
+            const during = <A, E>(effect: Effect.Effect<A, E>) => Ref.set(runs, []).pipe(Effect.andThen(effect), Effect.andThen(Ref.get(runs)));
+            const listing = yield* during(client.listTools());
+            const call = yield* during(client.callTool({ name: 'tool_1', arguments: {} }));
+            const stating = ['shown', 'test_hidden'];
+            assert.deepStrictEqual([listing, call], [stating.map(() => 'tools/list'), ['tools/call']]);
+        }),
+    );
+});
+
+describe('calls held open at once', () => {
+    it.live.each([
+        { calls: 'of one handle', apart: false },
+        { calls: 'of two handles', apart: true },
+    ])('runs two calls $calls side by side', ({ apart }) =>
+        Effect.gen(function* () {
+            const [first, second] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            const Meeting = Toolkit.make(Tool.make('meet', { parameters: Schema.Struct({ as: Schema.Literals(['first', 'second']) }), success: Schema.String }));
+            const meet = { first: Deferred.succeed(first, undefined).pipe(Effect.andThen(Deferred.await(second))), second: Deferred.succeed(second, undefined).pipe(Effect.andThen(Deferred.await(first))) };
+            const { client } = yield* SampleServer.connect(Server.toolkit(Meeting).pipe(Layer.provide(Meeting.toLayer({ meet: (given) => Effect.as(meet[given.as], given.as) }))));
+            const opened = yield* begin(client);
+            const beside = apart ? yield* begin(client) : opened;
+            const met = Effect.all([client.callTool({ name: 'meet', arguments: { as: 'first', handle: opened } }), client.callTool({ name: 'meet', arguments: { as: 'second', handle: beside } })], { concurrency: 'unbounded' });
+            assert.deepStrictEqual(Array.map(yield* SampleServer.awaited(met, 'one call waits for the other to end'), SampleServer.lines), [['first'], ['second']]);
         }),
     );
 });

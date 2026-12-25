@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Config, Context, Data, Effect, Equal, HashSet, Match, Number, Option, pipe, Predicate, Record, Result, Struct, Tuple } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
@@ -31,7 +31,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     static readonly movie = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ name, ...path }) => Url.setPathname(into, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
     static readonly show = Effect.fnUntraced(function* (source: Capture['source'], taken: readonly (typeof Capture.Image.Type)[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
-        const [{ add }, handle, random] = yield* Effect.all([ToolCall, ServerHandle, SecureRandom.SecureRandom]);
+        const [{ add }, handle, random] = yield* Effect.all([ToolCall, Handle, SecureRandom.SecureRandom]);
         const final = boundsOf(state);
         const whole = source._tag === 'windows';
         const placed = yield* Effect.forEach(taken, (frame, index) =>

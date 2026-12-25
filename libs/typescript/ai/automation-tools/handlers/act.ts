@@ -10,8 +10,8 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Chunk, Data, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { ApplicationInterface } from '#/application-interface';
@@ -221,7 +221,7 @@ const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state
     const opened = lifecycle.flatMap(({ change }) => (change._tag === 'closed' ? [] : [change.container]));
     const gone = new Set(closed.map(Struct.get('ref')));
     yield* Array.isReadonlyArrayNonEmpty(closed)
-        ? ServerHandle.use((handle) =>
+        ? Handle.use((handle) =>
               handle.update(
                   ApplicationInterface.Current,
                   Option.map((held) => (held.instance === target.live.instance ? closed.reduce((index, each) => index.close(each), held) : held)),

@@ -7,7 +7,7 @@ import type { InterfaceElement } from '@rasm/macos-automation/interface/element'
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { Array, Context, Data, Effect, Filter, Function, HashMap, Number, Option, Predicate, Result, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
@@ -29,7 +29,7 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
     // --- [READS]
 
     last() {
-        return ServerHandle.use((handle) => handle.get(ApplicationInterface.Current)).pipe(Effect.map(Option.filter(({ instance }) => instance === this.live.instance)));
+        return Handle.use((handle) => handle.get(ApplicationInterface.Current)).pipe(Effect.map(Option.filter(({ instance }) => instance === this.live.instance)));
     }
 
     read(scope: typeof InterfaceTree.Scope.Type = APPLICATION) {
@@ -52,7 +52,7 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
                     ),
                 { concurrency: 4 },
             );
-            yield* ServerHandle.use((handle) =>
+            yield* Handle.use((handle) =>
                 handle.update(
                     ApplicationInterface.Current,
                     Option.map((held) => held.fill(pages.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref')))),
@@ -66,7 +66,7 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
         return Effect.gen({ self: this }, function* () {
             const { row, live } = this;
             const { instance } = live;
-            const [client, maps, handle, { source }] = yield* Effect.all([AutomationClient, InterfaceMaps, ServerHandle, Integration]);
+            const [client, maps, handle, { source }] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle, Integration]);
             const [map, last, linkedSource] = yield* Effect.all([maps.use(live, Struct.get('present')), this.last(), source(row)], { concurrency: 'unbounded' });
             const whole = scope._tag === 'application';
             const within = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
@@ -185,7 +185,7 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
                 ),
                 Effect.transposeOption,
             );
-            return (yield* ServerHandle.use((handle) => handle.get(ShownImages.Current))).screenPointOf({ instance, state }, { window, space });
+            return (yield* Handle.use((handle) => handle.get(ShownImages.Current))).screenPointOf({ instance, state }, { window, space });
         });
     }
 
@@ -196,7 +196,7 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
             const refs = Array.isReadonlyArrayNonEmpty(recalled) ? yield* AutomationClient.use((client) => client.intern({ instance, locators: recalled })) : [];
             const interned = Array.zip(refs, recalled);
             yield* Array.isReadonlyArrayNonEmpty(interned)
-                ? ServerHandle.use((handle) =>
+                ? Handle.use((handle) =>
                       handle.update(
                           ApplicationInterface.Current,
                           Option.map((held) => (held.instance === instance ? new InterfaceOutline({ ...held, interned: HashMap.setMany(held.interned, interned) }) : held)),

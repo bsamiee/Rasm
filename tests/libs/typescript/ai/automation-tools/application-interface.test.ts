@@ -11,7 +11,7 @@ import type { InterfaceElement } from '@rasm/macos-automation/interface/element'
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { Array, Effect, Match, Option, Predicate, Ref, Result } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
@@ -119,7 +119,7 @@ it.effect('follows a reference of a closed container to the same control once th
         const reads = yield* Ref.make({ sequence: 8, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] })] });
         const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 8, elements: [] }) : Ref.get(reads)) });
         const { value } = yield* run(target.read());
-        yield* run(ServerHandle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(value.close({ sequence: 9, ref: 1, facts: ['closed'] })))));
+        yield* run(Handle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(value.close({ sequence: 9, ref: 1, facts: ['closed'] })))));
         yield* Ref.set(reads, { sequence: 10, elements: [container(11, 'main', { title: 'Canvas', children: [control(12, 'draw', { text: 'Draw' })] })] });
         const reopened = yield* run(target.read());
         const { live, element } = yield* resolved(reopened.value, 2);
@@ -196,10 +196,10 @@ it.effect('registers remembered controls in one batch and keeps shown references
         const asked = yield* Ref.make<readonly (readonly string[])[]>([]);
         const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88])) } });
         const [shown, past] = yield* Effect.all([resolved(gallery, 12), resolved(gallery, 'Gallery > Past')]);
-        yield* run(ServerHandle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(gallery))));
+        yield* run(Handle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(gallery))));
         assert.deepStrictEqual([(yield* run(target.intern([shown]))).value, yield* Ref.get(asked)], [[12], []]);
         assert.deepStrictEqual([(yield* run(target.intern([past, shown, past]))).value, yield* Ref.get(asked)], [[88, 12, 88], [['past']]]);
-        const { value } = yield* run(ServerHandle.use((handle) => handle.get(ApplicationInterface.Current)));
+        const { value } = yield* run(Handle.use((handle) => handle.get(ApplicationInterface.Current)));
         assert.deepStrictEqual(
             Option.map(value, (held) => held.resolve(88)),
             Option.some(Result.succeed(past)),

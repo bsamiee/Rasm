@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { ServerConfig } from '@rasm/mcp/client/server-config.node';
+import { ServerConfig } from '@rasm/mcp/server-config';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpVite } from '@rasm/uxp/vite.node';

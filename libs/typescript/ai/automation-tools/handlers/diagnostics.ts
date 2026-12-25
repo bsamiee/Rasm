@@ -1,6 +1,6 @@
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli.node';
-import { ServerHandle } from '@rasm/mcp/server';
+import { Handle } from '@rasm/mcp/handle';
 import { Array, Effect, Option, Path, Schema, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Integration } from '#/integration';
@@ -16,7 +16,7 @@ const ownLogs = Effect.gen(function* () {
     return { folders: [{ url: yield* path.toFileUrl(logs), glob: '*.log' }] };
 });
 const applicationLogs = Effect.fnUntraced(function* (application: string) {
-    const [row, client, { logs }, handle] = yield* Effect.all([Target.findUnclaimed(application), AutomationClient, Integration, ServerHandle]);
+    const [row, client, { logs }, handle] = yield* Effect.all([Target.findUnclaimed(application), AutomationClient, Integration, Handle]);
     const [instances, target, folders] = yield* Effect.all([client.instances.get, handle.get(Target), logs(row)]);
     return { application: { url: row.url, ...Array.head(target.matching(instances, row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };
 });
