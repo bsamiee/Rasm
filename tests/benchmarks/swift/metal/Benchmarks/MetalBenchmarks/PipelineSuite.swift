@@ -28,7 +28,7 @@ private struct PassTimingScene: Sendable {
         let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
         self.density = density
         self.hillshade = hillshade
-        let built = try [UInt32(0), 1].map { frame throws(RenderingError) -> (passes: [Pass], bytes: Int) in
+        let built = try [UInt32(0), 1].map { frame throws(RenderingError) -> (passes: [Pass], terrain: any MTLTexture, bytes: Int) in
             var lcg = DeterministicLCG(seed: workloadSeed ^ 0xA101 ^ frame)
             let points = (0..<8_192).map { _ in SIMD2<Float>(lcg.nextUnit(), lcg.nextUnit()) }
             let pointBuffer = try makeBuffer(points, device: device)
@@ -37,9 +37,10 @@ private struct PassTimingScene: Sendable {
                 try ChartVisualization.density(pointBuffer, count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
                     RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
                 ]
-            return (passes, density.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize + pointBuffer.allocatedSize)
+            return (passes, terrain, density.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize + pointBuffer.allocatedSize)
         }
         frames = built.map(\.passes)
+        try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([density, hillshade] + built.map(\.terrain)) }
         bytes = built.first?.bytes ?? 0
         _ = try await renderer.run(frames[0], bundle: EffectLibrary.bundle)
         let first = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)

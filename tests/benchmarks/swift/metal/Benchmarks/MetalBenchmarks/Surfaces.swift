@@ -97,10 +97,8 @@ internal func upload<Value: BitwiseCopyable>(_ values: [Value], to texture: any 
 
 // --- [TEXTURES]
 
-internal func naturalTexture(
-    device: any MTLDevice, width: Int, height: Int, frame: UInt32, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
-) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat, usage: usage)
+internal func naturalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat, usage: .shaderRead)
     let count = width * height
     var lcg = DeterministicLCG(seed: workloadSeed ^ (frame &* 0x9E37_79B9) ^ UInt32(width &* 31 &+ height))
     switch pixelFormat {
@@ -143,7 +141,7 @@ internal func sharedSurfaces(width: Int, height: Int, pixelFormat: MTLPixelForma
 }
 
 internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r32Float, usage: .shaderRead)
     let bias: Float = frame == 0 ? 0.15 : 0.28
     let values = (0..<(width * height)).map { index -> Float in
         let col = Float(index % width) / Float(max(1, width))
@@ -154,36 +152,19 @@ internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, 
     return texture
 }
 
-internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
+internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) async throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .depth32Float, usage: [.shaderRead, .renderTarget], storageMode: .private)
-    let queue =
-        switch device.makeCommandQueue() {
-        case let made?: made
-        case nil: throw RenderingError.unavailable(.commandBuffer(0))
-        }
-    let command =
-        switch queue.makeCommandBuffer() {
-        case let made?: made
-        case nil: throw RenderingError.unavailable(.commandBuffer(0))
-        }
-    let descriptor = MTLRenderPassDescriptor()
-    descriptor.depthAttachment.texture = texture
-    descriptor.depthAttachment.loadAction = .clear
-    descriptor.depthAttachment.storeAction = .store
-    descriptor.depthAttachment.clearDepth = frame == 0 ? 0.42 : 0.64
-    let encoder =
-        switch command.makeRenderCommandEncoder(descriptor: descriptor) {
-        case let made?: made
-        case nil: throw RenderingError.unavailable(.commandBuffer(0))
-        }
-    encoder.endEncoding()
-    command.commit()
-    command.waitUntilCompleted()
+    let cleared = MTL4RenderPassDescriptor()
+    cleared.depthAttachment.texture = texture
+    cleared.depthAttachment.loadAction = .clear
+    cleared.depthAttachment.storeAction = .store
+    cleared.depthAttachment.clearDepth = frame == 0 ? 0.42 : 0.64
+    try await prepareOnGPU(on: device, label: "Depth") { graph throws(RenderingError) in try graph.renderPass(descriptor: cleared) { _ in } }
     return texture
 }
 
 internal func worldPositionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
     let shift: Float = frame == 0 ? 0 : 0.35
     let values = (0..<(width * height)).map { index -> SIMD4<Float> in
         let across = (Float(index % width) / Float(max(1, width))) * 2 - 1
@@ -196,7 +177,7 @@ internal func worldPositionTexture(device: any MTLDevice, width: Int, height: In
 }
 
 internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
     let shift: Float = frame == 0 ? 0 : 0.25
     let values = (0..<(width * height)).map { index -> SIMD4<Float> in
         let across = (Float(index % width) / Float(max(1, width))) * 2 - 1
@@ -217,7 +198,7 @@ internal func objectIDTexture(device: any MTLDevice, width: Int, height: Int, fr
 }
 
 internal func motionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: .shaderRead)
     let direction: Float = frame == 0 ? 1 : -1
     let values = (0..<(width * height)).map { index -> SIMD2<Float16> in
         let across = (Float(index % width) / Float(max(1, width)) - 0.5) * direction
@@ -229,7 +210,7 @@ internal func motionTexture(device: any MTLDevice, width: Int, height: Int, fram
 }
 
 internal func scalarR16Texture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r16Float, usage: .shaderRead)
     let phase: Float = frame == 0 ? 0.2 : 0.7
     let values = (0..<(width * height)).map { index -> Float16 in
         let col = Float(index % width) / Float(max(1, width))
@@ -241,7 +222,7 @@ internal func scalarR16Texture(device: any MTLDevice, width: Int, height: Int, f
 }
 
 internal func signedDistanceMaskTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba16Float, usage: .shaderRead)
     let radius = Float(min(width, height)) * (frame == 0 ? 0.3 : 0.36)
     let centerX = Float(width) * 0.5
     let centerY = Float(height) * 0.5
@@ -257,7 +238,7 @@ internal func signedDistanceMaskTexture(device: any MTLDevice, width: Int, heigh
 }
 
 internal func velocity2DTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: .shaderRead)
     let spin: Float = frame == 0 ? 1 : -1
     let values = (0..<(width * height)).map { index -> SIMD2<Float16> in
         let x = Float(index % width) / Float(max(1, width)) - 0.5

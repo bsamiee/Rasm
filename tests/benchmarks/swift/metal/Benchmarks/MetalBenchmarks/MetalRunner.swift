@@ -12,6 +12,7 @@ internal enum MetalMetrics {
     internal static let gpuNs = BenchmarkMetric.custom("gpu_ns", useScalingFactor: false)
     internal static let encodeNs = BenchmarkMetric.custom("encode_ns", useScalingFactor: false)
     internal static let gpuAllocatedBytes = BenchmarkMetric.custom("gpu_allocated_bytes", useScalingFactor: false)
+    internal static let gpuCreatedBytes = BenchmarkMetric.custom("gpu_created_bytes", useScalingFactor: false)
     internal static let gpuBytes = BenchmarkMetric.custom("gpu_bytes", useScalingFactor: false)
     internal static let gpuArgumentTables = BenchmarkMetric.custom("gpu_argument_tables", useScalingFactor: false)
     internal static let gpuPasses = BenchmarkMetric.custom("gpu_passes", useScalingFactor: false)
@@ -59,7 +60,7 @@ private struct Submitted: Sendable {
     let frame: Int
     let output: WorkloadOutput
     let encodeNs: Int
-    let gpuBytes: Int
+    let allocations: [any MTLAllocation]
     let argumentTables: Int
 }
 
@@ -67,6 +68,7 @@ private struct Sample: Sendable {
     let gpuNs: Int
     let encodeNs: Int
     let gpuBytes: Int
+    let createdBytes: Int
     let argumentTables: Int
 }
 
@@ -77,15 +79,17 @@ internal actor PipelinedSession {
     private let residency: any MTLResidencySet
     private let digests: [UInt64]
     private var inFlight: Submitted
+    private var known: [[any MTLAllocation]]
     private var gpuEnd: CFTimeInterval = 0
     private var allocatedBytes: Int
 
-    private init(workload: WorkloadDescriptor, renderer: Renderer, ring: FrameRing, residency: any MTLResidencySet, digests: [UInt64], inFlight: Submitted) {
+    private init(workload: WorkloadDescriptor, renderer: Renderer, ring: FrameRing, residency: any MTLResidencySet, digests: [UInt64], known: [[any MTLAllocation]], inFlight: Submitted) {
         self.workload = workload
         self.renderer = renderer
         self.ring = ring
         self.residency = residency
         self.digests = digests
+        self.known = known
         self.inFlight = inFlight
         allocatedBytes = renderer.device.currentAllocatedSize
     }
@@ -95,10 +99,15 @@ internal actor PipelinedSession {
         let ring = try FrameRing(device: renderer.device, depth: .triple, label: "MetalBench.\(workload.label)")
         let residency = try requestedResidency(workload.trackedAllocations, on: ring.commandQueue)
         do {
-            let first = try await ring.frameDigest(of: workload, frame: 0, on: renderer)
-            let second = try await ring.frameDigest(of: workload, frame: 1, on: renderer)
-            let digests = try alternating(first, second, for: workload.label)
-            let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, inFlight: try await ring.submitted(workload, frame: 0))
+            let first = try await ring.completed(workload, frame: 0)
+            let firstDigest = try await digest(of: first.output, for: workload.label, on: renderer)
+            let second = try await ring.completed(workload, frame: 1)
+            let digests = try alternating(firstDigest, await digest(of: second.output, for: workload.label, on: renderer), for: workload.label)
+            let known = [first.allocations, second.allocations]
+            let layout = try await ring.submit(label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU(known.joined().compactMap { $0 as? any MTLTexture }) }
+            _ = try await ring.awaitCompletion(layout)
+            let session = PipelinedSession(
+                workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, known: known, inFlight: try await ring.submitted(workload, frame: 0))
             try await session.settle()
             return session
         } catch {
@@ -138,6 +147,7 @@ internal actor PipelinedSession {
         case nil: ()
         }
         benchmark.measurement(MetalMetrics.gpuBytes, sample.gpuBytes)
+        benchmark.measurement(MetalMetrics.gpuCreatedBytes, sample.createdBytes)
         benchmark.measurement(MetalMetrics.gpuArgumentTables, sample.argumentTables)
     }
 
@@ -147,7 +157,10 @@ internal actor PipelinedSession {
         let metrics = try await ring.awaitCompletion(prior.submission)
         let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
         gpuEnd = metrics.gpuEndTime
-        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: prior.gpuBytes, argumentTables: prior.argumentTables)
+        let reused = Set(known.joined().map { ObjectIdentifier($0) })
+        let created = prior.allocations.filter { !reused.contains(ObjectIdentifier($0)) }
+        known = known.suffix(ring.depth.rawValue - 1) + [prior.allocations]
+        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: allocatedBytes(of: prior.allocations), createdBytes: allocatedBytes(of: created), argumentTables: prior.argumentTables)
     }
 
     internal func finish() async throws(any Error) {
@@ -171,6 +184,8 @@ internal func gpuNanoseconds(_ metrics: GPUCommitMetrics, after previousEnd: CFT
     default: throw .intervalMissing("\(label()): GPU interval \(metrics.gpuStartTime)...\(metrics.gpuEndTime) after \(previousEnd)")
     }
 }
+
+private func allocatedBytes(of allocations: [any MTLAllocation]) -> Int { allocations.reduce(0) { total, allocation in total + allocation.allocatedSize } }
 
 internal func requireWorkload(_ holds: Bool, or failure: @autoclosure () -> WorkloadFailure) throws(WorkloadFailure) {
     let outcome: Result<Void, WorkloadFailure> = holds ? .success(()) : .failure(failure())
@@ -256,24 +271,32 @@ private func releaseResidency(_ set: any MTLResidencySet, from queue: any MTL4Co
 extension FrameRing {
     fileprivate func submitted(_ workload: WorkloadDescriptor, frame: Int) async throws(any Error) -> Submitted {
         let start = ContinuousClock.now
-        var recording: (output: WorkloadOutput, gpuBytes: Int, argumentTables: Int)?
+        var recording: (output: WorkloadOutput, retentions: SubmissionRetentions)?
         let submission = try await submit(label: workload.label) { graph throws(RenderingError) in
             let output = try workload.encode(frame, &graph)
-            let retentions = graph.residency.retentions
-            let bytes = retentions.allocations.reduce(0) { total, allocation in total + allocation.allocatedSize }
-            recording = (output, bytes, retentions.argumentTables.count)
+            recording = (output, graph.residency.retentions)
         }
         let encodeNs = elapsedNanoseconds(ContinuousClock.now - start)
         return switch recording {
-        case let encoded?: Submitted(submission: submission, frame: frame, output: encoded.output, encodeNs: encodeNs, gpuBytes: encoded.gpuBytes, argumentTables: encoded.argumentTables)
+        case (let output, let retentions)?:
+            Submitted(submission: submission, frame: frame, output: output, encodeNs: encodeNs, allocations: retentions.allocations, argumentTables: retentions.argumentTables.count)
         case nil: throw WorkloadFailure.pixelsInvalid(workload.label)
         }
     }
 
-    fileprivate func frameDigest(of workload: WorkloadDescriptor, frame: Int, on renderer: Renderer) async throws(any Error) -> UInt64 {
+    fileprivate func completed(_ workload: WorkloadDescriptor, frame: Int) async throws(any Error) -> Submitted {
         let ticket = try await submitted(workload, frame: frame)
         _ = try await awaitCompletion(ticket.submission)
-        return try await digest(of: ticket.output, for: workload.label, on: renderer)
+        return ticket
+    }
+}
+
+extension PassGraph {
+    internal mutating func optimizeForGPU(_ textures: [any MTLTexture]) throws(RenderingError) {
+        let shared = Dictionary(textures.filter { $0.storageMode == .shared }.map { (ObjectIdentifier($0), $0) }) { first, _ in first }.values
+        try computePass(label: "Layout", usages: shared.map { PassResourceUsage(resource: $0, access: .readWrite(stages: .blit)) }) { pass throws(RenderingError) in
+            shared.forEach { pass.encoder.optimizeContents(forGPUAccess: $0) }
+        }
     }
 }
 
@@ -281,7 +304,7 @@ extension FrameRing {
 
 internal func registerMetalWorkload(_ name: String, tags: [String: String], build: @escaping @Sendable () async throws(RenderingError) -> WorkloadDescriptor) {
     let opened = Mutex<PipelinedSession?>(nil)
-    let metrics = [MetalMetrics.gpuNs, MetalMetrics.encodeNs, MetalMetrics.gpuAllocatedBytes, MetalMetrics.gpuBytes, MetalMetrics.gpuArgumentTables]
+    let metrics = [MetalMetrics.gpuNs, MetalMetrics.encodeNs, MetalMetrics.gpuAllocatedBytes, MetalMetrics.gpuCreatedBytes, MetalMetrics.gpuBytes, MetalMetrics.gpuArgumentTables]
     Benchmark(name, configuration: BenchmarkSupport.Measurement.current.configuration(tags: tags, timing: metrics)) { (benchmark: Benchmark, session: PipelinedSession) in
         try await session.step(benchmark)
     } setup: {

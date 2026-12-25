@@ -32,10 +32,10 @@ private enum DepthStorage: String, CaseIterable, Sendable {
     case float
     case native
 
-    func makeTexture(device: any MTLDevice, resolution: Resolution, frame: UInt32) throws(RenderingError) -> any MTLTexture {
+    func makeTexture(device: any MTLDevice, resolution: Resolution, frame: UInt32) async throws(RenderingError) -> any MTLTexture {
         switch self {
         case .float: try depthFloatTexture(device: device, width: resolution.width, height: resolution.height, frame: frame)
-        case .native: try nativeDepthTexture(device: device, width: resolution.width, height: resolution.height, frame: frame)
+        case .native: try await nativeDepthTexture(device: device, width: resolution.width, height: resolution.height, frame: frame)
         }
     }
 }
@@ -296,11 +296,13 @@ internal enum SimulationSuite {
         DepthStorage.allCases.forEach { storage in
             registerMetalWorkload("PlatformImagePass.frameInputs", tags: ["depth": storage.rawValue, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let depthA = try storage.makeTexture(device: surfaces.device, resolution: resolution, frame: 0)
-                let depthB = try storage.makeTexture(device: surfaces.device, resolution: resolution, frame: 1)
+                let depthA = try await storage.makeTexture(device: surfaces.device, resolution: resolution, frame: 0)
+                let depthB = try await storage.makeTexture(device: surfaces.device, resolution: resolution, frame: 1)
                 let ids = try objectIDTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                let motion = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                let reactive = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let motion = try makeTexture(
+                    device: surfaces.device, width: resolution.width, height: resolution.height, pixelFormat: .rg16Float, usage: [.shaderRead, .shaderWrite], storageMode: .private)
+                let reactive = try makeTexture(
+                    device: surfaces.device, width: resolution.width, height: resolution.height, pixelFormat: .r16Float, usage: [.shaderRead, .shaderWrite], storageMode: .private)
                 let current = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0)
                 let previous = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.04)
                 let inverseCurrent = simd_inverse(current.clipFromWorld)
@@ -410,7 +412,7 @@ internal enum SimulationSuite {
                 let surfaces = try sharedSurfaces(resolution)
                 let terrain = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0)
                 let density = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 1)
-                let depth = try nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let depth = try await nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                 let cover = try GroundCover(device: surfaces.device, pixelFormat: surfaces.output.pixelFormat)
                 let species = [

@@ -174,6 +174,7 @@ internal enum CoreEffectsSuite {
             let device = try Renderer.shared.device
             let sourceA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let sourceB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
+            try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([sourceA, sourceB]) }
             return try PrepareProbe(ring: FrameRing(device: device, label: "MetalBench.BlurPrepare"), textures: [sourceA, sourceB])
         }
 
@@ -191,6 +192,7 @@ internal enum CoreEffectsSuite {
                 let sensor = try SurfaceLumaSensor(device: device)
                 let texA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
                 let texB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
+                try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([texA, texB]) }
                 return LumaProbe(sensor: sensor, textures: [texA, texB], sampling: sampling)
             }
         }
