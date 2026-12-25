@@ -36,8 +36,10 @@ Workspace configuration and operations for Nx plugins.
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
-- `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes the original call where it names a project of such a row
-- Calls naming none list such rows, and fail where no other row of a named target ran
+- `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
+- Each target and configuration goes as one `run-on <system> nx run-many -t <target> -p <projects>`, with the arguments the call forwards to its tasks
+- Other rows of such a system are listed with the command that runs them, dependencies of a named target included
+- Calls whose own targets ran keep their status where the other machine gave no result, and take the status of a row that failed there
 - Nx processes drop `BOATPARTY_ROUTE` as `@rasm/nx/workspace` loads, so each tool they start runs on their own machine
 - Kept in place, each driver a plugin calls on an agent's host would go to a sandbox as a run of its own
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system

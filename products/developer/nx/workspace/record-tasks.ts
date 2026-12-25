@@ -6,7 +6,7 @@ import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Operation } from '@rasm/telemetry/metrics/operation';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, Struct, type Tracer } from 'effect';
+import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { Otlp } from 'effect/observability';
 import { CommandLine } from 'effect/process';
 
@@ -40,6 +40,8 @@ const CompilerCache = Schema.fromJsonString(
 const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ hit_count: Schema.optionalKey(Schema.Finite), miss_count: Schema.optionalKey(Schema.Finite) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeForwarded = flow(Schema.decodeUnknownSync(Schema.Struct({ __overrides_unparsed__: NxWorkspace.listOf(Schema.String) })), Struct.get('__overrides_unparsed__'));
 
 const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
 
@@ -143,30 +145,47 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
 
 const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const { nodes, dependencies } = readCachedProjectGraph();
-    const named = new Set(argv.slice(2).flatMap((word) => word.split(/[,:=]/v)));
-    const placed = Array.groupBy(
-        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, ...Struct.pick(target, ['project', 'target']), ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration) })),
-        Struct.get('on'),
-    );
-    const { own = [], caller: returned = [], remote = [], none = [] } = placed;
-    const [kept, sent] = remote.some(({ project }) => named.has(project)) ? [none, remote] : [[...none, ...remote], []];
-    yield* Effect.forEach(kept, ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
-    const called = Option.all({ caller: NxWorkspace.caller(workspaceRoot), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
+    const caller = NxWorkspace.caller(workspaceRoot);
+    const reached = Option.match(caller, { onNone: () => [], onSome: Struct.get('remote') });
+    const words = argv.slice(2).flatMap((word) => word.split(/[,:=]/v));
+    const rows = Record.values(taskResults).map(({ task: { id, target, overrides } }) => ({
+        ...target,
+        id,
+        forwarded: decodeForwarded(overrides).filter((word) => word !== '--'),
+        requested: words.some((word) => target.target === word || target.target.startsWith(`${word}--`)),
+        ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
+    }));
+    const { own = [], caller: returned = [], remote = [], none = [] } = Array.groupBy(rows, Struct.get('on'));
+    const [asked, listed] = Array.partition(remote, (row) => (row.requested && words.includes(row.project) ? Result.succeed(row) : Result.fail(row)));
+    const reachable = (systems: readonly NodeJS.Platform[]) => systems.find((system) => reached.some((each) => each === system)) ?? '';
+    const sent = asked.filter(({ project, target }) => !asked.some((other) => other.project === project && target.startsWith(`${other.target}--`)));
+    yield* Effect.forEach(none, ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
+    yield* Effect.forEach(listed, ({ id, systems }) => Console.log(`not run: ${id}, runs with: run-on ${reachable(systems)} nx run ${id}`), { discard: true });
+    const called = Option.all({ caller, call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
     yield* Option.match(called, {
         onNone: () => Effect.void,
-        onSome: ({ caller, call: [verb, ...words] }) => {
-            const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
-            const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
-            const handed = Array.groupBy([...returned.map((row) => ({ ...row, prefix: `${ciInstall} &&` })), ...sent.map((row) => ({ ...row, prefix: `run-on ${row.systems.find((system) => caller.remote.includes(system))}` }))], ({ prefix }): string => prefix);
-            return Effect.forEach(
-                Record.toEntries(handed),
-                ([prefix, rows]) => {
-                    const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(rows.map(Struct.get('project')), 'incoming'));
-                    return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...words])).pipe(Effect.flatMap((line) => caller.handBack(`${prefix} ${line}`)));
+        onSome: Effect.fnUntraced(function* ({ caller: { handBack: hand }, call: [verb, ...rest] }) {
+            const ran = [...own, ...returned].some(Struct.get('requested'));
+            yield* Effect.forEach(
+                Record.values(Array.groupBy(sent, ({ target, configuration = '' }) => `${target}:${configuration}`)),
+                (group) => {
+                    const [{ target, configuration, forwarded, systems }] = group;
+                    const selected = ['-t', target, ...(configuration === undefined ? [] : ['-c', configuration]), '-p', group.map(Struct.get('project')).join(',')];
+                    return Effect.fromResult(CommandLine.join(['run-on', reachable(systems), 'nx', 'run-many', ...selected, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])])).pipe(Effect.flatMap((line) => hand(ran ? `{ ${line}; s=$?; [ $s -eq 125 ] || (exit $s); }` : line)));
                 },
                 { discard: true },
-            ).pipe(Effect.andThen(Effect.when(caller.handBack('false'), Effect.succeed(remote.length > sent.length && ![...own, ...returned].some(({ target }) => named.has(target))))));
-        },
+            );
+            yield* Array.match(returned, {
+                onEmpty: () => Effect.void,
+                onNonEmpty: (held) => {
+                    const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
+                    const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
+                    const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(held.map(Struct.get('project')), 'incoming'));
+                    return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...rest])).pipe(Effect.flatMap((line) => hand(`${ciInstall} && ${line}`)));
+                },
+            });
+            yield* Effect.when(hand('false'), Effect.succeed(listed.some(Struct.get('requested')) && sent.length === 0 && !ran));
+        }),
     });
 });
 

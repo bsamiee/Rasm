@@ -104,11 +104,12 @@ Work only one system or machine can do reaches it inside the same call:
 - Targets only some systems run stay in every system's graph, and other systems end each without running it
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
-- Sandbox runs hand the call back as `run-on darwin nx …` where it names a project only a Mac runs and `REMOTE_PLATFORMS` of its caller holds `darwin`
+- Sandbox runs hand targets only a Mac runs to `run-on darwin nx run-many`, where their call names both project and target and `REMOTE_PLATFORMS` holds `darwin`
 - `run-on` sends its checkout's files to the Mac over Git, runs the command in a checkout kept there, and brings tracked edits back
 - One build, suite or install of agents runs on a Mac at a time, and others print `build-lock: waiting for` its command until it ends
 - Stopping a `run-on` call ends its command on the Mac
-- Calls naming no such project (`nx affected -t check`) list Mac targets as not run, so a wide run from Linux loads no Mac
+- Calls naming no such target (`nx affected -t check`) list Mac targets with the command that runs each, so a wide run from Linux loads no Mac
+- Status 125 of `run-on` means the Mac gave no result, and a call whose Linux targets ran keeps their status then
 - `run-on darwin <command>` runs any other program there (`xcodebuild`, `xcrun`)
 - Host suites of an application Linux runs (Blender) run in a sandbox, where drawing uses CPU and software Vulkan
 - Benchmarks of suites that run on Linux run in a sandbox as any linked `nx` call does
