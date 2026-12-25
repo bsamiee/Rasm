@@ -6,11 +6,11 @@ import { Schema } from 'effect';
 
 const decodeMessage = Schema.decodeUnknownSync(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), exported: Schema.Array(Schema.String) })]));
 
-const coldLoad = async (specifier: string) => {
-    await using worker = new Worker(new URL('./cold-load.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] });
+const coldImport = async (specifier: string) => {
+    await using worker = new Worker(new URL('./cold-import.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] });
     return decodeMessage(await once(worker, 'message'))[0];
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { coldLoad };
+export { coldImport };

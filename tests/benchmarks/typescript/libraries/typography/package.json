@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-typography",
     "private": true,
-    "description": "Benchmarks of HarfBuzz shaping, ICU segmentation, and typesetting over packaged fonts",
+    "description": "Benchmarks of HarfBuzz and ICU loading, ICU segmentation, and typesetting over packaged fonts",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

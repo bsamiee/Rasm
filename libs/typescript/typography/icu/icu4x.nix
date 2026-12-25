@@ -3,8 +3,7 @@
   binaryen,
   cacert,
   fd,
-  fetchurl,
-  icu4x-datagen,
+  fetchFromGitHub,
   jq,
   lib,
   nodejs-slim,
@@ -18,7 +17,18 @@ let
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
-  inherit (icu4x-datagen) version;
+  version = "2.4.1";
+  src = fetchFromGitHub {
+    owner = "unicode-org";
+    repo = "icu4x";
+    tag = "ind/icu_capi@${version}";
+    hash = "sha256-k2rkrCeZasuMdBcMay+PGky0ek32hRCILyrimTM4xU0=";
+  };
+  cargoDeps = vendorCargo {
+    pname = "icu4x";
+    inherit version src;
+    hash = "sha256-r7+kr6Yg84ldBSyAQz/LEMHf44r9hOZ3t4r2LdmIlcw=";
+  };
   components = lib.concatStringsSep "," [
     "casemap"
     "locale"
@@ -26,26 +36,23 @@ let
     "properties"
     "segmenter"
   ];
-  crate = {
-    pname = "icu_capi";
-    inherit version;
-    src = fetchurl {
-      name = "icu_capi-${version}.tar.gz";
-      url = "https://static.crates.io/crates/icu_capi/icu_capi-${version}.crate";
-      hash = "sha256-r7A4cr/kgNceakAGXq4QsIXtjjVijwaLjFzQq6uWhrI=";
-    };
-    hash = "sha256-k52M6FkLkkE++zWuSqjh9BVm/701ENmlY9SPkrEA2Pw=";
-  };
 
   # --- [LOCALE_DATA] --------------------------------------------------------------------
 
-  markers = "$(basename -s .rs.data ${rustPlatform.fetchCargoVendor crate}/source-registry-0/icu_{${components}}_data-*/data/*.rs.data | sed -E 's/(^|_)(.)/\\U\\2/g')";
+  datagen = rustPlatform.buildRustPackage {
+    pname = "icu4x-datagen";
+    inherit version src cargoDeps;
+    buildAndTestSubdir = "provider/icu4x-datagen";
+    buildFeatures = [ "unstable" ];
+    doCheck = false;
+  };
+  markers = "$(basename -s .rs.data ${src}/provider/data/{${components}}/data/*.rs.data | sed -E 's/(^|_)(.)/\\U\\2/g')";
   sources =
     runCommand "icu4x-sources-${version}"
       {
         nativeBuildInputs = [
           cacert
-          icu4x-datagen
+          datagen
         ];
         outputHash = "sha256-BZibcI8VKy95WrYUgLbk+rGaexZxkXrvsMwrxSWSIpc=";
         outputHashMode = "recursive";
@@ -54,7 +61,7 @@ let
   data =
     runCommand "icu4x-data-${version}"
       {
-        nativeBuildInputs = [ icu4x-datagen ];
+        nativeBuildInputs = [ datagen ];
         ICU4X_SOURCE_CACHE = sources;
       }
       ''
@@ -70,9 +77,7 @@ in
 
 stdenv.mkDerivation {
   pname = "icu4x";
-  inherit version;
-  inherit (crate) src;
-  cargoDeps = vendorCargo crate;
+  inherit version src cargoDeps;
   nativeBuildInputs = [
     ast-grep
     binaryen
@@ -88,7 +93,7 @@ stdenv.mkDerivation {
   };
 
   postPatch = ''
-    ast-grep scan --update-all --inline-rules "$(<${./bindings.yml})" src
+    ast-grep scan --update-all --inline-rules "$(<${./rewrites.yml})" ffi/capi/src
   '';
 
   buildPhase = ''
@@ -96,6 +101,7 @@ stdenv.mkDerivation {
 
     cargo rustc \
       --locked \
+      --package=icu_capi \
       --crate-type=cdylib \
       --no-default-features \
       --features=std,compiled_data,buffer_provider,${components},icu_segmenter/unstable \
@@ -125,7 +131,7 @@ stdenv.mkDerivation {
     printf '%s\n' "import type { DataProvider } from './lib/DataProvider.mjs';
     export declare const dictionaries: DataProvider;" >"$dist/dictionaries.d.mts"
 
-    cd bindings/js
+    cd ffi/capi/bindings/js
     exports=$(node -e 'console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(process.getBuiltinModule("node:fs").readFileSync(process.argv[1]))).filter(({ kind, name }) => kind === "function" && name.startsWith("icu4x_")).map(({ name }) => name)))' "$dist/icu_capi.wasm")
     plan=$(
       ast-grep scan --inline-rules '
@@ -136,7 +142,7 @@ stdenv.mkDerivation {
     { id: ts-import, language: TypeScript, rule: { kind: import_statement, has: { field: source, has: { kind: string_fragment, pattern: $SOURCE } } } }
     ---
     { id: bool, language: TypeScript, rule: { kind: method_signature, all: [{ has: { field: name, pattern: $METHOD } }, { has: { field: return_type, has: { kind: predefined_type, regex: "^boolean$" } } }], inside: { stopBy: end, kind: class_declaration, has: { field: name, pattern: $CLASS } } } }' --json=stream . |
-        jq -n --argjson exports "$exports" --rawfile base ${./bindings.yml} --args '
+        jq -n --argjson exports "$exports" --rawfile base ${./rewrites.yml} --args '
           def stem: ltrimstr("./") | rtrimstr(".d.ts") | rtrimstr(".d.mts") | rtrimstr(".mjs");
           def reach(next): [[], unique] | until(last == []; [add, ([last[] | next] | unique) - add]) | first;
           ($exports | INDEX(.)) as $exported | [inputs | .file |= stem | select(.file != "index")] as $hits
