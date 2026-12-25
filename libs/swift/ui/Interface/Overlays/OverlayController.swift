@@ -264,8 +264,6 @@ extension Overlay {
             peers.reversed().enumerated().forEach { depth, entry in presentations[entry.id]?.depth = depth }
         }
         let queued = schedule.waiting.sorted { first, second in first.position < second.position }.map { ($0.id, $0.overlay.lane.id) }
-||||||| /var/tmp/swift-hosting/keep/b
-        let queued = schedule.waiting.sorted { first, second in first.position < second.position }.map { ($0.id, $0.overlay.lane.id) }
         let shown = Dictionary(grouping: ordered.map { ($0.id, $0.overlay.lane.id) } + queued, by: \.1).mapValues { rows in rows.compactMap { presentations[$0.0] } }
         Set(lanes.keys).union(shown.keys).forEach { contents(of: $0).presentations = shown[$0] ?? [] }
         draw(ordered)
