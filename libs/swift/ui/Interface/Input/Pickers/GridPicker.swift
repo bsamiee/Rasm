@@ -83,8 +83,14 @@ extension View { public func unavailableOption(_ explain: @escaping @MainActor (
 
 extension RovingFocus {
     static func step2D<ID: Hashable>(in rows: [[ID]], current: ID, delta: RovingDelta, skipping locked: Set<ID>) -> ID? {
-        sequence(first: current) { origin in step2D(in: rows, current: origin, delta: delta).flatMap { next in next == origin ? nil : next } }.dropFirst().prefix(rows.joined().count).first { id in
-            !locked.contains(id)
+        let offered = rows.joined().filter { id in !locked.contains(id) }
+        return switch delta {
+        case .home: offered.first
+        case .end: offered.last
+        case .up, .down, .left, .right, .pageUp, .pageDown:
+            sequence(first: current) { origin in step2D(in: rows, current: origin, delta: delta).flatMap { next in next == origin ? nil : next } }.dropFirst().prefix(rows.joined().count).first { id in
+                !locked.contains(id)
+            }
         }
     }
 }
