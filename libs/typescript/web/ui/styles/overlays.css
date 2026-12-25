@@ -1,0 +1,127 @@
+/* --- [TOASTS] ----------------------------------------------------------------------- */
+
+@layer components {
+    [part~='Toasts'] {
+        display: contents;
+
+        &[data-block='start'] > * { inset-block-start: calc(var(--space-s) + env(safe-area-inset-top)); }
+
+        &[data-block='end'] > * { inset-block-end: calc(var(--space-s) + max(var(--keyboard-inset, 0px), env(safe-area-inset-bottom))); }
+
+        &[data-inline='start'] > * { inset-inline-start: calc(var(--space-s) + env(safe-area-inset-left)); }
+
+        &[data-inline='center'] > * { inset-inline: 0; margin-inline: auto; }
+
+        &[data-inline='end'] > * { inset-inline-end: calc(var(--space-s) + env(safe-area-inset-right)); }
+    }
+
+    [part~='ToastProvider-viewport'] { position: fixed; inset: auto; block-size: 0; overflow: visible; isolation: isolate; inline-size: min(var(--toasts-inline-size, 22rem), 100% - 2 * var(--space-s) - env(safe-area-inset-left) - env(safe-area-inset-right)); }
+
+    [part~='ToastProvider-root'] {
+        --toast-size: var(--toast-height, 100%);
+        --toast-seen: var(--toast-size);
+        --toast-cut: max(0px, 100% - var(--toast-seen));
+
+        position: absolute;
+        inset-inline: 0;
+        z-index: calc(-1 * var(--toast-index, 0));
+        inline-size: 100%;
+        border-radius: var(--radius-popup);
+        scale: var(--exit-scale, 1);
+        translate: 0 var(--rest-y);
+
+        &[data-limited] { opacity: 0; }
+
+        &::after { position: absolute; inset-inline: 0; block-size: var(--space-xs); }
+
+        [part~='Toasts'][data-expanded] &::after { content: ''; }
+
+        [part~='Toasts']:not([data-expanded]) & { --toast-seen: var(--toast-frontmost-height, var(--toast-size)); --exit-scale: calc(1 - var(--toast-index, 0) * 0.05); }
+
+        [part~='Toasts'][data-block='end'] & {
+            --toast-edge: calc(var(--toast-offset-y, 0px) + var(--toast-index, 0) * var(--space-xs) + var(--toast-size));
+            --rest-y: calc(100% - var(--toast-edge));
+            --enter-y: calc(100% + var(--space-s));
+            --exit-y: 100%;
+
+            inset-block-end: 0;
+            transform-origin: 50% 0;
+
+            &::after { inset-block-end: 100%; }
+        }
+
+        [part~='Toasts'][data-block='end']:not([data-expanded]) & { --toast-edge: calc(var(--toast-seen) + var(--toast-index, 0) * var(--space-xs)); }
+
+        [part~='Toasts'][data-block='start'] & {
+            --rest-y: calc(var(--toast-offset-y, 0px) + var(--toast-index, 0) * var(--space-xs));
+            --enter-y: calc(-100% - var(--space-s));
+            --exit-y: -100%;
+
+            inset-block-start: 0;
+            transform-origin: 50% min(100%, var(--toast-seen));
+
+            &::after { inset-block-start: 100%; }
+        }
+
+        [part~='Toasts'][data-block='start']:not([data-expanded]) & { --rest-y: calc(max(0px, var(--toast-seen) - 100%) + var(--toast-index, 0) * var(--space-xs)); }
+    }
+
+    [part~='ToastProvider-content'] {
+        position: relative;
+        border-radius: var(--radius-popup);
+        translate: var(--drag-x, 0) var(--drag-y, 0);
+
+        &::before { position: absolute; inset: 0; inset-block-end: var(--toast-cut); content: ''; border-radius: var(--radius-popup); box-shadow: var(--shadow-overlay); }
+    }
+
+    [part~='Toasts-popup'] {
+        position: relative;
+        display: grid;
+        gap: var(--space-2xs);
+        padding: var(--space-xs);
+        box-shadow: none;
+        clip-path: inset(0 0 var(--toast-cut) round var(--radius-popup));
+        transition: clip-path var(--motion-spatial);
+
+        &[data-tone] { border-color: var(--tone-border); }
+
+        > * { transition: opacity var(--motion-effects); }
+
+        [part~='Toasts']:not([data-expanded]) [data-behind] > & > * { opacity: 0; }
+    }
+
+    [part~='Toasts-row'] { display: flex; gap: var(--space-2xs); align-items: center; }
+
+    :is([part~='Toasts-grip'], [part~='Toasts-again']) { position: absolute; inset: 0; }
+
+    [part~='Toasts-again'] { pointer-events: none; border: var(--focus-ring) solid var(--tone-text); border-radius: inherit; opacity: calc(1 - var(--phase, 1)); }
+
+    [part~='Toasts-sign'] {
+        flex: none;
+        color: var(--tone-text);
+        pointer-events: none;
+
+        &:empty:not([data-phase])::before { content: var(--tone-sign, none) / ''; }
+
+        [data-tone='success'] & { --tone-sign: '\2713'; }
+
+        [data-tone='warning'] & { --tone-sign: '\26a0\fe0e'; }
+
+        [data-tone='danger'] & { --tone-sign: '\2715'; }
+
+        &[data-phase] { --phase-duration: calc(var(--motion-cycle, 4s) / 4); inline-size: 1em; block-size: 1em; border: 0.125em solid color-mix(in oklab, currentcolor 25%, transparent); border-block-start-color: currentcolor; border-radius: 50%; rotate: calc(var(--phase, 0) * 1turn); }
+    }
+
+    [part~='Toasts-text'] {
+        position: relative;
+        min-inline-size: 0;
+        margin-inline-end: auto;
+        overflow-wrap: anywhere;
+
+        @media (pointer: coarse) { [part~='ToastProvider-root']:not([role='alertdialog']) & { pointer-events: none; } }
+    }
+
+    [part~='Toasts-details'] { position: relative; > p { overflow-wrap: anywhere; white-space: pre-wrap; } }
+
+    [part~='Toasts-close']::after { content: '\00d7' / ''; }
+}

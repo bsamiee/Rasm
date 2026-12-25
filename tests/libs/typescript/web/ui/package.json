@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/web-ui suites for theme derivation, accessible composition, selection, navigation and overlays",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",

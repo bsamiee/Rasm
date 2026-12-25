@@ -5,12 +5,11 @@ import { Effect, Fiber, Layer, Option } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
-import { Toaster } from 'effect/ui/kit';
 import { Locator, TestHost } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const runtime = Overlay.make.pipe(Layer.effectContext, Layer.merge(Toaster.layer), Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
+const runtime = Overlay.make.pipe(Layer.effectContext, Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -97,19 +96,6 @@ it.effect(
         assert.isUndefined(first.pollUnsafe());
         yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 0 })));
         assert.deepStrictEqual(yield* Fiber.join(first), Option.none());
-    }, Effect.provide(runtime)),
-);
-
-it.effect(
-    'relays a posted toast and closes it from the overlay viewport',
-    Effect.fnUntraced(function* () {
-        const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const toaster = yield* Toaster;
-        yield* toaster.add({ id: 'save', title: 'Drawing saved', description: 'A-102.pdf' });
-        yield* play.expect(Locator.text('Drawing saved')).toExist();
-        yield* play.expect(Locator.text('A-102.pdf')).toExist();
-        yield* play.click(HtmlLocator.role('button', { name: 'Close' }));
-        yield* play.expect(HtmlLocator.role('dialog', { name: 'Drawing saved' })).toHaveAttribute('data-ending-style', '');
     }, Effect.provide(runtime)),
 );
 

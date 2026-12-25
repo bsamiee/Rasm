@@ -8,7 +8,7 @@ import { Array, Function, Layer, Match, Optic, Option, Predicate, Record, Schema
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, type Renderer, Router, Subscription, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html';
-import { Button, FileDropRejectReason, Form, Tabs, Toaster, Toolbar } from 'effect/ui/kit';
+import { Button, FileDropRejectReason, Form, Tabs, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft } from 'lucide';
 import { Compositions } from '#/editor/compositions';
 import { Entries } from '#/editor/entries';
@@ -674,7 +674,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
     },
 });
 
-const EditorPanel = Component.provide(Panel, [Layer.effectContext(Overlay.make), Toaster.layer]);
+const EditorPanel = Component.provide(Panel, Layer.effectContext(Overlay.make));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
