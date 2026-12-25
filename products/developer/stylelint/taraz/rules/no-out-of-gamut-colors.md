@@ -6,7 +6,9 @@
 
 Colors report where they are written, in any property, custom property, gradient or color function. A color stays unreported when its nearest sRGB color is the same at 8 bits per channel.
 
-`@media (color-gamut: p3)` allows colors of Display P3 inside it, and `@media (color-gamut: rec2020)` allows every color. Colors that read a custom property have no value of their own, and the property reports where it is set.
+`@media (color-gamut: p3)` allows colors of Display P3 inside it, and `@media (color-gamut: rec2020)` allows every color. A branch of `if(media(color-gamut: p3): …)` does the same, and a custom media query stands for its definition. The query has to hold on wide screens alone, so `not (color-gamut: p3)` and a list with `print` allow nothing more.
+
+Colors that read a custom property have no value of their own, and the property reports where it is set.
 
 ## [02]-[EXAMPLES]
 

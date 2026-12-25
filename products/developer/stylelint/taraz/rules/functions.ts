@@ -1,7 +1,7 @@
-import { mathFunctionNames } from '@csstools/css-calc';
+import { calc, mathFunctionNames, ParseError } from '@csstools/css-calc';
 import { type ComponentValue, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
 import { isTokenOpenParen } from '@csstools/css-tokenizer';
-import { Option } from 'effect';
+import { Option, Result, Schema } from 'effect';
 import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
@@ -9,6 +9,12 @@ import { defineRule } from '#/define-rule';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const row = (find: string, replace: string) => ({ message: 'rejected', find, replace }) as const;
+
+// --- [NO_INVALID_MATH]
+
+const raise = (error: ParseError): never => {
+    throw error;
+};
 
 // --- [NO_NESTED_CALC]
 
@@ -41,6 +47,22 @@ const short = Template.table([
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const functions = [
+    defineRule('no-invalid-math', {
+        messages: { rejected: (sum: string) => `Browsers drop "${sum}", as a number and a value with a unit have no sum. Write the unit of both` },
+        options: {},
+        check: ({ sheet, found }) =>
+            [...new Set(sheet.calls(...mathFunctionNames).map(({ value }) => value))].flatMap((value) =>
+                Value.within(value.nodes, Value.isMath)
+                    .filter(Value.isMath)
+                    .flatMap((call) => {
+                        const text = Value.text([call]);
+                        const { start } = Value.span(call);
+                        const fault = Result.try(() => calc(text, { onParseError: raise })).pipe(Result.getFailure, Option.filter(Schema.is(Schema.instanceOf(ParseError))));
+                        return Option.toArray(fault).map(({ sourceStart, sourceEnd }) => found('rejected', value.at({ start: start + sourceStart, end: start + sourceEnd + 1 }), text.slice(sourceStart, sourceEnd + 1)));
+                    }),
+            ),
+    }),
+
     defineRule('no-nested-calc', {
         fixable: true,
         messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly` },

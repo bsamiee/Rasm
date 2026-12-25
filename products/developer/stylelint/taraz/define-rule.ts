@@ -1,5 +1,5 @@
 import type { Lexer } from 'css-tree';
-import { Option, Predicate, type Record, Schema, Struct } from 'effect';
+import { Array, Option, Predicate, type Record, Result, Schema, Struct } from 'effect';
 import type { Node, Root } from 'postcss';
 import stylelint, { type FixObject, type Plugin, type PostcssResult, type Problem, type RuleMessages } from 'stylelint';
 import { Stylesheet } from '#/ast/stylesheet';
@@ -37,20 +37,21 @@ const defineRule = <const M extends RuleMessages, F extends Record.ReadonlyRecor
 ): Extract<Plugin, { ruleName: string }> => {
     const ruleName = `${manifest.namespace}/${name}` as const;
     const messages = stylelint.utils.ruleMessages(ruleName, spec.messages);
-    const decodePrimary = Schema.decodeUnknownOption(Schema.Union([Schema.Literal(true), spec.primary ?? Schema.Never]));
-    const decodeOptions = Schema.decodeUnknownOption(Schema.Struct(spec.options), { onExcessProperty: 'error' });
+    const decodePrimary = Schema.decodeUnknownResult(spec.primary === undefined ? Schema.Literal(true) : Schema.Union([Schema.Literal(true), spec.primary]), { errors: 'all' });
+    const decodeOptions = Schema.decodeUnknownResult(Schema.Struct(spec.options), { errors: 'all', onExcessProperty: 'error' });
     return {
         ruleName,
         rule: Object.assign(
             (actual: unknown, secondary: unknown) => {
-                const primary: Option.Option<P['Type'] | true> = decodePrimary(actual);
+                const primary: Result.Result<P['Type'] | true, Schema.SchemaError> = decodePrimary(actual);
                 const options = decodeOptions(Predicate.isObject(secondary) ? Struct.omit(secondary, HOST_OPTIONS) : (secondary ?? {}));
+                const refused = Array.getFailures([primary, options]).map(({ message }) => ({ actual: message.replaceAll(/\s+/gv, ' '), possible: () => false }));
                 return (root: Root, result: PostcssResult) => {
                     const { referenceRoots } = result.stylelint;
-                    const isValid = stylelint.utils.validateOptions(result, ruleName, { actual, possible: () => Option.isSome(primary) }, { actual: secondary, possible: () => Option.isSome(options), optional: true });
+                    const isValid = stylelint.utils.validateOptions(result, ruleName, ...refused);
                     const lexer = Option.liftPredicate(result.stylelint.lexer, (value): value is Lexer => isValid && Predicate.hasProperty(value, 'matchType'));
                     const sheet = Stylesheet.of(root, result.stylelint);
-                    Option.toArray(Option.all({ primary, options, lexer }))
+                    Option.toArray(Option.all({ primary: Result.getSuccess(primary), options: Result.getSuccess(options), lexer }))
                         .flatMap((configured) => [
                             ...spec.check({
                                 ...configured,

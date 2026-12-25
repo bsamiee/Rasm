@@ -17,6 +17,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
 
     readonly rules = this.nodes.filter((node) => node.type === 'rule');
     readonly keyframes = this.nodes.filter(Nodes.isKeyframes);
+    readonly #frames = Map.groupBy(this.keyframes, ({ params }) => params.trim().toLowerCase());
     readonly declarations = this.nodes.filter((node) => node.type === 'decl');
     readonly properties = Map.groupBy(this.declarations, Nodes.property);
     readonly #atRules = Map.groupBy(
@@ -82,27 +83,34 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     }
 
     frames(decl: Declaration): readonly Declaration[] {
-        const names = /^animation(?:-name)?$/v.test(Nodes.property(decl)) ? Value.of(decl).idents : new Set();
-        return this.keyframes
-            .filter(({ params }) => names.has(params.trim().toLowerCase()))
+        const names = /^animation(?:-name)?$/v.test(Nodes.property(decl)) ? Value.of(decl).idents : [];
+        return [...names]
+            .flatMap((name) => this.#frames.get(name) ?? [])
             .flatMap(Nodes.descendants)
             .filter((node) => node.type === 'decl');
     }
 
     // --- [MEDIA]
 
-    static readonly customMedia = Function.memoize(({ nodes }: Value) => parseCustomMediaFromTokens(Value.tokens(nodes)));
+    static readonly customMedia = Function.memoize((sheet: Stylesheet) =>
+        sheet.at('custom-media').flatMap((node) => {
+            const definition = Stylesheet.#custom(Value.of(node));
+            return definition === false ? [] : [{ node, name: definition.getName(), queries: definition.mediaQueryList ?? [], token: definition.getNameToken() }];
+        }),
+    );
+
+    static readonly #custom = Function.memoize(({ nodes }: Value) => parseCustomMediaFromTokens(Value.tokens(nodes)));
 
     static readonly #features = Function.memoize((value: Value) => {
         const imported = Array.dropWhile(value.parts.slice(1), (part) => Value.isCall('layer', 'supports')(part) || Value.isIdent('layer')(part));
-        const custom = Nodes.isAt('custom-media')(value.node) ? Stylesheet.customMedia(value) : false;
+        const custom = Nodes.isAt('custom-media')(value.node) ? Stylesheet.#custom(value) : false;
         const queries = custom === false ? [] : (custom.mediaQueryList ?? []);
-        return Nodes.isAt('custom-media')(value.node) ? Value.features(queries) : Value.media(Nodes.isAt('import')(value.node) ? imported : value.nodes);
+        return Nodes.isAt('custom-media')(value.node) ? Value.features(queries) : Value.features(Value.media(Nodes.isAt('import')(value.node) ? imported : value.nodes));
     });
 
     get mediaFeatures() {
         const preludes = this.at('import', 'custom-media', 'media').map((node) => ({ value: Value.of(node), features: Stylesheet.#features(Value.of(node)) }));
-        const calls = this.calls('media').flatMap(({ value, call }) => (value.node.type === 'decl' ? [{ value, features: Value.media(call) }] : []));
+        const calls = this.calls('media').flatMap(({ value, call }) => (value.node.type === 'decl' ? [{ value, features: Value.features(Value.media(call)) }] : []));
         return [...preludes, ...calls].flatMap(({ value, features }) => features.map((feature) => ({ value, feature })));
     }
 

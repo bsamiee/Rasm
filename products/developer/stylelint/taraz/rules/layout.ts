@@ -59,12 +59,12 @@ const moves = (nodes: readonly ComponentValue[], test: (token: CSSToken) => bool
         return isFunctionNode(reduced) || isSimpleBlockNode(reduced) ? moves(reduced.value, test) : isTokenNode(reduced) && test(reduced.value);
     });
 
-const directed = (rule: Rule): readonly string[] => {
+const families = (rule: Rule): readonly string[] => {
     const isDirection = Selector.isPseudo(':dir');
     const isRefined = Selector.of(rule).ast?.every((parts) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some(isDirection));
-    const families = Selector.of(rule).families((node) => (isDirection(node) && selectorParser.isRoot(node.parent?.parent) ? { wildcard: '', variant: node.value } : undefined));
+    const variants = Selector.of(rule).families((node) => (isDirection(node) && selectorParser.isRoot(node.parent?.parent) ? { wildcard: '', variant: node.value } : undefined));
     const parents = isRefined === true ? Nodes.rules(rule).slice(0, 1) : [];
-    return parents.length > 0 ? parents.map((parent) => Selector.of(parent).canonical) : families.map(({ family }) => family);
+    return parents.length > 0 ? parents.map((parent) => Selector.of(parent).canonical) : variants.map(({ family }) => family);
 };
 
 const outranks = (later: Declaration, own: Declaration | undefined): boolean => own?.important !== true || later.important === true;
@@ -136,23 +136,26 @@ const layout = [
             const overrides = rules.flatMap((rule) => {
                 const scope = Nodes.guards(rule).filter(Predicate.not(Nodes.isAt('layer')));
                 const declarations = Nodes.declarations(rule).filter((decl) => TRANSLATIONS.includes(Nodes.property(decl)) || Nodes.isCustom(decl));
-                return directed(rule).flatMap((family) => {
+                return families(rule).flatMap((family) => {
                     const isInherited = Selector.holds(family, ':root') || (sheet.isShadow && Selector.holds(family, ':host'));
                     return declarations.map((decl) => ({ family, isInherited, decl, property: Nodes.property(decl), scope }));
                 });
             });
+            const own = Map.groupBy(overrides, ({ family }) => family);
+            const inherited = overrides.filter(({ isInherited }) => isInherited);
             return translations.flatMap(({ decl, rule }) => {
                 const { canonical, resolved } = Selector.of(rule);
                 const declarations = Nodes.declarations(rule);
                 const guards = Nodes.guards(rule);
-                const reaching = overrides.filter(({ scope }) => scope.every((guard) => Nodes.isGuarded(guards, guard)));
+                const reaches = ({ scope }: (typeof overrides)[number]): boolean => scope.every((guard) => Nodes.isGuarded(guards, guard));
+                const directed = (own.get(canonical) ?? []).filter(reaches);
                 const isPlaced = Selector.nodes(resolved).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && /inline-(?:end|start)$/iv.test(node.value ?? ''));
                 const isInset = declarations.some((entry) => /^inset-inline(?:-end|-start)?$/v.test(Nodes.property(entry)) && !Value.of(entry).parts.every(Value.isIdent('auto', ...Value.wide)));
-                const isOverridden = reaching.some((entry) => entry.property === Nodes.property(decl) && entry.family === canonical && entry.decl.root() === sheet.root && outranks(entry.decl, decl));
+                const isOverridden = directed.some((entry) => entry.property === Nodes.property(decl) && entry.decl.root() === sheet.root && outranks(entry.decl, decl));
                 const isDirected = (name: string): boolean => {
-                    const own = Nodes.winner(declarations, name);
-                    const isNumeric = own !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(lexer, type, Value.of(own).nodes));
-                    return reaching.some((entry) => entry.property === name && (entry.family === canonical ? outranks(entry.decl, own) : !isNumeric && entry.isInherited));
+                    const local = Nodes.winner(declarations, name);
+                    const isNumeric = local !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(lexer, type, Value.of(local).nodes));
+                    return directed.some((entry) => entry.property === name && outranks(entry.decl, local)) || (!isNumeric && inherited.some((entry) => entry.property === name && entry.family !== canonical && reaches(entry)));
                 };
                 return ((isPlaced || isInset) && !isOverridden ? operands(decl) : [])
                     .filter(({ operand }) => {

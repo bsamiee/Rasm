@@ -1,9 +1,13 @@
-import { colorDataFitsDisplayP3_Gamut, colorDataFitsRGB_Gamut, serializeRGB } from '@csstools/css-color-parser';
+import { type ColorData, colorDataFitsDisplayP3_Gamut, colorDataFitsRGB_Gamut, serializeRGB } from '@csstools/css-color-parser';
+import { type ComponentValue, isFunctionNode, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
 import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
+import { isMediaCondition, isMediaConditionListWithAnd, isMediaConditionListWithOr, isMediaFeature, isMediaInParens, isMediaQueryWithoutType, isMediaQueryWithType, type MediaQuery } from '@csstools/media-query-list-parser';
 import type { DSNode, Lexer } from 'css-tree';
+import { Function, Match, Number } from 'effect';
 import type { Declaration } from 'postcss';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
+import { Stylesheet } from '#/ast/stylesheet';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
 
@@ -29,13 +33,36 @@ const isBackdropRoot = (decl: Declaration): boolean => {
 
 // --- [NO_OUT_OF_GAMUT_COLORS]
 
-const gamut = (decl: Declaration): number =>
-    Nodes.guards(decl)
-        .filter(Nodes.isAt('media'))
-        .flatMap((media) => Value.media(Value.of(media).nodes))
-        .filter((feature) => feature.getName().toLowerCase() === 'color-gamut')
-        .flatMap((feature) => feature.tokens())
-        .reduce((widest, [, text]) => Math.max(widest, ['srgb', 'p3', 'rec2020'].indexOf(text.toLowerCase())), 0);
+const fitsRgb = (color: ColorData): boolean => colorDataFitsRGB_Gamut(color) || Value.text([serializeRGB(color, false)]) === Value.text([serializeRGB(color, true)]);
+
+const GAMUTS = [
+    { name: 'srgb', fits: fitsRgb },
+    { name: 'p3', fits: (color: ColorData) => colorDataFitsDisplayP3_Gamut(color) || fitsRgb(color) },
+    { name: 'rec2020', fits: Function.constTrue },
+];
+
+const narrowest = (queries: readonly MediaQuery[], named: ReadonlyMap<string, readonly MediaQuery[]>, open: readonly string[] = []): number => {
+    const reach: (part: unknown) => number = Match.type<unknown>().pipe(
+        Match.withReturnType<number>(),
+        Match.when(isMediaFeature, (feature) => {
+            const name = feature.getName();
+            const words = name.toLowerCase() === 'color-gamut' ? feature.tokens().map(([, text]) => text.toLowerCase()) : [];
+            const custom = open.includes(name) ? undefined : named.get(name);
+            return custom === undefined
+                ? Number.max(
+                      0,
+                      GAMUTS.findIndex((gamut) => words.includes(gamut.name)),
+                  )
+                : narrowest(custom, named, [...open, name]);
+        }),
+        Match.when(isMediaConditionListWithAnd, ({ leading, list }) => Number.ReducerMax.combineAll([leading, ...list.map(({ media }) => media)].map(reach))),
+        Match.when(isMediaConditionListWithOr, ({ leading, list }) => Number.ReducerMin.combineAll([leading, ...list.map(({ media }) => media)].map(reach))),
+        Match.when(isMediaQueryWithType, (query) => (query.getModifier().toLowerCase() === 'not' ? 0 : reach(query.media))),
+        Match.whenOr(isMediaCondition, isMediaInParens, isMediaQueryWithoutType, ({ media }) => reach(media)),
+        Match.orElse(() => 0),
+    );
+    return queries.length === 0 ? 0 : Number.ReducerMin.combineAll(queries.map(reach));
+};
 
 // --- [PREFER_LIGHT_DARK]
 
@@ -72,19 +99,30 @@ const painting = [
     defineRule('no-out-of-gamut-colors', {
         messages: { rejected: (color: string) => `"${color}" lies outside the colors of an sRGB screen, which shows another one. Lower its chroma, or set it under "@media (color-gamut: p3)" beside an sRGB value` },
         options: {},
-        check: ({ sheet, found }) =>
-            sheet.declarations
-                .filter(({ value }) => value.includes('('))
-                .flatMap((decl) => {
-                    const value = Value.of(decl);
-                    const outside = Value.within(value.nodes, (node) => Value.isCall('url')(node) || Value.color(node) !== false).flatMap((node) => {
-                        const color = Value.color(node);
-                        const fitsRgb = color === false || colorDataFitsRGB_Gamut(color) || serializeRGB(color, false).toString() === serializeRGB(color, true).toString();
-                        return color === false || fitsRgb ? [] : [{ node, fits: [fitsRgb, colorDataFitsDisplayP3_Gamut(color)] }];
+        check: ({ sheet, sheets, found }) => {
+            const named = new Map(sheets.flatMap(Stylesheet.customMedia).map(({ name, queries }) => [name, queries]));
+            const outside = (nodes: readonly ComponentValue[], gamut: number): readonly ComponentValue[] =>
+                nodes.flatMap((node) => {
+                    const color = Value.color(node);
+                    const branches = Value.isCall('if')(node) ? Value.branches(node) : [];
+                    const inner = isSimpleBlockNode(node) || (isFunctionNode(node) && !Value.isCall('if', 'url')(node)) ? node.value : [];
+                    const nested = branches.flatMap(({ condition, value }) => {
+                        const [test, ...others] = Value.significant(condition);
+                        return outside(value, others.length === 0 && Value.isCall('media')(test) ? Number.max(gamut, narrowest(Value.media(test), named)) : gamut);
                     });
-                    const reach = outside.length === 0 ? 0 : gamut(decl);
-                    return outside.filter(({ fits }) => fits[reach] === false).map(({ node }) => found('rejected', value.on(node), Value.text([node])));
-                }),
+                    const isShown = color === false || GAMUTS[gamut]?.fits(color) === true;
+                    return isShown ? [...nested, ...(color === false ? outside(inner, gamut) : [])] : [node];
+                });
+            return sheet.declarations
+                .filter(({ value }) => value.includes('('))
+                .map((decl) => ({ decl, value: Value.of(decl) }))
+                .filter(({ value }) => outside(value.nodes, 0).length > 0)
+                .flatMap(({ decl, value }) => {
+                    const guards = Nodes.guards(decl).filter(Nodes.isAt('media'));
+                    const gamut = Number.max(0, Number.ReducerMax.combineAll(guards.map((guard) => narrowest(Value.media(Value.of(guard).nodes), named))));
+                    return outside(value.nodes, gamut).map((node) => found('rejected', value.on(node), Value.text([node])));
+                });
+        },
     }),
 
     defineRule('prefer-light-dark', {

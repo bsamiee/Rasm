@@ -188,9 +188,9 @@ class Value extends NodeText<AtRule | Declaration> {
         return queries.flatMap((query) => (isMediaQueryInvalid(query) ? [] : gatherNodeAncestry(query).keys().filter(isMediaFeature).toArray()));
     }
 
-    static media(source: FunctionNode | readonly ComponentValue[]): readonly MediaFeature[] {
-        const listed = Value.features(parseFromTokens(Value.tokens(isFunctionNode(source) ? source.value : source)));
-        return listed.length === 0 && isFunctionNode(source) ? Value.features(parseFromTokens(source.tokens().with(0, [TokenType.OpenParen, '(', source.name[3], source.name[3], undefined]))) : listed;
+    static media(source: FunctionNode | readonly ComponentValue[]): readonly MediaQuery[] {
+        const listed = parseFromTokens(Value.tokens(isFunctionNode(source) ? source.value : source));
+        return isFunctionNode(source) && Value.features(listed).length === 0 ? parseFromTokens(source.tokens().with(0, [TokenType.OpenParen, '(', source.name[3], source.name[3], undefined])) : listed;
     }
 
     // --- [GRAMMAR]

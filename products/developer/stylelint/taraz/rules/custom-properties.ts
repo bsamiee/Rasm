@@ -5,6 +5,7 @@ import { type FunctionParameter, parseDashedFunctionArguments, parseFunctionPara
 import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
 import { Array, Effect, Equal, Function, Number, Option, Result, Schema, Struct } from 'effect';
+import type { Node } from 'postcss';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
 import { Stylesheet } from '#/ast/stylesheet';
@@ -13,6 +14,7 @@ import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
 import { groups } from '#/groups';
 import { Patterns } from '#/patterns';
+import { reachable } from '#/reachable';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,12 +43,7 @@ const registrations = Function.memoize((sheet: Stylesheet) =>
 
 const known = Function.memoize((sheet: Stylesheet): ReadonlySet<string> => new Set([...sheet.declarations.filter((decl) => Nodes.isCustom(decl) && !Nodes.guards(decl).some(Nodes.isAt('function'))).map(Nodes.property), ...registrations(sheet).flatMap(({ names }) => names)]));
 
-const media = Function.memoize((sheet: Stylesheet) =>
-    sheet.at('custom-media').flatMap((node) => {
-        const definition = Stylesheet.customMedia(Value.of(node));
-        return definition === false ? [] : [{ node, name: definition.getName(), definition }];
-    }),
-);
+const typed = Function.memoize((sheet: Stylesheet): ReadonlySet<string> => new Set(registrations(sheet).flatMap(({ names, type }) => (type === '*' || type === '' ? [] : names))));
 
 // --- [NO_RAW_TOKEN_LITERALS]
 
@@ -83,11 +80,6 @@ const forwards = ({ body, parameters }: Definition) => {
 // --- [NO_UNKNOWN_REFERENCES]
 
 const isMismatch = (lexer: Lexer, syntax: string, value: readonly ComponentValue[]): boolean => Value.significant(value).length > 0 && Value.mismatches(lexer, syntax, value) && lexer.matchProperty('all', Value.text(value)).error !== null;
-
-const reachable = (next: (name: string) => readonly string[], names: readonly string[], reached: ReadonlySet<string> = new Set()): ReadonlySet<string> => {
-    const fresh = new Set(names.flatMap(next)).difference(reached);
-    return fresh.size === 0 ? reached : reachable(next, [...fresh], reached.union(fresh));
-};
 
 const required = ({ node, body, parameters }: Definition): string | undefined => {
     const [result, ...others] = body.filter((decl) => Nodes.property(decl) === 'result');
@@ -193,6 +185,8 @@ const customProperties = [
         check: ({ lexer, sheet, sheets, options, found }) => {
             const definitions = sheets.flatMap(({ functions }) => functions);
             const overloads = Map.groupBy(definitions, ({ name }) => name);
+            const functions = new Map<Node, Definition>(definitions.map((definition) => [definition.node, definition]));
+            const media = Map.groupBy(sheets.flatMap(Stylesheet.customMedia), ({ name }) => name);
 
             // --- [SCOPES]
 
@@ -201,15 +195,14 @@ const customProperties = [
                 const reached = reachable((name) => (callers.get(name) ?? []).map(({ caller }) => caller), [definition.name]);
                 return new Set([definition.name, ...reached].flatMap((name) => callers.get(name) ?? []).flatMap(({ scope }) => [...scope]));
             });
-            const isLocal = (name: string, node: Value['node']): boolean =>
-                sheet.functions.some((definition) => (definition.node === node && definition.parameters.has(name)) || (Nodes.guards(node).includes(definition.node) && definition.locals.has(name)) || ((definition.node === node || Nodes.guards(node).includes(definition.node)) && visible(definition).has(name)));
+            const isLocal = (name: string, node: Value['node']): boolean => [node, ...Nodes.guards(node)].flatMap((ancestor) => functions.get(ancestor) ?? []).some((definition) => (definition.node === node ? definition.parameters : definition.locals).has(name) || visible(definition).has(name));
 
             // --- [REFUSALS]
 
             const checkMedia = (value: Value, features: readonly MediaFeature[]) =>
                 features
                     .map((feature) => ({ name: feature.getName(), token: feature.getNameToken() }))
-                    .filter(({ name }) => name.startsWith('--') && !options.ignoreCustomMedia(name) && !sheets.some((entry) => media(entry).some((defined) => defined.name === name)))
+                    .filter(({ name }) => name.startsWith('--') && !options.ignoreCustomMedia(name) && !media.has(name))
                     .map(({ name, token }) => found('customMedia', value.at({ start: token[2], end: token[3] + 1 }), name));
             const checkProperties = (value: Value, reads: ReturnType<typeof Value.reads>) =>
                 reads.filter(({ name, isGuarded }) => !isGuarded && !sheets.some((entry) => known(entry).has(name)) && !options.ignoreCustomProperties(name) && !isLocal(name, value.node)).map(({ name, span }) => found('customProperty', value.at(span), name));
@@ -246,19 +239,22 @@ const customProperties = [
                 const value = Value.of(node);
                 const parsed = parseDashedFunctionArguments(parseListOfComponentValues(parameter.defaultValue));
                 const [nodes = []] = parsed === false ? [] : parsed;
-                const queried = Value.within(nodes).filter(Value.isCall('media')).flatMap(Value.media);
+                const queried = Value.within(nodes)
+                    .filter(Value.isCall('media'))
+                    .flatMap((call) => Value.features(Value.media(call)));
                 const syntax = parameter.getParameterType();
                 return [...checkProperties(value, Value.reads(nodes)), ...checkCalls(value, nodes), ...checkMedia(value, queried), ...(isMismatch(lexer, syntax, nodes) ? [found('functionDefaultType', value.on(parameter), name, parameter.getName(), syntax)] : [])];
             };
             const checkReturns = ({ name, signature, body }: Definition) => body.filter((decl) => Nodes.property(decl) === 'result' && isMismatch(lexer, signature.getReturnType(), Value.of(decl).nodes)).map((decl) => found('functionReturnType', Value.of(decl).at(), name, signature.getReturnType()));
 
             const effective = new Map(
-                groups(sheet.at('custom-media').length === 0 ? [] : sheets.flatMap(media), ({ name }) => name).flatMap((alternatives) => {
-                    const last = Array.lastNonEmpty(alternatives);
-                    return last.node.parent?.type === 'root' && alternatives.every(({ node }) => node.parent === last.node.parent) && !options.ignoreCustomMedia(last.name) ? [[last.name, last] as const] : [];
+                (sheet.at('custom-media').length === 0 ? [] : [...media]).flatMap(([name, alternatives]) => {
+                    const last = alternatives.at(-1);
+                    const isCertain = last?.node.parent?.type === 'root' && alternatives.every(({ node }) => node.parent === last.node.parent);
+                    return isCertain && !options.ignoreCustomMedia(name) ? [[name, last] as const] : [];
                 }),
             );
-            const aliases = (name: string): readonly string[] => Value.features(effective.get(name)?.definition.mediaQueryList ?? []).flatMap((feature) => (isMediaFeatureBoolean(feature.feature) ? [feature.getName()] : []));
+            const aliases = (name: string): readonly string[] => Value.features(effective.get(name)?.queries ?? []).flatMap((feature) => (isMediaFeatureBoolean(feature.feature) ? [feature.getName()] : []));
             const cycles = [...effective.values()].filter(({ node, name }) => node.parent === sheet.root && reachable(aliases, [name]).has(name));
 
             const written = sheet.declarations.filter(({ value }) => value.includes('--') || value.includes('\\')).map(Value.of);
@@ -268,7 +264,7 @@ const customProperties = [
                 ...containers.flatMap((value) => [...checkProperties(value, Value.queries(value.nodes)), ...checkCalls(value, value.nodes)]),
                 ...sheet.mediaFeatures.flatMap(({ value, feature }) => checkMedia(value, [feature])),
                 ...sheet.functions.flatMap((definition) => [...definition.signature.parameters.flatMap((parameter) => checkDefault(definition, parameter)), ...checkReturns(definition)]),
-                ...cycles.flatMap(({ name, node, definition }) => Array.fromNullishOr(definition.getNameToken()).map((token) => found('customMediaCycle', Value.of(node).at({ start: token[2], end: token[3] + 1 }), name))),
+                ...cycles.flatMap(({ name, node, token: named }) => Array.fromNullishOr(named).map((token) => found('customMediaCycle', Value.of(node).at({ start: token[2], end: token[3] + 1 }), name))),
             ];
         },
     }),
@@ -301,9 +297,7 @@ const customProperties = [
                     ? []
                     : [...(reserved && syntax !== undefined ? [found('invalidSyntax', syntax.at(), name, type)] : []), ...(isMismatched ? [found('mismatchedInitialValue', site, name, type)] : []), ...dependent.map((part) => found('dependentInitialValue', value.on(part), Value.text([part]), name))];
             };
-            const untyped = sheet.transitions
-                .flatMap(({ value, tokens, isDiscrete }) => (isDiscrete ? [] : tokens.flatMap((token) => Value.dashed(token) ?? [])).map((read) => ({ ...read, value })))
-                .filter(({ name }) => !options.registeredProperties(name) && !sheets.some((entry) => registrations(entry).some(({ names, type }) => type !== '*' && type !== '' && names.includes(name))));
+            const untyped = sheet.transitions.flatMap(({ value, tokens, isDiscrete }) => (isDiscrete ? [] : tokens.flatMap((token) => Value.dashed(token) ?? [])).map((read) => ({ ...read, value }))).filter(({ name }) => !options.registeredProperties(name) && !sheets.some((entry) => typed(entry).has(name)));
             return [...registrations(sheet).flatMap(checkRegistration), ...untyped.map(({ name, span, value }) => found('untyped', value.at(span), name, value.node.type === 'decl' ? value.node.prop : value.node.name))];
         },
     }),

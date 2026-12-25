@@ -2,6 +2,20 @@ import { testRule } from '#/test-rule';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+testRule('no-invalid-math', {
+    accept: {
+        'the same sums with a unit': '.a { width: calc(100% - 2px); height: calc(1rem + 2px); rotate: calc(1deg + 2deg); }',
+        'a sum of numbers and a product with one': '.a { line-height: calc(1 + 0.5); width: calc((1 + 2) * 1px); }',
+        'values a browser fills in later': '.a { width: calc(var(--a) + 2); height: calc(env(x) + 2); z-index: calc(1 + sibling-index()); color: oklch(from red calc(l + 0.1) c h); }',
+    },
+    reject: {
+        'a number beside a percentage, a length and an angle': { code: '.a { width: calc(«100% - 2»); height: calc(«1rem + 2»); rotate: calc(«1deg + 2»); }', messages: [/Browsers drop "100% - 2"/v, /"1rem \+ 2"/v, /"1deg \+ 2"/v] },
+        'a zero and a constant without a unit': { code: '.a { width: calc(«1px + 0»); height: calc(«pi + 1px»); }' },
+        'one sum per function, however deep': { code: '.a { width: max(1px, var(--x, calc(«1px + 2»)), calc(3px + 4)); }' },
+        'a sum in a media query': { code: '@media (width > calc(«1rem + 2»)) { .a { color: red; } }' },
+    },
+});
+
 testRule('no-nested-calc', {
     accept: {
         'parenthesized group inside calc()': '.a{width: calc(1px + (2px * 3));}',

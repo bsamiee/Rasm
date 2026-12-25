@@ -1,6 +1,6 @@
 import { isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumber, isTokenNumeric, isTokenPercentage, NumberType, TokenType } from '@csstools/css-tokenizer';
-import { Array, BigDecimal, Effect, Equal, Formatter, Match, Option, Predicate, Schema } from 'effect';
+import { Array, BigDecimal, Effect, Equal, Formatter, Hash, Match, Option, Predicate, Schema } from 'effect';
 import type { Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import type { FixObject } from 'stylelint';
@@ -168,10 +168,16 @@ const duplicates = [
                     return found(isWhole ? 'repeated' : 'repeatedPrefix', { ...Selector.of(rule).at(), fix: isWritten ? fix : undefined }, prior.selector);
                 });
             const implementations = groups(sheet.functions, ({ name }) => name).flatMap(([definition, ...others]) => (others.length === 0 ? [{ ...definition, key: implementation(definition) }] : []));
-            const copies = implementations.flatMap(({ node, key }, index) => {
-                const earlier = implementations.slice(0, index).find((other) => key !== undefined && other.node.parent === node.parent && other.node.source?.input === node.source?.input && Equal.equals(other.key, key));
-                return earlier === undefined ? [] : [found('repeatedFunction', { node, index: 0, endIndex: Value.of(node).offset + node.params.length }, earlier.name)];
-            });
+            const copies = groups(
+                implementations.filter(({ key }) => key !== undefined),
+                ({ node }) => node.parent,
+                ({ key }) => Hash.hash(key),
+            ).flatMap((alike) =>
+                alike.flatMap(({ node, key }, index) => {
+                    const earlier = alike.slice(0, index).find((other) => other.node.source?.input === node.source?.input && Equal.equals(other.key, key));
+                    return earlier === undefined ? [] : [found('repeatedFunction', { node, index: 0, endIndex: Value.of(node).offset + node.params.length }, earlier.name)];
+                }),
+            );
             return [...rules, ...copies];
         },
     }),
