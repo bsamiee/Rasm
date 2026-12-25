@@ -427,11 +427,11 @@ it('draws a card in the popup for each of 201 open tabs', async ({ page, extensi
         await session.send('Animation.enable');
         await session.send('Animation.setPlaybackRate', { playbackRate: 1 / 5 });
         const countLayouts = () => session.send('Performance.getMetrics').then(({ metrics }) => metrics.find(({ name }) => name === 'LayoutCount')?.value ?? Infinity);
+        const before = await countLayouts();
 
         await page.keyboard.press('ArrowRight');
 
         await expect(SwitcherPage.selected(panel)).toHaveText('One');
-        const before = await countLayouts();
         const frames = await panel.evaluate(() => {
             const { promise, resolve } = Promise.withResolvers<number>();
             const next = (count: number): void => {
@@ -442,8 +442,8 @@ it('draws a card in the popup for each of 201 open tabs', async ({ page, extensi
             next(0);
             return promise;
         });
-        expect(frames > 0, `${frames} frames in motion`).toBe(moves);
-        expect((await countLayouts()) - before, `layouts over ${frames} frames`).toBeLessThanOrEqual(frames / 2);
+        const layouts = (await countLayouts()) - before;
+        expect({ moves: frames > 0, laysOutPerFrame: layouts > 1 + frames / 2 }, `${layouts} layouts, one of them the step's own, over ${frames} frames in motion`).toStrictEqual({ moves, laysOutPerFrame: false });
     }),
 );
 
