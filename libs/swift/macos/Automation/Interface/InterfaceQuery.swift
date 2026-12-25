@@ -145,6 +145,13 @@ public struct InterfaceQuery: Decodable, Sendable {
         public struct Attribute: Encodable, Sendable {
             public let name: String
             public let observation: Observation
+
+            func referring(to slots: [AccessibilityElement.ID: Int]) -> Self {
+                switch observation {
+                case .value(let value): Self(name: name, observation: value.referring(to: slots).map(Observation.value(value:)) ?? .malformed)
+                case .refused, .unanswered, .malformed, .protected: self
+                }
+            }
         }
 
         public struct Match: Encodable, Sendable {
@@ -251,7 +258,7 @@ extension InterfaceQuery.Results.Observation {
 extension InterfaceQuery {
     fileprivate func matches(
         under root: ScopedQueryElement, in scope: ProcessInstance, via service: AccessibilityService, budget: Int
-    ) async throws(WindowServerError) -> Traversal<AXElementHandle, (target: ScopedQueryElement, attributes: [Results.Attribute])> {
+    ) async throws(WindowServerError) -> Traversal<AXElementHandle, (target: ScopedQueryElement, attributes: [Results.Attribute], handles: [AXElementHandle])> {
         let top = [AXElementHandle(root.element)]
         let plan: (starts: [AXElementHandle], levels: Int?, countsBelow: Bool, order: Order, cuts: OrderedSet<Results.Limit>)
         switch candidates {
@@ -287,7 +294,8 @@ extension InterfaceQuery {
                 let element = visit.node.element
                 switch (answers[element], targets[element]) {
                 case (.success(let answer)?, let target?) where current.contains(target.receiver):
-                    return .init(children: answer.children, isTruncated: answer.isTruncated, match: answer.attributes.map { attributes in (target, attributes) }, isComplete: answer.isComplete)
+                    return .init(
+                        children: answer.children, isTruncated: answer.isTruncated, match: answer.attributes.map { attributes in (target, attributes, answer.handles) }, isComplete: answer.isComplete)
                 case (.failure(let failure)?, _) where element == root.element: throw failure
                 case (_, _) where element == root.element: throw .noSuchProcess
                 case (_, _): return nil
@@ -298,32 +306,32 @@ extension InterfaceQuery {
 
     private func read(
         _ element: AXUIElement, children childLimit: Int?, projecting isCandidate: Bool
-    ) -> (children: [AXElementHandle], isTruncated: Bool, attributes: [Results.Attribute]?, isComplete: Bool) {
+    ) -> (children: [AXElementHandle], isTruncated: Bool, attributes: [Results.Attribute]?, handles: [AXElementHandle], isComplete: Bool) {
         let (children, isTruncated, isListed): ([AXUIElement], Bool, Bool) =
             switch childLimit.map({ limit in Result { () throws(WindowServerError) in try element.elements(.children, limit: limit) } }) {
             case .success(let page)?: (page.elements, page.truncated, true)
             case .failure?: ([], false, false)
             case nil: ([], false, true)
             }
-        let projected = isCandidate ? project(element) : (attributes: nil, isComplete: true)
-        return (children.map(AXElementHandle.init), isTruncated, projected.attributes, projected.isComplete && isListed)
+        let projected = isCandidate ? project(element) : (attributes: nil, handles: [], isComplete: true)
+        return (children.map(AXElementHandle.init), isTruncated, projected.attributes, projected.handles, projected.isComplete && isListed)
     }
 
-    private func project(_ element: AXUIElement) -> (attributes: [Results.Attribute]?, isComplete: Bool) {
+    private func project(_ element: AXUIElement) -> (attributes: [Results.Attribute]?, handles: [AXElementHandle], isComplete: Bool) {
         let tests = criteria.tests
         let tested = tests.flatMap(\.attributes)
         let read = { (names: [NSAccessibility.Attribute]) in
             let read = element.attributes([.subrole] + names)
             let subrole = read.observations[.subrole].map(Results.Observation.init) ?? .malformed
             let guarded = read.observations.map { name, observation in (name, Results.Observation(observation).guarded(name, by: subrole)) }
-            return (answer: read.answer, observed: Dictionary(uniqueKeysWithValues: guarded))
+            return (answer: read.answer, observed: Dictionary(uniqueKeysWithValues: guarded), handles: read.handles.map(AXElementHandle.init))
         }
         let first = read(tests.isEmpty ? attributes : tested)
         let isMatch = tests.allSatisfy { test in test.attributes.compactMap { name in first.observed[name]?.value }.contains(where: test.accepts) }
         let shown = isMatch && !tests.isEmpty ? read(attributes) : first
         let projected: [Results.Attribute] = isMatch ? attributes.map { name in Results.Attribute(name: name.rawValue, observation: shown.observed[name] ?? .malformed) } : []
         let isAnswered: Bool = tested.allSatisfy { name in first.observed[name]?.isAnswered == true }
-        return (isMatch ? projected : nil, first.answer == .success && shown.answer == .success && isAnswered)
+        return (isMatch ? projected : nil, shown.handles, first.answer == .success && shown.answer == .success && isAnswered)
     }
 }
 
@@ -448,7 +456,11 @@ extension ApplicationSession {
         let root = try await queryRoot(request.root)
         let found = try await AutomationError.catching { try await request.matches(under: root, in: instance.process, via: accessibility, budget: min(policy.walkBudget, policy.handleLimit)) }
         try requireOpen()
-        let matches = found.matches.map { match in InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes) }
+        let matches = found.matches.map { match in
+            let slots = Dictionary(
+                uniqueKeysWithValues: match.handles.enumerated().compactMap { position, handle in bind(handle.element).map { bound in (AccessibilityElement.ID(rawValue: position), bound.slot) } })
+            return InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes.map { attribute in attribute.referring(to: slots) })
+        }
         pruneHandles()
         return InterfaceQuery.Results(matches: matches, visited: found.visited, limits: found.limits)
     }
