@@ -140,11 +140,12 @@ private struct EditingRegionReader: ViewModifier {
 
     private enum Source {
         case placement(PanelPlacement, size: CGSize?, screen: NSScreen?)
+        case view(@MainActor () -> NSView?, @MainActor (CGRect) -> PanelPlacement, size: CGSize?)
         case control(@MainActor () -> NSControl?, anchor: PanelPlacement.StatusAnchor?)
 
         var explicitSize: CGSize? {
             switch self {
-            case .placement(_, let size, _): size.flatMap { $0.isPositiveFinite ? $0 : nil }
+            case .placement(_, let size, _), .view(_, _, let size): size.flatMap { $0.isPositiveFinite ? $0 : nil }
             case .control: nil
             }
         }
@@ -152,16 +153,29 @@ private struct EditingRegionReader: ViewModifier {
         var fitsContent: Bool {
             switch self {
             case .placement(.notch, _, _): false
-            case .placement, .control: explicitSize == nil
+            case .placement, .view, .control: explicitSize == nil
             }
         }
 
         var screen: NSScreen? {
             switch self {
             case .placement(_, _, let screen): screen
-            case .control: nil
+            case .view, .control: nil
             }
         }
+
+        @MainActor var anchor: NSView? {
+            switch self {
+            case .view(let view, _, _): view()
+            case .placement, .control: nil
+            }
+        }
+    }
+
+    private struct Follow {
+        weak var view: NSView?
+        let window: WindowObservation
+        let scroll: NotificationCenter.ObservationToken?
     }
 
     private struct FocusTarget {
@@ -202,6 +216,7 @@ private struct EditingRegionReader: ViewModifier {
     private let epoch = ContinuousClock.now
     private var observation: WindowObservation?
     private var inputMonitors: [EventMonitor] = []
+    private var follow: Follow?
     private var childFocusObservation: NotificationCenter.ObservationToken?
     private var focusCheck: Task<Void, Never>?
     private var focusInput: FocusModalityTracker?
@@ -302,7 +317,7 @@ private struct EditingRegionReader: ViewModifier {
     private var anchorsTransitionAtTop: Bool {
         switch source {
         case .control, nil: true
-        case .placement: contentBox.notchBehavior != nil
+        case .placement, .view: contentBox.notchBehavior != nil
         }
     }
 
@@ -386,6 +401,8 @@ private struct EditingRegionReader: ViewModifier {
             switch placement {
             case .frame(let frame): frame.isFiniteNonEmpty ? .placement(placement, size: frame.size, screen: referenceScreen) : nil
             case .cursor(nil, let offset): presenter.offscreen == nil ? .placement(.cursor(at: NSEvent.mouseLocation, offset: offset), size: size, screen: referenceScreen) : nil
+            case .beside(let view, let edge, let alignment, let margin, let flips):
+                .view({ [weak view] in view }, { .anchored(rect: $0, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flips) }, size: size)
             case .notch: .placement(placement, size: size, screen: referenceScreen ?? (isPresented ? source?.screen : nil))
             default: .placement(placement, size: size, screen: referenceScreen)
             }
@@ -414,7 +431,26 @@ private struct EditingRegionReader: ViewModifier {
             attachLifecycleMonitors()
         default: break
         }
+        followAnchor()
         return frame
+    }
+
+    private func followAnchor() {
+        let view = isPresented ? source?.anchor : nil
+        switch (view, view.flatMap { unsafe $0.window }) {
+        case (let view?, .some) where view === follow?.view: break
+        case (let view?, let window?):
+            follow = Follow(
+                view: view,
+                window: WindowObservation(for: window) { [weak self] event, _ in
+                    switch event {
+                    case .moved, .resized, .changedScreen: self?.refit()
+                    default: break
+                    }
+                }, scroll: view.enclosingScrollView.map { scroll in NotificationCenter.default.addObserver(of: scroll.contentView as NSView, for: .boundsDidChange) { [weak self] _ in self?.refit() } }
+            )
+        case (_, nil), (nil, _): follow = nil
+        }
     }
 
     private func fitting(pressedAt point: CGPoint?) -> PanelPlacementResolver.Fitting? {
@@ -424,6 +460,14 @@ private struct EditingRegionReader: ViewModifier {
             let fitting = PanelPlacementResolver.below(control(), retaining: &anchor, pressedAt: point)
             source = .control(control, anchor: anchor)
             return fitting
+        case (.view(let view, let placement, _), _):
+            return view().flatMap { view in
+                (unsafe view.window).flatMap { window in
+                    PanelPlacementResolver.fitting(
+                        placement(window.convertToScreen(view.convert(view.bounds, to: nil))), referenceScreen: window.screen, direction: direction, constrained: profile.constrainToVisibleFrame,
+                        offscreen: presenter.offscreen)
+                }
+            }
         case (.placement(let placement, _, let screen), _):
             return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: presenter.offscreen)
         case (nil, _): return nil
@@ -812,6 +856,7 @@ private struct EditingRegionReader: ViewModifier {
             inputMonitors = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
             admitPointer()
         }
+        followAnchor()
     }
 
     private func monitors(matching mask: NSEvent.EventTypeMask, _ handle: @escaping @MainActor (SurfacePanel?, NSEvent) -> Void) -> [EventMonitor] {
@@ -894,7 +939,7 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func tearDownMonitorsAndObservers() {
-        observation = nil
+        (observation, follow) = (nil, nil)
         stopInputMonitors()
     }
 

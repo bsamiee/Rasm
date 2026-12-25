@@ -99,6 +99,7 @@ public enum PanelPlacement: Equatable, Sendable {
     case screen(UnitPoint = .center, inset: CGSize = .zero, displayID: CGDirectDisplayID? = nil)
     case cursor(at: CGPoint? = nil, offset: CGSize = .zero)
     case anchored(rect: CGRect, edge: Edge = .bottom, alignment: UnitPoint = .center, margin: CGFloat = Self.defaultAnchorMargin, flipIfOverflow: Bool = true)
+    case beside(NSView, edge: Edge = .bottom, alignment: UnitPoint = .center, margin: CGFloat = Self.defaultAnchorMargin, flipIfOverflow: Bool = true)
     case notch(on: DisplayChoice = .housing, bleed: CGFloat = 0)
     case frame(CGRect)
 
@@ -211,7 +212,7 @@ extension Edge {
         switch placement {
         case .frame(let rect): return rect.isFiniteNonEmpty ? Fitting(availableSize: rect.size) { _ in rect.pixelAligned(scale: scale) } : nil
 
-        case .notch: return nil
+        case .notch, .beside: return nil
         case _ where !bounds.isFiniteNonEmpty: return nil
 
         case .screen(let unit, let inset, _):
@@ -289,7 +290,7 @@ extension Edge {
         case .frame(let rect), .anchored(let rect, _, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
         case .cursor(let point, _): point.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? matchedScreen(displayID: nil, in: screens, fallback: referenceScreen)
         case .screen(_, _, let id): matchedScreen(displayID: id, in: screens, fallback: referenceScreen)
-        case .notch: nil
+        case .notch, .beside: nil
         }
     }
 
