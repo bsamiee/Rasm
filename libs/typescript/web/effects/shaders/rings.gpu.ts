@@ -7,6 +7,7 @@ import { Site } from '#/shaders/site.gpu';
 
 const Rings = Program.field({
     params: { radius: 0.12, spacing: 0.09, count: 5, width: 0.002, glow: 0.12, speed: 0.4, falloff: 2.4, wobble: 0, sweep: 0, spin: 0, disc: 0 },
+    moves: ['speed', 'spin', 'wobble'],
     draw: (p, params) => {
         'use gpu';
         const far = std.length(p);
@@ -16,10 +17,10 @@ const Rings = Program.field({
         const order = (reach - params.radius) / params.spacing - growth;
         const near = std.clamp(std.round(order), -1, params.count - 1);
         const off = std.abs(order - near) * params.spacing;
-        const width = std.max(params.width, Site.footprint(p) * 0.75);
-        const line = std.exp(-(off * off) / (width * width)) + params.glow * std.exp(-off / (width * 6));
+        const width = Site.hairline(params.width, Site.footprint(p));
+        const line = (std.exp(-(off * off) / (width.x * width.x)) + params.glow * std.exp(-off / (width.x * 6))) * width.y;
         const age = (near + growth + 1) / (params.count + 1);
-        const lag = std.fract((std.select(-1, 1, bearing.y > 0) * std.acos(std.clamp(bearing.x, -1, 1))) / (Math.PI * 2) + Site.time() * params.spin);
+        const lag = std.fract(Site.bearing(p) + Site.time() * params.spin);
         const disc = params.disc * (1 - std.smoothstep(params.radius * 0.97, params.radius * 1.03, reach));
         return d.vec2f(std.max(line * std.mix(1, std.pow(lag, 6), params.sweep) * std.exp(-age * params.falloff), disc), age);
     },
