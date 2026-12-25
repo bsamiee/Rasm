@@ -156,7 +156,7 @@ public actor WindowController: Service {
         let hotkeys = await claimed.value
         let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), await KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
         let local = merge(inputs.stream().map(DesktopEvent.input), feedback.stream(), host)
-        let topology = await Result { () async throws(DesktopError) in try await DisplayTopology.changes(on: session.connection) }
+        let topology = Result { () throws(DesktopError) in try DisplayTopology.changes(on: session.connection) }
         let router = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection, hotkeys: hotkeys)
         tap = router
         multitouch = MultitouchRecognizer(connection: session.connection, policy: state.settings.input.multitouch, broadcast: inputs) { [latest] kind in latest.withLock { $0.claims(kind) } }

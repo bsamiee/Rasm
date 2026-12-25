@@ -231,8 +231,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
-                "OrderedCollections", "Tagged"
+                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "IdentifiedCollections", "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "Tagged"], metal: ["Rendering"])
     ),
 

@@ -3,6 +3,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 internal import Foundation
+internal import Host
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -177,21 +178,10 @@ public struct MenuBarClearance: Hashable, Sendable {
         }
     }
 
-    @MainActor public static func workAreaChanges(bezelRadii: (@MainActor @Sendable (CGDirectDisplayID) -> BezelRadii)? = nil) throws(DesktopError) -> AsyncStream<[WorkArea]> {
-        let quartz = try changes()
-        let center = NotificationCenter.default
-        let (appKit, appKitChanged) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-        let token = center.addObserver(of: NSApplication.shared, for: .didChangeScreenParameters) { _ in appKitChanged.yield() }
-        let (stream, snapshots) = AsyncStream.makeStream(of: [WorkArea].self, bufferingPolicy: .bufferingNewest(1))
-        let observe = Task { @MainActor in
-            defer {
-                center.removeObserver(token)
-                snapshots.finish()
-            }
-            await chain([()].async, merge(quartz, appKit)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates().forEach { snapshot in _ = snapshots.yield(snapshot) }
-        }
-        snapshots.onTermination = { _ in observe.cancel() }
-        return stream
+    @MainActor public static func workAreaChanges(bezelRadii: (@MainActor @Sendable (CGDirectDisplayID) -> BezelRadii)? = nil) throws(DesktopError) -> some AsyncSequence<[WorkArea], Never> & Sendable
+    {
+        let screens = NotificationCenter.default.stream { center, changed in [center.addObserver(of: NSApplication.shared, for: .didChangeScreenParameters) { _ in changed.yield() }] }
+        return chain([()].async, merge(try changes(), screens)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates()
     }
 }
 

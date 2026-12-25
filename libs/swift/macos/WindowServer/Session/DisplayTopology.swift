@@ -3,6 +3,7 @@ internal import AsyncAlgorithms
 public import CoreGraphics
 public import Desktop
 public import Foundation
+internal import Host
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,21 +13,12 @@ public struct DisplayTopology: Equatable, Sendable {
     public let activeDisplayID: CGDirectDisplayID?
     public internal(set) var managedSpaces: [UUID: [UInt64]] = [:]
 
-    public static func changes(on connection: ServerConnection) async throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
+    public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
         let (quartz, session) = (try Display.changes(), try LoginSession.changes())
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        let (appKit, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let (screenObserver, focusObserver) = await MainActor.run {
-            (
-                NotificationCenter.default.addObserver(for: NSApplication.DidChangeScreenParametersMessage.self) { _ in continuation.yield() },
-                workspaceCenter.addObserver(of: NSWorkspace.shared, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in continuation.yield() }
-            )
-        }
-        continuation.onTermination = { _ in
-            NotificationCenter.default.removeObserver(screenObserver)
-            workspaceCenter.removeObserver(focusObserver)
-        }
-        return changes(on: merge(quartz, appKit, merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
+        let workspace = NSWorkspace.shared
+        let screens = NotificationCenter.default.stream { center, changed in [center.addObserver(for: NSApplication.DidChangeScreenParametersMessage.self) { _ in changed.yield() }] }
+        let focus = workspace.notificationCenter.stream { center, changed in [center.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in changed.yield() }] }
+        return changes(on: merge(merge(quartz, screens, focus), merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
             let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.spaceLayout) }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }

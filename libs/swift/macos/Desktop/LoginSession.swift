@@ -52,12 +52,12 @@ public struct LoginSession: Codable, Equatable, Sendable {
     public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {
         let displays = try Display.changes()
         let workspace = NSWorkspace.shared.notificationCenter
-        let (activity, active) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let tokens = [
-            workspace.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in active.yield() },
-            workspace.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in active.yield() }
-        ]
-        active.onTermination = { _ in tokens.forEach { token in workspace.removeObserver(token) } }
+        let activity = workspace.stream { center, changed in
+            [
+                center.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in changed.yield() },
+                center.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in changed.yield() }
+            ]
+        }
         let screens = merge(workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { _ in () }, workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { _ in () }, activity)
         let locks = DistributedNotification.stream(names: ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"])
         return merge(screens, displays, locks)
