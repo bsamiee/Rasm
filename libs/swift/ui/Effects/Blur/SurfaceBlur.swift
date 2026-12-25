@@ -223,7 +223,7 @@ extension BlurEffect {
             let radius = number.record(at: context.time, scale: budget.sampleScale)
             let (reach, coverage) = (abs(radius.value), radius.coverage)
             try RenderingError.require(reach < 0.25 || number.follows?.picture == nil || raster != nil, .parameters)
-            let stage = SurfaceBlurStage(.field, FieldBlurRecord(radius: radius, taps: taps, edge: edge))
+            let stage = SurfaceBlurStage(.field, FieldBlurRecord(radius: radius, direction: .zero, taps: taps, edge: edge))
             return SurfaceBlurRecipe(
                 passes: reach < 0.25 ? .copy : .single(stage, support: reach * 0.5),
                 scalars: [reach, radius.least, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather])
@@ -248,7 +248,7 @@ extension BlurEffect {
                 switch records.first {
                 case _ where reach < 0.25: .copy
                 case let gaussian? where axis == .both && reach > 2 * gaussian.taps * Float(context.pixelLength):
-                    .single(.init(.field, FieldBlurRecord(radius: Varying(Double(2 * gaussian.sigma)).record(at: context.time), taps: gaussian.taps, edge: gaussian.edge)), support: gaussian.sigma)
+                    .single(.init(.field, FieldBlurRecord(radius: Varying(Double(2 * gaussian.sigma)).record(at: context.time), direction: .zero, taps: gaussian.taps, edge: gaussian.edge)), support: gaussian.sigma)
                 default: .gaussian(records)
                 }
             return SurfaceBlurRecipe(passes: passes, scalars: [reach] + records.map(\.sigma))

@@ -17,18 +17,20 @@ static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge)
 
 // --- [BLURS]
 
+static inline auto blurred(const Layer_site at, const float radius, const float sigma, const float taps, const float2 direction, const shader_blur_edge edge) -> half4 {
+    const auto filtered = [&] {
+        const auto tap = linear_taps(at, edge);
+        return metal::all(direction == 0.0F)
+                   ? blur_spiral(tap, Blur_footprint{at.site.position, radius, taps, sigma / radius}, at.site.pixel)
+                   : blur_gaussian(tap, Blur_footprint{at.site.position, radius, taps, sigma}, Blur_axis{direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F});
+    };
+    return radius >= 0.25F ? at.site.shown(filtered()) : at.center();
+}
+
 struct Gaussian_blur {
     shader_gaussian_blur record;
 
-    auto operator()(const Layer_site at) const -> half4 {
-        const auto filtered = [&] {
-            const auto tap = linear_taps(at, record.edge);
-            const bool round = metal::all(record.direction == 0.0F);
-            const Blur_footprint footprint{at.site.position, record.radius, record.taps, round ? record.sigma / record.radius : record.sigma};
-            return round ? blur_spiral(tap, footprint, at.site.pixel) : blur_gaussian(tap, footprint, Blur_axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F});
-        };
-        return record.radius >= 0.25F ? at.site.shown(filtered()) : at.center();
-    }
+    auto operator()(const Layer_site at) const -> half4 { return blurred(at, record.radius, record.sigma, record.taps, record.direction, record.edge); }
 };
 
 struct Kawase_blur {
@@ -51,16 +53,12 @@ struct Kawase_blur {
     }
 };
 
-static inline auto spiralled(const Layer_site at, const float radius, const float taps, const shader_blur_edge edge) -> half4 {
-    const auto filtered = [&] { return at.site.shown(blur_spiral(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
-    return radius >= 0.25F ? filtered() : at.center();
-}
-
 struct Field_blur {
     shader_field_blur record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        return spiralled(at, metal::abs(varied(record.radius, at.place(), [&] { return at.center(); })), record.taps, record.edge);
+        const float radius = metal::abs(varied(record.radius, at.place(), [&] { return at.center(); }));
+        return blurred(at, radius, 0.5F * radius, record.taps, record.direction, record.edge);
     }
 };
 

@@ -103,6 +103,23 @@ struct EffectsOracleTests {
         expectNoDifference(system, drawn.radius < 2 * drawn.sigma ? nil : CGFloat(drawn.sigma))
     }
 
+    @Test(arguments: [(.gaussian(radius: 12, edge: .normalize), 2), (.progressive(radius: 12), 2), (.progressive(radius: Varying(12, follows: .highlights)), 1)] as [(BlurEffect, Int)])
+    func aBlurOfAViewReadsOneAxisAtATime(_ blur: BlurEffect, _ passes: Int) {
+        let reaches = blur.passes(context: .idle, budget: .full).compactMap { pass -> CGSize? in
+            switch pass {
+            case .inline(let make):
+                switch make(CGSize(width: 100, height: 100)) {
+                case .layer(_, let reach): reach
+                case .color, .distortion, .gaussianBlur: nil
+                }
+            case .surface: nil
+            }
+        }
+        expectNoDifference(reaches.count, passes)
+        #expect(passes == 1 || reaches.allSatisfy { reach in min(reach.width, reach.height) == 0 && max(reach.width, reach.height) == 12 })
+        expectNoDifference(blur.limited(mix: 0.5).passes(context: .idle, budget: .full).count, 1)
+    }
+
     // --- [RIPPLES]
 
     @Test(arguments: [WarpEffect.Ripple.Style.water, .shockwave, .init(damping: 0)]) func aRippleEndsWhenItHasLeftTheView(_ style: WarpEffect.Ripple.Style) throws {

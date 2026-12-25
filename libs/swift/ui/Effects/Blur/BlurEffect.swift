@@ -32,6 +32,11 @@ public enum BlurEffect: DrawnEffect {
             }
         }
 
+        fileprivate func reach(_ radius: Float) -> CGSize {
+            let share = self == .both ? SIMD2(repeating: 1) : direction
+            return CGSize(width: Double(radius) * share.x, height: Double(radius) * share.y)
+        }
+
         internal var spatialOrder: [Self] { self == .both ? [.horizontal, .vertical] : [self] }
     }
 
@@ -65,6 +70,18 @@ public enum BlurEffect: DrawnEffect {
 
     // --- [DRAWING]
 
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
+        switch self {
+        case .gaussian(let radius, let sigma, .both, let edge) where systemBlur(in: budget) == nil:
+            GaussianAxis.both.spatialOrder.map { axis in
+                .inline { size in Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge).inlinePass(in: size, context: context, budget: budget) }
+            }
+        case .progressive(let radius, let edge) where radius.follows?.needsLight != true:
+            GaussianAxis.both.spatialOrder.map { axis in .inline { _ in Self.field(radius, along: axis, edge: edge, context: context, budget: budget).inline } }
+        default: [.inline { size in inlinePass(in: size, context: context, budget: budget) }]
+        }
+    }
+
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         systemBlur(in: budget).map { sigma in .gaussianBlur(radius: sigma) } ?? draw(in: size, context: context, budget: budget).inline
     }
@@ -79,7 +96,6 @@ public enum BlurEffect: DrawnEffect {
     }
 
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let taps = Float(max(1, budget.maxBlurTaps))
         switch self {
         case .dualKawase(let radius, let karis, let passes, let edge):
             let reach = Self.reach(radius, budget)
@@ -88,11 +104,8 @@ public enum BlurEffect: DrawnEffect {
             return EffectDraw(BlurFunction.kawase, record, reach: Self.square(record.radius))
         case .gaussian(let radius, let sigma, let axis, let edge):
             let record = Self.gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
-            let direction = axis == .both ? SIMD2(repeating: 1) : record.direction
-            return EffectDraw(BlurFunction.gaussian, record, reach: CGSize(width: CGFloat(record.radius * direction.x), height: CGFloat(record.radius * direction.y)))
-        case .progressive(let radius, let edge):
-            let record = FieldBlurRecord(radius: radius.record(at: context.time, scale: budget.sampleScale), taps: taps, edge: edge)
-            return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture?.image], reach: Self.square(abs(record.radius.value)))
+            return EffectDraw(BlurFunction.gaussian, record, reach: axis.reach(record.radius))
+        case .progressive(let radius, let edge): return Self.field(radius, along: .both, edge: edge, context: context, budget: budget)
         case .backdrop(let radius, let saturation, let tint, let opacity, let falloff, let brightness):
             let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, falloff: falloff, brightness: brightness, budget: budget)
             return EffectDraw(BlurFunction.backdrop, record, colors: [context.resolveColor(tint, fallback: \.surface, opacity: min(max(opacity, 0), 1))], reach: Self.square(record.radius))
@@ -104,6 +117,12 @@ public enum BlurEffect: DrawnEffect {
             let record = Self.spectral(spread: spread, angle: angle, edge: edge, budget: budget)
             return EffectDraw(BlurFunction.spectral, record, reach: CGSize(width: CGFloat(abs(record.axis.x)), height: CGFloat(abs(record.axis.y))))
         }
+    }
+
+    private static func field(_ radius: Varying, along axis: GaussianAxis, edge: BlurEdge, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        let record = FieldBlurRecord(
+            radius: radius.record(at: context.time, scale: budget.sampleScale), direction: SIMD2(axis.direction), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+        return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture?.image], reach: axis.reach(abs(record.radius.value)))
     }
 
     private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }

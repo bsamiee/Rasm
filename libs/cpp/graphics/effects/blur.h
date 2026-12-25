@@ -42,6 +42,7 @@ typedef struct shader_kawase_blur {
 
 typedef struct shader_field_blur {
     shader_varying radius;
+    simd_float2 direction;
     float taps;
     shader_blur_edge edge;
 } shader_field_blur;
