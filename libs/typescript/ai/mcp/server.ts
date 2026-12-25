@@ -4,7 +4,7 @@ import { Column } from '@rasm/database/schema/column';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { Operation } from '@rasm/telemetry/metrics/operation';
-import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Boolean, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
@@ -15,7 +15,7 @@ import { ToolCall } from '#/protocol/tool-call';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, inProgress: 0, running: [] };
+const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, used: 0, inProgress: 0, running: [] };
 const methods = { tools: McpSchema.CallTool._tag, resources: McpSchema.ReadResource._tag, prompts: McpSchema.GetPrompt._tag } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,6 +46,7 @@ const HandleRecord = Schema.Struct({
     dropped: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
     notices: Schema.Array(Notice).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     calls: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    used: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
     running: RunningList.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
@@ -94,6 +95,7 @@ class ServerHandleStore extends Context.Service<
         readonly open: (options: {
             readonly scheme: string;
             readonly folder: string | undefined;
+            readonly retention: Duration.Duration;
         }) => Effect.Effect<
             {
                 readonly secret: Redacted.Redacted<Jwk.SecretJwk>;
@@ -270,8 +272,8 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                 ),
         });
         const call = yield* Effect.acquireRelease(
-            TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),
-            () => TxSubscriptionRef.update(row, (slot) => ({ ...(slot.inProgress > 1 ? slot : flushHeld(slot)), inProgress: slot.inProgress - 1 })),
+            Effect.flatMap(Clock.currentTimeMillis, (used) => TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, used, inProgress: slot.inProgress + 1 }])),
+            () => Effect.flatMap(Clock.currentTimeMillis, (used) => TxSubscriptionRef.update(row, (slot) => ({ ...(slot.inProgress > 1 ? slot : flushHeld(slot)), used, inProgress: slot.inProgress - 1 }))),
         );
         const issued = call === 1 || Option.exists(resumed, Struct.get('issued')) ? Option.some(id) : Option.none();
         const [blocks, asked, pace, early, callEnd] = yield* Effect.all([
@@ -421,7 +423,7 @@ const openServerState = Effect.fnUntraced(function* ({
         idleTimeToLive: retention,
     });
     const store = yield* Option.match(yield* Effect.serviceOption(ServerHandleStore), {
-        onSome: (provider) => provider.open({ scheme: implementation.name, folder: state }),
+        onSome: (provider) => provider.open({ scheme: implementation.name, folder: state, retention }),
         onNone: () =>
             Jwk.generateSecret('dir').pipe(
                 Effect.orDie,
@@ -432,6 +434,15 @@ const openServerState = Effect.fnUntraced(function* ({
     const interrupted = yield* Effect.forEach(store.entries, ({ handle, body }) =>
         RcMap.get(handles, handle).pipe(
             Effect.tap(({ row }) => TxSubscriptionRef.update(row, (slot) => ({ ...slot, ...Struct.pick(body, COPIED_FIELDS), pending: body.state }))),
+            Effect.tap(({ row }) =>
+                Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                    TxSubscriptionRef.get(row).pipe(
+                        Effect.flatMap(({ used, inProgress }) => (used === body.used && inProgress === 0 ? RcMap.invalidate(handles, handle) : Effect.void)),
+                        Effect.delay(Duration.subtract(retention, Duration.millis(now - body.used))),
+                        Effect.forkIn(scope),
+                    ),
+                ),
+            ),
             Effect.map(({ row }) => Array.map(body.running, (each) => ({ ...each, row }))),
             Effect.scoped,
         ),

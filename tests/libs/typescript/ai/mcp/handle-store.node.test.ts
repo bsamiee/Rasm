@@ -95,6 +95,50 @@ describe('persistent handles', () => {
         }, Effect.provide(layer)),
     );
 
+    it.effect.each([
+        { idle: '4 seconds', stopped: '5 seconds', count: '29' },
+        { idle: '4 seconds', stopped: '6 seconds', count: '0' },
+        { idle: '9 seconds', stopped: '1 seconds', count: '0' },
+    ] as const)('counts $idle idle and $stopped stopped against a retention of 10 seconds', ({ idle, stopped, count }) =>
+        Effect.gen(function* () {
+            const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const opened = Effect.flatMap(jobs(), (job) => SampleServer.connect(job.registrations, { state, retention: Duration.seconds(10) }));
+            const handle = yield* Effect.scoped(
+                Effect.gen(function* () {
+                    const { client } = yield* opened;
+                    const [line] = SampleServer.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 29 } }));
+                    yield* TestClock.adjust(idle);
+                    return yield* Effect.fromOption(SampleServer.issued(line));
+                }),
+            );
+            yield* TestClock.adjust(stopped);
+            const { client } = yield* opened;
+            assert.strictEqual(SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } })).at(-1), count);
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.effect(
+        'ends a restored handle nobody uses when its retention since the last call is over',
+        Effect.fnUntraced(function* () {
+            const diagnostics = yield* FiberDiagnostics.make();
+            const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const opened = Effect.flatMap(jobs(), (job) => SampleServer.connect(job.registrations, { state, retention: Duration.seconds(10) }));
+            const handle = yield* Effect.scoped(Effect.flatMap(opened, ({ client }) => client.callTool({ name: 'set_count', arguments: { count: 29 } }))).pipe(Effect.flatMap((set) => Effect.fromOption(SampleServer.issued(SampleServer.lines(set)[0]))));
+            yield* TestClock.adjust('4 seconds');
+            const value = yield* opened.pipe(
+                Effect.flatMap(({ client }) =>
+                    TestClock.adjust('6 seconds').pipe(
+                        Effect.andThen(FiberDiagnostics.settle(diagnostics)),
+                        Effect.andThen(client.callTool({ name: 'get_count', arguments: { handle } })),
+                    ),
+                ),
+                Effect.scoped,
+                Effect.withSupervisor(diagnostics),
+            );
+            assert.strictEqual(SampleServer.lines(value).at(-1), '0');
+        }, Effect.provide(layer)),
+    );
+
     it.effect(
         'removes an idle-expired handle from persistent storage so reopening starts from the default state',
         Effect.fnUntraced(function* () {
