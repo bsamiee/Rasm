@@ -17,6 +17,12 @@ struct FrameBucket<Element: Sendable>: Sendable {
     }
 
     var all: [Element] { elements }
+
+    func removing(_ isRemoved: (Element) -> Bool) -> Self? {
+        var kept = self
+        kept.elements.removeAll(where: isRemoved)
+        return kept.elements.isEmpty ? nil : kept
+    }
 }
 
 struct TransientPool: ~Copyable, Sendable {
@@ -69,7 +75,7 @@ struct TransientPool: ~Copyable, Sendable {
 
     mutating func discardUnregistered() {
         let discarded = Set(consumeUnregistered().map(ObjectIdentifier.init))
-        buckets = discarded.isEmpty ? buckets : buckets.filter { !$0.value.all.contains { discarded.contains(ObjectIdentifier($0)) } }
+        buckets = discarded.isEmpty ? buckets : buckets.compactMapValues { bucket in bucket.removing { resource in discarded.contains(ObjectIdentifier(resource)) } }
     }
 
     mutating func trimUnused(afterIdleFrames idleFrames: Int) -> [any MTLAllocation] {
