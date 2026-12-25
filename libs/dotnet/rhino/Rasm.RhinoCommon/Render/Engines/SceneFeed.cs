@@ -44,12 +44,17 @@ public sealed class SceneFeed : ChangeQueue {
 
     private readonly FeedPolicy _policy;
     private readonly Option<IO<Unit>> _wake;
+    private readonly Func<Guid, Option<RenderContent>> _original;
     private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [], [])));
+    private readonly Atom<Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>> _environments =
+        Atom(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>.None);
 
     private SceneFeed(Guid plugIn, FeedSource.Document source, FeedPolicy policy, Option<IO<Unit>> wake)
-        : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges) => (_policy, _wake) = (policy, wake);
+        : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
+        => (_policy, _wake, _original) = (policy, wake, instance => Optional(RenderContent.FromId(source.Value, instance)));
 
-    private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request) => (_policy, _wake) = (policy, wake);
+    private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request)
+        => (_policy, _wake, _original) = (policy, wake, static _ => None);
 
     public static IO<SceneFeed> Of(FeedSource source, FeedPolicy policy, Option<IO<Unit>> wake = default)
         => from product in IO.lift(static () => Session.Product)
@@ -59,7 +64,10 @@ public sealed class SceneFeed : ChangeQueue {
            })
            from changed in source switch {
                FeedSource.Document { Value: var doc } when policy.NotifyChanges =>
-                   (ContentEvent.Family.Of<ContentEvent.Changed>().In(doc)
+                   ContentEvent.Family.Of<ContentEvent.Changed>().In(doc)
+                       .Choose(static change => Optional(change.Content as RenderEnvironment ?? change.Content.TopLevelParent as RenderEnvironment))
+                       .Within(feed.Rehashed)
+                   >> (ContentEvent.Family.Of<ContentEvent.Changed>().In(doc)
                     .Choose(static change => Conversions.Present(change.Content is RenderEnvironment || change.Content.TopLevelParent is RenderEnvironment, unit))
                     + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
                    .PerTurn().Within(_ => feed.Drain(environments: true)),
@@ -79,15 +87,14 @@ public sealed class SceneFeed : ChangeQueue {
 
     private IO<Unit> Drain(bool environments)
         => from flushed in IO.lift(Flush)
-           from snapshot in iff(environments, IO.lift(ReadEnvironments), IO.pure(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>.None)).As()
+           from snapshot in iff(environments, _environments.ValueIO, IO.pure(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>.None)).As()
            from published in atomicIO(() => _batches.Swap(held => held.Map(current => current.Publish(snapshot))))
            from woken in Signal
            select unit;
 
-    private Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> ReadEnvironments() {
-        using RenderSettings? settings = GetQueueRenderSettings();
-        return Optional(settings).Map(held => toHashMap(RenderEnvironments.Assigned(held).Map(row => (row.Usage, Environment(row.Id)))));
-    }
+    private IO<Unit> Rehashed(RenderEnvironment changed)
+        => _environments.SwapIO(held => held.Map(rows => rows.Map(row => row.Map(environment =>
+            environment.Id == changed.Id ? environment with { RenderHash = changed.RenderHash } : environment)))).Map(unit);
 
     private Option<SceneEnvironment> Environment(Guid id)
         => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => {
@@ -102,8 +109,12 @@ public sealed class SceneFeed : ChangeQueue {
     public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(SceneContentId id)
         => IO.lift(() => id switch {
             uint crc => (Optional(MaterialFromId(crc)), Optional(TextureForId(crc)), Optional(EnvironmentForid(crc))),
-            Guid instance => (
-                Optional(MaterialFromOriginalInstanceId(instance)), Optional(TextureFromOriginalInstanceId(instance)), Optional(EnvironmentFromOriginalInstanceId(instance))),
+            Guid instance => _original(instance) switch {
+                var original => (
+                    Optional(MaterialFromOriginalInstanceId(instance)) | original.Bind(static held => Optional(held as RenderMaterial)),
+                    Optional(TextureFromOriginalInstanceId(instance)) | original.Bind(static held => Optional(held as RenderTexture)),
+                    Optional(EnvironmentFromOriginalInstanceId(instance)) | original.Bind(static held => Optional(held as RenderEnvironment))),
+            },
         });
 
     public IO<Seq<Guid>> Users(uint content)
@@ -127,7 +138,10 @@ public sealed class SceneFeed : ChangeQueue {
             from copies in dynamicLightChanges.MapM(light => Copied(light, view))
             select new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) });
 
-    protected override void ApplyRenderSettingsChanges(RenderSettings rs) => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
+    protected override void ApplyRenderSettingsChanges(RenderSettings rs)
+        => Collect(from resolved in _environments.SwapIO(_ => Some(toHashMap(RenderEnvironments.Assigned(rs).Map(row => (row.Usage, Environment(row.Id))))))
+                   from settings in use(() => new RenderSettings(rs))
+                   select new SceneBatch { Settings = Some(settings) });
 
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneBatch { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));
