@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Effect, Option, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -109,13 +109,13 @@ const SUBSTITUTIONS = sampleFont({
 });
 const BOUNDS_EXAMPLE = sampleFont({ tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
 
-const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
+const opened = (data: Uint8Array) => FontLoader.use((loader) => loader.open(data));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Layout', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('Layout', (methods) => {
     methods.effect(
-        'pairs registered exclusive features and stylistic sets sharing coverage as rivals',
+        'pairs registered exclusive features and stylistic sets sharing coverage as mutually exclusive',
         Effect.fnUntraced(function* () {
             const { layout } = yield* opened(SUBSTITUTIONS);
             assert.deepStrictEqual(layout.features().map(Struct.pick(['tag', 'mutuallyExclusive'])), [
@@ -147,7 +147,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Layout', (methods) => {
         { features: { lnum: 1, onum: 1 }, settings: { lnum: 1, onum: 1 } },
         { features: { tnum: 1 }, settings: { tnum: 1 } },
     ] as const)(
-        'unsets the rivals of each enabled feature in $features unless the caller sets them',
+        'unsets the features each enabled one of $features excludes unless the caller sets them',
         Effect.fnUntraced(function* ({ features, settings }) {
             assert.deepStrictEqual((yield* opened(SUBSTITUTIONS)).layout.unsetMutuallyExclusive(features), settings);
         }),

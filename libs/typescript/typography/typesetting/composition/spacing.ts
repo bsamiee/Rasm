@@ -12,9 +12,9 @@ import { Span } from '#/text/span';
 const SEPARATORS = GeneralCategoryGroup.separator();
 const WIDTHS = new Set(['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal']);
 const HALVED = new Set<Class>(['opening', 'closing', 'middle-dot']);
-const COLLAPSE: Partial<Record<Class, { readonly offset: number; readonly beside: Partial<Record<Class, (neighbor: number, own: number) => boolean>> }>> = {
-    opening: { offset: -1, beside: { opening: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-opening': Function.constTrue, closing: Number.isGreaterThanOrEqualTo } },
-    closing: { offset: 1, beside: { closing: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-closing': Function.constTrue, opening: Number.isGreaterThan } },
+const COLLAPSE: Partial<Record<Class, { readonly offset: number; readonly neighbors: Partial<Record<Class, (neighbor: number, own: number) => boolean>> }>> = {
+    opening: { offset: -1, neighbors: { opening: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-opening': Function.constTrue, closing: Number.isGreaterThanOrEqualTo } },
+    closing: { offset: 1, neighbors: { closing: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-closing': Function.constTrue, opening: Number.isGreaterThan } },
 };
 const FRENCH: Record<'before' | 'after', ReadonlyMap<number, readonly number[]>> = {
     before: new Map([
@@ -44,7 +44,7 @@ class Spacing extends Data.Class<{ readonly text: string; readonly items: readon
     readonly #units = Span.locate(
         (this.#applies ? this.items : []).flatMap(({ shaped }) => {
             const { font, span, direction } = shaped;
-            const { halving } = settle(shaped);
+            const { halving } = settingOf(shaped);
             const glyphs = new Map(shaped.clusters().map((cluster) => [cluster.span.start, Array.lastNonEmpty(cluster.glyphs).glyph] as const));
             return Span.graphemes(this.text, span).map((unit): Unit => {
                 const ink = Option.flatMap(halving ? Option.fromUndefinedOr(glyphs.get(unit.start)) : Option.none(), (glyph) => Option.map(font.extents(glyph), ({ xBearing, width }) => ({ advance: font.fromPosition(font.font.glyphHAdvance(glyph)), left: xBearing, right: xBearing + width })));
@@ -61,10 +61,10 @@ class Spacing extends Data.Class<{ readonly text: string; readonly items: readon
     }
     #plan(shaped: ShapedText, line: Span, bounds: Span): Plan {
         const { span } = shaped;
-        const { face, character } = shaped.font;
-        const { halving, contextual, contexts, replaced, trim } = settle(shaped);
+        const { font, size } = shaped;
+        const { halving, contextual, contexts, replaced, trim } = settingOf(shaped);
         const near = (offset: number) => (bounds.contains(offset) ? this.#units.at(offset) : Option.none());
-        const inner = this.#units.within(span);
+        const inner = this.#units.overlapping(span);
         const before = near(span.start - 1);
         const first = near(span.end);
         const second = first.pipe(
@@ -77,20 +77,17 @@ class Spacing extends Data.Class<{ readonly text: string; readonly items: readon
         const kerns = [
             ...Array.window(units, 2).flatMap(([left, right]) => (span.contains(left.span.start) && left.level <= right.level ? Option.toArray(gap(left, right)).map((width) => row(right.span.start, width)) : [])),
             ...Array.window(units, 3).flatMap(([left, middle, right]) =>
-                (replaced.includes(middle.codePoint) ? Option.toArray(gap(left, right)) : []).flatMap((width) => [
-                    ...(span.contains(left.span.start) ? [row(middle.span.start, width)] : []),
-                    ...(span.contains(middle.span.start) ? Option.toArray(face.advance(middle.codePoint)).map((advance) => row(middle.span.end, -advance)) : []),
-                ]),
+                (replaced.includes(middle.codePoint) ? Option.toArray(gap(left, right)) : []).flatMap((width) => [...(span.contains(left.span.start) ? [row(middle.span.start, width)] : []), ...(span.contains(middle.span.start) ? [row(middle.span.end, -font.advance(middle.codePoint) / size)] : [])]),
             ),
         ];
-        const collapses = (unit: Unit, at: number) => {
-            const { offset, beside } = COLLAPSE[unit.kind] ?? { offset: 0, beside: {} };
-            const next = units[at + offset];
-            return trim.adjacent === 'trim-adjacent' && next !== undefined && line.contains(next.span.start) && (!contextual || !span.contains(next.span.start)) && beside[next.kind]?.(next.size, unit.size) === true;
+        const collapses = (unit: Unit, index: number) => {
+            const { offset, neighbors } = COLLAPSE[unit.kind] ?? { offset: 0, neighbors: {} };
+            const next = units[index + offset];
+            return trim.adjacent === 'trim-adjacent' && next !== undefined && line.contains(next.span.start) && (!contextual || !span.contains(next.span.start)) && neighbors[next.kind]?.(next.size, unit.size) === true;
         };
         const entering = Option.flatMap(Option.all([before, Array.head(inner)]), ([left, right]) => (left.level > right.level ? gap(left, right) : Option.none()));
         return {
-            features: [...(contextual ? [{ tag: 'chws', value: 1, start: span.start, end: span.end }] : []), ...units.filter((unit, at) => halving && span.contains(unit.span.start) && (character.spacingTrim._tag === 'TrimAll' ? HALVED.has(unit.kind) : collapses(unit, at))).map(halt)],
+            features: [...(contextual ? [{ tag: 'chws', value: 1, start: span.start, end: span.end }] : []), ...units.filter((unit, index) => halving && span.contains(unit.span.start) && (font.character.spacingTrim._tag === 'TrimAll' ? HALVED.has(unit.kind) : collapses(unit, index))).map(halt)],
             kerns,
             enclosed: kerns.filter(({ index }) => index < span.end),
             lead: Option.getOrElse(entering, () => 0),
@@ -111,7 +108,7 @@ const SETTINGS = Function.memoize((style: CharacterStyle): Omit<Setting, 'contex
     ...CharacterStyle.Autospacing.match(style.autospace.spacing, { None: () => ({ contexts: [], replaced: [] }), Spaced: ({ contexts, existing }) => ({ contexts, replaced: { insert: [], replace: [0x20] }[existing] }), Auto: () => ({ contexts: Struct.keys(CONTEXTS), replaced: [] }) }),
     trim: TRIM.match(style.spacingTrim, { Positions: (positions) => positions, TrimAll: () => TRIM.cases.Positions.make({ start: 'space-start', adjacent: 'space-adjacent', end: 'space-end' }), Auto: () => TRIM.cases.Positions.make({ start: 'space-first', end: 'trim-end' }) }),
 }));
-const settle = ({
+const settingOf = ({
     font: {
         character,
         face: { layout },
@@ -121,18 +118,18 @@ const settle = ({
     const halving = setting.halving && layout.tags.has('halt');
     return { ...setting, halving, contextual: halving && setting.trim.adjacent === 'trim-adjacent' && layout.tags.has('chws') };
 };
-const beside =
+const spaceBeside =
     (kind: Class) =>
     ({ font: { face, character } }: ShapedText, before: Unit, after: Unit) =>
         Array.contains([before.kind, after.kind], 'ideograph') && Array.contains([before.kind, after.kind], kind) ? Option.some(character.autospace.size * face.aspect('ic-width')) : Option.none();
 const CONTEXTS = {
-    'ideograph-alpha': beside('letter'),
-    'ideograph-numeric': beside('numeral'),
+    'ideograph-alpha': spaceBeside('letter'),
+    'ideograph-numeric': spaceBeside('numeral'),
     punctuation: ({ font: { face, character } }, before, after) => {
         const spaces = [
-            { held: FRENCH.before.get(after.codePoint), neighbor: before },
-            { held: FRENCH.after.get(before.codePoint), neighbor: after },
-        ].find(({ held, neighbor }) => held !== undefined && !SEPARATORS.contains(GeneralCategory.forChar(neighbor.codePoint)))?.held;
+            { codePoints: FRENCH.before.get(after.codePoint), neighbor: before },
+            { codePoints: FRENCH.after.get(before.codePoint), neighbor: after },
+        ].find(({ codePoints, neighbor }) => codePoints !== undefined && !SEPARATORS.contains(GeneralCategory.forChar(neighbor.codePoint)))?.codePoints;
         return isFrench(character) && spaces?.some((codePoint) => Option.isSome(face.glyph(codePoint))) === true ? Option.some(character.autospace.size) : Option.none();
     },
 } as const satisfies Record<Spaced['contexts'][number], (shaped: ShapedText, before: Unit, after: Unit) => Option.Option<number>>;

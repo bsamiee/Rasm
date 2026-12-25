@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { TextFrame } from '@rasm/typesetting/composition/text-frame';
 import { Drawing } from '@rasm/typesetting/drawing';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Path } from '@rasm/vector/path';
@@ -14,8 +14,8 @@ import { Array, Effect, Option, Predicate, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const LATIN_FACE = Fonts.use((fonts) =>
-    fonts.open(
+const LATIN_FACE = FontLoader.use((loader) =>
+    loader.open(
         sampleFont({
             glyphs: [
                 { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
@@ -38,7 +38,7 @@ const column = (x: number, baselines: readonly number[], { paragraph = 0, index 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('TextFrame', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('TextFrame', (methods) => {
     const twoColumns = setting({ width: 70, columns: 2, gap: 10 });
     const grid = setting({ height: 40, grid: { increment: 12, start: 10 } });
     const starts = [twoColumns, setting({ y: 100, width: 70, columns: 2, gap: 10 })] as const;
@@ -57,13 +57,13 @@ it.layer(Fonts.layer, { excludeTestServices: true })('TextFrame', (methods) => {
             layout: 'moves a line to the next column to keep two widow lines together',
             paragraphs: [{ words: 8, style: ParagraphStyle.make({ keep: { ...KEEP, lines: { _tag: 'Ends', start: 1, end: 2 } } }) }],
             thread: [twoColumns],
-            expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18], { index: 2 })], violations: [{ paragraph: 0, index: 2, reason: 'widow', moved: true }] }],
+            expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18], { index: 2 })], violations: [{ paragraph: 0, index: 2, reason: 'widow', isMoved: true }] }],
         },
         {
             layout: 'moves a paragraph start to the next column to avoid an orphan line',
             paragraphs: [{ words: 4 }, { words: 8, style: ParagraphStyle.make({ keep: { ...KEEP, lines: { _tag: 'Ends', start: 2, end: 1 } } }) }],
             thread: [twoColumns],
-            expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18, 28], { paragraph: 1 })], overflow: Option.some({ paragraph: 1, index: 3 }), violations: [{ paragraph: 1, index: 0, reason: 'orphan', moved: true }] }],
+            expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18, 28], { paragraph: 1 })], overflow: Option.some({ paragraph: 1, index: 3 }), violations: [{ paragraph: 1, index: 0, reason: 'orphan', isMoved: true }] }],
         },
         { layout: 'snaps every line of a grid-aligned paragraph to the baseline grid', paragraphs: [{ words: 6, style: ParagraphStyle.make({ keep: KEEP, grid: 'all' }) }], thread: [grid], expected: [{ columns: [column(0, [10, 22, 34])] }] },
         { layout: 'snaps only the first line of a first-line grid paragraph to the baseline grid', paragraphs: [{ words: 6, style: ParagraphStyle.make({ keep: KEEP, grid: 'first' }) }], thread: [grid], expected: [{ columns: [column(0, [10, 20, 30])] }] },
@@ -184,29 +184,29 @@ it.layer(Fonts.layer, { excludeTestServices: true })('TextFrame', (methods) => {
     methods.effect(
         'starts a frame at the x-height of the weight, width, and optical size it is set in, not at that of the face as opened',
         Effect.fnUntraced(function* () {
-            const face = yield* Fonts.use((fonts) => fonts.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')))));
+            const face = yield* FontLoader.use((loader) => loader.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')))));
             const character = { size: 144, weight: 1000, width: 151 };
             const paragraph = yield* Paragraph.of('nave', { families: [[face]], character });
             const [frame] = TextFrame.of([paragraph], [setting({ width: 2000, height: 400, firstBaseline: 'x-height' })]);
-            const drawn = Option.getOrThrow(face.at(character).height(0x78)) * 144;
-            assert.closeTo(frame.columns[0].lines[0]?.baseline ?? 0, drawn, 0.5);
-            assert.isAbove(Math.abs(drawn - face.aspect('ex-height') * 144), 1);
+            const xHeight = Option.getOrThrow(face.at(character).height(0x78)) * 144;
+            assert.closeTo(frame.columns[0].lines[0]?.baseline ?? 0, xHeight, 0.5);
+            assert.isAbove(Math.abs(xHeight - face.aspect('ex-height') * 144), 1);
         }),
     );
 
     methods.effect(
         'draws the same page from its JSON on the side that receives it',
         Effect.fnUntraced(function* () {
-            const face = yield* Fonts.use((fonts) => fonts.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')))));
+            const face = yield* FontLoader.use((loader) => loader.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')))));
             const paragraph = yield* Paragraph.of(
                 ['Set at ', { _tag: 'Text', text: 'weight 700', character: { weight: 700 } }, ' beside ', { _tag: 'Inline', text: 'a square', width: 8, ascent: 8, descent: 0, drawing: new Drawing({ items: [Drawing.Item.Shape({ path: Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 8, height: 8 }) })] }) }],
                 { families: [[face]], character: { size: 12 } },
             );
             const [{ drawing }] = TextFrame.of([paragraph], [setting({ width: 90, height: 100 })]);
-            const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.toEncoded(Drawing.Json)))(drawing.toJSON());
-            const received = yield* Schema.decodeEffect(Schema.fromJsonString(Drawing.Json))(written);
-            const [sent, drawn] = [drawing, Drawing.fromJson(received, () => face)].map((page) => Option.getOrThrow(page.outline().bounds()));
-            assert.deepStrictEqual(drawn, sent);
+            const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.toEncoded(Drawing.Json)))(drawing.toJSON());
+            const received = yield* Schema.decodeEffect(Schema.fromJsonString(Drawing.Json))(json);
+            const [sourceBounds, receivedBounds] = [drawing, Drawing.fromJson(received, () => face)].map((page) => Option.getOrThrow(page.outline().bounds()));
+            assert.deepStrictEqual(receivedBounds, sourceBounds);
             assert.deepStrictEqual(received.flatMap((item) => (item._tag === 'Glyphs' ? [[item.text, item.font.coordinates['wght']]] : [])).slice(0, 2), [
                 ['Set at ', 400],
                 ['weight', 700],

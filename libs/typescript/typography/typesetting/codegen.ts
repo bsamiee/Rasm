@@ -30,7 +30,7 @@ const Mapping = Schema.Struct({ original: Schema.String, italic: Schema.String }
 
 const render = (fragments: readonly Codegen.Fragment[]) => new Codegen.Module().add(Codegen.join(fragments, '\n\n')).print();
 
-const read = (...at: readonly [folder: string, ...names: readonly string[]]) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(...at)));
+const read = (...path: readonly [folder: string, ...names: readonly string[]]) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(...path)));
 
 // --- [HYPHENATION]
 
@@ -45,9 +45,9 @@ const encodePattern = Schema.encodeEffect(PatternJson);
 
 const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
     const fs = yield* FileSystem.FileSystem;
-    const at = (kind: keyof typeof HYPHENATION.folders, ...name: readonly string[]) => join(data, 'tex-hyphen', HYPHENATION.folders[kind], ...name);
+    const pathOf = (kind: keyof typeof HYPHENATION.folders, ...name: readonly string[]) => join(data, 'tex-hyphen', HYPHENATION.folders[kind], ...name);
     const tags = Array.sort(
-        Array.filterMap(yield* fs.readDirectory(at('patterns')), (name) => decodePatternFile(name)).map(([, tag]) => tag),
+        Array.filterMap(yield* fs.readDirectory(pathOf('patterns')), (name) => decodePatternFile(name)).map(([, tag]) => tag),
         Order.String,
     );
     const sources = yield* Effect.forEach(
@@ -56,9 +56,9 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
             const [key, patterns, exceptions, { left, right }] = yield* Effect.all(
                 [
                     canonical(tag),
-                    fs.readFileString(at('patterns', `hyph-${tag}.pat.txt`)),
-                    Effect.when(fs.readFileString(at('patterns', `hyph-${tag}.hyp.txt`)), fs.exists(at('patterns', `hyph-${tag}.hyp.txt`))),
-                    fs.readFileString(at('headers', `hyph-${tag}.tex`)).pipe(
+                    fs.readFileString(pathOf('patterns', `hyph-${tag}.pat.txt`)),
+                    Effect.when(fs.readFileString(pathOf('patterns', `hyph-${tag}.hyp.txt`)), fs.exists(pathOf('patterns', `hyph-${tag}.hyp.txt`))),
+                    fs.readFileString(pathOf('headers', `hyph-${tag}.tex`)).pipe(
                         Effect.flatMap((tex) =>
                             Effect.fromResult(
                                 Yaml.parse(
@@ -79,19 +79,19 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
                 return upper.toLocaleLowerCase(key) !== upper.toLowerCase();
             });
             const [, packed] = Array.mapAccum(Array.sort(words(patterns), Order.String), '', (previous, pattern) => {
-                const shared = Math.sumPrecise(Array.takeWhile(Array.zip(Array.fromIterable(previous), Array.fromIterable(pattern)), ([held, next]) => held === next).map(([held]) => held.length));
+                const shared = Math.sumPrecise(Array.takeWhile(Array.zip(Array.fromIterable(previous), Array.fromIterable(pattern)), ([character, next]) => character === next).map(([character]) => character.length));
                 return [pattern, `${String.fromCharCode(48 + shared)}${pattern.slice(shared)}`];
             });
             return { tag, key, hyphens: { packed: packed.join(' '), ...Option.match(exceptions, { onNone: () => ({}), onSome: (text) => ({ exceptions: words(text).join(' ') }) }), leftmin: left, rightmin: right, ...(cased && { locale: key }) } satisfies PatternData };
         }),
         { concurrency: 'unbounded' },
     );
-    const chosen = yield* Effect.forEach(Record.toEntries(Array.groupBy(sources, Struct.get('key'))), ([key, group]) =>
+    const primarySources = yield* Effect.forEach(Record.toEntries(Array.groupBy(sources, Struct.get('key'))), ([key, group]) =>
         Effect.fromOption(Array.findFirst(group, ({ tag }) => group.length === 1 || tag.toLowerCase() === key.toLowerCase())).pipe(Effect.mapError(() => new Cause.UnknownError(group, `${group.map(Struct.get('tag')).join(', ')} canonicalize to ${key} and none is spelled ${key}`))),
     );
-    const keys = new Map(chosen.map(({ tag, key }) => [tag, key]));
-    const taken = new Set(keys.values());
-    const named = yield* fs.readFileString(at('mappings', 'codemapping.xml')).pipe(
+    const keys = new Map(primarySources.map(({ tag, key }) => [tag, key]));
+    const languageKeys = new Set(keys.values());
+    const codeAliases = yield* fs.readFileString(pathOf('mappings', 'codemapping.xml')).pipe(
         Effect.flatMap((xml) => Effect.fromResult(Xml.parse(xml))),
         Effect.flatMap((root) => Effect.forEach(Xml.children(root, 'code-mapping'), ({ attributes }) => decodeCodeMapping(attributes))),
         Effect.flatMap(
@@ -99,30 +99,30 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
                 Effect.fnUntraced(function* ({ code, 'fop-code': fop }) {
                     const alias = yield* fop.length === 0 ? Effect.succeedNone : Effect.asSome(canonical(fop.replaceAll('_', '-')));
                     return Option.all({ key: alias, target: Option.fromUndefinedOr(keys.get(code)) }).pipe(
-                        Option.filter(({ key }) => !taken.has(key)),
+                        Option.filter(({ key }) => !languageKeys.has(key)),
                         Result.fromOption(Function.constVoid),
                     );
                 }),
             ),
         ),
     );
-    const aliases = yield* Effect.forEach(Record.toEntries(Array.groupBy(named, Struct.get('key'))), ([key, group]) => {
+    const aliases = yield* Effect.forEach(Record.toEntries(Array.groupBy(codeAliases, Struct.get('key'))), ([key, group]) => {
         const targets = Array.dedupe(group.map(Struct.get('target')));
         return Predicate.isTupleOf(targets, 1) ? Effect.succeed({ key, target: targets[0] }) : Effect.fail(new Cause.UnknownError(group, `${key} names ${targets.join(' and ')}`));
     });
-    const tables = yield* Effect.forEach(chosen, ({ key, hyphens }) => Effect.map(encodePattern(hyphens), (json) => [`tables/${key}.json`, json] as const));
+    const tables = yield* Effect.forEach(primarySources, ({ key, hyphens }) => Effect.map(encodePattern(hyphens), (json) => [`tables/${key}.json`, json] as const));
     const languages = render([
         Codegen.code`const languages = {\n${Codegen.join(
-            Array.sortWith([...chosen.map(({ key }) => ({ key, target: key })), ...aliases], Struct.get('key'), Order.String).map(({ key, target }) => Codegen.code`    ${Codegen.propertyKey(key)}: () => import(${Codegen.literal(`#/hyphenation/tables/${target}.json`)}, { with: { type: 'json' } }),`),
+            Array.sortWith([...primarySources.map(({ key }) => ({ key, target: key })), ...aliases], Struct.get('key'), Order.String).map(({ key, target }) => Codegen.code`    ${Codegen.propertyKey(key)}: () => import(${Codegen.literal(`#/hyphenation/tables/${target}.json`)}, { with: { type: 'json' } }),`),
             '\n',
         )}\n} as const;`,
         'export { languages };',
     ]);
     yield* Effect.annotateLogs(Effect.logInfo('wrote tex-hyphen pattern tables'), {
-        languages: chosen.length,
+        languages: primarySources.length,
         aliases: Record.fromIterableWith(aliases, ({ key, target }) => [key, target]),
-        dropped: Array.difference(tags, chosen.map(Struct.get('tag'))),
-        locales: chosen.flatMap(({ hyphens }) => (Predicate.hasProperty(hyphens, 'locale') ? [hyphens.locale] : [])),
+        dropped: Array.difference(tags, primarySources.map(Struct.get('tag'))),
+        locales: primarySources.flatMap(({ hyphens }) => (Predicate.hasProperty(hyphens, 'locale') ? [hyphens.locale] : [])),
     });
     return { ...Record.fromEntries(tables), 'languages.ts': languages };
 });
@@ -173,9 +173,9 @@ const operatorDictionary = Effect.fnUntraced(function* ({ data }: { readonly dat
             .join(' | ')}]?: Entry } }; readonly fallback: Entry; readonly inline: ReadonlySet<number> } = {\n    entries: {\n${Codegen.join(
             Record.collect(
                 Array.groupBy(entries, ({ content }) => character(content)),
-                (content, held) =>
+                (content, rows) =>
                     Codegen.code`        ${Codegen.propertyKey(content)}: { ${Codegen.join(
-                        held.map((row) => Codegen.code`${row.form}: ${record(entry(row))}`),
+                        rows.map((row) => Codegen.code`${row.form}: ${record(entry(row))}`),
                         ', ',
                     )} },`,
             ),

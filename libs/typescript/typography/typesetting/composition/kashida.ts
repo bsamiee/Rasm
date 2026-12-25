@@ -1,5 +1,5 @@
 import { CodePointMapData8, CodePointSetData, type JoiningGroup, JoiningType, Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
-import { Array, Data, Equal, Function, Match, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Array, Data, Equal, Function, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
 import type { Justification } from '#/composition/justification';
 import type { FontInstance } from '#/font/instance';
 import { FontLayout } from '#/font/layout';
@@ -40,14 +40,14 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
                 elongation.places.filter((row) => Option.getOrElse(row.script, () => code) === code),
                 Struct.get('stage'),
             );
-            return Record.map({ text: staged.get('text'), line: staged.get('line') }, (held = []) => ({ rows: held, pairs: new Map() }));
+            return Record.map({ text: staged.get('text'), line: staged.get('line') }, (stageRows = []) => ({ rows: stageRows, pairs: new Map() }));
         })[stage];
         return (rows.length === 0 ? [] : words.overlapping(shaped.span))
             .flatMap(({ span }) =>
                 Option.toArray(
                     Array.findFirst(
                         pairs.getOrInsertComputed(span.slice(shaped.text), (word) => pairsOf(word, rows)),
-                        ({ at, rank }) => Option.liftPredicate({ rank, cluster: span.start + at }, ({ cluster }) => this.#takes(span, cluster, stretched)),
+                        ({ offset, rank }) => Option.liftPredicate({ rank, cluster: span.start + offset }, ({ cluster }) => this.#takes(span, cluster, stretched)),
                     ),
                 ),
             )
@@ -55,16 +55,16 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
     }
     #takes(word: Span, cluster: number, stretched: boolean) {
         const { shaped } = this;
-        const held = shaped.glyphs.filter((glyph) => glyph.cluster === cluster);
-        return held.some(({ glyph, flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && isAlternated(shaped.font, glyph))) || (held.length > 0 && this.#inserts(word, cluster));
+        const clusterGlyphs = shaped.glyphs.filter((glyph) => glyph.cluster === cluster);
+        return clusterGlyphs.some(({ glyph, flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && isAlternated(shaped.font, glyph))) || (clusterGlyphs.length > 0 && this.#inserts(word, cluster));
     }
     #inserts(word: Span, cluster: number) {
         const { words, shaped, unit } = this;
         return PROBES(words).getOrInsertComputed(cluster, () => {
             const base = shaped.reshape({ span: word, flags: [] });
             const inserted = base.reshape({ ...lengthen({ shaped: base, words }, [cluster], unit.character).request, span: Span.between(word.start, word.end + unit.character.length) });
-            const kept = inserted.glyphs.flatMap((glyph) => (glyph.cluster === cluster ? [] : [{ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - unit.character.length : glyph.cluster }]));
-            return inserted.advance() > base.advance() && Equal.equals(base.glyphs.map(Struct.omit(['flags'])), kept);
+            const otherGlyphs = inserted.glyphs.flatMap((glyph) => (glyph.cluster === cluster ? [] : [{ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - unit.character.length : glyph.cluster }]));
+            return inserted.advance() > base.advance() && Equal.equals(base.glyphs.map(Struct.omit(['flags'])), otherGlyphs);
         });
     }
 
@@ -80,40 +80,40 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
             mechanism: 'kashida' as const,
             capacity: Math.min(cap, this.clusters(rank).length) * elongation.upper * unit.advance * Math.max(0, desired),
             apply: (current: Justification, amount: number): Justification => {
-                const left = (held: Justification) => amount - (held.added.kashida - current.added.kashida) * desired;
+                const left = (state: Justification) => amount - (state.added.kashida - current.added.kashida) * desired;
                 const { alternated, applied } = this.#alternate(current, rank, left);
                 const alternates = alternated.shaped.features.flatMap(({ tag, value, start = 0, end = 0 }) => (tag === FontLayout.justificationAlternates && value > 0 && end - start === 1 ? [start] : []));
-                const taken = alternated.words.words.filter(({ span }) => alternates.some((at) => span.contains(at)));
+                const alternatedWords = alternated.words.words.filter(({ span }) => alternates.some((offset) => span.contains(offset)));
                 const [extended, open] = Array.partition(
                     Option.toArray(alternated.kashida)
-                        .flatMap((held) => held.clusters(rank))
-                        .filter((cluster) => alternates.includes(cluster) || !taken.some(({ span }) => span.contains(cluster))),
+                        .flatMap((kashida) => kashida.clusters(rank))
+                        .filter((cluster) => alternates.includes(cluster) || !alternatedWords.some(({ span }) => span.contains(cluster))),
                     Result.liftPredicate((cluster: number) => applied.has(cluster), Function.identity),
                 );
                 return this.#fill(alternated, [...open.slice(0, cap - applied.size), ...extended], Math.max(0, left(alternated)));
             },
         };
     }
-    #alternate(current: Justification, rank: number, left: (held: Justification) => number) {
+    #alternate(current: Justification, rank: number, left: (state: Justification) => number) {
         const { elongation } = this;
         const { layout } = this.shaped.font.face;
         const cap = Option.getOrElse(elongation.limit, () => Infinity);
         const places =
             elongation._tag === 'Stretched'
                 ? Option.toArray(current.kashida)
-                      .flatMap((held) => held.places('line', true))
+                      .flatMap((kashida) => kashida.places('line', true))
                       .filter((place) => place.rank === rank)
                 : [];
         return places.reduce(
-            (held, { cluster }) => {
-                const room = held.applied.size < cap ? left(held.alternated) : 0;
-                const target = room > 0 ? held.alternated.shaped.glyphs.find((each) => each.cluster === cluster && isAlternated(this.shaped.font, each.glyph)) : undefined;
-                const probes = target === undefined ? [] : Array.makeBy(Math.max(1, layout.alternates(FontLayout.justificationAlternates, target.glyph).length), (index) => held.alternated.applyFeature({ tag: FontLayout.justificationAlternates, value: index + 1, start: cluster, end: cluster + 1 }, room));
+            (progress, { cluster }) => {
+                const room = progress.applied.size < cap ? left(progress.alternated) : 0;
+                const target = room > 0 ? progress.alternated.shaped.glyphs.find((each) => each.cluster === cluster && isAlternated(this.shaped.font, each.glyph)) : undefined;
+                const probes = target === undefined ? [] : Array.makeBy(Math.max(1, layout.alternates(FontLayout.justificationAlternates, target.glyph).length), (index) => progress.alternated.applyFeature({ tag: FontLayout.justificationAlternates, value: index + 1, start: cluster, end: cluster + 1 }, room));
                 return Array.match(Array.getSomes(probes), {
-                    onEmpty: () => held,
-                    onNonEmpty: (found) => {
-                        const { next, gain } = Array.max(found, Order.mapInput(Order.Number, Struct.get('gain')));
-                        return { alternated: next.gain('kashida', gain), applied: held.applied.union(new Set([cluster])) };
+                    onEmpty: () => progress,
+                    onNonEmpty: (candidates) => {
+                        const { next, gain } = Array.max(candidates, Order.mapInput(Order.Number, Struct.get('gain')));
+                        return { alternated: next.gain('kashida', gain), applied: progress.applied.union(new Set([cluster])) };
                     },
                 });
             },
@@ -138,13 +138,13 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
     #lengthen(state: Justification, clusters: readonly number[], { length, most }: { readonly length: number; readonly most: number }): Justification {
         const { character } = this.unit;
         const extenders = Math.ceil(length);
-        const chosen = Array.sort(clusters, Order.Number);
+        const ordered = Array.sort(clusters, Order.Number);
         const lengthened = () => {
-            const { shifted, request, words } = lengthen(state, chosen, character.repeat(extenders));
-            const scales = new Map([...state.scales.entries().map(([cluster, ratio]) => [shifted(cluster + 1) - 1, ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(extenders, (index) => [shifted(cluster) + index * character.length, length / extenders] as const))]);
+            const { shifted, request, words } = lengthen(state, ordered, character.repeat(extenders));
+            const scales = new Map([...state.scales.entries().map(([cluster, ratio]) => [shifted(cluster + 1) - 1, ratio] as const), ...ordered.flatMap((cluster) => Array.makeBy(extenders, (index) => [shifted(cluster) + index * character.length, length / extenders] as const))]);
             return state.reshape(request, { words, scales });
         };
-        const next = chosen.length === 0 ? state : lengthened();
+        const next = ordered.length === 0 ? state : lengthened();
         const gain = next.base.advance - state.base.advance;
         return gain > 0 && gain <= most + globalThis.Number.EPSILON * (state.base.advance + next.base.advance) ? next.gain('kashida', gain) : state;
     }
@@ -158,10 +158,10 @@ const EXTENDERS = Function.memoize((_: FontInstance) => new Map<string, Option.O
 const extender = (font: FontInstance, script: string) =>
     EXTENDERS(font).getOrInsertComputed(script, (code) =>
         Option.gen(function* () {
-            const stated = font.face.handle.extenderGlyphs(code, Option.getOrUndefined(font.character.language));
-            const written = yield* Option.fromNullishOr(Script.tryFromStr(code));
-            const codePoint = yield* Array.findFirst(CodePointMapData8.createJoiningType().iterRangesForValue(JoiningType.JoinCausing.toIntegerValue()), (point) => CodePointSetData.extenderForChar(point) && EXTENSIONS.hasScript(point, written.toIntegerValue()));
-            const glyph = yield* Option.filter(font.face.glyph(codePoint), (held) => stated.length === 0 || stated.includes(held));
+            const extenderGlyphs = font.face.handle.extenderGlyphs(code, Option.getOrUndefined(font.character.language));
+            const icuScript = yield* Option.fromNullishOr(Script.tryFromStr(code));
+            const codePoint = yield* Array.findFirst(CodePointMapData8.createJoiningType().iterRangesForValue(JoiningType.JoinCausing.toIntegerValue()), (point) => CodePointSetData.extenderForChar(point) && EXTENSIONS.hasScript(point, icuScript.toIntegerValue()));
+            const glyph = yield* Option.filter(font.face.glyph(codePoint), (candidate) => extenderGlyphs.length === 0 || extenderGlyphs.includes(candidate));
             const advance = yield* Option.liftPredicate(font.fromPosition(font.font.glyphHAdvance(glyph)) * font.character.size, Number.isGreaterThan(0));
             return { character: String.fromCodePoint(codePoint), advance };
         }),
@@ -169,12 +169,11 @@ const extender = (font: FontInstance, script: string) =>
 const ROWS = Function.memoize((_: Elongation) => new Map<string, Record.ReadonlyRecord<Row['stage'], { readonly rows: readonly Row[]; readonly pairs: Map<string, ReturnType<typeof pairsOf>> }>>());
 const PLACES = Function.memoize((kashida: Kashida) => Map.groupBy(kashida.places('line'), Struct.get('rank')));
 const PROBES = Function.memoize((_: Segmentation) => new Map<number, boolean>());
-const members = Function.memoize((set: Option.Option.Value<Row['before']>) => new Set(set.groups.flatMap((name) => Option.toArray(Schema.decodeOption(CursiveJoin.Group)(name))).map((group) => group.toIntegerValue())));
-const holds = (groups: Row['before'], group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => members(set).has(group.toIntegerValue()) !== set.except });
+const holds = (groups: Row['before'], group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => CursiveJoin.groups(set.groups).has(group) !== set.except });
 const pairsOf = (word: string, rows: readonly Row[]) => {
     const joins = CursiveJoin.of(word);
     const last = Number.sumAll(joins.map(({ letters }) => letters.length)) - 1;
-    const [, found] = Array.mapAccum(joins, 0, (opening, { letters }) => {
+    const [, matches] = Array.mapAccum(joins, 0, (opening, { letters }) => {
         const matched = Array.window(letters, 2).flatMap(([before, after], index) => {
             const next = letters[index + 2]?.group;
             const position = opening + index;
@@ -187,25 +186,25 @@ const pairsOf = (word: string, rows: readonly Row[]) => {
                         Option.getOrElse(row.half, () => half) === half &&
                         Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => next === undefined, Letter: ({ groups }) => next !== undefined && holds(groups, next) }) }),
                 )
-                .map((row) => ({ at: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? position : last - 1 - position }));
+                .map((row) => ({ offset: after.offset, rank: row.rank, distance: Option.contains(row.half, 'start') ? position : last - 1 - position }));
         });
         return [opening + letters.length, matched] as const;
     });
-    return found.flat().toSorted(BY_PLACE);
+    return matches.flat().toSorted(BY_PLACE);
 };
-const lengthen = ({ shaped, words }: Pick<Justification, 'shaped' | 'words'>, chosen: readonly number[], inserted: string) => {
-    const shifted = (offset: number) => offset + inserted.length * chosen.filter(Number.isLessThan(offset)).length;
-    const moved = ({ start, end }: Span) => Span.between(shifted(start), shifted(end));
-    const text = Array.zipWith([0, ...chosen], [...chosen, shaped.text.length], (start, end) => shaped.text.slice(start, end)).join(inserted);
+const lengthen = ({ shaped, words }: Pick<Justification, 'shaped' | 'words'>, clusters: readonly number[], inserted: string) => {
+    const shifted = (offset: number) => offset + inserted.length * clusters.filter(Number.isLessThan(offset)).length;
+    const shiftSpan = ({ start, end }: Span) => Span.between(shifted(start), shifted(end));
+    const text = Array.zipWith([0, ...clusters], [...clusters, shaped.text.length], (start, end) => shaped.text.slice(start, end)).join(inserted);
     return {
         shifted,
         request: {
             text,
-            span: moved(shaped.span),
+            span: shiftSpan(shaped.span),
             features: shaped.features.map(({ start = 0, end = shaped.text.length, ...feature }) => ({ ...feature, start: shifted(start + 1) - 1, end: shifted(end) })),
             kerns: shaped.kerns.map(({ index, length, ...row }) => ({ ...row, index: shifted(index + 1) - 1, length: shifted(index + length) - shifted(index + 1) + 1 })),
         },
-        words: new Segmentation({ text, breaks: [], words: words.overlapping(shaped.span).map((word) => ({ ...word, span: moved(word.span) })) }),
+        words: new Segmentation({ text, breaks: [], words: words.overlapping(shaped.span).map((word) => ({ ...word, span: shiftSpan(word.span) })) }),
     };
 };
 

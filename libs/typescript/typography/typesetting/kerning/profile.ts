@@ -6,7 +6,7 @@ import type { ShapedText } from '#/text/shaped-text';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SIDES = { left: { extreme: Number.ReducerMin, inward: 1 }, right: { extreme: Number.ReducerMax, inward: -1 } } as const satisfies Record<Side, { readonly extreme: typeof Number.ReducerMin; readonly inward: number }>;
-const FOLLOWING_RISE = { left: { lifted: 1, raised: 0 }, right: { lifted: 0, raised: 1 } } as const satisfies Record<Side, { readonly lifted: number; readonly raised: number }>;
+const FOLLOWING_RISE = { left: { leftRise: 1, rightRise: 0 }, right: { leftRise: 0, rightRise: 1 } } as const satisfies Record<Side, { readonly leftRise: number; readonly rightRise: number }>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,10 +27,10 @@ class KerningProfile extends Data.Class<{ readonly left: ReadonlyMap<number, num
                 .flatMap(([from, to]) => {
                     const low = Math.min(from.y, to.y);
                     const high = Math.max(from.y, to.y);
-                    const at = (y: number) => (from.x + ((to.x - from.x) * (y - from.y)) / (to.y - from.y)) / bandsPerEm;
+                    const xAt = (y: number) => (from.x + ((to.x - from.x) * (y - from.y)) / (to.y - from.y)) / bandsPerEm;
                     return Array.range(Math.floor(low), Math.ceil(high) - 1).map((band) => {
-                        const entry = at(Math.max(low, band));
-                        const exit = at(Math.min(high, band + 1));
+                        const entry = xAt(Math.max(low, band));
+                        const exit = xAt(Math.min(high, band + 1));
                         return { band, left: Math.min(entry, exit), right: Math.max(entry, exit) };
                     });
                 }),
@@ -39,8 +39,8 @@ class KerningProfile extends Data.Class<{ readonly left: ReadonlyMap<number, num
         return new KerningProfile({ ...Record.map(SIDES, ({ extreme }, side) => new Map(inked.entries().map(([band, crossings]) => [band, extreme.combineAll(crossings.values().map(Struct.get(side)))] as const))), advance: (shaped.advance() / shaped.size) * scale, bandsPerEm });
     };
     static readonly measureGaps = (left: KerningProfile, right: KerningProfile, { following, rise }: { readonly following: Side; readonly rise: number }): ReadonlyMap<number, number> => {
-        const { lifted, raised } = Record.map(FOLLOWING_RISE[following], Number.multiply(rise));
-        return new Map(Array.filterMap(left.right, ([band, edge]) => Result.map(Result.fromNullishOr(right.left.get(band + lifted - raised), Function.constVoid), (facing) => [band + lifted, left.advance + facing - edge] as const)));
+        const { leftRise, rightRise } = Record.map(FOLLOWING_RISE[following], Number.multiply(rise));
+        return new Map(Array.filterMap(left.right, ([band, edge]) => Result.map(Result.fromNullishOr(right.left.get(band + leftRise - rightRise), Function.constVoid), (facing) => [band + leftRise, left.advance + facing - edge] as const)));
     };
 
     bound(side: Side, { slant, top, bottom }: { readonly slant: number; readonly top: number; readonly bottom: number }) {

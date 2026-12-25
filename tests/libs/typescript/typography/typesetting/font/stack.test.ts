@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { FontStack } from '@rasm/typesetting/font/stack';
-import { Fonts } from '@rasm/typesetting/fonts';
 import { CharacterStyle } from '@rasm/typesetting/style/character';
 import { Array, Effect, Option, Schema } from 'effect';
 
@@ -39,7 +39,7 @@ const COLORED = sampleFont({
     ]),
 });
 
-const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
+const opened = (data: Uint8Array) => FontLoader.use((loader) => loader.open(data));
 const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => new FontStack({ families: [[capitals], [minuscules]] }));
 const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => sampleFont({ tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
@@ -49,14 +49,14 @@ const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('FontStack', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('FontStack', (methods) => {
     methods.effect.each([
         { request: { weight: 400 }, faces: [{ weight: 300 }, { weight: 500 }, { weight: 700 }], weight: 500 },
         { request: { weight: 450 }, faces: [{ weight: 300 }, { weight: 600 }], weight: 300 },
         { request: { weight: 350 }, faces: [{ weight: 200 }, { weight: 500 }], weight: 200 },
         { request: { weight: 550 }, faces: [{ weight: 500 }, { weight: 700 }], weight: 700 },
     ] as const)(
-        'answers font-weight $request.weight with the $weight face in CSS Fonts 4 font-weight search order',
+        'answers font-weight $request.weight with the $weight face in CSS FontLoader 4 font-weight search order',
         Effect.fnUntraced(function* ({ request, faces, weight }) {
             assert.deepStrictEqual(yield* matched(faces, request), { face: { weight, width: 100, italic: 0 }, synthesis: { bold: false, slant: 0 } });
         }),

@@ -1,3 +1,4 @@
+import { bisector } from 'd3-array';
 import { Array, Data, Equal, Number, Option, Schema, SchemaGetter, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,19 +15,15 @@ class Span extends Data.Class<{ readonly start: number; readonly end: number }> 
     static readonly of = (text: string) => new Span({ start: 0, end: text.length });
     static readonly between = (start: number, end: number) => new Span({ start, end });
     static readonly hull = (spans: Array.NonEmptyReadonlyArray<Span>) => new Span(HULL.combineAll(spans));
-    static readonly graphemes = (text: string, within: Span = Span.of(text)): readonly Span[] => Array.fromIterable(GRAPHEMES.segment(within.slice(text))).map(({ index, segment }) => Span.between(within.start + index, within.start + index + segment.length));
+    static readonly graphemes = (text: string, range: Span = Span.of(text)): readonly Span[] => Array.fromIterable(GRAPHEMES.segment(range.slice(text))).map(({ index, segment }) => Span.between(range.start + index, range.start + index + segment.length));
     static readonly tile = <R extends { readonly text: string }, S extends readonly R[]>(runs: S & readonly R[]): Array.ReadonlyArray.With<S, R & { readonly span: Span }> =>
         Array.mapAccum(runs, 0, (start, run: R): readonly [number, R & { readonly span: Span }] => [start + run.text.length, { ...run, span: Span.between(start, start + run.text.length) }])[1];
     static readonly locate = <A extends { readonly span: Span }>(entries: readonly A[]) => {
         const ascending = entries.every(({ span }, index) => (entries[index - 1]?.span.end ?? 0) <= span.start);
-        const firstPast = (offset: number, low = 0, high = entries.length): number => {
-            const middle = Math.floor((low + high) / 2);
-            const past = low < high && Array.getUnsafe(entries, middle).span.end > offset;
-            return low < high ? firstPast(offset, past ? low : middle + 1, past ? middle : high) : low;
-        };
+        const ends = bisector(({ span }: A) => span.end);
         return {
-            at: (offset: number): Option.Option<A> => Array.findFirst(ascending ? Array.fromNullishOr(entries[firstPast(offset)]) : entries, ({ span }) => span.contains(offset)),
-            within: (span: Span): readonly A[] => (ascending ? entries.slice(firstPast(span.start), firstPast(span.end - 1) + 1) : entries).filter((entry) => entry.span.overlaps(span)),
+            at: (offset: number): Option.Option<A> => Array.findFirst(ascending ? Array.fromNullishOr(entries[ends.right(entries, offset)]) : entries, ({ span }) => span.contains(offset)),
+            overlapping: (span: Span): readonly A[] => (ascending ? entries.slice(ends.right(entries, span.start), ends.right(entries, span.end - 1) + 1) : entries).filter((entry) => entry.span.overlaps(span)),
         };
     };
 

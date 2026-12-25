@@ -41,7 +41,7 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
         const width = open.width();
         const closed = (ending: readonly Feature[]) => (plan.enclosed.length === plan.kerns.length && ending.length === 0 ? width : prepare(item, paragraph, { ...plan, features: [...plan.features, ...ending], kerns: plan.enclosed }).width());
         const ended = closed(plan.end.trimmed);
-        const room = (sign: number) => Record.map(open.ranks(), (held, mechanism) => Number.sumAll(held.flatMap((rank) => OPPORTUNITIES[mechanism](open, sign, rank)).map(Struct.get('capacity'))));
+        const room = (sign: number) => Record.map(open.ranks(), (ranks, mechanism) => Number.sumAll(ranks.flatMap((rank) => OPPORTUNITIES[mechanism](open, sign, rank)).map(Struct.get('capacity'))));
         return {
             width,
             capacity: { stretch: room(1), shrink: room(-1) },
@@ -53,10 +53,10 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
     };
     static readonly justify = (items: Array.NonEmptyReadonlyArray<Item>, paragraph: ParagraphStyle, { spacing, width, justified, start, end }: { readonly spacing: Spacing; readonly width: number; readonly justified: boolean; readonly start: Option.Option<boolean>; readonly end: boolean }) => {
         const line = Span.between(Array.headNonEmpty(items).shaped.span.start, Array.lastNonEmpty(items).shaped.span.end);
-        const lineup = Array.map(items, (item, at) => {
+        const lineup = Array.map(items, (item, index) => {
             const plan = spacing.plan(item, { line, bounds: line });
-            const opening = at === 0 ? Option.toArray(start).flatMap(plan.start) : [];
-            return { ends: Record.map(plan.end, (ending) => (at === items.length - 1 && end ? ending : [])), set: (ending: readonly Feature[]) => prepare(item, paragraph, { ...plan, features: [...plan.features, ...opening, ...ending] }) };
+            const opening = index === 0 ? Option.toArray(start).flatMap(plan.start) : [];
+            return { ends: Record.map(plan.end, (ending) => (index === items.length - 1 && end ? ending : [])), set: (ending: readonly Feature[]) => prepare(item, paragraph, { ...plan, features: [...plan.features, ...opening, ...ending] }) };
         });
         const natural = Array.map(lineup, ({ ends, set }) => set(ends.trimmed));
         const { ends, set } = Array.lastNonEmpty(lineup);
@@ -105,24 +105,24 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
         const tolerance = character.size / face.unitsPerEm;
         const miss = target - this.base.glyph;
         const axis = Math.abs(miss) > tolerance ? face.axes.find(({ tag }) => tag === StyleTag.WIDTH) : undefined;
-        const at = (coordinate: number) => ({ coordinate, state: this.reshape({ font: face.at(CharacterStyle.make({ ...character, variations: { ...character.variations, [StyleTag.WIDTH]: coordinate } }), synthesis) }) });
-        const search = (near: ReturnType<typeof at>, far: ReturnType<typeof at>, resolution: (coordinate: number) => number): Justification => {
-            const middle = at((near.coordinate + far.coordinate) / 2);
+        const evaluate = (coordinate: number) => ({ coordinate, state: this.reshape({ font: face.at(CharacterStyle.make({ ...character, variations: { ...character.variations, [StyleTag.WIDTH]: coordinate } }), synthesis) }) });
+        const search = (near: ReturnType<typeof evaluate>, far: ReturnType<typeof evaluate>, resolution: (coordinate: number) => number): Justification => {
+            const middle = evaluate((near.coordinate + far.coordinate) / 2);
             const off = middle.state.base.glyph - target;
-            const settled = Math.abs(off) <= tolerance || Math.abs(far.coordinate - near.coordinate) <= resolution(middle.coordinate);
+            const isSettled = Math.abs(off) <= tolerance || Math.abs(far.coordinate - near.coordinate) <= resolution(middle.coordinate);
             const nearest = () =>
                 Array.min(
                     [near, middle, far],
                     Order.mapInput(Order.Number, ({ state }: typeof middle) => Math.abs(state.base.glyph - target)),
                 ).state;
             const [low, high] = Math.sign(miss) * off < 0 ? [middle, far] : [near, middle];
-            return settled ? nearest() : search(low, high, resolution);
+            return isSettled ? nearest() : search(low, high, resolution);
         };
         return UndefinedOr.match(axis, {
             onUndefined: () => this,
             onDefined: ({ min, max, default: origin }) => {
                 const value = face.coordinates(character)[StyleTag.WIDTH] ?? origin;
-                const bound = at(miss > 0 ? max : min);
+                const bound = evaluate(miss > 0 ? max : min);
                 return Math.sign(miss) * (bound.state.base.glyph - target) > 0 ? search({ coordinate: value, state: this }, bound, (coordinate) => (coordinate < origin ? origin - min : max - origin) / F2DOT14) : bound.state;
             },
         });
@@ -134,11 +134,11 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
         const scale = ratio(measured.glyph, base.glyph, 1);
         const wordRatio = ratio(measured.word, base.word, spacing.word.desired);
         const slot = ratio(measured.letter, base.slots.size, 0);
-        const [, glyphs] = Array.mapAccum(shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, at) => {
+        const [, glyphs] = Array.mapAccum(shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, index) => {
             const scaled = rescaled(each, scale);
             const letter = isLetter(shaped.text, each);
             const separating = isWordSpace(shaped.text, each.cluster) ? wordRatio : 1;
-            const xAdvance = each.xAdvance * (letter ? scale : separating) + (base.slots.has(at) ? slot : 0);
+            const xAdvance = each.xAdvance * (letter ? scale : separating) + (base.slots.has(index) ? slot : 0);
             return each.xAdvance === 0 || each.class === 'MARK'
                 ? ([previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const)
                 : ([
@@ -166,26 +166,26 @@ const roundingOf = (before: Justification, after: Justification) => globalThis.N
 const settle = ({ shaped: raw, scales, lead, ...fields }: Settled): Justification => {
     const { text, span, font } = raw;
     const { script, words, paragraph } = fields;
-    const placed = (glyph: ShapedText['glyphs'][number], at: number) => {
+    const placeGlyph = (glyph: ShapedText['glyphs'][number], index: number) => {
         const scale = scales.get(glyph.cluster) ?? 1;
         const scaled = rescaled(glyph, scale);
-        const before = at === 0 ? lead : 0;
+        const before = index === 0 ? lead : 0;
         return { ...scaled, xAdvance: glyph.xAdvance * scale + before, xOffset: scaled.xOffset + before };
     };
-    const shaped = scales.size === 0 && lead === 0 ? raw : new ShapedText({ ...raw, glyphs: raw.glyphs.map(placed) });
+    const shaped = scales.size === 0 && lead === 0 ? raw : new ShapedText({ ...raw, glyphs: raw.glyphs.map(placeGlyph) });
     const { glyphs } = shaped;
     const { min, desired, max } = paragraph.spacing.letter;
     const spaced = (min !== 0 || desired !== 0 || max !== 0) && SPACE_RANKS[script.spacing](paragraph).letter.length > 0;
-    const letters = glyphs.flatMap((glyph, at) => (isLetter(text, glyph) ? [{ at, cluster: glyph.cluster, advance: glyph.xAdvance }] : []));
+    const letters = glyphs.flatMap((glyph, index) => (isLetter(text, glyph) ? [{ index, cluster: glyph.cluster, advance: glyph.xAdvance }] : []));
     const unbroken = spaced ? words.wordsIn(span).flatMap((word) => (word.kind === 'number' ? [word.span] : CursiveJoin.of(text, word.span).map(Struct.get('span')))) : [];
-    const slots = (spaced ? Array.window(letters, 2) : []).filter(([before, after]) => !unbroken.some((held) => held.contains(before.cluster) && held.contains(after.cluster)));
+    const slots = (spaced ? Array.window(letters, 2) : []).filter(([before, after]) => !unbroken.some((range) => range.contains(before.cluster) && range.contains(after.cluster)));
     return new Justification({
         ...fields,
         scales,
         lead,
         shaped,
         kashida: Kashida.of({ shaped, words, script, paragraph }),
-        base: { advance: shaped.advance(), word: Math.sumPrecise(glyphs.flatMap(({ cluster, xAdvance }) => (isWordSpace(text, cluster) ? [xAdvance] : []))), slots: new Set(slots.map(([{ at }]) => at)), space: spaced ? font.advance(0x20) : 0, glyph: Math.sumPrecise(letters.map(Struct.get('advance'))) },
+        base: { advance: shaped.advance(), word: Math.sumPrecise(glyphs.flatMap(({ cluster, xAdvance }) => (isWordSpace(text, cluster) ? [xAdvance] : []))), slots: new Set(slots.map(([{ index }]) => index)), space: spaced ? font.advance(0x20) : 0, glyph: Math.sumPrecise(letters.map(Struct.get('advance'))) },
     });
 };
 const share = (states: Array.NonEmptyReadonlyArray<Justification>, rank: number, width: number): Array.NonEmptyReadonlyArray<Justification> => {
@@ -193,14 +193,14 @@ const share = (states: Array.NonEmptyReadonlyArray<Justification>, rank: number,
     const slack = width - before;
     const sign = Math.sign(slack);
     const opportunities = Array.map(states, (state) => {
-        const offered = Record.collect(state.ranks(), (mechanism, stated) => (stated.includes(rank) ? OPPORTUNITIES[mechanism](state, sign, rank) : [])).flat();
+        const offered = Record.collect(state.ranks(), (mechanism, ranks) => (ranks.includes(rank) ? OPPORTUNITIES[mechanism](state, sign, rank) : [])).flat();
         const [stretching, reshaping] = Array.partition(
             offered.filter(({ capacity }) => capacity > 0),
             Result.liftPredicate(({ mechanism }: Opportunity) => mechanism in EXTENTS, Function.identity),
         );
         return { stretching, reshaping };
     });
-    const room = (kind: 'stretching' | 'reshaping') => Math.sumPrecise(opportunities.flatMap((held) => held[kind].map(Struct.get('capacity'))));
+    const room = (kind: 'stretching' | 'reshaping') => Math.sumPrecise(opportunities.flatMap((offer) => offer[kind].map(Struct.get('capacity'))));
     const shared = room('stretching');
     const total = shared + room('reshaping');
     const target = Math.min(Math.abs(slack), total);
@@ -251,7 +251,7 @@ const OPPORTUNITIES: Record<Mechanism, (state: Justification, sign: number, rank
             },
         ];
     },
-    kashida: ({ kashida }, sign, rank) => (sign > 0 ? Option.toArray(kashida).map((held) => held.opportunity(rank)) : []),
+    kashida: ({ kashida }, sign, rank) => (sign > 0 ? Option.toArray(kashida).map((elongation) => elongation.opportunity(rank)) : []),
 };
 const prepare = ({ shaped, script, words }: Item, paragraph: ParagraphStyle, { features, kerns, lead }: Pick<ReturnType<Spacing['plan']>, 'features' | 'kerns' | 'lead'>): Justification => {
     const state = settle({ script, words, paragraph, scales: new Map(), lead: lead * shaped.size, added: Justification.unadded, shaped: features.length + kerns.length === 0 ? shaped : shaped.reshape({ features: [...shaped.features, ...features], kerns: [...kerns, ...shaped.kerns] }) });

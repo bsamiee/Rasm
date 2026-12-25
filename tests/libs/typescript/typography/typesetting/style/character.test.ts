@@ -49,7 +49,7 @@ it.each([
     { style: { numeric: { figures: 'oldstyle-nums', spacing: 'tabular-nums', fractions: 'diagonal-fractions', zero: 'slashed-zero' } }, features: { onum: 1, tnum: 1, frac: 1, zero: 1 } },
     { style: { eastAsian: { variant: 'jis04', width: 'full-width', ruby: 'ruby' } }, features: { jp04: 1, fwid: 1, ruby: 1 } },
     { style: { alternates: { historical: 'historical-forms', swash: Option.some(2), styleset: [3, 12], characterVariant: [{ variant: 4, value: 2 }] } }, features: { hist: 1, swsh: 2, cswh: 2, ss03: 1, ss12: 1, cv04: 2 } },
-] as const)('resolves font-variant $style to the OpenType features CSS Fonts 4 names for it', ({ style, features }) => {
+] as const)('resolves font-variant $style to the OpenType features CSS FontLoader 4 names for it', ({ style, features }) => {
     assert.deepStrictEqual(CharacterStyle.make(style).resolveFeatures(false), features);
 });
 
@@ -57,7 +57,7 @@ it.each([
     { style: { ligatures: { common: 'common-ligatures', discretionary: 'discretionary-ligatures' } }, spaced: true, resolved: { liga: 0, clig: 0, dlig: 0, hlig: 0, calt: 0 } },
     { style: { ligatures: { common: 'common-ligatures' }, features: { liga: 1 } }, spaced: true, resolved: { liga: 1, clig: 0, dlig: 0, hlig: 0, calt: 0 } },
     { style: { caps: 'small-caps', features: { smcp: 0, onum: 1 } }, spaced: false, resolved: { smcp: 0, onum: 1 } },
-] as const)('ranks letter spacing over font-variant and font-feature-settings over both, as CSS Fonts 4 feature precedence orders them, for $style with spacing $spaced', ({ style, spaced, resolved }) => {
+] as const)('ranks letter spacing over font-variant and font-feature-settings over both, as CSS FontLoader 4 feature precedence orders them, for $style with spacing $spaced', ({ style, spaced, resolved }) => {
     assert.deepStrictEqual(CharacterStyle.make(style).resolveFeatures(spaced), resolved);
 });
 
@@ -75,6 +75,6 @@ it.each([
     { slope: { _tag: 'Italic' }, angle: 14 },
     { slope: { _tag: 'Italic', slant: Option.some('counterclockwise' as const) }, angle: -14 },
     { slope: { _tag: 'Oblique', angle: -20 }, angle: -20 },
-] as const)('slants $slope._tag type by $angle degrees, clockwise positive as CSS Fonts 4 font-style reads an oblique angle', ({ slope, angle }) => {
+] as const)('slants $slope._tag type by $angle degrees, clockwise positive as CSS FontLoader 4 font-style reads an oblique angle', ({ slope, angle }) => {
     assert.strictEqual(CharacterStyle.make({ slope }).angle(), angle);
 });

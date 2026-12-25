@@ -25,9 +25,9 @@
         "./font/face": "./font/face.ts",
         "./font/fallback": "./font/fallback.ts",
         "./font/instance": "./font/instance.ts",
+        "./font/loader": "./font/loader.ts",
         "./font/paint": "./font/paint.ts",
         "./font/stack": "./font/stack.ts",
-        "./fonts": "./fonts.ts",
         "./paragraph": "./paragraph.ts",
         "./type-scale": "./type-scale.ts",
         "./style/character": "./style/character.ts",
@@ -48,12 +48,14 @@
         "@rasm/search": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@solana/codecs": "catalog:",
+        "d3-array": "catalog:",
         "justif": "catalog:",
         "utopia-core": "catalog:",
         "woff-lib": "catalog:",
         "woff2-codec": "catalog:"
     },
     "devDependencies": {
+        "@types/d3-array": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },

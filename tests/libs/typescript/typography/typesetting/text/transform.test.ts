@@ -1,16 +1,16 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FACE = Fonts.use((fonts) => fonts.open(sampleFont()));
+const FACE = FontLoader.use((loader) => loader.open(sampleFont()));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('text-transform', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('text-transform', (methods) => {
     methods.effect.each([
         { text: 'i', change: { language: 'tr', transform: { case: 'uppercase' as const } }, transformed: '\u{130}', offsets: [0, 1] },
         { text: 'i', change: { language: 'en', transform: { case: 'uppercase' as const } }, transformed: 'I', offsets: [0, 1] },

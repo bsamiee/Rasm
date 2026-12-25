@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, Option } from 'effect';
 import { woff2Decode } from 'woff-lib/decode';
 
@@ -9,11 +9,11 @@ import { woff2Decode } from 'woff-lib/decode';
 
 const INTER = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 const GOOGLE_SANS_FLEX = readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')));
-const opened = (data: Uint8Array, selection?: Parameters<Fonts['Service']['open']>[1]) => Fonts.use((fonts) => fonts.open(data, selection));
+const opened = (data: Uint8Array, selection?: Parameters<FontLoader['Service']['open']>[1]) => FontLoader.use((loader) => loader.open(data, selection));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (methods) => {
     methods.effect.each([
         { label: 'installable', fsType: 0x00_00, expected: { permission: 'installable', subsetting: true, outlines: true } },
         { label: 'editable + no subsetting', fsType: 0x01_08, expected: { permission: 'editable', subsetting: false, outlines: true } },
@@ -22,7 +22,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => 
     ] as const)(
         'decodes OS/2 fsType flags and typo metrics for $label',
         Effect.fnUntraced(function* ({ fsType, expected }) {
-            const face = yield* opened(sampleFont({ tables: { 'OS/2': Array.makeBy(39, (at) => ({ 4: fsType, 34: 760, 35: -240 })[at] ?? 0) } }));
+            const face = yield* opened(sampleFont({ tables: { 'OS/2': Array.makeBy(39, (index) => ({ 4: fsType, 34: 760, 35: -240 })[index] ?? 0) } }));
             assert.deepStrictEqual({ embedding: face.embedding, typo: face.metrics.typo }, { embedding: Option.some(expected), typo: Option.some({ ascender: 0.76, descender: -0.24 }) });
         }),
     );
@@ -81,10 +81,10 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => 
     methods.effect(
         'names a face at coordinates by its axis values and opens the same coordinates again from that name',
         Effect.fnUntraced(function* () {
-            const placed = yield* opened(INTER, { variations: { wght: 412.25 } });
-            const reopened = yield* opened(INTER, { postscriptName: Option.getOrThrow(placed.postscriptName) });
-            assert.isTrue(Option.exists(placed.postscriptName, (name) => name.endsWith('_412.25wght')));
-            assert.deepStrictEqual([placed.weight, reopened.weight], [412.25, 412.25]);
+            const medium = yield* opened(INTER, { variations: { wght: 412.25 } });
+            const reopened = yield* opened(INTER, { postscriptName: Option.getOrThrow(medium.postscriptName) });
+            assert.isTrue(Option.exists(medium.postscriptName, (name) => name.endsWith('_412.25wght')));
+            assert.deepStrictEqual([medium.weight, reopened.weight], [412.25, 412.25]);
         }),
     );
 
@@ -103,8 +103,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => 
         Effect.fnUntraced(function* () {
             const { postscriptName } = yield* Effect.fromOption(Array.findFirst((yield* opened(GOOGLE_SANS_FLEX)).namedInstances, ({ variations }) => variations['wght'] === 700));
             const selection = { postscriptName: Option.getOrThrow(postscriptName) };
-            const [named, sized] = yield* Effect.all([opened(GOOGLE_SANS_FLEX, selection), opened(GOOGLE_SANS_FLEX, { ...selection, size: 12 })]);
-            assert.deepInclude(named.coordinates({ size: 60 }), { wght: 700, opsz: 60 });
+            const [unsized, sized] = yield* Effect.all([opened(GOOGLE_SANS_FLEX, selection), opened(GOOGLE_SANS_FLEX, { ...selection, size: 12 })]);
+            assert.deepInclude(unsized.coordinates({ size: 60 }), { wght: 700, opsz: 60 });
             assert.deepInclude(sized.coordinates({ size: 60 }), { wght: 700, opsz: 12 });
         }),
     );
@@ -112,9 +112,9 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => 
     methods.effect(
         'answers equal bytes and selections with one face',
         Effect.fnUntraced(function* () {
-            const [first, second, placed] = yield* Effect.all([opened(INTER), opened(Uint8Array.from(INTER)), opened(INTER, { variations: { wght: 300 } })]);
+            const [first, second, light] = yield* Effect.all([opened(INTER), opened(Uint8Array.from(INTER)), opened(INTER, { variations: { wght: 300 } })]);
             assert.strictEqual(first, second);
-            assert.notStrictEqual<unknown>(first, placed);
+            assert.notStrictEqual<unknown>(first, light);
         }),
     );
 
@@ -133,18 +133,17 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => 
     methods.effect(
         'names a face opened as Inter-Bold and moved to weight 400 by where it stands',
         Effect.fnUntraced(function* () {
-            const [regular, moved] = yield* Effect.all([opened(INTER), opened(INTER, { postscriptName: 'Inter-Bold', variations: { wght: 400 } })]);
-            assert.deepStrictEqual([moved.weight, moved.postscriptName, moved.style], [400, regular.postscriptName, regular.style]);
+            const [regular, unbolded] = yield* Effect.all([opened(INTER), opened(INTER, { postscriptName: 'Inter-Bold', variations: { wght: 400 } })]);
+            assert.deepStrictEqual([unbolded.weight, unbolded.postscriptName, unbolded.style], [400, regular.postscriptName, regular.style]);
         }),
     );
 
     methods.effect(
-        'sets a face without settings at the coordinates it was opened with, and reads its design units as em',
+        'sets a face without settings at the coordinates it was opened with',
         Effect.fnUntraced(function* () {
-            const [resting, moved] = yield* Effect.all([opened(GOOGLE_SANS_FLEX), opened(GOOGLE_SANS_FLEX, { variations: { wdth: 60 } })]);
-            const advances = [resting, moved].map((face) => face.at().shape('Hamburg').advance());
+            const [resting, narrow] = yield* Effect.all([opened(GOOGLE_SANS_FLEX), opened(GOOGLE_SANS_FLEX, { variations: { wdth: 60 } })]);
+            const advances = [resting, narrow].map((face) => face.at().shape('Hamburg').advance());
             assert.deepStrictEqual(advances, [resting.at({ opticalSizing: 'none' }).shape('Hamburg').advance(), resting.at({ opticalSizing: 'none', width: 60 }).shape('Hamburg').advance()]);
-            assert.strictEqual(resting.em(resting.unitsPerEm / 4), 0.25);
         }),
     );
 });

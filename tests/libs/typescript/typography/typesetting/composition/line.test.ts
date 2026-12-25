@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import type { Line } from '@rasm/typesetting/composition/line';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Span } from '@rasm/typesetting/text/span';
 import { Path } from '@rasm/vector/path';
@@ -27,21 +27,21 @@ const LIGATURE_SUBSTITUTION = [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff,
 const LIGATURE_CARET = [1, 0, 0, 0, 12, 0, 6, 1, 12, 1, 1, 9, 1, 4, 1, 250];
 
 const lineOf = Effect.fnUntraced(function* (text: string, options?: Pick<NonNullable<Parameters<typeof sampleFont>[0]>, 'tables'>) {
-    const face = yield* Fonts.use((fonts) => fonts.open(sampleFont({ glyphs: GLYPHS, ...options })));
+    const face = yield* FontLoader.use((loader) => loader.open(sampleFont({ glyphs: GLYPHS, ...options })));
     const paragraph = yield* Paragraph.of(text, { families: [[face]], character: { size: 8 } });
     return paragraph.compose(100)[0];
 });
 const FONT = sampleFont({ glyphs: [{ name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 }] });
 
-const setOnPath = Effect.fnUntraced(function* (points: readonly Point[], options?: Parameters<Line['along']>[1]) {
-    const face = yield* Fonts.use((fonts) => fonts.open(FONT));
+const setOnPath = Effect.fnUntraced(function* (points: readonly Point[], options?: Parameters<Line['placeOnPath']>[1]) {
+    const face = yield* FontLoader.use((loader) => loader.open(FONT));
     const paragraph = yield* Paragraph.of('AA', { families: [[face]], character: { size: 8 } });
-    return paragraph.compose(100)[0].along(Path.fromPolygons([points], { closed: false }), options);
+    return paragraph.compose(100)[0].placeOnPath(Path.fromPolygons([points], { closed: false }), options);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Line', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('Line', (methods) => {
     methods.effect.each([
         {
             text: 'ABA',

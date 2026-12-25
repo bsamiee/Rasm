@@ -25,9 +25,9 @@ class FontPalettes extends Data.Class<{ readonly palettes: readonly { readonly n
     select(selection: Selection = {}): readonly Color[] {
         return Match.value(selection).pipe(
             Match.when({ mix: Match.defined }, ({ mix, method }) => {
-                const stated = Number.sumAll(mix.flatMap(({ weight }) => Array.fromNullishOr(weight).map(Color.clampUnit)));
+                const totalWeight = Number.sumAll(mix.flatMap(({ weight }) => Array.fromNullishOr(weight).map(Color.clampUnit)));
                 const omitted = mix.filter(({ weight }) => weight === undefined).length;
-                const weighted = Array.map(mix, ({ palette, weight = Color.clampUnit(1 - stated) / omitted }) => ({ colors: this.select(palette), weight: Color.clampUnit(weight) }));
+                const weighted = Array.map(mix, ({ palette, weight = Color.clampUnit(1 - totalWeight) / omitted }) => ({ colors: this.select(palette), weight: Color.clampUnit(weight) }));
                 const mixed = Array.reduce(Array.tailNonEmpty(weighted), Array.headNonEmpty(weighted), (from, into) => {
                     const weight = from.weight + into.weight;
                     const ratio = Option.getOrElse(Number.divide(into.weight, weight), () => 0.5);

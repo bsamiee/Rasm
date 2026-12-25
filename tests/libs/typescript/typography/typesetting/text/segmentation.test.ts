@@ -82,7 +82,7 @@ it.effect.each([
 ])(
     'keeps the breaks of ab cd ef after the start of [$span.start, $span.end) up to its end',
     Effect.fnUntraced(function* ({ span, breaks }) {
-        assert.deepStrictEqual((yield* Segmentation.of('ab cd ef')).within(span).breaks, breaks);
+        assert.deepStrictEqual((yield* Segmentation.of('ab cd ef')).slice(span).breaks, breaks);
     }),
 );
 
@@ -143,27 +143,13 @@ it.effect(
 );
 
 it.effect.each([
-    { span: Span.between(0, 16), numbers: [Span.between(5, 7), Span.between(15, 16)] },
-    { span: Span.between(6, 14), numbers: [Span.between(6, 7)] },
-    { span: Span.between(8, 14), numbers: [] },
-])(
-    'finds the number words of Room 42, floor 7 inside [$span.start, $span.end)',
-    Effect.fnUntraced(function* ({ span, numbers }) {
-        assert.deepStrictEqual(
-            (yield* Segmentation.of('Room 42, floor 7')).wordsIn(span).flatMap((word) => (word.kind === 'number' ? [word.span] : [])),
-            numbers,
-        );
-    }),
-);
-
-it.effect.each([
-    { span: Span.between(2, 2), around: Span.between(0, 5) },
-    { span: Span.between(3, 8), around: Span.between(0, 11) },
-    { span: Span.between(5, 6), around: Span.between(5, 6) },
+    { span: Span.between(2, 2), expanded: Span.between(0, 5) },
+    { span: Span.between(3, 8), expanded: Span.between(0, 11) },
+    { span: Span.between(5, 6), expanded: Span.between(5, 6) },
 ])(
     'widens [$span.start, $span.end) of Hello world over every word it touches',
-    Effect.fnUntraced(function* ({ span, around }) {
-        assert.deepStrictEqual((yield* Segmentation.of('Hello world')).around(span), around);
+    Effect.fnUntraced(function* ({ span, expanded }) {
+        assert.deepStrictEqual((yield* Segmentation.of('Hello world')).expandToWords(span), expanded);
     }),
 );
 

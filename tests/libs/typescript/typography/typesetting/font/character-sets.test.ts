@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { CharacterSets } from '@rasm/typesetting/font/character-sets';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -17,7 +17,7 @@ const BENGALI_MAIN = [
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('CharacterSets', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('CharacterSets', (methods) => {
     methods.effect.each([
         { cell: 'U+10FFFF', characters: ['\u{10FFFF}'] },
         { cell: 'U+D7FF', characters: ['\u{D7FF}'] },
@@ -82,8 +82,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('CharacterSets', (methods) 
     ] as const)(
         'partitions $characters into clusters the face covers whole and the rest',
         Effect.fnUntraced(function* ({ characters, covered, missing }) {
-            const { covered: held, missing: lacking } = CharacterSets.make({ sets: { Latin: new Set(characters) } }).coverage(yield* Fonts.use((fonts) => fonts.open(sampleFont())));
-            assert.deepStrictEqual([held.sets, lacking.sets], [{ Latin: new Set(covered) }, { Latin: new Set(missing) }]);
+            const { covered: coveredSets, missing: missingSets } = CharacterSets.make({ sets: { Latin: new Set(characters) } }).coverage(yield* FontLoader.use((loader) => loader.open(sampleFont())));
+            assert.deepStrictEqual([coveredSets.sets, missingSets.sets], [{ Latin: new Set(covered) }, { Latin: new Set(missing) }]);
         }),
     );
 });

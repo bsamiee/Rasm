@@ -31,23 +31,23 @@ type Unit = { readonly text: string; readonly span: Span; readonly locale: Local
 
 const decomposed = (point: number) => String.fromCodePoint(point).normalize('NFKD');
 const decomposes = (point: number) => decomposed(point) !== String.fromCodePoint(point);
-const edit = (given: readonly Piece[]) => {
-    const pieces = given.filter(({ source }) => source.length > 0);
-    const [end, offsets] = Array.mapAccum(pieces, 0, (at, { source, text }) => [at + text.length, Array.makeBy(source.length, (unit) => at + Number.clamp(unit, { minimum: 0, maximum: Math.max(0, text.length - 1) }))] as const);
+const edit = (edits: readonly Piece[]) => {
+    const pieces = edits.filter(({ source }) => source.length > 0);
+    const [end, offsets] = Array.mapAccum(pieces, 0, (offset, { source, text }) => [offset + text.length, Array.makeBy(source.length, (unit) => offset + Number.clamp(unit, { minimum: 0, maximum: Math.max(0, text.length - 1) }))] as const);
     const positions = offsets.flat();
-    return { text: pieces.map(Struct.get('text')).join(''), offset: (at: number) => positions[at] ?? end };
+    return { text: pieces.map(Struct.get('text')).join(''), offset: (index: number) => positions[index] ?? end };
 };
 const tile = (text: string, span: Span, pieces: readonly Piece[]): readonly Piece[] => {
-    const kept = (start: number, end: number): Piece => ({ source: Span.between(start, end), text: text.slice(start, end) });
-    const [end, placed] = Array.mapAccum(pieces, span.start, (cursor, piece) => [piece.source.end, [kept(cursor, piece.source.start), piece]] as const);
-    return [...placed.flat(), kept(end, span.end)];
+    const copy = (start: number, end: number): Piece => ({ source: Span.between(start, end), text: text.slice(start, end) });
+    const [end, tiles] = Array.mapAccum(pieces, span.start, (cursor, piece) => [piece.source.end, [copy(cursor, piece.source.start), piece]] as const);
+    return [...tiles.flat(), copy(end, span.end)];
 };
 const aligned = ({ text, span, locale }: Unit, map: (part: string, locale: Locale) => string): readonly Piece[] =>
     Array.match(Span.graphemes(text, span), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next, head) => CONTEXT.test(next.slice(text)) && CONTEXT.test(head.slice(text))) }).flatMap((group) => {
         const source = Span.hull(group);
         const whole = map(source.slice(text), locale);
         const lengths = group.length === 1 ? [whole.length] : group.map((grapheme) => map(grapheme.slice(text), locale).length);
-        return Number.sumAll(lengths) === whole.length ? Array.mapAccum(Array.zip(group, lengths), 0, (at, [grapheme, length]) => [at + length, { source: grapheme, text: whole.slice(at, at + length) }] as const)[1] : [{ source, text: whole }];
+        return Number.sumAll(lengths) === whole.length ? Array.mapAccum(Array.zip(group, lengths), 0, (offset, [grapheme, length]) => [offset + length, { source: grapheme, text: whole.slice(offset, offset + length) }] as const)[1] : [{ source, text: whole }];
     });
 const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, string> => {
     const variants = [EastAsianWidth.Fullwidth, EastAsianWidth.Halfwidth].flatMap((width) =>
@@ -55,9 +55,9 @@ const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, s
             .filter(decomposes)
             .map((point) => ({ point, width })),
     );
-    const held = new Set(variants.map(Struct.get('point')));
+    const widthPoints = new Set(variants.map(Struct.get('point')));
     const compatibility = Map.groupBy(
-        Array.fromIterable(CodePointSetData.createChangesWhenNfkcCasefolded().iterRanges()).filter((point) => decomposes(point) && !held.has(point)),
+        Array.fromIterable(CodePointSetData.createChangesWhenNfkcCasefolded().iterRanges()).filter((point) => decomposes(point) && !widthPoints.has(point)),
         decomposed,
     );
     return new Map(

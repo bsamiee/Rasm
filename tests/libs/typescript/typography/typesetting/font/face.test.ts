@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Effect, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -12,11 +12,11 @@ const AXIS_VALUES = sampleFont({
     names: { 1: 'Axis Values', 2: 'Regular', 6: 'AxisValues-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Normal' },
     tables: { STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0] },
 });
-const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
+const opened = (data: Uint8Array) => FontLoader.use((loader) => loader.open(data));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('FontFace', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('FontFace', (methods) => {
     methods.effect.prop(
         'maps any CSS font-weight onto the wght axis of Inter, clamped to its fvar range 100 to 900, and no other axis',
         { weight: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) },
@@ -62,8 +62,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('FontFace', (methods) => {
         { cluster: '\u{0628}', covered: false },
     ] as const)(
         'answers $covered for Inter covering $cluster in presentation $presentation',
-        Effect.fnUntraced(function* ({ cluster, covered, ...given }) {
-            assert.strictEqual((yield* opened(INTER)).covers(cluster, 'presentation' in given ? given.presentation : undefined), covered);
+        Effect.fnUntraced(function* ({ cluster, covered, ...options }) {
+            assert.strictEqual((yield* opened(INTER)).covers(cluster, 'presentation' in options ? options.presentation : undefined), covered);
         }),
     );
 

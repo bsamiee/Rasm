@@ -2,7 +2,7 @@ import { it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Line } from '@rasm/typesetting/composition/line';
 import { Drawing } from '@rasm/typesetting/drawing';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect, Order } from 'effect';
 
@@ -15,12 +15,12 @@ const RUBY_FONT = sampleFont({
         ...[0x6f_22, 0x5b_57, 0x30_4b, 0x30_93, 0x31_0f].map((unicode) => ({ name: `uni${unicode.toString(16).toUpperCase()}`, unicode, advance: 1000, right: 1000, top: 800, bottom: -100 })),
     ],
 });
-const RUBY_FACE = Fonts.use((fonts) => fonts.open(RUBY_FONT));
+const RUBY_FACE = FontLoader.use((loader) => loader.open(RUBY_FONT));
 const RUN_ORDER = Order.mapInput(Order.Struct({ x: Order.Number, y: Order.Number }), ({ xs, y }: { readonly xs: readonly number[]; readonly y: number }) => ({ x: xs[0] ?? 0, y }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('Ruby', (methods) => {
     methods.effect.each([
         {
             layout: 'alternating levels stacked over, under, then over the base',

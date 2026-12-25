@@ -19,8 +19,8 @@ const decodePlan = Schema.decodeEffect(FontFace.SubsetPlan);
 const FontSubset = Effect.gen(function* () {
     const subsetter = yield* Effect.tryPromise({ try: () => Subsetter.instantiate(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') });
     const codec = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }));
-    return Effect.fnUntraced(function* (face: FontFace, given: (typeof FontFace.SubsetPlan)['Encoded']) {
-        const plan = yield* decodePlan(given);
+    return Effect.fnUntraced(function* (face: FontFace, options: (typeof FontFace.SubsetPlan)['Encoded']) {
+        const plan = yield* decodePlan(options);
         const subject = face.name();
         const tables = new Set(face.font.face.tableTags());
         const sfnt = yield* Effect.scoped(
@@ -31,8 +31,8 @@ const FontSubset = Effect.gen(function* () {
                 const glyphs = input.set(SubsetSets.GLYPH_INDEX);
                 const features = input.set(SubsetSets.LAYOUT_FEATURE_TAG);
                 const drops = input.set(SubsetSets.DROP_TABLE_TAG);
-                const kept = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
-                const passed = Record.values(kept).flat();
+                const passthroughTables = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
+                const passed = Record.values(passthroughTables).flat();
                 Match.valueTags(plan.unicodes, {
                     All: () => unicodes.invert(),
                     Text: ({ text }) => {
@@ -45,7 +45,7 @@ const FontSubset = Effect.gen(function* () {
                     },
                     Set: ({ codePoints }) => unicodes.add(codePoints),
                 });
-                yield* Array.isArrayNonEmpty(kept.substitution) && plan.unicodes._tag !== 'Text'
+                yield* Array.isArrayNonEmpty(passthroughTables.substitution) && plan.unicodes._tag !== 'Text'
                     ? Effect.sync(() => {
                           glyphs.clear();
                           glyphs.invert();

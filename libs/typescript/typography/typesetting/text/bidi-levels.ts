@@ -18,24 +18,24 @@ class BidiLevels extends Data.Class<{ readonly text: string; readonly levels: re
     static readonly of = (text: string, { direction, overrides = [] }: { readonly direction?: TextDirection | undefined; readonly overrides?: readonly { readonly span: Span; readonly direction: TextDirection }[] } = {}): BidiLevels => {
         const units = scalars(text, Span.of(text));
         const forced = Span.locate(overrides);
-        const [, marked] = Array.mapAccum(units, Option.none<TextDirection>(), (open, { start, character, kind }) => {
-            const wanted = kind === BidiClass.ParagraphSeparator ? Option.none() : Option.map(forced.at(start), Struct.get('direction'));
-            const controls = Option.getOrUndefined(open) === Option.getOrUndefined(wanted) ? [] : Array.getSomes([Option.as(open, OVERRIDE.close), Option.map(wanted, (held) => OVERRIDE.open[held])]);
-            return [wanted, [...controls.map((control) => ({ marked: control, start, length: 0 })), { marked: character, start, length: character.length }]] as const;
+        const [, runs] = Array.mapAccum(units, Option.none<TextDirection>(), (open, { start, character, kind }) => {
+            const override = kind === BidiClass.ParagraphSeparator ? Option.none() : Option.map(forced.at(start), Struct.get('direction'));
+            const controls = Option.getOrUndefined(open) === Option.getOrUndefined(override) ? [] : Array.getSomes([Option.as(open, OVERRIDE.close), Option.map(override, (forcedDirection) => OVERRIDE.open[forcedDirection])]);
+            return [override, [...controls.map((control) => ({ text: control, start, length: 0 })), { text: character, start, length: character.length }]] as const;
         });
         const terminated = units.at(-1)?.kind === BidiClass.ParagraphSeparator;
-        const pieces = [...marked.flat(), ...(terminated ? [] : [{ marked: '\u{2029}', start: text.length, length: 0 }])];
-        const [, placed] = Array.mapAccum(pieces, 0, (byte, piece) => [byte + UTF8.encode(piece.marked).length, { ...piece, byte }] as const);
-        const info = BIDI.forText(pieces.map(Struct.get('marked')).join(''), direction === undefined ? null : TextDirection.level(direction));
-        const starts = new Map(placed.map(({ byte, start }) => [byte, start] as const));
-        const ends = Array.makeBy(info.paragraphCount, (at) => info.paragraphAt(at)?.rangeEnd ?? info.size);
+        const pieces = [...runs.flat(), ...(terminated ? [] : [{ text: '\u{2029}', start: text.length, length: 0 }])];
+        const [, placements] = Array.mapAccum(pieces, 0, (byte, piece) => [byte + UTF8.encode(piece.text).length, { ...piece, byte }] as const);
+        const info = BIDI.forText(pieces.map(Struct.get('text')).join(''), direction === undefined ? null : TextDirection.level(direction));
+        const starts = new Map(placements.map(({ byte, start }) => [byte, start] as const));
+        const ends = Array.makeBy(info.paragraphCount, (index) => info.paragraphAt(index)?.rangeEnd ?? info.size);
         const [, paragraphs] = Array.mapAccum(ends, 0, (start, rangeEnd) => {
             const end = starts.get(rangeEnd) ?? text.length;
             return [end, { span: Span.between(start, end), level: info.levelAt(rangeEnd - 1) }] as const;
         });
-        return new BidiLevels({ text, levels: placed.filter(({ length }) => length > 0).flatMap(({ byte, length }) => Array.replicate(info.levelAt(byte), length)), paragraphs });
+        return new BidiLevels({ text, levels: placements.filter(({ length }) => length > 0).flatMap(({ byte, length }) => Array.replicate(info.levelAt(byte), length)), paragraphs });
     };
-    static readonly reorder = <A extends { readonly level: number }>(items: readonly A[]): readonly A[] => BIDI.reorderVisual(items.map(Struct.get('level'))).asSlice.map((at) => Array.getUnsafe(items, at));
+    static readonly reorder = <A extends { readonly level: number }>(items: readonly A[]): readonly A[] => BIDI.reorderVisual(items.map(Struct.get('level'))).asSlice.map((index) => Array.getUnsafe(items, index));
 
     base() {
         return TextDirection.ofLevel(Array.headNonEmpty(this.paragraphs).level);
@@ -48,9 +48,9 @@ class BidiLevels extends Data.Class<{ readonly text: string; readonly levels: re
     }
     runs(span: Span, line?: Span) {
         const reset = line === undefined ? [] : this.line(line);
-        return this.#within(span).flatMap(({ span: within }) =>
+        return this.#within(span).flatMap(({ span: range }) =>
             Array.match(
-                Array.makeBy(within.length, (index) => ({ start: within.start + index, level: reset[within.start + index - (line?.start ?? 0)] ?? this.levelAt(within.start + index) })),
+                Array.makeBy(range.length, (index) => ({ start: range.start + index, level: reset[range.start + index - (line?.start ?? 0)] ?? this.levelAt(range.start + index) })),
                 { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => left.level === right.level) },
             ).map((group) => {
                 const { start, level } = Array.headNonEmpty(group);
@@ -68,8 +68,8 @@ class BidiLevels extends Data.Class<{ readonly text: string; readonly levels: re
         return this.paragraphs.filter((paragraph) => paragraph.span.overlaps(span)).map(({ span: paragraph, level }) => ({ span: paragraph.clip(span), level }));
     }
     #reset(span: Span) {
-        return this.#within(span).map(({ span: within, level }) => {
-            const [, forward] = Array.mapAccum(scalars(this.text, within), level, (previous, scalar) => {
+        return this.#within(span).map(({ span: range, level }) => {
+            const [, forward] = Array.mapAccum(scalars(this.text, range), level, (previous, scalar) => {
                 const own = REMOVED.has(scalar.kind) ? previous : this.levelAt(scalar.start);
                 return [SEPARATORS.has(scalar.kind) ? level : own, { ...scalar, level: own }] as const;
             });

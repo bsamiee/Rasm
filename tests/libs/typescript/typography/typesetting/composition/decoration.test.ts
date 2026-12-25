@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { decoration } from '@rasm/typesetting/composition/decoration';
-import { Fonts } from '@rasm/typesetting/fonts';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect } from 'effect';
 
@@ -22,7 +22,7 @@ const FONT = sampleFont({
 });
 
 const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<readonly [text: string, size: number]>) {
-    const face = yield* Fonts.use((fonts) => fonts.open(FONT));
+    const face = yield* FontLoader.use((loader) => loader.open(FONT));
     const content = Array.map(runs, ([text, size]) => ({ _tag: 'Text' as const, text, character: { size } }));
     const paragraph = yield* Paragraph.of(content, { families: [[face]] });
     const [line] = paragraph.compose(100);
@@ -31,7 +31,7 @@ const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<re
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('decoration', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('decoration', (methods) => {
     methods.effect.each([
         { text: 'ApA', name: 'underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, skipInk: 'none' as const, segments: [{ start: 0, end: 12, position: -1.5, thickness: 1 }] },
         {
@@ -65,20 +65,20 @@ it.layer(Fonts.layer, { excludeTestServices: true })('decoration', (methods) => 
     );
 
     methods.effect.each([
-        { name: 'from-font underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, stated: undefined, position: -3.75, thickness: 2.5 },
-        { name: 'from-font underline with text-underline-offset 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 2 }, stated: undefined, position: -5.75, thickness: 2.5 },
-        { name: 'from-font underline with text-decoration-thickness 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, stated: 2, position: -3.5, thickness: 2 },
-        { name: 'alphabetic underline', kind: { _tag: 'Underline' as const, position: 'alphabetic' as const, offset: 0 }, stated: undefined, position: -1.25, thickness: 2.5 },
-        { name: 'under underline', kind: { _tag: 'Underline' as const, position: 'under' as const, offset: 0 }, stated: undefined, position: -7.25, thickness: 2.5 },
-        { name: 'overline', kind: { _tag: 'Overline' as const, offset: 0 }, stated: undefined, position: 19.25, thickness: 2.5 },
+        { name: 'from-font underline', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, statedThickness: undefined, position: -3.75, thickness: 2.5 },
+        { name: 'from-font underline with text-underline-offset 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 2 }, statedThickness: undefined, position: -5.75, thickness: 2.5 },
+        { name: 'from-font underline with text-decoration-thickness 2', kind: { _tag: 'Underline' as const, position: 'from-font' as const, offset: 0 }, statedThickness: 2, position: -3.5, thickness: 2 },
+        { name: 'alphabetic underline', kind: { _tag: 'Underline' as const, position: 'alphabetic' as const, offset: 0 }, statedThickness: undefined, position: -1.25, thickness: 2.5 },
+        { name: 'under underline', kind: { _tag: 'Underline' as const, position: 'under' as const, offset: 0 }, statedThickness: undefined, position: -7.25, thickness: 2.5 },
+        { name: 'overline', kind: { _tag: 'Overline' as const, offset: 0 }, statedThickness: undefined, position: 19.25, thickness: 2.5 },
     ])(
         'draws one $name at $position across runs of 8 and 24 px weighted by their advances',
-        Effect.fnUntraced(function* ({ kind, stated, position, thickness }) {
+        Effect.fnUntraced(function* ({ kind, statedThickness, position, thickness }) {
             const { line } = yield* lineOf([
                 ['A', 8],
                 ['A', 24],
             ]);
-            assert.deepStrictEqual(decoration(line, { kind, ...(stated !== undefined && { thickness: stated }), skipInk: 'none' }), [
+            assert.deepStrictEqual(decoration(line, { kind, ...(statedThickness !== undefined && { thickness: statedThickness }), skipInk: 'none' }), [
                 { start: 0, end: 4, position, thickness },
                 { start: 4, end: 16, position, thickness },
             ]);

@@ -86,7 +86,7 @@ it.each([
     { levels: [], order: [] },
 ])('reorders items of levels $levels into visual order $order (UAX #9 L2)', ({ levels, order }) => {
     assert.deepStrictEqual(
-        BidiLevels.reorder(levels.map((level, at) => ({ level, at }))).map(({ at }) => at),
+        BidiLevels.reorder(levels.map((level, index) => ({ level, index }))).map(({ index }) => index),
         order,
     );
 });

@@ -9,16 +9,16 @@ class StyleAttributes extends Data.Class<{
 }> {
     readonly same = Equivalence.mapInput(Equivalence.Number, (value: number) => Math.round(value * 2 ** 16));
 
-    name(at: (axis: string) => number): Option.Option<string> {
-        const stated = this.values.filter(({ olderSibling }) => !olderSibling);
-        const holding = stated.filter(({ axes }) => Record.every(axes, ({ min, max }, axis) => Number.between(at(axis), { minimum: min, maximum: max }) || this.same(min, at(axis)) || this.same(max, at(axis))));
+    name(coordinateOf: (axis: string) => number): Option.Option<string> {
+        const currentValues = this.values.filter(({ olderSibling }) => !olderSibling);
+        const holding = currentValues.filter(({ axes }) => Record.every(axes, ({ min, max }, axis) => Number.between(coordinateOf(axis), { minimum: min, maximum: max }) || this.same(min, coordinateOf(axis)) || this.same(max, coordinateOf(axis))));
         const [combined, single] = Array.partition(holding, (value) => (Record.size(value.axes) > 1 ? Result.succeed(value) : Result.fail(value)));
-        const [covered, chosen] = Array.mapAccum(
+        const [covered, combinations] = Array.mapAccum(
             Array.sortWith(combined, ({ axes }) => Record.size(axes), Order.flip(Order.Number)),
             new Set<string>(),
-            (taken, value) => {
+            (coveredAxes, value) => {
                 const axes = new Set(Record.keys(value.axes));
-                return taken.isDisjointFrom(axes) ? [taken.union(axes), [value]] : [taken, []];
+                return coveredAxes.isDisjointFrom(axes) ? [coveredAxes.union(axes), [value]] : [coveredAxes, []];
             },
         );
         const candidates = Array.groupBy(
@@ -26,15 +26,15 @@ class StyleAttributes extends Data.Class<{
             Struct.get('axis'),
         );
         const selected = [
-            ...chosen.flat(),
+            ...combinations.flat(),
             ...Record.collect(
                 Record.filter(candidates, (_, axis) => !covered.has(axis)),
-                (axis, held) =>
+                (axis, axisCandidates) =>
                     Array.min(
-                        held,
+                        axisCandidates,
                         Order.mapInput(
                             Order.Tuple([Order.Boolean, Order.Boolean, Order.flip(Order.Number)]),
-                            ({ span }: (typeof held)[number]) => [span.min < span.max && held.some((other) => other.span.min <= span.min && span.max <= other.span.max && other.span.max - other.span.min > span.max - span.min), !this.same(span.nominal, at(axis)), span.max] as const,
+                            ({ span }: (typeof axisCandidates)[number]) => [span.min < span.max && axisCandidates.some((other) => other.span.min <= span.min && span.max <= other.span.max && other.span.max - other.span.min > span.max - span.min), !this.same(span.nominal, coordinateOf(axis)), span.max] as const,
                         ),
                     ).value,
             ),
@@ -50,9 +50,9 @@ class StyleAttributes extends Data.Class<{
                 Struct.get('name'),
             ),
         );
-        const complete = stated.length > 0 && stated.every(({ axes }) => Record.keys(axes).every((axis) => covered.has(axis) || Record.has(candidates, axis)));
-        const named = labels.length > 0 ? Option.some(labels.join(' ')) : elided;
-        return complete ? named : Option.none();
+        const complete = currentValues.length > 0 && currentValues.every(({ axes }) => Record.keys(axes).every((axis) => covered.has(axis) || Record.has(candidates, axis)));
+        const name = labels.length > 0 ? Option.some(labels.join(' ')) : elided;
+        return complete ? name : Option.none();
     }
 }
 

@@ -2,8 +2,8 @@ import { gzipSync } from 'node:zlib';
 import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { sampleFont } from '@rasm/testing/sample-font';
+import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paint } from '@rasm/typesetting/font/paint';
-import { Fonts } from '@rasm/typesetting/fonts';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
@@ -43,7 +43,7 @@ const documented = (stored: Uint8Array) => sampleFont({ glyphs: GLYPHS, tables: 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Paint', (methods) => {
+it.layer(FontLoader.layer, { excludeTestServices: true })('Paint', (methods) => {
     methods.effect.each([
         {
             glyph: 3,
@@ -59,7 +59,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paint', (methods) => {
     ])(
         'fills each COLRv0 layer of glyph $glyph under palette $palette with its CPAL entry, entry 0xFFFF with the foreground, layers over each other in order',
         Effect.fnUntraced(function* ({ glyph, palette, paint }) {
-            const face = yield* Fonts.use((fonts) => fonts.open(LAYERED));
+            const face = yield* FontLoader.use((loader) => loader.open(LAYERED));
             assert.deepStrictEqual(yield* face.at().paint(glyph, { palette, foreground: FOREGROUND }), Option.some(paint));
         }),
     );
@@ -73,7 +73,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paint', (methods) => {
     ])(
         'paints the OpenType SVG document of glyph 1 stored as $encoding, flipped from y-down SVG units to y-up em',
         Effect.fnUntraced(function* ({ bytes }) {
-            const face = yield* Fonts.use((fonts) => fonts.open(documented(bytes)));
+            const face = yield* FontLoader.use((loader) => loader.open(documented(bytes)));
             assert.deepStrictEqual(yield* face.at().paint(1, { foreground: FOREGROUND }), Option.some(Paint.cases.Transform.make({ matrix: Transform.make({ a: 1 / 1000, b: 0, c: 0, d: -1 / 1000, e: 0, f: 0 }), child: Paint.cases.Svg.make({ document, glyph: 1 }) })));
         }),
     );
@@ -81,7 +81,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paint', (methods) => {
     methods.effect(
         'refuses an SVG document whose gzip stream ends early as unreadable',
         Effect.fnUntraced(function* () {
-            const face = yield* Fonts.use((fonts) => fonts.open(documented(gzip.subarray(0, 16))));
+            const face = yield* FontLoader.use((loader) => loader.open(documented(gzip.subarray(0, 16))));
             assert.strictEqual((yield* Effect.flip(face.at().paint(1, { foreground: FOREGROUND }))).reason._tag, 'Unreadable');
         }),
     );
@@ -92,7 +92,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paint', (methods) => {
     ])(
         'paints nothing for glyph $glyph, which neither a COLR base glyph record nor an SVG document range covers',
         Effect.fnUntraced(function* ({ source, glyph }) {
-            const face = yield* Fonts.use((fonts) => fonts.open(source));
+            const face = yield* FontLoader.use((loader) => loader.open(source));
             assert.deepStrictEqual(yield* face.at().paint(glyph, { foreground: FOREGROUND }), Option.none());
         }),
     );

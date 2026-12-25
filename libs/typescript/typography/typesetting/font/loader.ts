@@ -32,7 +32,7 @@ class Request extends Data.Class<{ readonly digest: string; readonly selection: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Capacity = Context.Reference<number>('@rasm/typesetting/fonts/Capacity', { defaultValue: () => 64 });
+const Capacity = Context.Reference<number>('@rasm/typesetting/font/loader/Capacity', { defaultValue: () => 64 });
 const decodeGenerated = Schema.decodeUnknownOption(FontNames.Generated);
 const lifetime = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, size, variations = {}, coordinates = [] } }: Request) {
@@ -43,18 +43,18 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
         Effect.gen(function* () {
             const names = FontNames.of(handle, Option.getOrElse(yield* FontTables.names(handle, subject), Array.empty));
             const infos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
-            const stated = names.find('postscriptName');
-            const instances = yield* Effect.forEach(handle.namedInstances(), (record) => Effect.map(names.namedInstance(record), (named) => ({ ...named, variations: Record.fromEntries(Array.zip(infos.map(Struct.get('tag')), record.coordinates)) })));
-            const base = { names: { postscriptName: stated, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(stated), variations: UNMOVED };
+            const ownName = names.find('postscriptName');
+            const instances = yield* Effect.forEach(handle.namedInstances(), (record) => Effect.map(names.namedInstance(record), (instance) => ({ ...instance, variations: Record.fromEntries(Array.zip(infos.map(Struct.get('tag')), record.coordinates)) })));
+            const base = { names: { postscriptName: ownName, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(ownName), variations: UNMOVED };
             return { index, handle, names, infos, base, instances };
         }),
     );
     const rows = members.flatMap((member) => [member.base, ...member.instances].map((row) => ({ ...row, member })));
     const generated = (name: string) =>
-        Option.flatMap(decodeGenerated(name), (given) =>
+        Option.flatMap(decodeGenerated(name), (parsed) =>
             Option.map(
-                Array.findFirst(members, ({ names, infos }) => Option.contains(names.prefix(), given.prefix) && Record.keys(given.variations).every((tag) => infos.some((info) => info.tag === tag))),
-                (member) => ({ member, variations: given.variations, names: undefined }),
+                Array.findFirst(members, ({ names, infos }) => Option.contains(names.prefix(), parsed.prefix) && Record.keys(parsed.variations).every((tag) => infos.some((info) => info.tag === tag))),
+                (member) => ({ member, variations: parsed.variations, names: undefined }),
             ),
         );
     const selected = (name: string) =>
@@ -63,11 +63,11 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
             Effect.fromOption(() => SearchError.of({ _tag: 'Missing' }, 'face or instance', undefined, { query: name, candidates: rows.flatMap((row) => Option.toArray(row.names.postscriptName)) })),
         );
     const single = Effect.map(lookup(members, { subject: 'face in collection', names: ({ base: { names }, index }) => [Option.getOrElse(names.postscriptName, () => `face ${index}`)] }), (member) => ({ member, variations: UNMOVED, names: member.base.names }));
-    const { member, variations: named, names: own } = yield* postscriptName === undefined ? single : selected(postscriptName);
+    const { member, variations: instanceVariations, names: own } = yield* postscriptName === undefined ? single : selected(postscriptName);
     const { handle, names, infos, index } = member;
-    const stated: Coordinates = { ...Record.getSomes({ [StyleTag.OPTICAL_SIZE]: Option.fromUndefinedOr(size) }), ...Record.fromEntries(Array.zip(infos.map(Struct.get('tag')), coordinates)), ...variations };
-    const requested: Coordinates = { ...named, ...stated };
-    const pinned: Coordinates = { ...Struct.omit(named, [StyleTag.OPTICAL_SIZE]), ...stated };
+    const overrides: Coordinates = { ...Record.getSomes({ [StyleTag.OPTICAL_SIZE]: Option.fromUndefinedOr(size) }), ...Record.fromEntries(Array.zip(infos.map(Struct.get('tag')), coordinates)), ...variations };
+    const requested: Coordinates = { ...instanceVariations, ...overrides };
+    const pinned: Coordinates = { ...Struct.omit(instanceVariations, [StyleTag.OPTICAL_SIZE]), ...overrides };
     const axes = infos.map(({ tag, nameId, flags, min, default: origin, max }) => {
         const value = Number.clamp(requested[tag] ?? origin, { minimum: min, maximum: max });
         return { tag, name: names.findById(nameId), default: origin, value, ...(pinned[tag] === undefined ? { min, max } : { min: value, max: value }), hidden: (flags & AxisFlags.HIDDEN) !== 0 };
@@ -77,11 +77,11 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
         values: Option.toArray(tables.styles).flatMap(({ values }) => values.flatMap(({ nameId, ...value }) => Option.toArray(names.findById(nameId)).map((name) => ({ ...value, name })))),
         fallback: Option.flatMap(tables.styles, ({ fallbackId }) => Option.flatMap(fallbackId, (id) => names.findById(id))),
     });
-    const moved = axes.filter(({ value, default: origin }) => !styles.same(value, origin));
-    const picked = own === undefined ? [] : [{ names: own, variations: named }];
+    const changedAxes = axes.filter(({ value, default: origin }) => !styles.same(value, origin));
+    const picked = own === undefined ? [] : [{ names: own, variations: instanceVariations }];
     const origin = { names: member.base.names, variations: Record.fromIterableWith(axes, (axis) => [axis.tag, axis.default]) };
-    const identity = Array.findFirst([...picked, origin, ...member.instances], (row) => axes.every(({ tag, value }) => Option.exists(Record.get(row.variations, tag), (held) => styles.same(held, value))));
-    const unnamed = Effect.map(names.generated(Record.fromIterableWith(moved, ({ tag, value }) => [tag, value])), (name) => ({ postscriptName: name, fullName: Option.none<string>(), style: Option.none<string>() }));
+    const identity = Array.findFirst([...picked, origin, ...member.instances], (row) => axes.every(({ tag, value }) => Option.exists(Record.get(row.variations, tag), (coordinate) => styles.same(coordinate, value))));
+    const unnamed = Effect.map(names.generated(Record.fromIterableWith(changedAxes, ({ tag, value }) => [tag, value])), (name) => ({ postscriptName: name, fullName: Option.none<string>(), style: Option.none<string>() }));
     return Equal.byReferenceUnsafe(
         new FontFace({
             ...(yield* Option.match(identity, { onNone: () => unnamed, onSome: (row) => Effect.succeed(row.names) })),
@@ -98,7 +98,7 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
     );
 });
 
-class Fonts extends Context.Service<Fonts>()('@rasm/typesetting/fonts', {
+class FontLoader extends Context.Service<FontLoader>()('@rasm/typesetting/font/loader/FontLoader', {
     make: Effect.gen(function* () {
         const digest = yield* Digest.Digest;
         const scope = yield* Scope.Scope;
@@ -109,10 +109,10 @@ class Fonts extends Context.Service<Fonts>()('@rasm/typesetting/fonts', {
             Effect.cachedWithTTL(lifetime),
         );
         return {
-            open: Effect.fn('Fonts.open')(function* (data: Uint8Array, selection: Selection = {}) {
+            open: Effect.fn('FontLoader.open')(function* (data: Uint8Array, selection: Selection = {}) {
                 return yield* Cache.get(faces, new Request({ digest: yield* digest.digestHex(Digest.sha256, data), selection, bytes: data }));
             }),
-            subset: Effect.fn('Fonts.subset')(function* (face: FontFace, plan: (typeof FontFace.SubsetPlan)['Encoded'] = {}) {
+            subset: Effect.fn('FontLoader.subset')(function* (face: FontFace, plan: (typeof FontFace.SubsetPlan)['Encoded'] = {}) {
                 const file = yield* subsetter;
                 return yield* file(face, plan);
             }),
@@ -126,4 +126,4 @@ class Fonts extends Context.Service<Fonts>()('@rasm/typesetting/fonts', {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Fonts };
+export { FontLoader };

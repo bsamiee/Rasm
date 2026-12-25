@@ -62,7 +62,7 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         const attached = (set: (typeof sets)['main'], growth: { readonly marks: readonly string[]; readonly bases: readonly string[] }, clusters: readonly string[]): readonly string[] =>
             Array.match(
                 clusters.flatMap((cluster) => growth.marks.flatMap((mark) => [cluster + mark, ...(IndicConjunctBreak.forChar(mark.codePointAt(0) ?? 0) === IndicConjunctBreak.Linker ? growth.bases.map((base) => cluster + mark + base) : [])])).filter((candidate) => set.containsStr(candidate)),
-                { onEmpty: Array.empty, onNonEmpty: (found) => [...found, ...attached(set, growth, found)] },
+                { onEmpty: Array.empty, onNonEmpty: (extendedClusters) => [...extendedClusters, ...attached(set, growth, extendedClusters)] },
             );
         return CharacterSets.make({
             sets: Record.map(sets, (set, kind) =>

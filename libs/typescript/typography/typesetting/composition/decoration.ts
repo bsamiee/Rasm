@@ -34,14 +34,14 @@ const decoration = (
     line: Line,
     {
         kind,
-        within,
+        span,
         thickness,
         skipInk = 'auto',
-    }: { readonly kind: Data.TaggedEnum<{ Underline: { readonly position?: 'from-font' | 'alphabetic' | 'under'; readonly offset?: number }; Overline: { readonly offset?: number }; LineThrough: { readonly offset?: number } }>; readonly within?: Span; readonly thickness?: number; readonly skipInk?: keyof typeof SKIPS },
+    }: { readonly kind: Data.TaggedEnum<{ Underline: { readonly position?: 'from-font' | 'alphabetic' | 'under'; readonly offset?: number }; Overline: { readonly offset?: number }; LineThrough: { readonly offset?: number } }>; readonly span?: Span; readonly thickness?: number; readonly skipInk?: keyof typeof SKIPS },
 ) => {
     const { away, centering, stroke, edge, pool } = RULES[kind._tag === 'Underline' ? (kind.position ?? 'from-font') : kind._tag];
-    const selected = within === undefined ? [{ start: -Infinity, end: Infinity }] : line.selection(within);
-    const runs = line.placed().flatMap(({ run, left, right }) => {
+    const selected = span === undefined ? [{ start: -Infinity, end: Infinity }] : line.selection(span);
+    const runs = line.placedRuns().flatMap(({ run, left, right }) => {
         const covered = selected.map(({ start, end }) => ({ start: Math.max(left, start), end: Math.min(right, end) })).filter(({ start, end }) => end > start);
         const described = (shaped: ShapedText) => {
             const { metrics } = shaped.font;
@@ -65,8 +65,8 @@ const decoration = (
             Struct.get('minX'),
             Order.Number,
         );
-        const [last, drawn] = Array.mapAccum(cuts, band.minX, (start, cut) => [Math.max(start, cut.maxX + width), { start, end: Math.min(cut.minX - width, band.maxX) }] as const);
-        return [...drawn, { start: last, end: band.maxX }].flatMap(({ start, end }) => (end > start ? [{ start, end, position, thickness: width }] : []));
+        const [last, segments] = Array.mapAccum(cuts, band.minX, (start, cut) => [Math.max(start, cut.maxX + width), { start, end: Math.min(cut.minX - width, band.maxX) }] as const);
+        return [...segments, { start: last, end: band.maxX }].flatMap(({ start, end }) => (end > start ? [{ start, end, position, thickness: width }] : []));
     });
 };
 

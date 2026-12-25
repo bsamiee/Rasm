@@ -1,5 +1,5 @@
 import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, GraphemeClusterBreak, JoiningType } from '@rasm/icu/icu4x';
-import { Array, Cache, Effect, Function, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cache, Effect, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { TypesettingError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
@@ -28,7 +28,6 @@ type Pair = { readonly text: string; readonly preceding: { readonly span: Span; 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeGroups = Function.memoize((groups: readonly string[]) => new Set(groups.flatMap((name) => Option.toArray(Schema.decodeOption(CursiveJoin.Group)(name))).map((group) => group.toIntegerValue())));
 const measure = (font: FontInstance, script: string) => {
     const { dual, right, left } = Record.map({ dual: JoiningType.DualJoining, right: JoiningType.RightJoining, left: JoiningType.LeftJoining }, (type) =>
         Array.fromIterable(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()))
@@ -47,15 +46,15 @@ const measure = (font: FontInstance, script: string) => {
         const gaps = Array.sort(Array.cartesianWith(leading, facing, Number.sum), Order.Number);
         return Option.zipWith(Array.get(gaps, Math.floor((gaps.length - 1) / 2)), Array.get(gaps, Math.ceil((gaps.length - 1) / 2)), (low, high) => (low + high) / 2);
     });
-    return { joined: dual.some((letter) => !glyphs(letter.repeat(3)).isSubsetOf(glyphs(letter))), floors: { left: () => floor(FLOORS.left), right: () => floor(FLOORS.right) } };
+    return { isJoined: dual.some((letter) => !glyphs(letter.repeat(3)).isSubsetOf(glyphs(letter))), floors: { left: () => floor(FLOORS.left), right: () => floor(FLOORS.right) } };
 };
 const FLOORS = { left: { side: 'left' }, right: { side: 'right' } } as const;
 const SPACINGS = Function.memoize((face: FontFace) => Effect.runSync(Cache.make({ capacity: Infinity, lookup: ({ character, synthesis, script }: Subject) => Effect.sync(() => measure(face.at(character, synthesis), script)) })));
 const kern = ({ rows, fallback, rise }: Optical['joins'], { text, preceding, following, left, right, side, metricsKerning, scale }: Pair, floor: () => Option.Option<number>) => {
     const unit = following.span.slice(text);
     const lettersOf = (part: string) => CursiveJoin.of(part).flatMap(Struct.get('letters'));
-    const named = { following: lettersOf(unit).slice(0, 2), preceding: lettersOf(preceding.span.slice(text)).slice(-1) };
-    const { boundary, gap } = rows.find((row) => named[row.side].some(({ group }) => decodeGroups(row.groups).has(group.toIntegerValue()))) ?? fallback;
+    const facingLetters = { following: lettersOf(unit).slice(0, 2), preceding: lettersOf(preceding.span.slice(text)).slice(-1) };
+    const { boundary, gap } = rows.find((row) => facingLetters[row.side].some(({ group }) => CursiveJoin.groups(row.groups).has(group))) ?? fallback;
     const { ascender, descender } = preceding.font.metrics.horizontal;
     const limit = { slant: boundary.slant * scale, top: Option.getOrElse(boundary.top, () => ascender) * scale, bottom: Option.getOrElse(boundary.bottom, () => descender) * scale };
     const [placedLeft, placedRight] = side === 'right' ? [left.bound('right', limit), right] : [left, right.bound('left', limit)];
@@ -66,11 +65,11 @@ const kern = ({ rows, fallback, rise }: Optical['joins'], { text, preceding, fol
     });
     return Array.match(LONE_PUNCTUATION.test(unit) ? [] : fits, {
         onEmpty: Option.none,
-        onNonEmpty: (held) => {
-            const fit = Array.max(held, BY_FIT);
+        onNonEmpty: (candidates) => {
+            const fit = Array.max(candidates, BY_FIT);
             return gap.pipe(
                 Option.orElse(floor),
-                Option.map((kept) => ({ kerning: Math.min(kept - fit.gap, metricsKerning), rise: fit.rise })),
+                Option.map((minimumGap) => ({ kerning: Math.min(minimumGap - fit.gap, metricsKerning), rise: fit.rise })),
             );
         },
     });
@@ -80,12 +79,12 @@ const JoinKerning = {
     units: (text: string, word: Span) =>
         Array.window([word.start, ...CursiveJoin.of(text, word).flatMap(({ span }) => [span.start, span.end]), word.end], 2)
             .map(([start, end]) => Span.between(start, end))
-            .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
+            .filter((span, index) => index % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
     separators: /^\p{Zs}?$/v,
     calibrate: ({ face, joins, ...subject }: Subject & Optical & { readonly face: FontFace }) =>
         SPACINGS(face).pipe(
             Cache.get(Struct.pick(subject, ['character', 'synthesis', 'script'])),
-            Effect.flatMap(({ joined, floors }) => (joined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => kern(joins, pair, floors[pair.side]) }) : TypesettingError.of({ _tag: 'Unsupported' }, `cursive joins of ${face.name()}`))),
+            Effect.flatMap(({ isJoined, floors }) => (isJoined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => kern(joins, pair, floors[pair.side]) }) : TypesettingError.of({ _tag: 'Unsupported' }, `cursive joins of ${face.name()}`))),
         ),
 } as const;
 

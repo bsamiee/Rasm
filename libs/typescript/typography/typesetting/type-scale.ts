@@ -44,9 +44,9 @@ class TypeScale extends Schema.Class<TypeScale, { readonly brand: unique symbol 
         return Array.map(raw, ({ step, minFontSize, maxFontSize, clamp, wcagViolation }) => {
             const sizes = { min: minFontSize, max: maxFontSize };
             const measure = <P extends { readonly size: number }>(points: Array.NonEmptyReadonlyArray<P>, value: (point: P) => number) => {
-                const ends = Record.map(sizes, (at) => {
-                    const held = Number.min(at, Array.lastNonEmpty(points).size);
-                    return Array.window(points, 2).reduce((reached, [below, above]) => (held < below.size ? reached : value(below) + ((value(above) - value(below)) * (held - below.size)) / (above.size - below.size)), value(Array.headNonEmpty(points)));
+                const ends = Record.map(sizes, (size) => {
+                    const clampedSize = Number.min(size, Array.lastNonEmpty(points).size);
+                    return Array.window(points, 2).reduce((reached, [below, above]) => (clampedSize < below.size ? reached : value(below) + ((value(above) - value(below)) * (clampedSize - below.size)) / (above.size - below.size)), value(Array.headNonEmpty(points)));
                 });
                 return { ...ends, clamp: format({ min: ends.min * sizes.min, max: ends.max * sizes.max }) };
             };

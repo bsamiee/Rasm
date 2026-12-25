@@ -67,14 +67,14 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
         Option.toArray,
         Array.append(new Intl.Locale('und', { script }).maximize().toString()),
     );
-    const found = yield* Effect.findFirstFilter(tags, (language) =>
+    const exemplars = yield* Effect.findFirstFilter(tags, (language) =>
         CharacterSets.exemplars(language).pipe(
             Effect.map(({ sets }) => ({ language, ...Record.map(candidates, (characters, kind) => characters.filter((character) => Option.exists(Record.get(sets, kind), (set) => set.has(character)))) })),
             Effect.result,
             Effect.map(Result.filterOrFail(({ main }) => Array.isReadonlyArrayNonEmpty(main), Function.constVoid)),
         ),
     );
-    const { language, main, punctuation } = Option.getOrElse(found, () => ({ language: Array.lastNonEmpty(tags), main: [], punctuation: [] }));
+    const { language, main, punctuation } = Option.getOrElse(exemplars, () => ({ language: Array.lastNonEmpty(tags), main: [], punctuation: [] }));
     const profiles = new Map<number, Map<string, KerningProfile>>();
     const profile = (text: string, scale = 1) => profiles.getOrInsertComputed(scale, () => new Map()).getOrInsertComputed(text, () => KerningProfile.of(font.shape(text), { scale }));
     const zones = Record.map(CASES, ({ round }, kind) =>
@@ -154,7 +154,7 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
             const { sides } = fitted(solved.depth);
             return (pair: { readonly text: string; readonly preceding: { readonly span: Span }; readonly following: { readonly span: Span }; readonly left: KerningProfile; readonly right: KerningProfile; readonly side: 'left' | 'right'; readonly metricsKerning: number; readonly scale: number }) =>
                 Option.all([Array.last(Span.graphemes(pair.text, pair.preceding.span)), Array.head(Span.graphemes(pair.text, pair.following.span))]).pipe(
-                    Option.map(([last, first]) => Record.map(Struct.pick(pair, ['left', 'right']), (facing, at): Unit => ({ profile: facing, ...(at === pair.side ? { text: first.slice(pair.text), scale: 1 } : { text: last.slice(pair.text), scale: pair.scale }) }))),
+                    Option.map(([last, first]) => Record.map(Struct.pick(pair, ['left', 'right']), (facing, side): Unit => ({ profile: facing, ...(side === pair.side ? { text: first.slice(pair.text), scale: 1 } : { text: last.slice(pair.text), scale: pair.scale }) }))),
                     Option.filter(({ left, right }) => pair.metricsKerning === 0 && LETTER.test(`${left.text}${right.text}`)),
                     Option.flatMap(({ left, right }) =>
                         Option.flatMap(measure(left, right), ({ kind, offset }) =>
@@ -172,9 +172,9 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
 const ANALYSES = Function.memoize((face: FontFace) => Effect.runSync(Cache.makeWith(({ character, synthesis, script }: Context) => analyze(face.at(character, synthesis), script), { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) })));
 const solve = Effect.fnUntraced(function* ({ face, prior, ...subject }: Context & Extract<CharacterStyle['kerning'], { readonly _tag: 'Optical' }> & { readonly face: FontFace }) {
     const { xHeight, language, pairs, own, kern } = yield* Cache.get(ANALYSES(face), Struct.pick(subject, ['character', 'synthesis', 'script']));
-    const stated = Option.map(prior, (given) => ({ ...given, depth: given.depth * xHeight }));
+    const scaledPrior = Option.map(prior, (fit) => ({ ...fit, depth: fit.depth * xHeight }));
     const solved = yield* Effect.fromOption(
-        Option.orElse(own, () => stated),
+        Option.orElse(own, () => scaledPrior),
         () => TypesettingError.of({ _tag: 'Unsupported' }, `kerned pairs of ${face.name()}`),
     );
     return { fit: Option.some({ language, pairs, ...solved, depth: solved.depth / xHeight }), kern: kern(solved) };

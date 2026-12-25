@@ -19,7 +19,6 @@ import type { StyleAttributes } from '#/font/style-attributes';
 import { FontTables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 import { CharacterStyle } from '#/style/character';
-import { withDefault } from '#/with-default';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -36,17 +35,17 @@ const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
 type Presentation = 'text' | 'emoji';
 type Coordinates = Record.ReadonlyRecord<string, number>;
 
-const CodePoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(withDefault(Effect.succeed([])));
+const CodePoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([])));
 const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: CodePoints } });
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
-const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(withDefault(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
+const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
 const SubsetPlan = Schema.Struct({
-    unicodes: Unicodes.pipe(withDefault(Effect.succeed(Unicodes.cases.All.make({})))),
+    unicodes: Unicodes.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Unicodes.cases.All.make({})))),
     glyphs: CodePoints,
-    glyphIds: Schema.Literals(['renumber', 'retain']).pipe(withDefault(Effect.succeed('renumber'))),
-    axes: Schema.Record(Tag, Axis).pipe(withDefault(Effect.succeed({}))),
-    features: Features.pipe(withDefault(Effect.succeed(Features.cases.Default.make({})))),
-    container: Schema.Literals(['sfnt', 'woff2']).pipe(withDefault(Effect.succeed('woff2'))),
+    glyphIds: Schema.Literals(['renumber', 'retain']).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed('renumber'))),
+    axes: Schema.Record(Tag, Axis).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({}))),
+    features: Features.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Features.cases.Default.make({ added: [] })))),
+    container: Schema.Literals(['sfnt', 'woff2']).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed('woff2'))),
 });
 class FontFace extends Data.Class<
     Record.ReadonlyRecord<'family' | 'style' | 'fullName' | 'version' | 'postscriptName', Option.Option<string>> & {
@@ -93,9 +92,9 @@ class FontFace extends Data.Class<
     get metrics() {
         return this.#opened.metrics;
     }
-    #instance(character: CharacterStyle, stated: Coordinates, synthesis: FontInstance['synthesis']) {
+    #instance(character: CharacterStyle, overrides: Coordinates, synthesis: FontInstance['synthesis']) {
         const { bold, slant } = synthesis;
-        const coordinates = Record.fromIterableWith(this.axes, ({ tag, value }) => [tag, stated[tag] ?? value]);
+        const coordinates = Record.fromIterableWith(this.axes, ({ tag, value }) => [tag, overrides[tag] ?? value]);
         const font = new Font(this.handle);
         const strength = bold ? 1 / 24 : 0;
         font.setScale(this.scale, this.scale);
@@ -132,14 +131,14 @@ class FontFace extends Data.Class<
     covers(cluster: string, presentation?: Presentation) {
         const [base = 0, ...marks] = Array.fromIterable(cluster).map((character) => character.codePointAt(0) ?? 0);
         const selector = marks.slice(0, 1).find((point) => CodePointSetData.variationSelectorForChar(point));
-        const wanted = PRESENTATIONS.get(selector ?? 0) ?? presentation;
+        const requestedPresentation = PRESENTATIONS.get(selector ?? 0) ?? presentation;
         const composed = cluster.normalize('NFC');
         const single = composed.codePointAt(0) ?? 0;
         const holds = (point: number) => this.font.nominalGlyph(point) !== undefined;
         const ignored = (point: number) => CodePointSetData.defaultIgnorableCodePointForChar(point);
         const selected = this.font.glyph(base, selector) !== undefined || (selector !== undefined && holds(base) && (PRESENTATIONS.has(selector) || holds(selector)));
         const mapped = ((ignored(base) || selected) && marks.every((point) => ignored(point) || holds(point))) || (String.fromCodePoint(single) === composed && holds(single));
-        return cluster.length === 0 || (mapped && (wanted === undefined || this.#colors(cluster) === (wanted === 'emoji')));
+        return cluster.length === 0 || (mapped && (requestedPresentation === undefined || this.#colors(cluster) === (requestedPresentation === 'emoji')));
     }
     #colors(cluster: string) {
         const buffer = new Buffer();
@@ -161,8 +160,8 @@ class FontFace extends Data.Class<
             Oblique: ({ angle }): Coordinates => (Record.has(axes, SLANT_ANGLE) ? { [ITALIC]: 0, [SLANT_ANGLE]: -angle } : { [ITALIC]: angle > 0 ? 1 : 0 }),
         });
         const sized: Coordinates = character.opticalSizing === 'auto' ? { [OPTICAL_SIZE]: character.size } : {};
-        const wanted: Coordinates = { [WEIGHT]: character.weight, [WIDTH]: character.width, ...slope, ...sized, ...character.variations };
-        return Record.filterMap(wanted, (value, tag) =>
+        const requested: Coordinates = { [WEIGHT]: character.weight, [WIDTH]: character.width, ...slope, ...sized, ...character.variations };
+        return Record.filterMap(requested, (value, tag) =>
             Record.get(axes, tag).pipe(
                 Option.map(({ min, max }) => Number.clamp(value, { minimum: min, maximum: max })),
                 Result.fromOption(Function.constVoid),
@@ -173,10 +172,10 @@ class FontFace extends Data.Class<
         return settings === undefined && !bold && slant === 0 ? this.#opened : this.#instance(CharacterStyle.of(settings), settings === undefined ? {} : this.coordinates(settings), { bold, slant });
     }
     instanceName(coordinates: Coordinates) {
-        const at = (axis: string) => coordinates[axis] ?? this.font.style(axis);
-        return Array.findFirst(this.namedInstances, ({ variations }) => this.axes.every(({ tag }) => Option.exists(Record.get(variations, tag), (held) => this.styles.same(held, at(tag))))).pipe(
+        const coordinateOf = (axis: string) => coordinates[axis] ?? this.font.style(axis);
+        return Array.findFirst(this.namedInstances, ({ variations }) => this.axes.every(({ tag }) => Option.exists(Record.get(variations, tag), (coordinate) => this.styles.same(coordinate, coordinateOf(tag))))).pipe(
             Option.flatMap(Struct.get('style')),
-            Option.orElse(() => this.styles.name(at)),
+            Option.orElse(() => this.styles.name(coordinateOf)),
         );
     }
     fallback(local: FontFace, { language, text, size = 16 }: { readonly language: string; readonly text?: string; readonly size?: number }) {
@@ -189,11 +188,11 @@ class FontFace extends Data.Class<
             const web = shaped(this, size);
             const missing = Array.dedupe([...web.missing(), ...shaped(local, size).missing()]);
             yield* Array.isArrayNonEmpty(missing) ? TypesettingError.of({ _tag: 'Unmapped', characters: missing }, `sample of ${this.name()} in ${local.name()}`) : Effect.void;
-            const settle = (ratio: number, held: ReadonlySet<number>): Option.Option<number> =>
+            const settle = (ratio: number, ratios: ReadonlySet<number>): Option.Option<number> =>
                 Number.divide(web.advance(), shaped(local, ratio * size).advance()).pipe(
                     Option.map((quotient) => Number.round(quotient, 2)),
                     Option.filter(Number.isGreaterThan(0)),
-                    Option.flatMap((next) => (held.has(next) ? Option.some(next) : settle(next, new Set([...held, next])))),
+                    Option.flatMap((next) => (ratios.has(next) ? Option.some(next) : settle(next, new Set([...ratios, next])))),
                 );
             const sizeAdjust = yield* Effect.fromOption(settle(1, new Set()), () => TypesettingError.of({ _tag: 'Unsupported' }, subject));
             const { ascender, descender, lineGap } = web.font.metrics.horizontal;
@@ -204,14 +203,14 @@ class FontFace extends Data.Class<
     slices() {
         const codePoints = Array.fromIterable(this.codePoints);
         const letters = codePoints.filter((codePoint) => LETTERS.contains(GeneralCategory.forChar(codePoint))).map((codePoint) => Script.forChar(codePoint));
-        const named = (script: Script) => Array.fromNullishOr(script.shortName());
-        const owners = Array.fromIterable(new Set(letters).difference(SHARED)).flatMap((script) => named(script).map((code) => ({ code, value: script.toIntegerValue() })));
+        const codesOf = (script: Script) => Array.fromNullishOr(script.shortName());
+        const owners = Array.fromIterable(new Set(letters).difference(SHARED)).flatMap((script) => codesOf(script).map((code) => ({ code, value: script.toIntegerValue() })));
         const owned = codePoints.flatMap((codePoint) => {
-            const held = owners.flatMap(({ value, code }) => (EXTENSIONS.hasScript(codePoint, value) ? [code] : []));
-            return (held.length > 0 ? held : named(Script.Common)).map((script) => ({ script, codePoint }));
+            const codes = owners.flatMap(({ value, code }) => (EXTENSIONS.hasScript(codePoint, value) ? [code] : []));
+            return (codes.length > 0 ? codes : codesOf(Script.Common)).map((script) => ({ script, codePoint }));
         });
-        return Record.collect(Array.groupBy(owned, Struct.get('script')), (script, held) => {
-            const points = Array.map(held, Struct.get('codePoint'));
+        return Record.collect(Array.groupBy(owned, Struct.get('script')), (script, rows) => {
+            const points = Array.map(rows, Struct.get('codePoint'));
             const ranges = Array.groupWith(
                 Array.map(points, (codePoint, position) => ({ codePoint, run: codePoint - position })),
                 (left, right) => left.run === right.run,
