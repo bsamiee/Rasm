@@ -91,7 +91,7 @@ public enum RasterVisualization: Sendable {
         let traits = mode.traits
         let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
         let shift = SIMD4(alignment[2], 0)
-        let setup = ImageComparisonRecord(transform: linear, style: traits.style, shift: shift)
+        let setup = ImageComparison(transform: linear, style: traits.style, shift: shift)
         return EffectLibrary.pass(
             "image_compare", textures: [target, reference, candidate],
             buffers: [.value(setup), .array(ramp.stops, accesses: []), .value(SIMD4(traits.mode.rawValue, ramp.count, traits.radius, traits.axis))])
@@ -103,7 +103,7 @@ public enum RasterVisualization: Sendable {
     ) throws(RenderingError) -> Pass {
         let scale = try domain.axis()
         let diagonal = Float.pi / 4
-        let config = HeatCellsRecord(
+        let config = HeatCells(
             missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), cornerRadius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatchPitch: max(1, hatchPitch),
             hatchAngle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) - diagonal : 0, hatchWidth: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
             hatchPhase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0)
@@ -131,7 +131,7 @@ public enum RasterVisualization: Sendable {
         phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, seed: UInt32 = 0
     ) throws(RenderingError) -> Pass {
         let scale = try magnitude.axis()
-        let settings = LineConvolutionRecord(
+        let settings = LineConvolution(
             config: SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
             range: SIMD4(scale.x, scale.y, RasterVisualization.unit(tintVariation), 0))
         return EffectLibrary.pass(

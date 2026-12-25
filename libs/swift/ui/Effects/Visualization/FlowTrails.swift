@@ -12,7 +12,7 @@ public struct FlowTrails: Sendable {
 
     private let writing: any MTLTexture
     private let particles: (reading: any MTLBuffer, writing: any MTLBuffer)
-    private let emission: FlowEmissionRecord
+    private let emission: FlowEmission
     private let picture: (any MTLTexture)?
     private let frame: UInt32
     private let elapsed: Double
@@ -24,7 +24,7 @@ public struct FlowTrails: Sendable {
         device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32, starts: Scatter? = nil, picture: (texture: any MTLTexture, space: PixelColorSpace)? = nil
     ) throws(RenderingError) -> (state: Self, passes: [Pass]) {
         try RenderingError.require(size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
-        let scatter = starts?.record(at: 0) ?? ScatterRecord()
+        let scatter = starts?.record(at: 0) ?? ScatterUniforms()
         let needsPicture = starts.map { $0.needsLight || $0.readsPicture } ?? false
         try RenderingError.require(!needsPicture || picture != nil, .effectCase)
         let extent = SIMD2<Float>(size)
@@ -35,9 +35,9 @@ public struct FlowTrails: Sendable {
         description.usage = [.shaderRead, .shaderWrite, .renderTarget]
         let first = try device.texture(description, label: "FlowTrails")
         let second = try device.texture(description, label: "FlowTrails")
-        let particles = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
-        let updating = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
-        let emission = FlowEmissionRecord(
+        let particles = try device.buffer(of: FlowParticle.self, count: count, label: "FlowParticles")
+        let updating = try device.buffer(of: FlowParticle.self, count: count, label: "FlowParticles")
+        let emission = FlowEmission(
             extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed, encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .linearSRGB)
         let spawn = EffectLibrary.pass(
             "flow_trails_seed", textures: [picture?.texture], buffers: [.buffer(particles), .value(emission), .value(scatter)], grid: .threads(RasterVisualization.grid(count)))
@@ -64,7 +64,7 @@ public struct FlowTrails: Sendable {
             let tick = frame &+ 1
             let step = EffectLibrary.pass(
                 "flow_trails_step", textures: [velocity, picture],
-                buffers: [.buffer(particles.reading), .buffer(particles.writing), .value(SIMD2(travel, deltaTime)), .value(emission), .value(starts?.record(at: elapsed) ?? ScatterRecord())],
+                buffers: [.buffer(particles.reading), .buffer(particles.writing), .value(SIMD2(travel, deltaTime)), .value(emission), .value(starts?.record(at: elapsed) ?? ScatterUniforms())],
                 grid: .threads(RasterVisualization.grid(count)))
             let retention = fadeHalfLife > 0 ? exp2(-deltaTime / fadeHalfLife) : 0
             let fade = Pass.RenderCommand.draw(

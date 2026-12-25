@@ -99,25 +99,19 @@ private struct VectorRasterPass: Sendable {
     let render: Pass.Render
     let attachments: RenderAttachments
     let pipeline: any MTLRenderPipelineState
-    let geometry: VectorGeometryBuffers
-    let scene: VectorScene
+    let buffers: VectorSceneBuffers
 
     func encode(into graph: inout PassGraph) throws(RenderingError) {
-        let vertex = try graph.argumentTable(buffers: [.buffer(geometry.uniforms), .buffer(geometry.primitives)])
-        let fragment = try graph.argumentTable(buffers: [
-            .address(0), .buffer(geometry.primitives), .buffer(geometry.points), .address(0), .address(0), .buffer(geometry.clipSpans), .buffer(geometry.clips)
-        ])
-        let usages = [geometry.uniforms, geometry.primitives, geometry.points, geometry.clipSpans, geometry.clips].map { buffer in
-            PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))
-        }
-        scene.images.forEach { graph.residency.retain($0) }
-        let reads = scene.images.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
+        let resources = buffers.resolveBuffers
+        let table = try graph.argumentTable(buffers: resources.map { .buffer($0) })
+        let images = buffers.scene.images
+        images.forEach { graph.residency.retain($0) }
+        let usages = resources.map { PassResourceUsage(resource: $0, access: .read(stages: [.vertex, .fragment])) } + images.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
         try render.descriptor.withLock { descriptor throws(RenderingError) in
-            try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages + reads) { scope in
-                scope.setArgumentTable(vertex, atStages: .vertex)
-                scope.setArgumentTable(fragment, atStages: .fragment)
+            try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages) { scope in
+                scope.setArgumentTable(table, atStages: [.vertex, .fragment])
                 scope.setRenderPipelineState(pipeline)
-                scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.primitives.count)
+                scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: buffers.scene.shapes.count)
             }
         }
     }
@@ -583,7 +577,13 @@ public final class Renderer: Sendable {
             switch target.usage {
             case _ where scene.prefersRaster(target): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, ring: ring, library: library))
             case let usage where usage.contains(.shaderWrite):
+<<<<<<< rebuild
                 async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector(coverage: scene.coverage)) }
+||||||| base
+                async let resolve = Result { () async throws(RenderingError) in try await library.vectorComputePipeline(coverage: scene.coverage) }
+=======
+                async let resolve = Result { () async throws(RenderingError) in try await library.vectorComputePipeline() }
+>>>>>>> shaders
                 let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
                 return .vector(pipeline: try await resolve.get(), buffers: buffers, target: target)
             default: throw .unmet(.textureUsage(.shaderWrite))
@@ -705,16 +705,22 @@ public final class Renderer: Sendable {
     private func prepareVectorRaster(scene: VectorScene, target: any MTLTexture, ring: FrameRing, library: PipelineLibrary) async throws(RenderingError) -> VectorRasterPass {
         let label = "Vector raster"
         try scene.match(target)
-        let background = scene.uniforms.backgroundColor
+        let background = scene.view.background
         let descriptor = MTL4RenderPassDescriptor.color(
             target, load: .clear, clear: MTLClearColorMake(Double(background.x * background.w), Double(background.y * background.w), Double(background.z * background.w), Double(background.w)))
         let render = Pass.Render(descriptor: descriptor, label: label)
         let attachments = try render.attachments(on: device)
         async let resolve = Result { () async throws(RenderingError) in
+<<<<<<< rebuild
             try await library.pipeline(for: .vector(into: attachments.colorFormats.map { .init($0) }, coverage: scene.coverage, sampleCount: attachments.sampleCount))
+||||||| base
+            try await library.vectorRenderPipeline(colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount, coverage: scene.coverage)
+=======
+            try await library.vectorRenderPipeline(colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
+>>>>>>> shaders
         }
-        async let geometry = Result { () async throws(RenderingError) in try await ring.vectors.raster(for: scene) }
-        return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), geometry: try await geometry.get(), scene: scene)
+        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
+        return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), buffers: buffers)
     }
 
     // --- [COMPUTE]

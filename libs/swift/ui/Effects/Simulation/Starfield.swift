@@ -64,7 +64,7 @@ public import SwiftUI
         let clouds = NoiseSourceParameters.field(octaves: max(1, Double(finite(cloudOctaves))), scale: CGFloat(finite(Double(cloudSize))))
         let rotation = finite(rotation.radians.truncatingRemainder(dividingBy: 2 * .pi))
         let spectrum = SIMD3(max(0, finite(Double(extinction.x))), max(0, finite(Double(extinction.y))), max(0, finite(Double(extinction.z))))
-        let record = StarfieldRecord(
+        let record = StarfieldUniforms(
             stars: field, clouds: clouds, streak: SIMD2(finite(streak.x), finite(streak.y)), flight: finite(flight * exposure), halo: max(0, finite(halo)), spikes: max(0, finite(spikes)),
             points: Float(max(0, points)), twinkle: finite(twinkle), rate: finite(rate), nebula: glow, density: unit(cloudCover), dust: max(0, finite(dust)), warm: unit(warmShare),
             variation: variation, jitter: unit(positionJitter ?? 1 - Double(field.elements.evenness)), rotation: rotation, rayWidth: max(0, finite(rayWidth)),
@@ -128,13 +128,13 @@ public import SwiftUI
             switch (scale, shared, textures.isEmpty) {
             case (nil, .some, _), (nil, _, true): nil
             default:
-                try session.resources(of: StarfieldRecord.self, for: (destination.width, destination.height, scale), in: graph) { allocator throws(RenderingError) in
+                try session.resources(of: StarfieldUniforms.self, for: (destination.width, destination.height, scale), in: graph) { allocator throws(RenderingError) in
                     func extent(_ pixels: Int) -> Int { max(1, Int((CGFloat(pixels) * (scale ?? 1)).rounded(.up))) }
                     return try allocator.texture(width: extent(destination.width), height: extent(destination.height), pixelFormat: .rgba16Float, label: "Effects.StarfieldCoverage")
                 }
             }
         try map.map { baked throws(RenderingError) in
-            let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: draw.record.count)
+            let frame = EffectFrame(context, in: destination.pixelFormat, size: draw.record.count)
             let buffers: [Pass.Argument] = [.value(frame), .bytes(Array(draw.record), accesses: [])]
             try EffectLibrary.encode([EffectLibrary.pass("starfield_coverage", textures: [baked, working] + inputs.map { $0 ?? working }, buffers: buffers)], into: &graph)
         }

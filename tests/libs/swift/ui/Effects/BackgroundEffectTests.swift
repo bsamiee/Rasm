@@ -15,7 +15,7 @@ struct BackgroundEffectTests {
 
     @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() {
         let (day, frame) = (10.0 * 86_400, 1.0 / 120)
-        let steps = (0..<120).map { index in Self.record(of: Truchet(speed: 0.16), at: day + Double(index) * frame, as: TruchetRecord.self).phase }
+        let steps = (0..<120).map { index in Self.record(of: Truchet(speed: 0.16), at: day + Double(index) * frame, as: Truchet.self).phase }
         expectNoDifference(Set(steps).count, 120)
         #expect(steps.allSatisfy { phase in (0..<1).contains(phase) })
     }
@@ -37,7 +37,7 @@ struct BackgroundEffectTests {
         let pulse = HexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 2)])
         let window = try #require(pulse.animationWindows(in: CGSize(width: 100, height: 100), budget: .full)?.first)
         expectNoDifference(window.lowerBound, 2)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: HexPulseRecord.self).waves, 0)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: HexPulseRecord.self).waves, 1)
+        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: HexPulse.self).waves, 0)
+        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: HexPulse.self).waves, 1)
     }
 }

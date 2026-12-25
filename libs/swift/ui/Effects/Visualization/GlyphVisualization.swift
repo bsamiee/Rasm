@@ -301,7 +301,7 @@ public struct DryMedium: Sendable {
         self.seed = seed
     }
 
-    internal var uniforms: DryMediaRecord { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softness), color: color) }
+    internal var uniforms: DryMedia { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softness), color: color) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -524,17 +524,17 @@ extension ImageTransition.Map {
         switch self {
         case .coverage(let coverage, let angle, let influence):
             TransitionMap(coverage: coverage.record(at: time), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .coverage, seed: 0, influence: transitionProgress(influence))
-        case .direction(let angle): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .direction, seed: 0, influence: 0)
-        case .radial(let center): TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: 0, frequency: 0, kind: .radial, seed: 0, influence: 0)
+        case .direction(let angle): TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .direction, seed: 0, influence: 0)
+        case .radial(let center): TransitionMap(coverage: CoverageUniforms(), origin: center.normalized, angle: 0, frequency: 0, kind: .radial, seed: 0, influence: 0)
         case .clock(let center, let start):
             {
                 let turn = Turn(about: center.normalized, over: extent, from: start)
-                return TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: turn.start, frequency: turn.span, kind: .clock, seed: 0, influence: 0)
+                return TransitionMap(coverage: CoverageUniforms(), origin: center.normalized, angle: turn.start, frequency: turn.span, kind: .clock, seed: 0, influence: 0)
             }()
         case .blinds(let count, let angle, let stagger):
-            TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: positive(stagger))
-        case .grid(let count): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
-        case .noise(let frequency, let seed): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
+            TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: positive(stagger))
+        case .grid(let count): TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
+        case .noise(let frequency, let seed): TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
         case .sampled: .sampled
         }
     }
@@ -544,4 +544,4 @@ extension ImageTransition.Map {
     fileprivate var drivers: EffectDriver { shape?.drivers ?? [] }
 }
 
-extension TransitionMap { internal static let sampled = Self(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0, influence: 0) }
+extension TransitionMap { internal static let sampled = Self(coverage: CoverageUniforms(), origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0, influence: 0) }

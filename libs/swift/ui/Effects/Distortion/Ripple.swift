@@ -61,12 +61,12 @@ extension WarpEffect.Ripple.Wave {
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
-    internal func record(at time: Double) -> RippleWaveRecord {
+    internal func record(at time: Double) -> RippleWaveUniforms {
         let elapsed = time - startTime
         let attenuation = Float(exp(-elapsed * style.damping))
         let crest = Float(min(max(style.highlight, 0), 1)) * attenuation
         let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
-        return RippleWaveRecord(
+        return RippleWaveUniforms(
             origin: SIMD2(Float(origin.x), Float(origin.y)), elapsed: Float(elapsed), crest: crest, amplitude: Float(style.amplitude) * attenuation, frequency: Float(turn),
             speed: Float(max(style.speed, 0)), decay: Float(decay))
     }

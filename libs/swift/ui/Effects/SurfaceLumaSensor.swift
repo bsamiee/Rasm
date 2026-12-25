@@ -102,7 +102,7 @@ public struct SurfaceLumaSensor: Sendable {
 
     private func reduce(_ texture: any MTLTexture, pixels: PixelEncoding, sampling: Sampling) async throws(RenderingError) -> Double? {
         let grid = try sampling == .bounded ? CGSize(width: texture.width, height: texture.height).fittedPixels(longestSide: maxAnalysisDimension) : (width: texture.width, height: texture.height)
-        let record = LumaSamplingRecord(grid: SIMD2(UInt32(grid.width), UInt32(grid.height)), pixels: pixels.stored(in: texture.pixelFormat))
+        let record = LumaSampling(grid: SIMD2(UInt32(grid.width), UInt32(grid.height)), pixels: pixels.stored(in: texture.pixelFormat))
         let result = try renderer.device.buffer(copying: LumaReduceResult())
         let pass = EffectLibrary.pass(
             "surface_luma_reduce", textures: [texture], buffers: [.buffer(result), .value(record)],

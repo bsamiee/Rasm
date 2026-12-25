@@ -43,7 +43,7 @@ extension ViewportGeometryBuffer where Element == ViewportGaussian {
         let support = min(max(Float.ulpOfOne.squareRoot(), supportSigma), 8)
         let extent = SIMD4(Float(target.width), Float(target.height), support, max(0, minimumPixelVariance))
         let settings = Pass.Argument.value(
-            SplatViewRecord(camera: camera.uniforms, counts: SIMD4(UInt32(count), harmonics.degree.rawValue, 0, 0), lower: SIMD4(crop.minimum, 0), upper: SIMD4(crop.maximum, 0), extent: extent))
+            SplatView(camera: camera.uniforms, counts: SIMD4(UInt32(count), harmonics.degree.rawValue, 0, 0), lower: SIMD4(crop.minimum, 0), upper: SIMD4(crop.maximum, 0), extent: extent))
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
         let padded = DescendingKeySort.paddedLength(for: count)
         let keys = try graph.buffer(of: SIMD2<UInt32>.self, count: padded, label: "Viewport.Splats.Keys")

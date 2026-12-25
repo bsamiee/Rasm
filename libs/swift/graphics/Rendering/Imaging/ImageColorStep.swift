@@ -92,10 +92,12 @@ public struct ImageCubeLUT: Sendable {
 
     private init(size: Int, count: Int, lattice: any MTLTexture, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: LUTInterpolation) throws(RenderingError) {
         try ColorCube.validate(size: size, count: count, minimum: minimum, maximum: maximum)
+        let handle = lattice.gpuResourceID._impl
+        let isVolume = lattice.textureType == .type3D
         self.lattice = lattice
         settings = .init(
             interpolation: interpolation, size: UInt32(size), domainMinimum: .init(x: minimum.x, y: minimum.y, z: minimum.z), domainMaximum: .init(x: maximum.x, y: maximum.y, z: maximum.z),
-            lattice: .init())
+            lattice: .init(handle: isVolume ? 0 : handle), volume: .init(handle: isVolume ? handle : 0), keptTone: 0, keptColor: 0, extended: 0, reserved: 0)
     }
 }
 
@@ -135,10 +137,9 @@ extension ImageColorStep {
     public static let premultiply = Self(calling: "premultiply", alpha: (.straight, .premultiplied))
     public static let unpremultiply = Self(calling: "unpremultiply", alpha: (.premultiplied, .straight))
     public static let opaque = Self(calling: "opaque")
-    public static let reciprocal = Self(calling: "reciprocal")
     public static let negativeDesaturation = Self(calling: "negative_desaturation")
-    public static let pbrNeutral = Self(calling: "pbr_neutral")
-    public static let acesFitted = Self(calling: "aces_fitted")
+    public static let pbrNeutral = pbrNeutral(.standard)
+    public static let acesFitted = acesFitted(.standard)
     public static let gamutCheck = Self(calling: "gamut_check")
     public static let edgeHue = Self(calling: "edge_source_hue")
     public static let edgeSaturation = Self(calling: "edge_source_saturation")
@@ -156,10 +157,12 @@ extension ImageColorStep {
 
     public static func aces(_ tables: ImageAcesTables, inverse: Bool = false) -> Self {
         let record = ACESParameters(tables: .init(), rendering: tables.rendering, inverted: inverse ? 1 : 0)
-        return Self(calling: inverse ? "aces_inverse" : "aces_forward", ImageRecord(record, attaching: [(\.tables, tables.texture)]))
+        return Self(calling: "aces", ImageRecord(record, attaching: [(\.tables, tables.texture)]))
     }
 
-    public static func film(_ stock: FilmStock) -> Self { Self(stock.parameters) }
+    public static func acesFitted(_ curve: ToneCurveParameters) -> Self { Self(curve, function: "aces_fitted") }
+
+    public static func pbrNeutral(_ curve: ToneCurveParameters) -> Self { Self(curve, function: "pbr_neutral") }
 
     public static func hlg(_ record: HLGTransferParameters, black: Float) -> Self {
         let transfer = Self(record)
@@ -181,7 +184,12 @@ extension ImageColorStep {
 
     // --- [CURVES]
 
-    public static func cube(_ lut: ImageCubeLUT) -> Self { Self(calling: lut.lattice.textureType == .type3D ? "cube3d" : "cube", ImageRecord(lut.settings, attaching: [(\.lattice, lut.lattice)])) }
+    public static func cube(_ lut: ImageCubeLUT, keepingTone tone: Float = 0, color: Float = 0, extended: Bool = false) throws(RenderingError) -> Self {
+        try RenderingError.require(0...1 ~= tone && 0...1 ~= color, .parameters)
+        var record = lut.settings
+        (record.keptTone, record.keptColor, record.extended) = (tone, color, extended ? 1 : 0)
+        return Self(calling: "cube", ImageRecord(record, reading: [lut.lattice]))
+    }
 
     public static func channelCurve(_ record: ChannelCurveParameters, table: ImageColorTable) throws(RenderingError) -> Self {
         let length = Int(record.length)
@@ -202,7 +210,10 @@ extension ImageColorStep {
         return Self(calling: "channel_curve", ImageRecord(record, attaching: [(\.table, table.texture)]))
     }
 
-    public static func tone(_ record: ToneGradingParameters, zones: any MTLTexture) -> Self { Self(calling: "tone", ImageRecord(record, attaching: [(\.zones, zones)])) }
+    public static func tone(_ record: ToneGradingParameters, zones: any MTLTexture) throws(RenderingError) -> Self {
+        try RenderingError.require(record.zoneCount <= GradingLimit.zones.rawValue, .capacity(Int(record.zoneCount), limit: Int(GradingLimit.zones.rawValue)))
+        return Self(calling: "tone", ImageRecord(record, attaching: [(\.zones, zones)]))
+    }
 
     public static func rgbCurve(_ record: RGBCurveParameters, curves: any MTLTexture) -> Self { Self(calling: "rgb_curve", ImageRecord(record, attaching: [(\.curves, curves)])) }
 
@@ -212,44 +223,69 @@ extension ImageColorStep {
         Self(calling: "ramp", ImageRecord(record, attaching: [(\.colors, colors), (\.opacity, opacity)]))
     }
 
+    public static func selectiveColor(_ record: SelectiveColorParameters, families: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
+        try RenderingError.require(record.count == 0 || families.map { $0.width >= Int(record.count) && $0.height >= 2 } ?? false, .parameters)
+        return Self(calling: "selective_color", ImageRecord(record, attaching: [(\.families, families)]))
+    }
+
     public static func matte(_ table: ImageColorTable) -> Self { Self(calling: "matte", ImageRecord(MatteParameters(), attaching: [(\.table, table.texture)])) }
 
-    // --- [DITHER]
+    // --- [QUANTIZATION]
 
-    public static func orderedDither(_ record: UniformQuantizationParameters, thresholds: any MTLTexture) -> Self {
-        Self(record, function: "uniform_ordered", attaching: [(\.dither.thresholds, thresholds)])
+    public static func quantized(_ record: QuantizationParameters, thresholds: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
+        let stored = record.amount != 0 && (record.dither.source == .screen || record.dither.source == .masks)
+        try RenderingError.require(
+            (1...65_535).contains(record.maxCode) && record.amount.isFinite && record.amount >= 0 && (0...1).contains(record.evenness) && (0...1).contains(record.keptHue)
+                && (record.dither.cell == 0 || (1...256).contains(record.dither.cell)) && (!stored || thresholds != nil), .parameters)
+        return Self(record, attaching: [(\.dither.thresholds, thresholds)])
     }
 
-    public static func whiteNoiseDither(_ record: UniformQuantizationParameters) -> Self { Self(record, function: "uniform_white_noise") }
-
-    public static func blueNoiseDither(_ record: UniformQuantizationParameters, thresholds: any MTLTexture) -> Self {
-        Self(record, function: "uniform_blue_noise", attaching: [(\.dither.thresholds, thresholds)])
+    public static func halftone(_ print: ImagePrint, corner: SIMD2<Float>? = nil) -> Self {
+        Self(calling: "halftone", ImageRecord(print.record(at: corner), reading: print.reads))
     }
 
-    public static func posterize(_ record: PosterizationParameters, thresholds: any MTLTexture) -> Self { Self(calling: "posterized", ImageRecord(record, attaching: [(\.thresholds, thresholds)])) }
+    // --- [MEDIA]
 
-    // --- [SIGNAL]
-
-    public static func snow(_ record: VideoSnowParameters, densityCoverage: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
-        try RenderingError.require(record.density.value.isFinite && record.density.least.isFinite, .parameters)
-        return Self(calling: "snow", ImageRecord(record, attaching: [(\.density.coverage, densityCoverage)]), alpha: (.premultiplied, .premultiplied))
+    public static func film(table: any MTLTexture) throws(RenderingError) -> Self {
+        try FilmStock.requireTable(table)
+        return Self(FilmParameters(), attaching: [(\.table, table)])
     }
 
-    public static func crossColor(_ record: CrossColorParameters, lowpass: any MTLTexture) -> Self { Self(calling: "cross_color", ImageRecord(record, attaching: [(\.lowpass, lowpass)])) }
-
-    public static func bokehDepth(_ record: BokehDepthParameters, scaleCoverage: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
-        try RenderingError.require(record.radiusScale.value.isFinite && record.radiusScale.least.isFinite, .parameters)
-        return Self(calling: "bokeh_depth", ImageRecord(record, attaching: [(\.radiusScale.coverage, scaleCoverage)]))
+    public static func grain(_ record: PictureGrain, scan: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
+        try RenderingError.require(record.stock != .measured, .parameters)
+        return Self(record, attaching: [(\.scan, scan)])
     }
 
-    public static func pullIllumination(_ record: PullIlluminationParameters, color: any MTLTexture) -> Self {
-        Self(calling: "pull_illumination", ImageRecord(record, attaching: [(\.color, color)]), alpha: (.premultiplied, .premultiplied))
+    public static func damage(_ record: PictureDamage, marks: [FilmMarks]) throws(RenderingError) -> Self {
+        let limit = Int(FilmDamageLimit.populations.rawValue)
+        try RenderingError.require(marks.count <= limit, .capacity(marks.count, limit: limit))
+        var counted = record
+        counted.damage.populations = UInt32(marks.count)
+        return Self(
+            calling: "picture_damage", ImageRecord(counted, followedBy: [ImageRecord(packing: marks)]), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func pullCoverage(_ record: PullCoverageParameters, by shape: ImageDistanceProgram, color: any MTLTexture) -> Self {
+    public static func burn(_ record: FilmBurn) -> Self { Self(record) }
+
+    public static func flicker(stops: any MTLTexture) -> Self { Self(FlickerGain(), attaching: [(\.stops, stops)]) }
+
+    // --- [LIGHT]
+
+    public static func defocusRadius(_ record: DefocusRadius, scaleCoverage: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
+        try RenderingError.require(record.scale.value.isFinite && record.scale.least.isFinite && record.limit.isFinite && record.limit >= 0, .parameters)
+        return Self(record, attaching: [(\.scale.coverage, scaleCoverage)])
+    }
+
+    public static func lensVignette(_ record: LensVignette, color: any MTLTexture) -> Self { Self(record, attaching: [(\.color, color)]) }
+
+    public static func shapeVignette(_ record: ShapeVignette, by shape: ImageDistanceProgram, color: any MTLTexture) -> Self {
         var program = record
         program.program = shape.layout
-        return Self(calling: "pull_coverage", ImageRecord(program, attaching: [(\.color, color)], followedBy: shape.steps), alpha: (.premultiplied, .premultiplied))
+        return Self(calling: "shape_vignette", ImageRecord(program, attaching: [(\.color, color)], followedBy: shape.steps), alpha: (.premultiplied, .premultiplied))
+    }
+
+    public static func cloud(_ record: CloudLayer, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
+        Self(record, attaching: [(\.colors, colors), (\.glow, glow), (\.cover.coverage, cover)])
     }
 
     // --- [OVERLAYS]
@@ -261,26 +297,16 @@ extension ImageColorStep {
         return Self(calling: "difference", ImageRecord(record, attaching: [(\.reference, reference), (\.reach, reach)]), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func contours(_ record: ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable) throws(RenderingError) -> Self {
+    public static func overlay(
+        _ record: OverlayParameters, field: any MTLTexture, above: ImageColorTable? = nil, below: ImageColorTable? = nil, hatch: ImageColorTable? = nil
+    ) throws(RenderingError) -> Self {
+        let shares = [record.aboveOpacity, record.belowOpacity, record.hatchOpacity, record.hatchDuty]
+        let measures = [record.reference, record.spacing, record.originWidth, record.lineWidth, record.hatchFilter]
         try RenderingError.require(
-            record.step.isFinite && record.step >= 0 && !record.burnStops.isNaN && record.saturation.isFinite && record.dim.isFinite && record.lineWidth.isFinite && record.lineWidth >= 0
-                && record.zeroWidth.isFinite && record.zeroWidth >= 0 && (0...1).contains(record.lineOpacity.x) && (0...1).contains(record.lineOpacity.y)
-                && hatches(record.hatchGeometry, pitch: record.hatchPitch) && (0...1).contains(record.burnOpacity) && record.referenceLight.isFinite && record.referenceLight > 0, .parameters)
-        let tables: [(WritableKeyPath<ContoursParameters, TextureTableHandle>, (any MTLTexture)?)] = [(\.light, light), (\.above, above.texture), (\.below, below.texture), (\.burn, burn.texture)]
-        return Self(calling: "contours", ImageRecord(record, attaching: tables), alpha: (.premultiplied, .premultiplied))
-    }
-
-    public static func isolation(_ record: IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable? = nil) throws(RenderingError) -> Self {
-        try RenderingError.require(
-            record.saturation.isFinite && record.dim.isFinite && record.lineWidth.isFinite && record.lineWidth >= 0 && (0...1).contains(record.outlineOpacity)
-                && hatches(record.hatchGeometry, pitch: record.hatchPitch) && (0...1).contains(record.hatchOpacity) && (record.hatchOpacity == 0 || hatch != nil) && record.boundary.isFinite,
-            .parameters)
-        let tables: [(WritableKeyPath<IsolationParameters, TextureTableHandle>, (any MTLTexture)?)] = [(\.mask, mask), (\.outline, outline.texture), (\.hatch, hatch?.texture)]
-        return Self(calling: "isolation", ImageRecord(record, attaching: tables), alpha: (.premultiplied, .premultiplied))
-    }
-
-    private static func hatches(_ geometry: HatchGeometry, pitch: Float) -> Bool {
-        pitch.isFinite && pitch >= 0 && geometry.turn.isFinite && geometry.phase.isFinite && (0...1).contains(geometry.duty) && geometry.filterWidth >= 0
+            shares.allSatisfy { (0...1).contains($0) } && measures.allSatisfy { $0.isFinite && $0 >= 0 } && record.saturation.isFinite && record.dim.isFinite && !record.origin.isNaN
+                && !record.keptFrom.isNaN && !record.hatchedFrom.isNaN && record.hatchPhase.isFinite && record.hatchWave.x.isFinite && record.hatchWave.y.isFinite
+                && (record.aboveOpacity == 0 || above != nil) && (record.belowOpacity == 0 || below != nil) && (record.hatchOpacity == 0 || hatch != nil), .parameters)
+        return Self(record, attaching: [(\.field, field), (\.above, above?.texture), (\.below, below?.texture), (\.hatch, hatch?.texture)])
     }
 }
 
@@ -332,19 +358,53 @@ extension HableToneCurveParameters: ColorRecord { public static let function = "
 
 extension EETFParameters: ColorRecord { public static let function = "eetf" }
 
-extension FilmParameters: ColorRecord { public static let function = "film" }
+extension PeakToneCurveParameters: ColorRecord { public static let function = "tone_curve_peak" }
 
-extension UniformQuantizationParameters: ColorRecord { public static let function = "uniform_rounding" }
+extension NightSightParameters: ColorRecord { public static let function = "night_sight" }
 
-extension FlickerGain: ColorRecord { public static let function = "flicker_gain" }
-
-extension VideoNoiseParameters: ColorRecord { public static let function = "video_noise" }
-
-extension VideoRasterParameters: ColorRecord { public static let function = "raster" }
+extension QuantizationParameters: ColorRecord { public static let function = "quantized" }
 
 extension EdgeLumaParameters: ColorRecord { public static let function = "edge_source_luma" }
 
 extension WorldPositionParameters: ColorRecord { public static let function = "world_position" }
+
+extension DefocusRadius: ColorRecord { public static let function = "defocus_radius" }
+
+extension FlickerGain: ColorRecord { public static let function = "flicker_gain" }
+
+extension FilmParameters: ColorRecord { public static let function = "film" }
+
+// --- [PREMULTIPLIED]
+
+extension ChromaKeyParameters: ColorRecord {
+    public static let function = "chroma_key"
+    public static let alpha = ImageColorProgram.Alpha.premultiplied
+}
+
+extension ThresholdMatteParameters: ColorRecord {
+    public static let function = "threshold_matte"
+    public static let alpha = ImageColorProgram.Alpha.premultiplied
+}
+
+extension ColorFillParameters: ColorRecord {
+    public static let function = "color_fill"
+    public static let alpha = ImageColorProgram.Alpha.premultiplied
+}
+
+extension OverlayParameters: ColorRecord {
+    public static let function = "overlay"
+    public static let alpha = ImageColorProgram.Alpha.premultiplied
+}
+
+extension CloudLayer: ColorRecord {
+    public static let function = "cloud"
+    public static let alpha = ImageColorProgram.Alpha.premultiplied
+}
+
+extension LensVignette: ColorRecord {
+    public static let function = "lens_vignette"
+    public static let alpha = ImageColorProgram.Alpha.premultiplied
+}
 
 extension BrightPassParameters: ColorRecord {
     public static let function = "bright_pass"
@@ -356,12 +416,12 @@ extension PhotonNoiseParameters: ColorRecord {
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension GrainParameters: ColorRecord {
-    public static let function = "grain"
+extension PictureGrain: ColorRecord {
+    public static let function = "picture_grain"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension FilmDamageMarks: ColorRecord {
-    public static let function = "damage_marks"
+extension FilmBurn: ColorRecord {
+    public static let function = "picture_burn"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }

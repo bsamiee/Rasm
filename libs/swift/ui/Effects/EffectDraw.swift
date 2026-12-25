@@ -74,7 +74,7 @@ public struct EffectDraw: Sendable {
     private let colors: [SIMD4<Float>]
     private let images: [Image]
     private let reach: CGSize
-    private let limit: (record: LimitRecord, image: Image?)?
+    private let limit: (record: LimitUniforms, image: Image?)?
 
     public init(
         _ name: String, in library: ShaderLibrary, usage: Shader.UsageType, record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image] = [],
@@ -92,7 +92,7 @@ public struct EffectDraw: Sendable {
 
     internal init(_ function: some EffectFunction, bytes: Data) { self.init(library: EffectLibrary.shaderLibrary, function: function, record: bytes, colors: [], images: [], reach: .zero, limit: nil) }
 
-    private init(library: ShaderLibrary, function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize, limit: (record: LimitRecord, image: Image?)?) {
+    private init(library: ShaderLibrary, function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize, limit: (record: LimitUniforms, image: Image?)?) {
         self.library = library
         self.function = function
         self.record = record
@@ -109,24 +109,17 @@ public struct EffectDraw: Sendable {
 
     private var shareImage: Bool { images.dropFirst().allSatisfy { $0 == images.first } }
 
-    internal func limited(by limit: EffectLimit, at time: Double, in size: CGSize, raster: CoverageRasterRecord = CoverageRasterRecord()) -> Self {
-        Self(
-            library: library, function: function, record: record, colors: colors, images: images, reach: reach, limit: (limit.record(at: time, raster: raster), limit.coverage.picture(in: size)?.image)
-        )
+    internal func limited(by limit: EffectLimit, at time: Double, in size: CGSize, fit: Coverage.ImageFit? = nil) -> Self {
+        Self(library: library, function: function, record: record, colors: colors, images: images, reach: reach, limit: (limit.record(at: time, fit: fit), limit.coverage.picture(in: size)?.image))
     }
 
     // --- [DRAWING]
 
     internal var shader: Shader {
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
-        let stitched: (name: String, limit: [Shader.Argument]) =
-            switch limit {
-            case let limit?: ("limited_\(function.name)", [.data(Data(elements: [limit.record]))])
-            case nil: (function.name, [])
-            }
         var shader = Shader(
-            function: ShaderFunction(library: library, name: stitched.name),
-            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank)] + stitched.limit)
+            function: ShaderFunction(library: library, name: function.name),
+            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank), .data(Data(elements: [limit?.record ?? Self.whole]))])
         shader.dithersColor = function.dithersColor
         return shader
     }
@@ -152,7 +145,7 @@ public struct EffectDraw: Sendable {
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source])
         try RenderingError.require((images.isEmpty || texture != nil) && (limit?.image == nil || coverage != nil) && shareImage, .requiredInput)
-        let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: record.count)
+        let frame = EffectFrame(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let pass = EffectLibrary.pass(
             "image_\(function.name)", textures: [destination, source, texture, coverage],
@@ -171,7 +164,7 @@ extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self 
 
 extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }
 
-extension EffectFrameRecord {
+extension EffectFrame {
     internal init(_ context: EffectContext, in format: MTLPixelFormat, size: Int) {
         self.init(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: format).displayEncoding, size: Int32(size))
     }

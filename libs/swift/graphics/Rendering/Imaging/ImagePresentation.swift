@@ -12,11 +12,13 @@ internal import simd
         public var source: PixelEncoding
         public var destination: PixelEncoding
         public var highlights: HighlightMapping?
+        public var frame: UInt32
 
-        public init(from source: PixelEncoding, to destination: PixelEncoding, highlights: HighlightMapping? = nil) {
+        public init(from source: PixelEncoding, to destination: PixelEncoding, highlights: HighlightMapping? = nil, frame: UInt32 = 0) {
             self.source = source
             self.destination = destination
             self.highlights = highlights
+            self.frame = frame
         }
 
         fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor {
@@ -31,11 +33,18 @@ internal import simd
                 }
             try RenderingError.require(highlights == nil || allowed.contains(peaks.destination) && (peaks.source == 0 || allowed.contains(peaks.source)), .headroom(allowed))
             let peak = peaks.source == 0 || peaks.source > peaks.destination ? peaks.destination : 0
-            return PresentationColor(source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak)
+            let levels: Float =
+                switch target.pixelFormat {
+                case .rgba8Unorm, .bgra8Unorm: 255
+                case .rgb10a2Unorm, .bgr10a2Unorm: 1023
+                default: 0
+                }
+            return PresentationColor(
+                source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak, levels: levels, frame: frame)
         }
     }
 
-    public static let maximumPlanes = 64
+    public static let maximumPlanes = Int(present_most_sections)
 
     public var opacity: Float = 1
     public var flipped: Bool = false
@@ -49,11 +58,11 @@ internal import simd
         let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
         try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
         let (vertex, count) = corners == nil ? ("present_vertex", 3) : ("present_placed_vertex", 6)
-        let bindings = Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }])
+        let bindings = Pass.bindings([source], buffers: [.value(try uniforms(for: source, color: conversion))])
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: vertex, fragment: conversion == nil ? "present_fragment" : "present_color_fragment", library: .rendering, blendModes: [blend]),
+                    .functions(vertex: vertex, fragment: "present_fragment", library: .rendering, blendModes: [blend]),
                     .primitives(.triangle, vertexCount: count), vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
             }
         ]
@@ -80,26 +89,24 @@ internal import simd
         record.columns = grid.columns
         record.rows = grid.rows
         record.worn = depth == nil ? 0 : 1
-        record.presentation = try uniforms(for: source)
-        let fragment = "present_projected_\(cuts.isEmpty ? "" : "clipped_")\(conversion == nil ? "fragment" : "color_fragment")"
-        let fragmentBindings = Pass.bindings([source], buffers: [nil, conversion.map { .value($0) }]).merging(cuts) { _, cut in cut }
+        record.presentation = try uniforms(for: source, color: conversion, sections: cuts.count)
+        let fragmentBindings = Pass.bindings([source], buffers: [.value(record.presentation), cuts.isEmpty ? nil : .array(cuts)])
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: "present_projected_vertex", fragment: fragment, library: .rendering, blendModes: [blend]),
-                    .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings,
-                    sharedBindings: [.buffer(0): .value(record)])
+                    .functions(vertex: "present_projected_vertex", fragment: cuts.isEmpty ? "present_fragment" : "present_sectioned_fragment", library: .rendering, blendModes: [blend]),
+                    .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]), fragmentBindings: fragmentBindings)
             }
         ]
     }
 
-    private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: PackedFloat4x4) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
+    private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: PackedFloat4x4) throws(RenderingError) -> [SIMD4<Float>] {
         try RenderingError.require(planes.count <= maximumPlanes, .capacity(planes.count, limit: maximumPlanes))
         let (x, y, z, w) = worldToClip.rows
         let fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
         let clipped = planes.map { plane in SIMD4<Float>(fromWorld * SIMD4<Double>(plane)) }
         try RenderingError.require(clipped.allSatisfy { plane in plane.indices.allSatisfy { plane[$0].isFinite } }, .parameters)
-        return clipped.isEmpty ? [:] : [.buffer(2): .array(clipped), .buffer(3): .value(UInt32(clipped.count))]
+        return clipped
     }
 
     private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor? {
@@ -114,13 +121,15 @@ internal import simd
         }
     }
 
-    private func uniforms(for source: any MTLTexture) throws(RenderingError) -> PresentationUniforms {
+    private func uniforms(for source: any MTLTexture, color: PresentationColor?, sections: Int = 0) throws(RenderingError) -> PresentationUniforms {
         let plane = halfPlane ?? HalfPlane()
         try RenderingError.require(
             (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
                 && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
         let filterable = source.device.supports32BitFloatFiltering || ![.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
-        return PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, halfPlane: plane, clip: clip)
+        return PresentationUniforms(
+            opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, sections: UInt32(sections), halfPlane: plane, clip: clip,
+            color: color ?? PresentationColor())
     }
 
     public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
@@ -134,15 +143,17 @@ internal import simd
 }
 
 public enum ImageGuide: Sendable {
-    case depth(metersPerUnit: Float)
+    case depth(DepthCoding)
     case normals
+
+    public static func depth(metersPerUnit scale: Float) -> Self { .depth(DepthCoding(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         switch self {
-        case .depth(let meters):
-            try RenderingError.require(meters.isFinite && meters > 0, .parameters)
-            return [ImageGPU.kernel("depth_meters", into: target, reading: [source], buffers: [.value(DepthMeters(meters: meters))])]
+        case .depth(let coding):
+            try RenderingError.require(coding.scale.isFinite && coding.scale != 0 && coding.offset.isFinite && !coding.empty.isNaN, .parameters)
+            return [ImageGPU.kernel("depth_meters", into: target, reading: [source], buffers: [.value(coding)])]
         case .normals: return [ImageGPU.kernel("unit_normals", into: target, reading: [source])]
         }
     }
@@ -162,6 +173,6 @@ public enum ImageGuide: Sendable {
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let samples = highlights.flatMap { light in [SIMD4(light.center.x, light.center.y, light.sharpness, light.intensity), SIMD4(light.color.x, light.color.y, light.color.z, 0)] } + [.zero]
         let table = try ImageGPU.table(samples, on: target.device, rowWidth: samples.count)
-        return [ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient), ImageGPU.origin])]
+        return [ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient)])]
     }
 }

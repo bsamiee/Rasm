@@ -540,7 +540,7 @@ extension ParticleSystem {
         try EffectLibrary.encode([EffectLibrary.pass(Self.functions.points, buffers: [.buffer(particles), .buffer(points)], grid: grid)], into: &graph)
         let cells = try SpatialCellIndex.encode(points: points, count: count, cellSize: cellSize, size: size, into: &graph, session: session)
         try EffectLibrary.encode([EffectLibrary.pass(Self.functions.neighbors, buffers: [.buffer(particles), .buffer(cells.indices), .buffer(neighbors)], grid: grid)], into: &graph)
-        let record = ParticleFlockRecord(
+        let record = ParticleFlock(
             radius: flock.radius, separation: flock.separation, alignment: flock.alignment, cohesion: flock.cohesion, grid: size, cellSize: cellSize, softening: 1 / (side * side))
         return [.value(record), .buffer(neighbors), .buffer(cells.offsets)]
     }

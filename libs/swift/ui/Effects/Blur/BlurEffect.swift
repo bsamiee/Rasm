@@ -8,17 +8,15 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum BlurFunction: String, EffectFunction {
-    case gaussian = "gaussian_blur"
     case kawase = "kawase_blur"
     case field = "field_blur"
     case backdrop = "backdrop_blur"
     case directional = "directional_blur"
-    case spectral = "spectral_blur"
 
     var usage: Shader.UsageType { .layerEffect }
 }
 
-public protocol SurfaceBlurEffect: DrawnEffect { func recipe(context: EffectContext, budget: EffectBudget) throws(RenderingError) -> BlurEffect.Recipe }
+public protocol SurfaceBlurEffect: DrawnEffect { func recipe(in size: CGSize, context: EffectContext, budget: EffectBudget) throws(RenderingError) -> BlurEffect.Recipe }
 
 public enum BlurEffect: Sendable {
     public enum GaussianAxis: CaseIterable, Sendable {
@@ -57,11 +55,11 @@ public enum BlurEffect: Sendable {
         public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let reach = BlurEffect.reach(radius)
             let octaves = 1 + log2(max(1, reach / Float(context.pixelLength))).rounded(.up)
-            let record = KawaseBlurRecord(radius: reach, stages: min(Float(count(in: budget)), octaves), karis: applyKarisFilter ? 1 : 0, edge: edge)
+            let record = KawaseBlur(radius: reach, stages: min(Float(count(in: budget)), octaves), karis: applyKarisFilter ? 1 : 0, edge: edge)
             return EffectDraw(BlurFunction.kawase, record, reach: .square(record.radius))
         }
 
-        public func recipe(context _: EffectContext, budget: EffectBudget) -> Recipe {
+        public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> Recipe {
             let reach = BlurEffect.reach(radius)
             return Recipe(passes: reach < 0.25 ? .copy : .kawase(radius: reach, passes: count(in: budget), karis: applyKarisFilter), scalars: [reach], edge: edge)
         }
@@ -74,48 +72,47 @@ public enum BlurEffect: Sendable {
         public var edge: BlurEdge = .transparent
 
         public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-            let axes = systemSigma(in: budget) == nil ? axis.spatialOrder : [axis]
+            let axes = systemSigma == nil ? axis.spatialOrder : [axis]
             return axes.map { axis in .inline { size in with { blur in blur.axis = axis }.inlinePass(in: size, context: context, budget: budget) } }
         }
 
         public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-            systemSigma(in: budget).map { sigma in .gaussianBlur(radius: sigma) } ?? draw(in: size, context: context, budget: budget).inline
+            systemSigma.map { sigma in .gaussianBlur(radius: sigma) } ?? draw(in: size, context: context, budget: budget).inline
         }
 
-        private func systemSigma(in budget: EffectBudget) -> CGFloat? {
-            let record = record(along: axis, budget: budget)
-            return axis == .both && edge == .transparent && record.radius >= 2 * record.sigma ? CGFloat(record.sigma) : nil
-        }
+        private var deviation: Float { Float(max(0.1, sigma ?? max(radius * 0.42, 0.5))) }
 
-        private func record(along axis: GaussianAxis, budget: EffectBudget) -> GaussianBlurRecord {
-            GaussianBlurRecord(
-                direction: SIMD2(axis.direction), radius: BlurEffect.reach(radius), sigma: Float(max(0.1, sigma ?? max(radius * 0.42, 0.5))), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+        private var systemSigma: CGFloat? { axis == .both && edge == .transparent && BlurEffect.reach(radius) >= 2 * deviation ? CGFloat(deviation) : nil }
+
+        private func record(along axis: GaussianAxis, budget: EffectBudget) -> FieldBlur {
+            let reach = BlurEffect.reach(radius)
+            return FieldBlur(
+                radius: Varying(Double(reach)).record(at: 0), direction: SIMD2(axis.direction), deviation: deviation / max(reach, .leastNormalMagnitude), taps: Float(max(1, budget.maxBlurTaps)),
+                edge: edge)
         }
 
         public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = record(along: axis, budget: budget)
-            return EffectDraw(BlurFunction.gaussian, record, reach: axis.reach(record.radius))
+            return EffectDraw(BlurFunction.field, record, reach: axis.reach(record.radius.value))
         }
 
-        public func recipe(context: EffectContext, budget: EffectBudget) -> Recipe {
+        public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> Recipe {
             let records = axis.spatialOrder.map { axis in record(along: axis, budget: budget) }
             let reach = BlurEffect.reach(radius)
             let passes: Recipe.Passes =
                 switch records.first {
                 case _ where reach < 0.25: .copy
-                case let gaussian? where axis == .both && reach > 2 * gaussian.taps * Float(context.pixelLength):
-                    .single(
-                        .init(.field, FieldBlurRecord(radius: Varying(Double(2 * gaussian.sigma)).record(at: context.time), direction: .zero, taps: gaussian.taps, edge: gaussian.edge)),
-                        support: gaussian.sigma)
-                default: .gaussian(records)
+                case _ where axis == .both: .single(.init(.field, record(along: .both, budget: budget)), support: deviation)
+                default: .axes(records)
                 }
-            return Recipe(passes: passes, scalars: [reach] + records.map(\.sigma))
+            return Recipe(passes: passes, scalars: [reach, deviation])
         }
     }
 
     @MemberwiseInit(.public) public struct Progressive: SurfaceBlurEffect {
         public var radius: Varying
         public var edge: BlurEdge = .normalize
+        public var deviation: CGFloat = 0.5
 
         public var drivers: EffectDriver { radius.follows?.drivers ?? [] }
 
@@ -126,8 +123,8 @@ public enum BlurEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw { draw(along: .both, in: size, context: context, budget: budget) }
 
-        private func record(along axis: GaussianAxis, context: EffectContext, budget: EffectBudget) -> FieldBlurRecord {
-            FieldBlurRecord(radius: radius.record(at: context.time), direction: SIMD2(axis.direction), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+        private func record(along axis: GaussianAxis, context: EffectContext, budget: EffectBudget) -> FieldBlur {
+            FieldBlur(radius: radius.record(at: context.time), direction: SIMD2(axis.direction), deviation: Float(min(max(deviation, 0.01), 1)), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
         }
 
         private func draw(along axis: GaussianAxis, in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
@@ -135,12 +132,12 @@ public enum BlurEffect: Sendable {
             return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture(in: size)?.image], reach: axis.reach(abs(record.radius.value)))
         }
 
-        public func recipe(context: EffectContext, budget: EffectBudget) -> Recipe {
+        public func recipe(in _: CGSize, context: EffectContext, budget: EffectBudget) -> Recipe {
             let record = record(along: .both, context: context, budget: budget)
             let (reach, coverage) = (abs(record.radius.value), record.radius.coverage)
             return Recipe(
-                passes: reach < 0.25 ? .copy : .single(.init(.field, record), support: reach * 0.5),
-                scalars: [reach, record.radius.least, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather],
+                passes: reach < 0.25 ? .copy : .single(.init(.field, record), support: reach * record.deviation),
+                scalars: [reach, record.radius.least, record.deviation, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather],
                 field: reach >= 0.25 && radius.follows?.readsPicture == true ? .required : .optional, fit: radius.follows?.picture(in: CGSize(width: 1, height: 1))?.fit)
         }
     }
@@ -156,8 +153,8 @@ public enum BlurEffect: Sendable {
         public var degradesOnReduceTransparency: Bool { true }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func record(radius: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
-            BackdropBlurRecord(
+        private func record(radius: CGFloat, budget: EffectBudget) -> BackdropBlur {
+            BackdropBlur(
                 radius: BlurEffect.reach(radius), saturation: saturation.isFinite ? Float(max(0, saturation)) : 1, brightness: brightness.isFinite ? Float(max(0, brightness)) : 1,
                 falloff: Float(min(max(falloff, 0.1), 1)), taps: Float(max(1, budget.maxBlurTaps)))
         }
@@ -169,7 +166,7 @@ public enum BlurEffect: Sendable {
             return EffectDraw(BlurFunction.backdrop, record, colors: [wash(in: context)], reach: .square(record.radius))
         }
 
-        public func recipe(context: EffectContext, budget: EffectBudget) -> Recipe {
+        public func recipe(in _: CGSize, context: EffectContext, budget: EffectBudget) -> Recipe {
             let record = record(radius: radius, budget: budget)
             let color = EffectContext.convertLinearDisplayP3(wash(in: context), to: .extendedLinearSRGB)
             let neutral = record.radius < 0.25 && record.saturation == 1 && record.brightness == 1 && color.w == 0
@@ -180,50 +177,38 @@ public enum BlurEffect: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Directional: SurfaceBlurEffect {
-        public var mode: Smear = .zoom
-        public var strength: CGFloat = 18
+        public var travel: CGFloat = 0
         public var angle: Angle = .zero
+        public var zoom: CGFloat = 18
+        public var spin: CGFloat = 0
         public var center: UnitPoint = .center
+        public var order: CGFloat = 1
+        public var roundness: CGFloat = 1
         public var taper: CGFloat = 0
+        public var dispersion: CGFloat = 0
         public var edge: BlurEdge = .clamp
 
-        private func record(in budget: EffectBudget) -> DirectionalBlurRecord {
-            DirectionalBlurRecord(
-                center: SIMD2(Float(center.x), Float(center.y)), radius: BlurEffect.reach(strength), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode,
+        private func record(in budget: EffectBudget) -> DirectionalBlur {
+            DirectionalBlur(
+                travel: BlurEffect.signed(travel) * angle.direction, center: SIMD2(Float(center.x), Float(center.y)), zoom: BlurEffect.signed(zoom), spin: BlurEffect.signed(spin),
+                order: Float(min(max(order, 0), 8)), roundness: Float(min(max(roundness, 0), 1)), taper: Float(min(max(taper, 0), 1)), dispersion: Float(min(max(dispersion, 0), 1)),
                 taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
         }
 
         public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = record(in: budget)
-            let reach = mode == .straight ? CGPoint(x: abs(cos(angle.radians)), y: abs(sin(angle.radians))) : CGPoint(x: 1, y: 1)
-            return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(record.radius) * reach.x, height: CGFloat(record.radius) * reach.y))
+            let turned = hypot(record.zoom, record.spin)
+            return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x) + turned), height: CGFloat(abs(record.travel.y) + turned)))
         }
 
-        public func recipe(context _: EffectContext, budget: EffectBudget) -> Recipe {
+        public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> Recipe {
             let record = record(in: budget)
-            return Recipe(passes: record.radius < 0.25 ? .copy : .single(.init(.directional, record)), scalars: [record.radius, record.center.x, record.center.y, record.angle, record.taper])
+            let longest = max(abs(record.travel.x), abs(record.travel.y)) + hypot(record.zoom, record.spin)
+            return Recipe(passes: longest < 0.1 ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y, record.zoom, record.spin, record.center.x, record.center.y])
         }
     }
 
-    @MemberwiseInit(.public) public struct SpectralRainbow: SurfaceBlurEffect {
-        public var spread: CGFloat = 10
-        public var angle: Angle = .zero
-        public var edge: BlurEdge = .clamp
-
-        private func record(in budget: EffectBudget) -> SpectralBlurRecord {
-            SpectralBlurRecord(axis: BlurEffect.reach(spread) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
-        }
-
-        public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
-            let record = record(in: budget)
-            return EffectDraw(BlurFunction.spectral, record, reach: CGSize(width: CGFloat(abs(record.axis.x)), height: CGFloat(abs(record.axis.y))))
-        }
-
-        public func recipe(context _: EffectContext, budget: EffectBudget) -> Recipe {
-            let record = record(in: budget)
-            return Recipe(passes: BlurEffect.reach(spread) < 0.1 ? .copy : .single(.init(.spectral, record)), scalars: [record.axis.x, record.axis.y])
-        }
-    }
+    fileprivate static func signed(_ length: CGFloat) -> Float { Float(length).isFinite ? Float(length) : 0 }
 
     fileprivate static func reach(_ radius: CGFloat) -> Float { Float(radius).isFinite ? max(0, Float(radius)) : 0 }
 }
@@ -240,5 +225,7 @@ extension SurfaceEffect where Self == BlurEffect.Backdrop {
     public static var backdrop: Self { Self() }
     public static func backdrop(radius: CGFloat) -> Self { Self(radius: radius) }
 }
-extension SurfaceEffect where Self == BlurEffect.Directional { public static var directional: Self { Self() } }
-extension SurfaceEffect where Self == BlurEffect.SpectralRainbow { public static var spectralRainbow: Self { Self() } }
+extension SurfaceEffect where Self == BlurEffect.Directional {
+    public static var directional: Self { Self() }
+    public static var spectralRainbow: Self { Self(travel: 10, zoom: 0, dispersion: 1) }
+}

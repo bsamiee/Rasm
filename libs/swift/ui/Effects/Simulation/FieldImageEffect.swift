@@ -131,7 +131,7 @@ public enum FieldImageEffect: ComputeEffect {
         let ink = EffectContext.convertLinearDisplayP3(context.resolveColor(color, fallback: \.accent), to: destinationSpace)
         let premultiplied = SIMD4(ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w)
         let outline = record(at: context.time, range: 0)
-        let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: MemoryLayout<AlphaOutlineRecord>.size)
+        let frame = EffectFrame(context, in: destination.pixelFormat, size: MemoryLayout<AlphaOutlineUniforms>.size)
         try RenderingError.require(frame.pixel > 0 && frame.pixel.isFinite, .parameters)
         let reach = min(outline.reach, 0.5 * (1 + abs(outline.alignment)) * outline.width.value)
         let texels = Int(ceil(min(Float(max(source.width, source.height)), reach / frame.pixel + 1)))
@@ -147,13 +147,13 @@ public enum FieldImageEffect: ComputeEffect {
             Float(width.value).isFinite && width.value >= 0 && width.least.isFinite && Float(maxDistance).isFinite && maxDistance >= 0 && (0...1).contains(alphaThreshold), .parameters)
     }
 
-    private func record(at time: Double, range: Float) -> AlphaOutlineRecord {
+    private func record(at time: Double, range: Float) -> AlphaOutlineUniforms {
         let alignment: Float =
             switch position {
             case .inside: -1
             case .center: 0
             case .outside: 1
             }
-        return AlphaOutlineRecord(width: width.record(at: time), reach: Float(maxDistance), alignment: alignment, range: range)
+        return AlphaOutlineUniforms(width: width.record(at: time), reach: Float(maxDistance), alignment: alignment, range: range)
     }
 }

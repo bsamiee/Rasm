@@ -31,7 +31,7 @@ public import simd
     public var wind: SIMD3<Float> = .zero
     public var gusts: Gusts = Gusts()
     public var cover: Coverage = .whole
-    public var bladesPerPatch: Int = GroundCoverRecord.bladeCapacity
+    public var bladesPerPatch: Int = GroundCoverUniforms.bladeCapacity
     public var seed: UInt32 = 0
     public var clumpSize: Float = 0.4
     public var clustering: Float = 1
@@ -67,7 +67,7 @@ public import simd
         }
     }
 
-    private func growth(clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double) throws(RenderingError) -> (record: GroundCoverRecord, species: [GroundCoverSpeciesRecord]) {
+    private func growth(clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double) throws(RenderingError) -> (record: GroundCoverUniforms, species: [GroundCoverSpecies]) {
         let weighted = species.filter { $0.weight > 0 }
         let weights = Array(weighted.map { Double($0.weight) }.reductions(0, +).dropFirst())
         let wavelength = gusts.wavelength ?? max(clumpSize, species.lazy.map(\.height.upperBound).max() ?? 0)
@@ -80,13 +80,13 @@ public import simd
         ].allSatisfy(\.isFinite)
         let positive = [worldBoundsXZ.z, worldBoundsXZ.w, lodDistance, wavelength, distantWidth].allSatisfy { $0 > 0 } && clumpSize >= 0
         let shares = [swayFloor, farThinning, terrainAlignment, clustering, taper.x].allSatisfy { 0...1 ~= $0 } && 0...taper.x ~= taper.y
-        let isPlanted = !weighted.isEmpty && species.allSatisfy(\.isValid) && patches.x > 0 && patches.y > 0 && 1...GroundCoverRecord.bladeCapacity ~= bladesPerPatch && !cover.readsPicture
+        let isPlanted = !weighted.isEmpty && species.allSatisfy(\.isValid) && patches.x > 0 && patches.y > 0 && 1...GroundCoverUniforms.bladeCapacity ~= bladesPerPatch && !cover.readsPicture
         try RenderingError.require(finite && positive && shares && isPlanted, .parameters)
         let total = weights.last ?? 1
         let traits = zip(weighted, weights).map { item, cumulative in item.record(cumulativeWeight: Float(cumulative / total)) }
         let aspect = Double(worldBoundsXZ.w) * Double(patches.x) / (Double(worldBoundsXZ.z) * Double(patches.y))
         let rows = Int(min(Double(bladesPerPatch), max(1, (Double(bladesPerPatch) * aspect).squareRoot().rounded())))
-        let record = GroundCoverRecord(
+        let record = GroundCoverUniforms(
             cover: cover.record(at: moment), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: wind, gustOrigin: origin, patches: patches,
             blades: UInt32(bladesPerPatch), species: UInt32(traits.count), rows: UInt32(rows), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning, gustWavelength: wavelength,
             gustPhase: phase, terrainAlignment: terrainAlignment, taper: taper, clustering: clustering, distantWidth: distantWidth)
@@ -103,8 +103,8 @@ extension GroundCover.Species {
         return scalars.allSatisfy(\.isFinite) && height.lowerBound > 0 && halfWidth > 0 && weight >= 0 && colors.allSatisfy { color in color.x.isFinite && color.y.isFinite && color.z.isFinite }
     }
 
-    fileprivate func record(cumulativeWeight: Float) -> GroundCoverSpeciesRecord {
-        GroundCoverSpeciesRecord(
+    fileprivate func record(cumulativeWeight: Float) -> GroundCoverSpecies {
+        GroundCoverSpecies(
             height: SIMD2(height.lowerBound, height.upperBound), halfWidth: halfWidth, flexibility: flexibility, tint: SIMD4(color, 1), root: rootColor.map { SIMD4($0, 1) } ?? .zero,
             tip: tipColor.map { SIMD4($0, 1) } ?? .zero, cumulativeWeight: cumulativeWeight)
     }

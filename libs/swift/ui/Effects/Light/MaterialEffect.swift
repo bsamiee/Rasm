@@ -85,7 +85,7 @@ public import simd
         let textures = [source] + geometry
         try output.requireExtent(of: textures.compactMap(\.self))
         let material = material(scale: metersPerPoint, illuminated: channels == .lit, hasSource: source != nil, context: context)
-        let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
+        let buffers: [Pass.Argument] = [.value(EffectFrame(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
         let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(material.function.name)")
     }

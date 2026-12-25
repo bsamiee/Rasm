@@ -132,8 +132,8 @@ public enum SurfaceFinishEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint, light.color) }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let scatter = stars?.record(at: context.time) ?? ScatterRecord()
-            let record = FoilRecord(
+            let scatter = stars?.record(at: context.time) ?? ScatterUniforms()
+            let record = Foil(
                 stars: scatter, light: light.bearing(), shape: relief.shape, center: orientation.resolve(context), hue: SIMD2(hueRange.lowerBound, hueRange.upperBound - hueRange.lowerBound),
                 scale: Float(max(0.25, scale)), intensity: Float(min(max(intensity, 0), 1)), phase: turn(Double(phaseShift) + phaseCyclesPerSecond * context.time),
                 depth: patternDepth.isFinite ? patternDepth : 0, roughness: min(max(roughness, 0.02), 1), seed: seed, pattern: relief.pattern, softness: min(max(starSoftness, 0), 1),
@@ -160,7 +160,7 @@ public enum SurfaceFinishEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let scatter = flakes.record(at: context.time)
-            let record = GlitterRecord(
+            let record = Glitter(
                 flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
                 opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spikeGain: max(spikeGain, 0), spikeReach: max(spikeReach, 0), spikeAngle: Float(spikeAngle.radians))
             return EffectDraw(FinishFunction.glitter, record, colors: [light.beam(tint, in: context)], images: flakes.pictures(in: size), reach: scatter.reach(in: size))
@@ -191,7 +191,7 @@ public enum SurfaceFinishEffect: Sendable {
         public var authoredColors: Set<Color> { [tint, specularColor, light.color] }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = CoatRecord(
+            let record = Coat(
                 light: light.bearing(), center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians),
                 roughness: Float(min(max(roughness, 0.02), 1)), metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength),
                 seed: seed)
@@ -215,7 +215,7 @@ public enum SurfaceFinishEffect: Sendable {
             let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
             let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, Double(turn(context.time * abs(sweepsPerSecond) * duty)) / duty) : 0
             let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
-            let record = SweepRecord(axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
+            let record = Sweep(axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
             return EffectDraw(FinishFunction.sweep, record, colors: [context.resolveRGBA(tint ?? .white)])
         }
     }
@@ -230,7 +230,7 @@ public enum SurfaceFinishEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = GlareRecord(center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0)
+            let record = Glare(center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0)
             return EffectDraw(FinishFunction.glare, record, colors: [context.resolveRGBA(tint ?? .white)])
         }
     }
@@ -240,7 +240,7 @@ public enum SurfaceFinishEffect: Sendable {
 
 private func turn(_ value: Double) -> Float { value.isFinite ? Float(value - floor(value)) : 0 }
 
-extension ScatterRecord {
+extension ScatterUniforms {
     fileprivate func reach(in size: CGSize) -> CGSize {
         let side = Float(min(size.width, size.height))
         return .square(min(Float(max(size.width, size.height)), side * elements.spacing * exp2(Float(elements.levels))))

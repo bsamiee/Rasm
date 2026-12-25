@@ -15,9 +15,6 @@ extension BlurEffect {
                 case field = "blur_surface_field"
                 case backdrop = "blur_surface_backdrop"
                 case directional = "blur_surface_directional"
-                case spectral = "blur_surface_spectral"
-                case gaussian = "blur_surface_gaussian"
-                case karis = "blur_surface_karis"
                 case downsample = "blur_surface_downsample"
                 case upsample = "blur_surface_upsample"
             }
@@ -36,7 +33,7 @@ extension BlurEffect {
         internal enum Passes: Sendable {
             case copy
             case single(Stage, support: Float = 0)
-            case gaussian([GaussianBlurRecord])
+            case axes([FieldBlur])
             case kawase(radius: Float, passes: Int, karis: Bool)
         }
 
@@ -56,14 +53,14 @@ extension BlurEffect {
         fileprivate var isCopy: Bool {
             switch passes {
             case .copy: true
-            case .single, .gaussian, .kawase: false
+            case .single, .axes, .kawase: false
             }
         }
 
         fileprivate var support: Float {
             switch passes {
             case .single(_, let support): support
-            case .copy, .gaussian, .kawase: 0
+            case .copy, .axes, .kawase: 0
             }
         }
     }
@@ -98,7 +95,7 @@ extension BlurEffect {
     }
 
     internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, into pyramid: MipPyramid) throws(RenderingError) -> [Pass] {
-        try pyramid.passes { base in EffectLibrary.pass("blur_import_source", textures: [base, source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))]) }
+        try pyramid.passes { base in EffectLibrary.pass("blur_import_source", textures: [base, source], buffers: [.value(BlurImport(origin: origin, encoding: encoding))]) }
     }
 
     fileprivate static func filterStages(
@@ -108,13 +105,13 @@ extension BlurEffect {
         switch recipe.passes {
         case .copy: return ([.copy], [])
         case .single(let stage, _): return ([stage], [])
-        case .gaussian(let axes):
+        case .axes(let axes):
             let intermediates = try axes.dropFirst().prefix(1).map { _ throws(RenderingError) in
-                try session.resources(of: GaussianBlurRecord.self, for: (width, height, format), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.GaussianBlur.Intermediate")
+                try session.resources(of: FieldBlur.self, for: (width, height, format), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.FieldBlur.Intermediate")
                 }
             }
-            return (axes.map { axis in Recipe.Stage(.gaussian, axis) }, intermediates)
+            return (axes.map { axis in Recipe.Stage(.field, axis) }, intermediates)
         case .kawase(let radius, let passes, let karis):
             let reach = radius / pixelLength
             let stride = 1 + reach / 5
@@ -123,13 +120,13 @@ extension BlurEffect {
             let count = Int(min(floor(log2(max(1, reach))), levels, depth))
             let weighted: UInt32 = karis ? 1 : 0
             switch count {
-            case 0: return ([Recipe.Stage(.karis, BlurStageRecord(radius: radius * 0.5, karis: weighted))], [])
+            case 0: return ([Recipe.Stage(.downsample, BlurStage(radius: radius * 0.5, outer: 2, karis: weighted))], [])
             default:
-                let levels = try session.pyramid(of: BlurStageRecord.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: graph).levels
+                let levels = try session.pyramid(of: BlurStage.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: graph).levels
                 let largest = Float(1 << count)
                 let step = radius / (largest + 4 * (largest - 1))
-                let down = (0..<count).map { index in Recipe.Stage(index == 0 ? .karis : .downsample, BlurStageRecord(radius: step * Float(1 << index), karis: index == 0 ? weighted : 0)) }
-                let up = (1...count).reversed().map { index in Recipe.Stage(.upsample, BlurStageRecord(radius: step * Float(1 << index), karis: 0)) }
+                let down = (0..<count).map { index in Recipe.Stage(.downsample, BlurStage(radius: step * Float(1 << index), outer: index == 0 ? 2 : 0, karis: index == 0 ? weighted : 0)) }
+                let up = (1...count).reversed().map { index in Recipe.Stage(.upsample, BlurStage(radius: step * Float(1 << index), outer: 0, karis: 0)) }
                 return (down + up, levels + levels.dropLast().reversed())
             }
         }
@@ -156,7 +153,7 @@ extension SurfaceBlurEffect {
             }
         let crop = try texture.blurCrop(pixelExtent)
         let active = isEnabled(context: context, budget: budget)
-        let recipe = try active ? recipe(context: context, budget: budget) : BlurEffect.Recipe(passes: .copy)
+        let recipe = try active ? recipe(in: context.size(of: destination), context: context, budget: budget) : BlurEffect.Recipe(passes: .copy)
         let fits =
             switch recipe.field {
             case .refused: !active || radiusField == nil
@@ -194,15 +191,15 @@ extension SurfaceBlurEffect {
         let input = pyramid?.texture ?? texture
 
         let (stages, intermediates) = try BlurEffect.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
-        let field = try radiusField?.record(fit: recipe.fit) ?? CoverageRasterRecord()
-        let mask = try applicationMask?.record() ?? CoverageRasterRecord()
+        let field = try radiusField?.record(fit: recipe.fit) ?? BlurRaster()
+        let mask = try applicationMask?.record() ?? BlurRaster()
         let path = [input] + intermediates + [destination]
         let filtering = zip(stages, path.adjacentPairs()).enumerated().map { index, pair in
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
             let direct = final && aligned
-            let frame = SurfaceBlurRecord(
-                radiusField: field, applicationMask: final ? mask : CoverageRasterRecord(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
+            let frame = SurfaceBlur(
+                radiusField: field, applicationMask: final ? mask : BlurRaster(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
                 size: Int32(stage.record.count), pixelLength: sampleLength, maxLOD: Float(targetLevel), edge: recipe.edge, sourceEncoding: direct ? encoding : working,
                 destinationEncoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(

@@ -10,7 +10,15 @@ struct ImageRecord: Sendable {
 
     init(followedBy records: [Self] = []) { self.init((), followedBy: records) }
 
-    init<T: BitwiseCopyable>(_ parameters: T, attaching resources: [(WritableKeyPath<T, TextureTableHandle>, (any MTLTexture)?)] = [], prefixed: Bool = true, followedBy records: [Self] = []) {
+    init<T: BitwiseCopyable>(packing values: [T]) {
+        self.bytes = values.withUnsafeBytes { unsafe Array($0) }
+        self.reads = []
+    }
+
+    init<T: BitwiseCopyable>(
+        _ parameters: T, attaching resources: [(WritableKeyPath<T, TextureTableHandle>, (any MTLTexture)?)] = [], reading held: [any MTLTexture] = [], prefixed: Bool = true,
+        followedBy records: [Self] = []
+    ) {
         let alignment = MemoryLayout<ImageStepHeader>.stride
         let padding = (alignment - MemoryLayout<T>.size % alignment) % alignment
         let stride = records.reduce((prefixed ? alignment : 0) + MemoryLayout<T>.size + padding) { total, record in total + record.bytes.count }
@@ -20,36 +28,29 @@ struct ImageRecord: Sendable {
         bytes.append(contentsOf: repeatElement(0, count: padding))
         bytes.append(contentsOf: records.lazy.flatMap(\.bytes))
         self.bytes = bytes
-        reads = resources.compactMap(\.1) + records.lazy.flatMap(\.reads)
+        reads = resources.compactMap(\.1) + held + records.lazy.flatMap(\.reads)
     }
 }
 
 public struct ImageColorProgram: Sendable {
     public enum Alpha: Sendable { case premultiplied, straight }
 
-    public enum Linkage: Sendable { case stitched, table }
-
     private let pipeline: any MTLComputePipelineState
     private let reads: [any MTLTexture]
     private let buffers: [Pass.Argument?]
 
-    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil, linkage: Linkage = .stitched) async throws(RenderingError) {
+    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) async throws(RenderingError) {
         try RenderingError.require(!steps.isEmpty, .parameters)
         let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
         let inputs = Array(encoded.lazy.flatMap(\.record.reads).uniqued(on: { ObjectIdentifier($0) }))
         try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
         let functions = encoded.map(\.function)
-        let linked: (pipeline: any MTLComputePipelineState, calls: [Pass.Argument]) =
-            switch linkage {
-            case .stitched: (try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }, [])
-            case .table: try await Self.tabulate(functions, using: library)
-            }
+        pipeline = try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }
         let records = try renderer.device.buffer(copying: encoded.flatMap(\.record.bytes).span)
         let accesses = inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-        pipeline = linked.pipeline
         reads = inputs
-        buffers = [.buffer(records, accesses: accesses), ImageGPU.origin] + linked.calls
+        buffers = [.buffer(records, accesses: accesses)]
     }
 
     private static func convertingAlpha(in stages: [ImageColorStep.Stage], from input: Alpha, to output: Alpha) -> [ImageColorStep.Stage] {
@@ -77,26 +78,6 @@ public struct ImageColorProgram: Sendable {
         let graph = MTLFunctionStitchingGraph(functionName: "color_run", nodes: nodes.dropLast(), outputNode: nodes.last, attributes: [])
         return try await library.stitchedComputePipeline(
             graph: graph, functions: Array(nodes.lazy.map(\.name).uniqued()), linkedTo: "color_program", label: "Image color program", reflection: PipelineLibrary.bindingReflection)
-    }
-
-    private static func tabulate(_ functions: [String], using library: PipelineLibrary) async throws(RenderingError) -> (pipeline: any MTLComputePipelineState, calls: [Pass.Argument]) {
-        let entries = Set(functions).sorted()
-        let pipeline = try await library.pipeline(for: ComputeRequest("color_program_table", linkage: .staticFunctions(entries)))
-        let descriptor = MTLVisibleFunctionTableDescriptor()
-        descriptor.functionCount = entries.count
-        switch pipeline.makeVisibleFunctionTable(descriptor: descriptor) {
-        case let table?:
-            let handles = try entries.map { name throws(RenderingError) -> any MTLFunctionHandle in
-                switch pipeline.functionHandle(withName: name) {
-                case let handle?: handle
-                case nil: throw .functionNotFound([name])
-                }
-            }
-            table.setFunctions(handles, range: handles.indices)
-            let order = functions.map { name in UInt32(entries.partitioningIndex { $0 >= name }) }
-            return (pipeline, [.visibleFunctionTable(table), .value(UInt32(order.count)), .array(order)])
-        case nil: throw .unavailable(.visibleFunctionTable)
-        }
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {

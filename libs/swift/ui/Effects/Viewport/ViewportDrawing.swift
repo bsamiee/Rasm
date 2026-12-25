@@ -13,12 +13,12 @@ extension ViewportLineSegment {
         public var phase: Float = 0
         public var cap: DraftCap = .round
 
-        fileprivate var uniforms: DraftStrokeRecord {
+        fileprivate var uniforms: DraftStroke {
             let pattern = Array(dash.prefix(8)).map { length in length.isFinite ? max(0, length) : 0 }
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap)
+            return DraftStroke(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap)
         }
     }
 
@@ -55,7 +55,7 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
         let positions = hidden?.positions
         try target.requireExtent(of: [positions].compactMap(\.self))
         let strokes = pencil?.strokes ?? 1
-        let settings = DraftLinesRecord(
+        let settings = DraftLines(
             camera: camera.uniforms, options: SIMD4(Float(target.width), Float(target.height), Float(strokes), 0), visible: stroke.uniforms, hidden: (hidden?.stroke ?? stroke).uniforms,
             pencil: pencil?.variation ?? .zero, graphite: pencil?.graphite ?? .zero,
             visibility: SIMD4(max(0, hidden?.depthBias ?? 0), min(max(0, hidden?.fade ?? 0), 1), max(1e-7, hidden?.fadeDepth ?? 0), 0))
@@ -89,7 +89,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         let winding = try graph.texture(.viewportPlane(like: target, format: .r32Float, usage: [.renderTarget, .shaderRead], storage: .private), label: "Viewport.Winding")
         let bounds = SIMD4(Float(target.width), Float(target.height), max(0, surfaceBias), 0)
         let pattern = SIMD4(max(0, material.spacing), material.angle, max(0, material.hatchWidth), Float(min(max(0, material.cutWidth), 64)))
-        let settings = Pass.Argument.value(SectionCutRecord(camera: camera.uniforms, plane: plane.uniforms, bounds: bounds, pattern: pattern, color: material.color, ink: material.ink))
+        let settings = Pass.Argument.value(SectionCut(camera: camera.uniforms, plane: plane.uniforms, bounds: bounds, pattern: pattern, color: material.color, ink: material.ink))
         let crossings = Pass.RenderCommand.draw(
             .viewport("viewport_mesh_vertex", "viewport_section_winding", blends: [.additive]), .primitives(.triangle, vertexCount: count), vertexBindings: [.buffer(1): .buffer(buffer)],
             sharedBindings: [.buffer(0): settings])
@@ -109,7 +109,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
         let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), min(max(0, focus?.othersDensity ?? 1), 1))
-        let settings = XrayRecord(camera: camera.uniforms, style: style, selection: SIMD4(Float(bitPattern: focus?.object ?? .max), max(0, depthBias), 0, 0))
+        let settings = Xray(camera: camera.uniforms, style: style, selection: SIMD4(Float(bitPattern: focus?.object ?? .max), max(0, depthBias), 0, 0))
         let accumulate = Pass.RenderCommand.draw(
             .viewport("viewport_xray_vertex", "viewport_xray_accumulate", blends: [.additive, .additive], masks: [[], .all]), .primitives(.triangle, vertexCount: count),
             vertexBindings: [.buffer(1): .buffer(buffer)], fragmentBindings: [.texture(0): .texture(positions)], sharedBindings: [.buffer(0): .value(settings)])
@@ -127,7 +127,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
     ) throws(RenderingError) -> Pass {
         try validate(over: positions, into: target)
         let settings = Pass.Argument.value(
-            GlassLayersRecord(
+            GlassLayers(
                 camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude), tailOpacity: min(max(0, tailOpacity), 1),
                 reserved: 0))
         let fullscreen = Pass.Draw.primitives(.triangle, vertexCount: 3)

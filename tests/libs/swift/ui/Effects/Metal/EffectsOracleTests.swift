@@ -380,7 +380,7 @@ struct EffectsOracleTests {
         let field = try device.output(.rgba32, width, height)
         let offsets = try device.buffer(of: SIMD2<UInt16>.self, count: foreground.count)
         let sites = try device.buffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
-        let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
+        let edges = Edt(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
 
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
             try EffectLibrary.encode(

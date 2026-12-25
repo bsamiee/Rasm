@@ -1,5 +1,6 @@
 internal import Concurrency
 internal import CoreGraphics
+internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -95,6 +96,31 @@ public enum EffectLibrary: Sendable {
         }
         let passes = steps.enumerated().map { index, step in pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)]) }
         return (labels[0], passes, labels[passes.count % 2])
+    }
+
+    internal static func filter<Owner>(
+        _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
+        _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
+    ) throws(RenderingError) {
+        try destination.requireExtent(of: [source, image].compactMap(\.self))
+        let color = context.destination.stored(in: source.pixelFormat)
+        let target = context.destination.stored(in: destination.pixelFormat)
+        let (width, height, isEncoded, needsEncoding) = (source.width, source.height, color != color.linear, target != color.linear)
+        let linear = try session.resources(of: Owner.self, for: (width, height, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
+            let format = PixelContract.sdr.pixelFormat(for: .intermediate)
+            return (
+                input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Source") : nil,
+                output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil
+            )
+        }
+        let imported = linear.input.map { texture in
+            pass("blur_import_source", textures: [texture, source], buffers: [.value(BlurImport(origin: .zero, encoding: color.displayEncoding))])
+        }
+        let presented = linear.output.map { texture in
+            pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(target.displayEncoding)])
+        }
+        let filtering = try passes(linear.input ?? source, linear.output ?? destination, &graph)
+        try encode([imported].compactMap(\.self) + filtering + [presented].compactMap(\.self), into: &graph)
     }
 
     internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil, retiring seeds: (any MTLBuffer)? = nil) throws(RenderingError) {

@@ -51,7 +51,7 @@ internal import simd
         let motion = SIMD4(Float(Double(speed) * side * elapsed), Float(min(Double(depositRate) * elapsed, Double(maximumDeposit))), maximumDeposit, angularStep)
         let relaxation = SIMD3(exp(-decay * deltaTime), -expm1(-diffusion * deltaTime), Float(Double(diffusionRadius) * side))
         try RenderingError.require(sensing.x.isFinite && sensing.z.isFinite && motion.x.isFinite && relaxation.z.isFinite, .parameters)
-        let start = starts?.record(at: 0) ?? ScatterRecord()
+        let start = starts?.record(at: 0) ?? ScatterUniforms()
         let cache = try session.resources(of: State.self, for: (width, height, count, seed, Data(elements: [start])), in: graph) { allocator throws(RenderingError) in
             State(
                 agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),

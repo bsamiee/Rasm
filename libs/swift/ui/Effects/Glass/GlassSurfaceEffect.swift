@@ -185,7 +185,7 @@ public enum GlassEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(highlightColor) }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = GlassReliefRecord(
+            let record = GlassRelief(
                 field: (height ?? .whole).record(at: context.time), depth: Float(max(depth, 0)), smoothness: Float(max(smoothness, context.pixelLength)), bearing: Float(lightAngle.radians),
                 index: Float(max(refractiveIndex, 1)), dispersion: Float(max(dispersion, 0)), fromAlpha: height == nil ? 1 : 0)
             let ink = context.resolveColor(highlightColor, fallback: \.primaryInk, opacity: min(max(highlightOpacity, 0), 1))
@@ -214,10 +214,10 @@ extension MaterialLighting {
 
     internal func glassLighting(in context: EffectContext, overriding color: Color? = nil) -> (record: GlassLightingRecord, lights: Data) {
         let tint = color.map(context.resolveLinearSRGB)
-        let emitters = lights.compactMap { light -> FinishLightRecord? in
+        let emitters = lights.compactMap { light -> FinishLight? in
             switch light.bearing() {
             case let direction where direction.z > 0 && light.intensity.isFinite && light.intensity > 0:
-                return tint.map { tint in FinishLightRecord(direction: direction, color: SIMD4(tint.x, tint.y, tint.z, 0) * (light.intensity * tint.w)) } ?? light.record(in: context)
+                return tint.map { tint in FinishLight(direction: direction, color: SIMD4(tint.x, tint.y, tint.z, 0) * (light.intensity * tint.w)) } ?? light.record(in: context)
             default: return nil
             }
         }

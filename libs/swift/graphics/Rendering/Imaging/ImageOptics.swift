@@ -1,6 +1,5 @@
 internal import Darwin
 public import ImagingLayout
-internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
@@ -21,45 +20,28 @@ public enum ImageLightPath: Sendable {
         default:
             let columns = try ImageGPU.surface(aperture, height: 1)
             let visible = try ImageGPU.surface(columns, width: 1)
-            return (
-                visible,
-                measured + [
-                    ImageGPU.kernel("image_sum_columns", into: columns, reading: [aperture]), ImageGPU.kernel("image_pyramid", into: visible, reading: [columns], buffers: [nil, ImageGPU.origin])
-                ]
-            )
+            return (visible, measured + [ImageGPU.kernel("image_sum", into: columns, reading: [aperture]), ImageGPU.kernel("image_sum", into: visible, reading: [columns])])
         }
     }
-}
 
-@MemberwiseInit(.public) public struct ImageDiffraction: Sendable {
-    public var matching: ImageColorTable
-    public var spread: SpreadBlock
+    public static func reflections(of faces: [LensFace], on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+        try RenderingError.require(2...LensGhosts.maximumFaces ~= faces.count, .capacity(faces.count, limit: LensGhosts.maximumFaces))
+        var ghosts = LensGhosts()
+        ghosts.count = UInt32(faces.count)
+        withUnsafeMutableBytes(of: &ghosts.faces) { bytes in faces.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
+        return try reflections(of: ghosts, on: device)
+    }
 
-    public func passes(spectrum: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireDisjoint([spectrum], from: target)
-        try RenderingError.require(spectrum.textureType == .type2D && spectrum.width >= spectrum.height / 2 + 1, .parameters)
-        try RenderingError.require(
-            matching.texture.height == 1 && spread.width > 0 && spread.height > 0 && spread.left >= 0 && spread.top >= 0 && target.width <= Int(spread.width) - Int(spread.left)
-                && target.height <= Int(spread.height) - Int(spread.top), .parameters)
-        let normalization = try ImageGPU.surface(target, width: matching.count, height: 1)
-        let sections = try ImageGPU.surface(normalization, height: min(Int(spread.height), 64), format: .r32Float)
-        let record = ImageGPU.attach(DiffractionLineParameters(block: spread, matching: .init()), [(\.matching, matching.texture)])
-        let prepared = ImageGPU.kernel("diffraction_lines", into: sections, reading: [spectrum], buffers: [.value(record), ImageGPU.origin], indirectReads: [matching.texture])
-        let summed = ImageGPU.kernel("image_sum_columns", into: normalization, reading: [sections])
-        let filtered = ImageGPU.kernel("diffraction", into: target, reading: [spectrum, normalization], buffers: [.value(record), ImageGPU.origin], indirectReads: [matching.texture])
-        return [prepared, summed, filtered]
+    public static func reflections(of lens: LensGhosts, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+        let faces = Int(lens.count)
+        try RenderingError.require(2...LensGhosts.maximumFaces ~= faces, .capacity(faces, limit: LensGhosts.maximumFaces))
+        let table = try ImageGPU.texture(
+            on: device, width: LensGhosts.columns, height: faces * (faces - 1) / 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
+        return (table, [ImageGPU.kernel("lens_ghosts", into: table, buffers: [.value(lens)])])
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension IrisParameters {
-    package var maximumRadius: Float { circumradius / min(1, squeeze) }
-
-    fileprivate var isUsable: Bool { circumradius.isFinite && circumradius > 0 && squeeze.isFinite && squeeze > 0 }
-}
-
-public struct BokehLevels: Sendable {
+public struct DefocusLevels: Sendable {
     private static let widestGather: Float = 5
 
     fileprivate let colors: [any MTLTexture]
@@ -70,7 +52,7 @@ public struct BokehLevels: Sendable {
     fileprivate var finest: Int { colors.count - gathered.count }
 
     public init(
-        _ settings: BokehGatherParameters, width: Int, height: Int, isUniform: Bool = false, hasDepth: Bool = false, texture: (MTLTextureDescriptor) throws(RenderingError) -> any MTLTexture
+        _ settings: DefocusGather, width: Int, height: Int, isUniform: Bool = false, hasDepth: Bool = false, texture: (MTLTextureDescriptor) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) {
         let widest = max(1, settings.reach / Self.widestGather)
         let deepest = max(0, Int.bitWidth - min(width, height).leadingZeroBitCount - 7)
@@ -88,15 +70,39 @@ public struct BokehLevels: Sendable {
         gathered = try levels.suffix(isUniform ? 1 : 2).map { level throws(RenderingError) in try surface(level, .rgba16Float) }
     }
 
-    fileprivate func cap(at level: Int, height: Int, settings: BokehGatherParameters) -> Float {
-        let scaled = settings.cap * (Float(colors[level].height) / Float(height))
-        return level < colors.count - 1 ? min(scaled, Self.widestGather / (settings.reach / settings.cap)) : scaled
+    fileprivate func limit(at level: Int, height: Int, settings: DefocusGather) -> Float {
+        let scaled = settings.limit * (Float(colors[level].height) / Float(height))
+        return level < colors.count - 1 ? min(scaled, Self.widestGather / (settings.reach / settings.limit)) : scaled
     }
 }
 
-extension BokehGatherParameters { fileprivate var reach: Float { cap * iris.maximumRadius * channelScale.max() } }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension IrisParameters {
+    package var maximumRadius: Float { circumradius / min(1, squeeze) }
+
+    fileprivate var isUsable: Bool { circumradius.isFinite && circumradius > 0 && squeeze.isFinite && squeeze > 0 && blades <= iris_most_blades }
+}
+
+extension LensPupil { fileprivate var isUsable: Bool { iris.isUsable && axialColor.isFinite && spherical.isFinite && (0...1).contains(barrel) && swirl.isFinite } }
+
+extension DefocusGather { fileprivate var reach: Float { limit * pupil.iris.maximumRadius * channelScale.max() } }
 
 public enum ImageOptics: Sendable {
+    public static func glareSource(_ picture: any MTLTexture, into target: any MTLTexture, settings: GlareSource, coverage: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([picture] + [coverage].compactMap(\.self), target)
+        return [ImageGPU.kernel("glare_source", into: target, reading: [picture, coverage], buffers: [.value(settings)])]
+    }
+
+    public static func glareJoin(
+        _ picture: any MTLTexture, spread: any MTLTexture, into target: any MTLTexture, settings: GlareJoin, tint: SIMD4<Float> = .one, source: (any MTLTexture)? = nil,
+        green: (any MTLTexture)? = nil, blue: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([picture, spread] + [source, green, blue].compactMap(\.self), target)
+        try RenderingError.require(settings.core == 0 || source != nil, .requiredInput)
+        return [ImageGPU.kernel("glare_join", into: target, reading: [picture, spread, source, green, blue], buffers: [.value(settings), .value(tint)])]
+    }
+
     public static func bloom(
         _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1), outlierSuppressionLevels: Int = 1,
         outermostWeight: Float = 1
@@ -135,42 +141,43 @@ public enum ImageOptics: Sendable {
 
     public static func radiusMagnitudes(from signedRadii: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([signedRadii], target)
-        return [ImageGPU.kernel("bokeh_magnitude", into: target, reading: [signedRadii])]
+        return [ImageGPU.kernel("defocus_magnitude", into: target, reading: [signedRadii])]
     }
 
-    public static func bokeh(
-        _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into target: any MTLTexture, minimum: (any MTLTexture)? = nil, smoothedMagnitudes: (any MTLTexture)? = nil,
-        depth: (any MTLTexture)? = nil, signedRadii: Bool = true, levels provided: BokehLevels? = nil
+    public static func defocus(
+        _ source: any MTLTexture, radius: any MTLTexture, settings: DefocusGather, into target: any MTLTexture, minimum: (any MTLTexture)? = nil, smoothedMagnitudes: (any MTLTexture)? = nil,
+        depth: (any MTLTexture)? = nil, signedRadii: Bool = true, levels provided: DefocusLevels? = nil
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source, radius] + [smoothedMagnitudes, depth].compactMap(\.self), target)
         try RenderingError.require(
-            settings.cap.isFinite && settings.cap >= 0 && (0...1).contains(settings.catEye) && settings.swirl.isFinite && settings.highlights.isFinite && settings.highlights >= 0
-                && settings.fringe.isFinite && settings.iris.squeeze.isFinite && settings.iris.squeeze > 0 && settings.iris.circumradius.isFinite && settings.iris.circumradius > 0
+            settings.limit.isFinite && settings.limit >= 0 && settings.pupil.isUsable && settings.highlights.isFinite && settings.highlights >= 0
                 && (0..<4).allSatisfy { settings.channelScale[$0].isFinite && settings.channelScale[$0] >= 0 }, .parameters)
         let adjusted: (passes: [Pass], radius: any MTLTexture) =
             try smoothedMagnitudes.map { smoothed throws(RenderingError) in
                 let signed = try ImageGPU.surface(target, format: .r32Float)
-                return ([ImageGPU.kernel("bokeh_radii", into: signed, reading: [radius, smoothed])], signed)
+                return ([ImageGPU.kernel("defocus_limited", into: signed, reading: [radius, smoothed])], signed)
             } ?? ([], radius)
         func gather(
-            _ source: any MTLTexture, _ radius: any MTLTexture, _ depth: (any MTLTexture)?, _ settings: BokehGatherParameters, minimum: (any MTLTexture)?, into target: any MTLTexture
+            _ source: any MTLTexture, _ radius: any MTLTexture, _ depth: (any MTLTexture)?, _ settings: DefocusGather, minimum: (any MTLTexture)?, into target: any MTLTexture
         ) throws(RenderingError) -> [Pass] {
+            let side = 2 * Int(min(settings.reach, Float(DefocusGather.reachLimit)).rounded(.up)) + 1
+            try ImageGPU.requireWork(side * side, into: target)
             let nearest: (passes: [Pass], texture: any MTLTexture) =
                 switch (signedRadii, minimum) {
                 case (false, _): ([], radius)
                 case (true, let provided?): ([], provided)
-                case (true, nil): try minimumValue(in: radius)
+                case (true, nil): try nearestRadii(in: radius, reach: settings.reach)
                 }
             let reads = [source, radius, nearest.texture]
             let indirect = depth.map { [$0] } ?? []
             try ImageGPU.requireDisjoint(reads + indirect, from: target)
             let record = ImageGPU.attach(settings, [(\.depth, depth)])
-            return nearest.passes + [ImageGPU.kernel("bokeh_gather", into: target, reading: reads, buffers: [.value(record), ImageGPU.origin], indirectReads: indirect)]
+            return nearest.passes + [ImageGPU.kernel("defocus_gather", into: target, reading: reads, buffers: [.value(record)], indirectReads: indirect)]
         }
         let levels =
             switch provided {
             case let provided?: provided
-            case nil: try BokehLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil) { descriptor throws(RenderingError) in try target.device.texture(descriptor) }
+            case nil: try DefocusLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil) { descriptor throws(RenderingError) in try target.device.texture(descriptor) }
             }
         try RenderingError.require(levels.depths.count == (depth == nil ? 0 : levels.colors.count), .requiredInput)
         switch (levels.gathered.first, levels.gathered.last) {
@@ -180,35 +187,32 @@ public enum ImageOptics: Sendable {
             let depths = depth.map { [$0] + levels.depths } ?? []
             let reduced = levels.colors.indices.map { index in
                 ImageGPU.kernel(
-                    depth == nil ? "bokeh_reduce" : "bokeh_reduce_guided", into: colors[index + 1], alsoWriting: [radii[index + 1]] + depths.dropFirst(index + 1).prefix(1),
+                    depth == nil ? "defocus_reduce" : "defocus_reduce_guided", into: colors[index + 1], alsoWriting: [radii[index + 1]] + depths.dropFirst(index + 1).prefix(1),
                     reading: [colors[index], radii[index]] + depths.dropFirst(index).prefix(1))
             }
             let gathered = try levels.gathered.enumerated().map { index, result throws(RenderingError) in
                 let level = levels.finest + index
                 var scaled = settings
-                scaled.cap = levels.cap(at: level, height: target.height, settings: settings)
+                scaled.limit = levels.limit(at: level, height: target.height, settings: settings)
                 return try gather(levels.colors[level], levels.radii[level], depth == nil ? nil : levels.depths[level], scaled, minimum: nil, into: result)
             }
-            let resolved = ImageGPU.kernel("bokeh_resolve", into: target, reading: [source, adjusted.radius, fine, coarse], buffers: [.value(settings.channelScale)])
+            let resolved = ImageGPU.kernel("defocus_resolve", into: target, reading: [source, adjusted.radius, fine, coarse], buffers: [.value(settings.channelScale)])
             return adjusted.passes + reduced + gathered.flatMap(\.self) + [resolved]
         default: return try adjusted.passes + gather(source, adjusted.radius, depth, settings, minimum: minimum, into: target)
         }
     }
 
-    static func minimumValue(in source: any MTLTexture) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let side = 8
-        let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + side - 1) / side, (size.1 + side - 1) / side) }.dropFirst()
-        let levels = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(source, width: size.0, height: size.1, format: .r32Float) })
-        let dimensions = Pass.Argument.value(UInt32(side / 2))
-        let passes = zip(levels, levels.dropFirst()).map { read, write in ImageGPU.kernel("image_minimum", into: write, reading: [read], buffers: [dimensions]) }
-        return (passes, levels.last ?? source)
+    private static func nearestRadii(in radii: any MTLTexture, reach: Float) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        let level = Int(log2(reach + 1).rounded(.up))
+        let isResolved = level < ImagePyramid.slots && radii.height >> level >= 2
+        return try isResolved ? ImagePyramid.level(level, of: radii, reduction: .minimum, format: .r32Float) : ImagePyramid.least(in: radii)
     }
 
     public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireDisjoint([meter], from: target)
         try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))
         try RenderingError.require(target.width == 1 && target.height == 1, .parameters)
-        return [ImageGPU.kernel("exposure_half", into: target, reading: [meter])]
+        return [ImageGPU.kernel("present_copy", into: target, reading: [meter])]
     }
 }
 
@@ -218,13 +222,17 @@ extension FlareLayer: ImageKernel {
     public static let function = "flare_layer"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
+        let limit = Int(flare_ghost_limit)
+        try RenderingError.require(Int(ghostCount) <= limit, .capacity(Int(ghostCount), limit: limit))
         try RenderingError.require(
             barFalloff.isFinite && barFalloff >= 0 && ghostCount >= 0 && (ghostCount == 0 || (ghostSpacing.isFinite && ghostSpacing > 0)) && (0...1).contains(ghostVariation) && ghostSoftness.isFinite
-                && ghostSoftness >= 0 && starburstDensity.isFinite && starburstDensity >= 0 && (starburstGain == 0 || (starburstSharpness.isFinite && starburstSharpness > 0)) && fringe.isFinite
-                && iris.isUsable, .parameters)
+                && ghostSoftness >= 0 && starburstDensity.isFinite && starburstDensity >= 0 && (starburstGain == 0 || (starburstSharpness.isFinite && starburstSharpness >= 0)) && lens.pupil.isUsable,
+            .parameters)
     }
 
-    public func passes(spectrum: ImageColorTable, visibility: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(
+        spectrum: ImageColorTable, visibility: (any MTLTexture)? = nil, reflections: (any MTLTexture)? = nil, into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
         let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
         try RenderingError.require(
             spectrum.texture.height == 1
@@ -232,13 +240,16 @@ extension FlareLayer: ImageKernel {
                     let samples = UInt64(ramp.first)..<(UInt64(ramp.first) + UInt64(ramp.count))
                     return samples.isEmpty || (samples.upperBound <= UInt64(spectrum.count) && (0...0.5).contains(ramp.offset))
                 }, .parameters)
-        return [try ImageGPU.pass(self, into: target, sampling: [spectrum.texture, visibility], buffers: [ImageGPU.origin])]
+        try ImageGPU.match([], target, sampling: [spectrum.texture, visibility, reflections].compactMap(\.self))
+        return [try Pass(self, into: target, reading: [spectrum.texture, visibility], attaching: [(\.reflections, reflections)])]
     }
 
-    public func passes(spectrum: ImageColorTable, occludedBy depth: any MTLTexture, radius: Float? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(
+        spectrum: ImageColorTable, occludedBy depth: any MTLTexture, reflections: (any MTLTexture)? = nil, radius: Float? = nil, into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
         let aperture = FlareOcclusionParameters(anchor: anchor, radius: radius ?? hotspotSize * Float(min(target.width, target.height)))
         let visible = try ImageLightPath.visibility(aperture, through: depth)
-        return try visible.passes + passes(spectrum: spectrum, visibility: visible.texture, into: target)
+        return try visible.passes + passes(spectrum: spectrum, visibility: visible.texture, reflections: reflections, into: target)
     }
 }
 
@@ -262,18 +273,36 @@ extension RayMarchParameters: ImageKernel {
     public static let function = "ray_march"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(samples > 0 && falloff.isFinite && falloff >= 0 && reach.isFinite && reach >= 0 && gain.isFinite && gain >= 0 && (0...1).contains(jitter), .parameters)
+        let limit = Int(ray_sample_limit)
+        try RenderingError.require(1...limit ~= Int(samples), .capacity(Int(samples), limit: limit))
+        try RenderingError.require(
+            falloff.isFinite && falloff >= 0 && reach.isFinite && reach >= 0 && gain.isFinite && gain >= 0 && (0...1).contains(jitter) && density.isFinite && density >= 0, .parameters)
     }
 
-    public func passes(from light: any MTLTexture, tint: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, matching: [light], sampling: [tint.texture], buffers: [ImageGPU.origin])]
+    public func passes(from light: any MTLTexture, tint: ImageColorTable? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([light], target, sampling: [tint?.texture].compactMap(\.self))
+        return [try Pass(self, into: target, reading: [light, tint?.texture])]
     }
+}
+
+// --- [LEAKS]
+
+extension LightLeakParameters: ImageKernel {
+    public static let function = "light_leak"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        let limit = Int(leak_opening_limit)
+        try RenderingError.require(Int(openings) <= limit, .capacity(Int(openings), limit: limit))
+        try RenderingError.require([exposure, peak, transmission, angle, place, scatter, width, distance, reach, variation, drift, time].allSatisfy(\.isFinite), .parameters)
+    }
+
+    public func passes(over picture: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [picture])] }
 }
 
 // --- [POINT_SPREADS] -------------------------------------------------------------------
 
-extension VeilingSpreadParameters: ImageKernel {
-    public static let function = "spread_veiling"
+extension EyeSpread: ImageKernel {
+    public static let function = "eye_spread"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(degreesPerPixel.isFinite && degreesPerPixel > 0 && block.width > 0 && block.height > 0, .parameters)
@@ -282,11 +311,23 @@ extension VeilingSpreadParameters: ImageKernel {
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }
 
-extension BokehSpreadParameters: ImageKernel {
-    public static let function = "spread_bokeh"
+extension DefocusSpread: ImageKernel {
+    public static let function = "defocus_spread"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(iris.isUsable && fringe.isFinite && (0..<4).allSatisfy { radii[$0].isFinite && radii[$0] >= 0 }, .parameters)
+        try RenderingError.require(pupil.isUsable && block.width > 0 && block.height > 0 && (0..<4).allSatisfy { radii[$0].isFinite && radii[$0] >= 0 }, .parameters)
+    }
+
+    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
+}
+
+extension DiffractionSpread: ImageKernel {
+    public static let function = "diffraction_spread"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        let limit = Int(pupil_edge_limit)
+        try RenderingError.require(Int(iris.blades) <= limit, .capacity(Int(iris.blades), limit: limit))
+        try RenderingError.require(iris.isUsable && radius.isFinite && radius > 0 && (0...1).contains(dispersion) && block.width > 0 && block.height > 0, .parameters)
     }
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
@@ -298,17 +339,4 @@ extension SpectralGain: ImageKernel {
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(width > 0 && knee.isFinite && knee >= 0 && exponent.isFinite, .parameters) }
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
-}
-
-extension IrisDiffractionParameters: ImageKernel {
-    public static let function = "diffraction_iris"
-
-    public init(iris: IrisParameters) { self.init(iris: iris, rule: .init()) }
-
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(target.width == target.height && iris.isUsable, .parameters) }
-
-    public func passes(quadrature: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(quadrature.texture.height == 1, .parameters)
-        return [try ImageGPU.pass(self, into: target, attaching: [(\.rule, quadrature.texture)])]
-    }
 }

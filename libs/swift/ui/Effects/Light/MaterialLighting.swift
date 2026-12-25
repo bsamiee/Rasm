@@ -24,9 +24,9 @@ internal import simd
             return SIMD4(axis, min(max(angularRadius, 0), .pi))
         }
 
-        internal func record(in context: EffectContext) -> FinishLightRecord {
+        internal func record(in context: EffectContext) -> FinishLight {
             let resolved = context.resolveLinearSRGB(color)
-            return FinishLightRecord(direction: bearing(), color: SIMD4(resolved.x, resolved.y, resolved.z, 0) * (max(intensity, 0) * resolved.w))
+            return FinishLight(direction: bearing(), color: SIMD4(resolved.x, resolved.y, resolved.z, 0) * (max(intensity, 0) * resolved.w))
         }
     }
 

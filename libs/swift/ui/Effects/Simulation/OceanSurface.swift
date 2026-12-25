@@ -122,7 +122,7 @@ internal import Synchronization
         let water = context.resolveLinearSRGB(waterColor)
         let spray = context.resolveLinearSRGB(foamColor)
         let encoding = context.destination.stored(in: output.pixelFormat).displayEncoding
-        let parameters = OceanSurfaceRecord(
+        let parameters = OceanSurfaceUniforms(
             camera: camera.record, sizes: sea.sizes, observer: SIMD3(observer.x, observer.y, max(observer.z, 0.01)), sun: sun, water: SIMD3(water.x, water.y, water.z),
             foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption, breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0),
             foamCoverage: min(max(foam, 0), 1), roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: max(sea.depth, 0.01),

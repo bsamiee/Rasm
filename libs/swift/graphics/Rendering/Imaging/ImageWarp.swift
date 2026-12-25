@@ -13,6 +13,9 @@ public struct ImageWarp: Sendable {
         case wave(WaveParameters)
         case turbulence(TurbulenceParameters)
         case kaleidoscope(KaleidoscopeParameters)
+        case poles(Poles)
+        case brush(BrushStroke)
+        case edgeCurl(EdgeCurl)
 
         fileprivate var payload: (DisplacementKind, ImageRecord) {
             switch self {
@@ -21,6 +24,9 @@ public struct ImageWarp: Sendable {
             case .wave(let record): (.wave, ImageRecord(record))
             case .turbulence(let record): (.turbulence, ImageRecord(record))
             case .kaleidoscope(let record): (.kaleidoscope, ImageRecord(record))
+            case .poles(let record): (.poles, ImageRecord(record))
+            case .brush(let record): (.brush, ImageRecord(record))
+            case .edgeCurl(let record): (.edgeCurl, ImageRecord(record))
             }
         }
     }
@@ -29,12 +35,20 @@ public struct ImageWarp: Sendable {
         case identity
         case image(any MTLTexture)
         case offsets(any MTLTexture, gain: PackedFloat4x4)
-        case gradient(height: any MTLTexture, offsets: (any MTLTexture)? = nil, gain: PackedFloat3x2, light: (any MTLTexture)? = nil, refraction: Float = 1, dispersion: Float = 0)
+        case gradient(slopes: any MTLTexture, offsets: (any MTLTexture)? = nil, gain: PackedFloat3x2, light: (any MTLTexture)? = nil, refraction: Float = 1, dispersion: Float = 0)
         case planar(PackedFloat4x4)
         case reprojection(output: ProjectionParameters, input: ProjectionParameters, rotation: SIMD4<Float>, outputWindow: (any MTLTexture)? = nil, inputWindow: (any MTLTexture)? = nil)
         case displacement(center: SIMD2<Float>, Displacement)
         case polar(center: SIMD2<Float>, inverse: Bool, feather: Float = 0)
+        case grid(points: any MTLTexture)
         case shake(time: Float, pose: PoseShakeParameters, motion: PackedFloat3x2, placement: PackedFloat3x2)
+
+        fileprivate var needsWindow: Bool {
+            switch self {
+            case .reprojection(let output, let input, _, _, _): output.kind == .fitted || input.kind == .fitted
+            default: false
+            }
+        }
     }
 
     public struct Map: Sendable {
@@ -59,11 +73,11 @@ public struct ImageWarp: Sendable {
             case .identity: return ImageRecord(map(.composed))
             case .image(let coordinates): return ImageRecord(STMapInputParameters(map: map(.stMap), coordinates: .init()), attaching: [(\.coordinates, coordinates)])
             case .offsets(let plane, let gain): return ImageRecord(OffsetMapParameters(map: map(.offsets), plane: .init(), gain: gain), attaching: [(\.plane, plane)])
-            case .gradient(let height, let plane, let gain, let light, let refraction, let dispersion):
+            case .gradient(let slopes, let plane, let gain, let light, let refraction, let dispersion):
                 try RenderingError.require(refraction.isFinite && dispersion.isFinite, .parameters)
                 return ImageRecord(
-                    GradientMapParameters(map: map(.gradient), height: .init(), gain: gain, plane: .init(), light: .init(), refraction: refraction, dispersion: dispersion),
-                    attaching: [(\.height, height), (\.plane, plane), (\.light, light)])
+                    GradientMapParameters(map: map(.gradient), slopes: .init(), gain: gain, plane: .init(), light: .init(), refraction: refraction, dispersion: dispersion),
+                    attaching: [(\.slopes, slopes), (\.plane, plane), (\.light, light)])
             case .planar(let homography): return ImageRecord(PlanarMapParameters(map: map(.planar), homography: homography))
             case .reprojection(let output, let input, let rotation, let outputWindow, let inputWindow):
                 try RenderingError.require((output.kind != .fitted || outputWindow != nil) && (input.kind != .fitted || inputWindow != nil), .parameters)
@@ -74,6 +88,7 @@ public struct ImageWarp: Sendable {
                 let (kind, payload) = displacement.payload
                 return ImageRecord(DisplacementMapParameters(map: map(.displacement), center: center, field: kind), followedBy: [payload])
             case .polar(let center, let inverse, let feather): return ImageRecord(PolarMapParameters(map: map(.polar), inverse: inverse ? 1 : 0, center: center, feather: feather))
+            case .grid(let points): return ImageRecord(GridMapParameters(map: map(.grid), points: .init()), attaching: [(\.points, points)])
             case .shake(let time, let pose, let motion, let placement): return ImageRecord(ShakeMapParameters(map: map(.shaken), shake: pose, time: time, motion: motion, placed: placement))
             }
         }
@@ -86,6 +101,11 @@ public struct ImageWarp: Sendable {
         public init(_ maps: [Map], gains: SIMD4<Float> = .one) {
             self.maps = maps
             self.gains = gains
+        }
+
+        fileprivate var traces: Int {
+            let taps = maps.last.map { $0.sampling == .nearest ? 1 : min(2 * Int($0.reach) + 1, WarpParameters.axisLimit) } ?? 0
+            return maps.count * taps * taps
         }
     }
 
@@ -106,9 +126,10 @@ public struct ImageWarp: Sendable {
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(!samples.isEmpty && UInt32(exactly: samples.count) != nil && share.isFinite && leastShare.isFinite, .parameters)
+        try RenderingError.require(1...WarpParameters.sampleLimit ~= samples.count && share.isFinite && leastShare.isFinite, .parameters)
+        try ImageGPU.requireWork(samples.reduce(0) { traces, sample in traces + sample.traces }, into: target)
         let encoded = try samples.map { sample throws(RenderingError) in
-            try RenderingError.require(!sample.maps.isEmpty && (0..<4).allSatisfy { sample.gains[$0].isFinite }, .parameters)
+            try RenderingError.require(1...WarpParameters.mapLimit ~= sample.maps.count && (0..<4).allSatisfy { sample.gains[$0].isFinite }, .parameters)
             let maps = try sample.maps.map { map throws(RenderingError) in try map.encode() }
             return ImageRecord(WarpSampleParameters(gains: sample.gains), followedBy: maps)
         }
@@ -116,17 +137,30 @@ public struct ImageWarp: Sendable {
         let record = ImageRecord(parameters, attaching: [(\.share.coverage, shareCoverage)], prefixed: false, followedBy: encoded)
         try ImageGPU.requireDisjoint([source] + record.reads, from: target)
         let buffer = try target.device.buffer(copying: record.bytes.span)
-        return [ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)]
+        return [ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer)], indirectReads: record.reads)]
+    }
+
+    package static func chain(_ maps: [Map]) throws(RenderingError) -> [UInt8] {
+        try RenderingError.require(1...WarpParameters.mapLimit ~= maps.count, .parameters)
+        let record = ImageRecord(followedBy: try maps.map { map throws(RenderingError) in try map.encode() })
+        try RenderingError.require(record.reads.isEmpty && maps.allSatisfy { !$0.coordinates.needsWindow }, .parameters)
+        return record.bytes
+    }
+
+    public static func slopes(of height: any MTLTexture, reach: Float = 1) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+        try RenderingError.require(reach.isFinite && reach > 0, .parameters)
+        let slopes = try ImageGPU.surface(height, format: .rg16Float)
+        return (slopes, [ImageGPU.kernel("relief_slopes", into: slopes, reading: [height], buffers: [.value(ReliefSlopes(reach: reach))])])
     }
 
     public static func coordinateMap(_ maps: [Map], source: SIMD2<UInt32>, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(!maps.isEmpty && source.x > 0 && source.y > 0 && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
+        try RenderingError.require(1...WarpParameters.mapLimit ~= maps.count && source.x > 0 && source.y > 0 && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
         let encoded = try maps.map { map throws(RenderingError) in try map.encode() }
         let header = ImageRecord(followedBy: encoded)
         let record = ImageRecord(STMapParameters(width: source.x, height: source.y), prefixed: false, followedBy: [header])
         try ImageGPU.requireDisjoint(record.reads, from: target)
         let buffer = try target.device.buffer(copying: record.bytes.span)
-        return [ImageGPU.kernel("st_map", into: target, buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)]
+        return [ImageGPU.kernel("st_map", into: target, buffers: [.buffer(buffer)], indirectReads: record.reads)]
     }
 
     public static func fittedEdges(of lens: ProjectionParameters, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {

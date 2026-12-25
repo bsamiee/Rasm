@@ -72,7 +72,7 @@ public struct ViewportPlane: Sendable {
         }
     }
 
-    var uniforms: ViewPlaneRecord { .init(origin: origin, across: xAxis, up: yAxis) }
+    var uniforms: ViewPlane { .init(origin: origin, across: xAxis, up: yAxis) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

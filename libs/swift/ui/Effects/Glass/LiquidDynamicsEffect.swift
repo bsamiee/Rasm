@@ -44,7 +44,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let orbit: SIMD2<Float> = turn * (0.5 * side * Float(max(travel, 0)))
             let pointed: SIMD2<Float> = (SIMD2(Float(place.x), Float(place.y)) - 0.5) * extent
             let reflection = lighting.glassLighting(in: context)
-            let record = OrganicGlassRecord(
+            let record = OrganicGlass(
                 lighting: reflection.record, center: orbit * Float(1 - context.interaction.presence) + pointed, footprint: Float(min(max(footprint, 0), 1)), corner: Float(min(max(corner, 0), 1)),
                 smoothness: Float(max(0, morphSmoothness)), droplet: Float(max(dropletScale, 0)) * 0.5 * side, shadow: Float(max(0, shadowFeather)), refraction: Float(max(refractionPixels, 0)))
             let colors = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.theme.shadow]
@@ -72,7 +72,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let pixel = Float(context.pixelLength)
             let side = max(pixel, Float(min(size.width, size.height)))
             let reflection = lighting.glassLighting(in: context)
-            let record = LiquidDropsRecord(
+            let record = LiquidDrops(
                 lighting: reflection.record, density: density.record(at: context.time), phase: SIMD2(context.phase(spacingDrift), context.phase(radiansPerSecond)),
                 count: UInt32(min(max(dropCount, 1), 32)), seed: seed, radius: min(Float(max(dropRadius, 0)), side * 0.25), orbit: min(Float(max(orbitRadius, 0)), side * 0.425),
                 smoothness: Float(max(morphSmoothness, 0)))
@@ -99,7 +99,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let pixel = Float(context.pixelLength)
             let side = max(pixel, Float(min(size.width, size.height)))
             let reflection = lighting.glassLighting(in: context)
-            let record = GlassDropsRecord(
+            let record = GlassDrops(
                 drops: drops.record(at: context.time), lighting: reflection.record, depth: max(depth, 0), index: max(refractiveIndex, 1), softness: min(max(softness, 0), 1), rim: max(rimWidth, 0))
             let scatter = record.drops.elements
             let radius = max(pixel, scatter.size.value * exp2(max(scatter.growth, 0) * Float(scatter.levels)) * side)
@@ -135,7 +135,7 @@ public enum LiquidDynamicsEffect: Sendable {
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let reflection = lighting.glassLighting(in: context, overriding: specularColor)
             let frequency: CGFloat = 2 * .pi / max(wavelength, 2 * context.pixelLength)
-            let record = JellyRecord(
+            let record = Jelly(
                 lighting: reflection.record, phase: SIMD2(context.phase(drift.dx), context.phase(drift.dy)), frequency: Float(frequency), swell: Float(min(max(swell, 0), 1)),
                 thickness: Float(max(thickness, 0)), squash: Float(min(max(squash, -0.95), 0.95)), absorption: Float(max(0, absorptionDensity)), edge: Float(max(edge, context.pixelLength)),
                 footprint: Float(min(max(footprint, 0), 1)), index: Self.indexOverride(refractiveIndex), dispersion: Float(max(dispersion, 0)), material: material)
@@ -181,7 +181,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let slope = Float.pi * simd_dot(wave * wave, reach)
             let contrast = Float(max(causticGain, 0))
             let focus = slope > 0 ? min(contrast / (1 + contrast) / slope, 1 + contrast) : 0
-            let record = CausticsRecord(
+            let record = Caustics(
                 across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: max(0, turbulence),
                 dispersion: dispersion.isFinite ? dispersion : 0, seed: seed)
             return EffectDraw(LiquidFunction.caustics, record, colors: [context.resolveRGBA(tint ?? .white)], reach: .square(distance))

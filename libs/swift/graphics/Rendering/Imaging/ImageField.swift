@@ -6,13 +6,18 @@ public import ShadingLayout
 
 public enum ImageField: Sendable {
     public static func normals(
-        from heights: any MTLTexture, texelSizeInMeters: SIMD2<Float>, into target: any MTLTexture, across: TextureWrapMode = .clamp, down: TextureWrapMode = .clamp
+        from heights: any MTLTexture, texelSizeInMeters: SIMD2<Float>, into target: any MTLTexture, slopeVariance: (any MTLTexture)? = nil, across: TextureWrapMode = .clamp,
+        down: TextureWrapMode = .clamp
     ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([heights], target)
+        try ImageGPU.match([], target, sampling: [heights])
+        try slopeVariance.map { moments throws(RenderingError) in
+            try ImageGPU.match([target], moments)
+            try ImageGPU.requireDisjoint([heights], from: moments)
+        }
         try RenderingError.require(
             [texelSizeInMeters.x, texelSizeInMeters.y].allSatisfy { $0.isNormal && $0 > 0 } && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
-        let settings = HeightNormalParameters(texelSize: texelSizeInMeters, across: across, down: down)
-        return [ImageGPU.kernel("height_normals", into: target, reading: [heights], buffers: [.value(settings)])]
+        let domain = ReliefDomain(texelSize: texelSizeInMeters, across: across, down: down)
+        return [Pass("height_normals", bindings: Pass.bindings([target, heights, slopeVariance], buffers: [nil, .value(domain)]), library: .rendering)]
     }
 
     public static func normals(
@@ -110,7 +115,7 @@ public struct ImageDistanceProgram: Sendable {
     public func distances(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let program = ImageRecord(layout, prefixed: false, followedBy: steps)
         let data = try target.device.buffer(copying: program.bytes.span)
-        return [ImageGPU.kernel("distance", into: target, buffers: [.buffer(data), ImageGPU.origin])]
+        return [ImageGPU.kernel("distance", into: target, buffers: [.buffer(data)])]
     }
 
     public func focus(feather: Float, power: Int32, cap: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -118,11 +123,11 @@ public struct ImageDistanceProgram: Sendable {
         let record = DistanceFieldFocusParameters(program: layout, feather: feather, power: power, cap: cap)
         let program = ImageRecord(record, prefixed: false, followedBy: steps)
         let data = try target.device.buffer(copying: program.bytes.span)
-        return [ImageGPU.kernel("focus", into: target, buffers: [.buffer(data), ImageGPU.origin])]
+        return [ImageGPU.kernel("focus", into: target, buffers: [.buffer(data)])]
     }
 
     public func copies(
-        _ elements: ScatterParameters, colors: ImageColorTable, style: ShapeLayer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, density: (any MTLTexture)? = nil,
+        _ elements: ScatterParameters, colors: ImageColorTable, style: ShapeLayer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, thinness: Float = 0.04, density: (any MTLTexture)? = nil,
         size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
         let reads = [density, size, gain].compactMap(\.self)
@@ -133,7 +138,7 @@ public struct ImageDistanceProgram: Sendable {
                 && elements.spacing.isFinite && elements.spacing > 0 && (1...32).contains(elements.levels) && (0...1).contains(elements.evenness)
                 && numbers.allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
         let program = ImageRecord(
-            ShapeCopies(elements: elements, style: style, program: layout, radius: radius, turn: turn, sizeSpread: sizeSpread),
+            ShapeCopies(elements: elements, style: style, program: layout, radius: radius, turn: turn, sizeSpread: sizeSpread, thinness: min(max(thinness, 0), 1), reserved: 0),
             attaching: [(\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, gain)], prefixed: false, followedBy: steps)
         let data = try target.device.buffer(copying: program.bytes.span)
         return [ImageGPU.kernel("shape_copies", into: target, reading: [colors.texture], buffers: [.buffer(data)], indirectReads: reads)]
@@ -171,7 +176,7 @@ extension NoiseParameters: ImageKernel {
                 && (fourthCoordinate == 0 || source.dimensions == 4 && source.basis != .magic && fourthCoordinate.isFinite), .parameters)
     }
 
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, buffers: [ImageGPU.origin])] }
+    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }
 
 extension RandomNormalParameters: ImageKernel {
@@ -192,25 +197,49 @@ extension TiledNoiseParameters: ImageKernel {
     public func passes(from tile: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.tile, tile)])] }
 }
 
-extension NoiseLayer: ImageKernel {
-    public static let function = "noise_layer"
+extension CloudLayer {
+    public func passes(
+        coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
+        let sources = [noise.scaleX, noise.scaleY] + (bendReach == 0 ? [] : [bend.scaleX, bend.scaleY])
+        let absorption = [extinction.x, extinction.y, extinction.z]
+        try RenderingError.require(
+            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && absorption.allSatisfy(\.isFinite) && bendReach.isFinite
+                && contrast.isFinite && contrast >= 0 && (0...1).contains(absorbed) && shadow.isFinite && bank.isFinite && bank >= 0 && self.cover.value.isFinite && self.cover.least.isFinite,
+            .parameters)
+        return [
+            try ImageGPU.pass(
+                self, function: "cloud_layer", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])
+        ]
+    }
+}
+
+extension FlameParameters: ImageKernel {
+    public static let function = "flame"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let scaled = noise.scaleX.isFinite && noise.scaleX > 0 && noise.scaleY.isFinite && noise.scaleY > 0
-        let warped = warp.isFinite && (warp == 0 || (warpBasis.scaleX.isFinite && warpBasis.scaleX > 0 && warpBasis.scaleY.isFinite && warpBasis.scaleY > 0))
-        let shaded =
-            contrast.isFinite && contrast >= 0 && bank.isFinite && bank >= 0 && shadow.isFinite && lean.isFinite && flicker.isFinite && (hasExtinction == 0 || (extinction.isFinite && extinction >= 0))
-        let burning = flame.x.isFinite && flame.y.isFinite && flame.y >= 0 && (flame.y == 0 || flame.x > 0)
-        let spaced = [sparks, leaks].allSatisfy { (field: ScatterParameters) in field.levels == 0 || (field.spacing.isFinite && field.spacing > 0) }
-        try RenderingError.require(colors > 0 && scaled && warped && shaded && burning && spaced, .parameters)
+        let limit = FlameLimit.slices.rawValue
+        try RenderingError.require(slices <= limit, .capacity(Int(slices), limit: Int(limit)))
+        try RenderingError.require([width, height, stretch, sheet, soot, cooling].allSatisfy { $0.isFinite && $0 >= 0 } && width > 0 && height > 0, .parameters)
+    }
+
+    public func passes(glow: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)])]
+    }
+}
+
+extension EmberParameters: ImageKernel {
+    public static let function = "embers"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(
+            sparks.spacing.isFinite && sparks.spacing > 0 && (1...32).contains(sparks.levels) && [width, height, streak, halo, haloReach, reflected].allSatisfy { $0.isFinite && $0 >= 0 },
+            .parameters)
     }
 
     public func passes(
-        coloring palette: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(palette.texture.height == 1 && Int(colors) <= palette.count, .parameters)
-        return [try ImageGPU.pass(self, into: target, sampling: [palette.texture], attaching: coverage)]
-    }
+        glow: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)] + coverage)] }
 }
 
 extension ColorFieldLayer: ImageKernel {
@@ -238,7 +267,7 @@ extension GridLayer: ImageKernel {
 extension SignalColor: ImageKernel {
     public static let function = "signal_color"
 
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, buffers: [ImageGPU.origin])] }
+    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }
 
 extension ScatterCoverageParameters: ImageKernel {
@@ -251,6 +280,6 @@ extension ScatterCoverageParameters: ImageKernel {
     }
 
     public func passes(attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, attaching: coverage, buffers: [ImageGPU.origin])]
+        [try ImageGPU.pass(self, into: target, attaching: coverage)]
     }
 }

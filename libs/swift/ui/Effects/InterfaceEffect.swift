@@ -49,8 +49,8 @@ public struct SurfaceRegion: Equatable, Sendable {
 
     fileprivate var isDrawable: Bool { !frame.isEmpty && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite }
 
-    fileprivate func record(isRTL: Bool, offset: CGPoint = .zero) -> RegionRecord {
-        RegionRecord(rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL))
+    fileprivate func record(isRTL: Bool, offset: CGPoint = .zero) -> RegionUniforms {
+        RegionUniforms(rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL))
     }
 
     private func corners(isRTL: Bool) -> SIMD4<Float> {
@@ -103,14 +103,14 @@ public struct SurfaceRegion: Equatable, Sendable {
     public var width: CGFloat = 1
     public var speed: CGFloat = 18
 
-    fileprivate func record(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> SelectionAntsRecord {
+    fileprivate func record(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> SelectionAntsUniforms {
         let range: CGFloat =
             switch distance {
             case .signed: 0
             case .normalized(let range): max(pixel, range)
             }
         let dash = max(pixel, dash)
-        return SelectionAntsRecord(
+        return SelectionAntsUniforms(
             first: context.resolveLinearSRGB(first), second: context.resolveLinearSRGB(second), phase: Float((phase + context.time * speed).truncatingRemainder(dividingBy: 2 * dash)),
             dash: Float(dash), width: Float(max(0, width)), range: Float(range))
     }
@@ -120,7 +120,7 @@ public struct SurfaceRegion: Equatable, Sendable {
         context: EffectContext = .idle
     ) throws(RenderingError) {
         let record = record(phase: phase, pixel: 1, distance: encoding, context: context)
-        let frame = EffectFrameRecord(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<SelectionAntsRecord>.size))
+        let frame = EffectFrame(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<SelectionAntsUniforms>.size))
         try EffectLibrary.encode([EffectLibrary.pass("selection_ants_field", textures: [output, distance, source], buffers: [.value(frame), .value(record)])], into: &graph)
     }
 }
@@ -227,7 +227,7 @@ public enum InterfaceEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let records = regions.filter(\.shape.isDrawable).prefix(mostRegions).map { region in
-                MergeRegionRecord(region: region.shape.record(isRTL: context.isRTL), fill: context.resolveLinearSRGB(region.fill ?? fill))
+                MergeRegionUniforms(region: region.shape.record(isRTL: context.isRTL), fill: context.resolveLinearSRGB(region.fill ?? fill))
             }
             return rim.draw(records, function: .controlMerge, radius: radius, context: context)
         }
@@ -241,7 +241,7 @@ public enum InterfaceEffect: Sendable {
         public var authoredColors: Set<Color> { [rim.color] }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let records = regions.filter(\.isDrawable).prefix(mostRegions).map { region in MergeRegionRecord(region: region.record(isRTL: context.isRTL), fill: .zero) }
+            let records = regions.filter(\.isDrawable).prefix(mostRegions).map { region in MergeRegionUniforms(region: region.record(isRTL: context.isRTL), fill: .zero) }
             return rim.draw(records, function: .contentMerge, radius: radius, context: context)
         }
     }
@@ -260,7 +260,7 @@ public enum InterfaceEffect: Sendable {
         public var authoredColors: Set<Color> { [color] }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = PointerLightRecord(
+            let record = PointerLight(
                 color: context.resolveLinearSRGB(color), radii: SIMD4(repeating: positive(cornerRadius)), position: SIMD2(Float(pointer.position.x), Float(pointer.position.y)),
                 radius: Float(max(context.pixelLength, radius)), presence: unit(pointer.presence), border: positive(borderWidth), fill: unit(fillIntensity),
                 falloff: max(.leastNormalMagnitude, positive(falloffPower)))
@@ -286,7 +286,7 @@ public enum InterfaceEffect: Sendable {
             let lit = regions.filter(\.isDrawable).prefix(mostRegions).map { region in region.record(isRTL: context.isRTL, offset: offset) }
             let presence = unit(pointer?.presence ?? 1)
             let attenuation = SIMD4<Float>(1, 1, 1, presence)
-            let record = SpotlightRecord(
+            let record = Spotlight(
                 dim: context.resolveLinearSRGB(dim) * attenuation, rimColor: context.resolveLinearSRGB(rim) * attenuation, feather: positive(feather), rim: positive(rimWidth),
                 desaturation: unit(desaturation) * presence, falloff: max(.leastNormalMagnitude, positive(falloffPower)), regions: UInt32(lit.count))
             let function: InterfaceFunction =
@@ -318,7 +318,7 @@ public enum InterfaceEffect: Sendable {
             let level = max(0, luma) + offset
             let share = Float(max(1, ratio))
             let pole: Float = level * level >= offset * (1 + offset) ? 0 : 1
-            let record = ContrastVeilRecord(
+            let record = ContrastVeil(
                 dark: level / share - offset, light: level * share - offset, pole: pole, limit: unit(limit), softness: positive(softness), blur: Float(reach), history: unit(historyWeight),
                 center: unit(centerShare))
             return EffectDraw(luminance == nil ? InterfaceFunction.contrastVeil : .mappedContrastVeil, record, images: [luminance], reach: CGSize(width: reach, height: reach))
@@ -359,7 +359,7 @@ public enum InterfaceEffect: Sendable {
             let mix = SIMD3<Float>(activity.mix)
             let color: SIMD4<Float> = context.resolveLinearSRGB(listening) * mix.x + context.resolveLinearSRGB(thinking) * mix.y + context.resolveLinearSRGB(speaking) * mix.z
             let origin = appearance.highlightPosition
-            let record = VoiceOrbRecord(
+            let record = VoiceOrb(
                 color: color, bands: SIMD4(SIMD3<Float>(activity.bands), 0), ribbon: context.resolveLinearSRGB(appearance.ribbon), highlight: context.resolveLinearSRGB(appearance.highlight),
                 glint: SIMD2(Float(2 * origin.x - 1), Float(2 * origin.y - 1)), opacity: SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound), agitation: mix.y,
                 phase: Float(activity.phase.truncatingRemainder(dividingBy: 1)), level: Float(activity.level), rim: positive(rim), frequency: positive(noiseFrequency),
@@ -387,7 +387,7 @@ public enum InterfaceEffect: Sendable {
             let inset = 1 - 1 / zoom
             let reach = CGSize(
                 width: abs(read.x - anchor.x) + region.frame.width / 2 * inset + context.pixelLength, height: abs(read.y - anchor.y) + region.frame.height / 2 * inset + context.pixelLength)
-            let record = PixelLoupeRecord(
+            let record = PixelLoupe(
                 region: region.record(isRTL: context.isRTL), grid: context.resolveLinearSRGB(grid), mark: context.resolveLinearSRGB(mark), center: SIMD2(Float(read.x), Float(read.y)),
                 anchor: SIMD2(Float(anchor.x), Float(anchor.y)), marked: SIMD2<Float>(marked), zoom: Float(zoom))
             return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
@@ -419,7 +419,7 @@ public enum InterfaceEffect: Sendable {
                 let angle = rate * time
                 return SIMD2(Float(angle.x.truncatingRemainder(dividingBy: 1)), Float(angle.y.truncatingRemainder(dividingBy: 1)))
             }
-            let record = LiquidLevelRecord(
+            let record = LiquidLevelUniforms(
                 region: (region ?? .whole(size, in: context)).record(isRTL: context.isRTL), top: context.resolveLinearSRGB(top), bottom: context.resolveLinearSRGB(bottom),
                 rim: context.resolveLinearSRGB(rim), waves: waveCount, phase: turns(waveRate), backPhase: turns(backWaveRate ?? -0.72 * waveRate), value: unit(level), tilt: Float(tilt),
                 amplitude: positive(amplitude), meniscus: positive(meniscus), noise: positive(noise), seed: seed)
@@ -444,7 +444,7 @@ public enum InterfaceEffect: Sendable {
             let pressed = CGPoint(x: press.x.isFinite ? press.x : frame.midX, y: press.y.isFinite ? press.y : frame.midY)
             let point = CGPoint(x: min(max(pressed.x, frame.minX), frame.maxX), y: min(max(pressed.y, frame.minY), frame.maxY))
             let radius = held > 0 && held < 1 && region.isDrawable ? region.fillRadius(from: point, progress: held, isRTL: context.isRTL) : 0
-            let record = HoldFillRecord(
+            let record = HoldFill(
                 region: region.record(isRTL: context.isRTL), fill: context.resolveLinearSRGB(fill), rim: context.resolveLinearSRGB(rim), press: SIMD2(Float(point.x), Float(point.y)),
                 progress: Float(held), radius: Float(radius), edge: positive(edgeWidth))
             return EffectDraw(InterfaceFunction.holdFill, record)
@@ -469,7 +469,7 @@ public enum InterfaceEffect: Sendable {
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let pixel = context.pixelLength
             let region = context.resolveLinearSRGB(regionTint ?? color)
-            let record = ScanRevealRecord(
+            let record = ScanReveal(
                 color: context.resolveLinearSRGB(color), tint: SIMD4(region.x, region.y, region.z, region.w * unit(regionOpacity)), axis: angle.direction, progress: unit(progress),
                 width: Float(max(pixel, bandWidth)), grid: Float(max(pixel, gridSpacing)), decay: Float(max(pixel, decay)), feather: unit(bandFeather), guides: unit(gridOpacity))
             return EffectDraw(InterfaceFunction.scanReveal, record, images: [analysis])
@@ -484,12 +484,12 @@ private func unit(_ value: CGFloat) -> Float { Float(min(max(0, value), 1)) }
 private func positive(_ value: CGFloat) -> Float { Float(max(0, value)) }
 
 extension InterfaceEffect.MergeRim {
-    fileprivate func draw(_ regions: [MergeRegionRecord], function: InterfaceFunction, radius: CGFloat, context: EffectContext) -> EffectDraw {
+    fileprivate func draw(_ regions: [MergeRegionUniforms], function: InterfaceFunction, radius: CGFloat, context: EffectContext) -> EffectDraw {
         let radius = max(0, radius)
         let pixel = context.pixelLength
         let support = radius * log(CGFloat(max(1, regions.count)) / CGFloat(Float16.ulpOfOne))
         let reach = function == .contentMerge ? support + max(width, pixel) + pixel : 0
-        let record = ControlMergeRecord(
+        let record = ControlMerge(
             rimColor: context.resolveLinearSRGB(color), light: light.direction, radius: Float(radius), rim: positive(width), reach: Float(reach), shading: unit(lightShare), support: Float(support),
             regions: UInt32(regions.count))
         return EffectDraw(function, record, payload: Data(elements: regions), reach: CGSize(width: reach, height: reach))

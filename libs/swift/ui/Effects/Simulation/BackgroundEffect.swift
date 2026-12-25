@@ -59,7 +59,7 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
                 position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))), lightness: Float(tone.lightness), chroma: Float(tone.chroma),
                 turn: Float(Angle(degrees: ((tone.hue ?? hue) - hue).remainder(dividingBy: 360)).radians), opacity: Float(tone.alpha))
         }
-        let record = ColorFieldRecord(falloff: min(max(falloff, 0), 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), points: UInt32(items.count), seed: seed)
+        let record = ColorField(falloff: min(max(falloff, 0), 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), points: UInt32(items.count), seed: seed)
         return EffectDraw(BackdropFunction.colorField, record, payload: Data(elements: items))
     }
 }
@@ -93,8 +93,8 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var generator: String { BackdropFunction.girih.generator }
     public var authoredColors: Set<Color> { [ground, upper, lower] }
 
-    private func record(ground: SIMD4<Float> = .zero, upper: SIMD4<Float> = .zero, lower: SIMD4<Float> = .zero) -> GirihRecord {
-        GirihRecord(
+    private func record(ground: SIMD4<Float> = .zero, upper: SIMD4<Float> = .zero, lower: SIMD4<Float> = .zero) -> Girih {
+        Girih(
             ground: ground, upper: upper, lower: lower, size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(max(width, 0), 0.4),
             gap: min(max(gap, 0), 0.4), weave: weave.unit, relief: max(relief, 0), sides: tiling.sides)
     }
@@ -104,7 +104,7 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     }
 
     public func encodeRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        let frame = EffectFrameRecord(pixel: 1, encoding: .linearSRGB, size: Int32(MemoryLayout<GirihRecord>.size))
+        let frame = EffectFrame(pixel: 1, encoding: .linearSRGB, size: Int32(MemoryLayout<Girih>.size))
         try EffectLibrary.encode([EffectLibrary.pass("girih_relief", textures: [output], buffers: [.value(frame), .value(record())])], into: &graph, label: "Girih relief")
     }
 }
@@ -156,7 +156,7 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [sky, lower, upper] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = AuroraRecord(
+        let record = Aurora(
             sky: context.resolveLinearSRGB(sky), lower: context.resolveLinearSRGB(lower), upper: context.resolveLinearSRGB(upper), altitude: altitude, height: height.positive, folds: max(folds, 0),
             intensity: max(intensity, 0), phase: context.travel(speed), seed: seed, hem: SIMD2(hem.lowerBound, max(hem.lowerBound + 0.0001, hem.upperBound)), spacing: max(spacing, 0),
             noise: max(noise, 0), ripple: max(ripple, 0), drift: drift, attenuation: max(attenuation, 0), curtains: UInt32(min(max(curtains, 1), 12)))
@@ -187,7 +187,7 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { [shadow, light] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = SilkRecord(
+        let record = Silk(
             shadow: context.resolveLinearSRGB(shadow), light: context.resolveLinearSRGB(light), scale: scale.positive, angle: Float(angle.radians), folds: max(folds, 0), sheen: sheen.unit,
             highlight: max(highlight, 0), phase: context.travel(speed), seed: seed, lamp: SIMD4(lightDirection.x, lightDirection.y, lightDirection.z, min(max(Float(lightRadius.radians), 0), .pi / 2)),
             noise: foldNoise, roughness: roughness.unit, anisotropy: min(max(anisotropy, -1), 1), ambient: max(ambient, 0), limit: max(highlightLimit, 0))
@@ -266,8 +266,8 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
         let strength = pointerStrength * Float(context.interaction.presence)
         let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: context.time - Double(max(attack, 0)), strength: strength)] : []
         let live = events.filter { pulse in window(of: pulse, in: extent)?.contains(context.time) == true }
-        let waves = (pointer + live).suffix(64).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
-        let record = HexPulseRecord(
+        let waves = (pointer + live).suffix(64).map { pulse in HexWave(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
+        let record = HexPulse(
             ground: context.resolveLinearSRGB(ground), active: context.resolveLinearSRGB(active), size: max(size, 1), speed: speed.positive, decay: decay.positive, gap: max(gap, 0),
             resting: restingGlow.unit, waves: UInt32(waves.count), attack: max(attack, 0))
         return EffectDraw(BackdropFunction.hexPulse, record, payload: Data(elements: waves))
@@ -294,7 +294,7 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let travel = Double(phase) - context.time * Double(speed)
-        let record = TruchetRecord(
+        let record = Truchet(
             ground: context.resolveLinearSRGB(ground), path: context.resolveLinearSRGB(path), cell: max(cell, 1), width: min(max(width, 0), 0.3), phase: Float(travel - travel.rounded(.down)),
             bands: Float(bands), crossings: crossings.unit, gap: min(max(weaveGap, 0), 0.25), seed: seed, contrast: min(max(bandContrast, 0), 0.5), bevel: max(bevel, 0))
         return EffectDraw(BackdropFunction.truchet, record)
@@ -362,7 +362,7 @@ extension EffectContext { fileprivate func travel(_ speed: Float) -> Float { Flo
 extension BackgroundEffect {
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         let record = draw(in: context.size(of: output), context: context, budget: .full).record
-        let frame = EffectFrameRecord(context, in: output.pixelFormat, size: record.count)
+        let frame = EffectFrame(context, in: output.pixelFormat, size: record.count)
         try EffectLibrary.encode([EffectLibrary.pass(generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(generator)")
     }
 

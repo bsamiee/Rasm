@@ -392,7 +392,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         EffectDraw(ProceduralFunction.lightning, record(in: size, at: context.time), colors: colors(in: context))
     }
 
-    private func record(in size: CGSize, at time: Double) -> LightningRecord {
+    private func record(in size: CGSize, at time: Double) -> LightningUniforms {
         let levels = Int(BoltLimit.levels.rawValue)
         let extent = SIMD2(Float(size.width), Float(size.height))
         let unit = 1 / max(1, min(extent.x, extent.y))
@@ -420,7 +420,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let falloff = max(0.01, glowFalloff)
         let peak = exp2(min(max(radiance, -24), 24)) * pulse
         let support = path.thickness * 0.5 + halo * max(1, log(max(1, peak * gain * Float(UInt16.max))) / falloff)
-        return LightningRecord(
+        return LightningUniforms(
             path: path, frame: frame, glowReach: halo, glowGain: gain, falloff: falloff, support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse), unitsPerPoint: unit,
             branches: path.reach > 0 && path.taper > 0 && path.chance > 0 ? UInt32(min(max(branches, 0), (1 << levels) - 1)) : 0)
     }
@@ -430,7 +430,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source])
         let settings = record(in: context.size(of: destination), at: context.time)
-        let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: MemoryLayout<LightningRecord>.size)
+        let frame = EffectFrame(context, in: destination.pixelFormat, size: MemoryLayout<LightningUniforms>.size)
         let (width, height) = (destination.width, destination.height)
         let active = settings.path.length > 0 && settings.path.thickness > 0 && settings.radiance > 0
         let field: (any MTLTexture)? =

@@ -45,7 +45,7 @@ public import SwiftUI
             case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: ("world_texture_signed_normal", image)
             case (.tangentNormal, _), (.signedTangentNormal, _): throw RenderingError.unmet(.pixelFormat(image.pixelFormat))
             }
-        let record = WorldTextureRecord(
+        let record = WorldTextureUniforms(
             origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),
             variation: min(max(variation, 0), 1), seed: seed, rotationVariation: min(max(rotationVariation ?? variation, 0), 1), blendExponent: min(max(blendExponent, 0.25), 16),
             normalStrength: max(normalStrength, 0))

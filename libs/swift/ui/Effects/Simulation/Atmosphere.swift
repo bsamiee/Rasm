@@ -86,9 +86,9 @@ internal final class PreparedTextures: Sendable {
             return profile
         }
 
-        fileprivate var record: SkyMediumRecord {
+        fileprivate var record: SkyMedium {
             let aerosol = max(aerosolExtinction, 0) * max(turbidity, 0)
-            return SkyMediumRecord(
+            return SkyMedium(
                 ground: simd_clamp(groundAlbedo, .zero, SIMD3(repeating: 1)), rayleigh: pointwiseMax(rayleighScattering, .zero), ozone: pointwiseMax(ozoneAbsorption, .zero),
                 scaleHeights: pointwiseMax(SIMD2(rayleighScaleHeight, aerosolScaleHeight), SIMD2(repeating: 0.001)), ozoneLayer: SIMD2(ozonePeakAltitude, max(ozoneHalfWidth, 0.001)),
                 aerosol: SIMD2(aerosol * simd_clamp(aerosolAlbedo, 0, 1), aerosol), planetRadius: max(planetRadius, 1), atmosphereHeight: max(atmosphereHeight, 0.002),
@@ -121,7 +121,7 @@ internal final class PreparedTextures: Sendable {
 
     internal struct Radiance: Sendable {
         let optics: Optics
-        let air: SkyAirRecord
+        let air: SkyAir
         let scattering: any MTLTexture
     }
 
@@ -135,8 +135,8 @@ internal final class PreparedTextures: Sendable {
     public var solarLimbDarkening: Float = 0.6
     public var showSolarDisc: Bool = true
 
-    fileprivate var record: SkyAirRecord {
-        SkyAirRecord(
+    fileprivate var record: SkyAir {
+        SkyAir(
             medium: air.record, irradiance: pointwiseMax(solarIrradiance, .zero), sun: normalizedSun, altitude: max(air.observerAltitude, 0),
             solarRadius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
     }
@@ -169,7 +169,7 @@ internal final class PreparedTextures: Sendable {
         let projectedArea = Float.pi * projectedRadius * projectedRadius * (1 - limb / 3)
         let energy = projectedArea > 0 ? table.air.irradiance / projectedArea : .zero
         let limit = output.pixelFormat == .rgba16Float ? Float(Float16.greatestFiniteMagnitude) : Float.greatestFiniteMagnitude
-        let record = ClearSkyRecord(
+        let record = ClearSkyUniforms(
             camera: camera.record, sun: normalizedSun, solarRadiance: energy, exposure: max(exposure, 0), encoding: colorSpace?.displayEncoding ?? .linearSRGB, solarRadius: showSolarDisc ? radius : 0,
             limbDarkening: limb, observerRadius: table.air.medium.planetRadius + table.air.altitude, outputLimit: limit)
         let pass = EffectLibrary.pass(visibility == nil ? "clear_sky" : "clear_sky_masked", textures: [output] + textures, buffers: [.value(record), .value(table.air.medium)])
@@ -292,13 +292,13 @@ public struct CloudLayer: Equatable, Sendable {
         return try sampled(width: width, height: height, scale: 0.25, at: time, history: history, historyWeight: 0.8, lighting: lighting, session: session, into: &graph)
     }
 
-    private func lighting(_ sky: ClearSky?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (optics: ClearSky.Optics, air: SkyAirRecord) {
+    private func lighting(_ sky: ClearSky?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (optics: ClearSky.Optics, air: SkyAir) {
         let sky = sky ?? ClearSky(sun: sun, air: atmosphere, solarIrradiance: SIMD3(repeating: max(sunlight, 0)))
         return (try sky.air.optics(session: session, into: &graph), sky.record)
     }
 
     private func sampled(
-        width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: (optics: ClearSky.Optics, air: SkyAirRecord),
+        width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: (optics: ClearSky.Optics, air: SkyAir),
         session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
@@ -311,7 +311,7 @@ public struct CloudLayer: Equatable, Sendable {
     }
 
     private func march(
-        to output: any MTLTexture, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: (optics: ClearSky.Optics, air: SkyAirRecord), session: ComputeEffectSession,
+        to output: any MTLTexture, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: (optics: ClearSky.Optics, air: SkyAir), session: ComputeEffectSession,
         into graph: inout PassGraph
     ) throws(RenderingError) {
         let travel = SIMD2<Float>(SIMD2<Double>(wind) * time)

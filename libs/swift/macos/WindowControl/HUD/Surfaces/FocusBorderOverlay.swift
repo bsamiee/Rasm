@@ -69,7 +69,7 @@ internal import os
     var halo: CGFloat {
         switch (glowRadius, style) {
         case (let radius?, _): max(0, radius)
-        case (nil, .glow), (nil, .breathingGlow): thickness * haloThicknessMultiplier
+        case (nil, .glow), (nil, .breathingGlow), (nil, .neonPulse): thickness * haloThicknessMultiplier
         default: 0
         }
     }
@@ -83,6 +83,7 @@ internal import os
         return standard > 0 ? clampedHUDMetric(cyclesPerSecond ?? standard) : 0
     }
 
+<<<<<<< rebuild
     func tones(from primary: SIMD4<Float>, to secondary: SIMD4<Float>, samples: Int = 64) -> [(color: SIMD4<Float>, location: Double)] {
         let tone = { (level: Double) -> SIMD4<Float> in
             let blended = primary + (secondary - primary) * Float(level)
@@ -110,6 +111,21 @@ internal import os
 
     func time(at timestamp: Double) -> Float { turnsPerSecond > 0 ? Float((timestamp * turnsPerSecond).truncatingRemainder(dividingBy: 1) / turnsPerSecond) : 0 }
 
+||||||| base
+=======
+    var look: BorderLook {
+        var look = style.look
+        switch style {
+        case .sheen: (look.rise, look.fall) = (sheenWidth / 2, sheenWidth / 2)
+        case .dashed:
+            let dash = (dashPattern ?? .init()).resolved
+            (look.period, look.hold) = (dash.x, dash.y)
+        default: ()
+        }
+        return look
+    }
+
+>>>>>>> shaders
     var rampSamples: [SIMD4<Float>] {
         switch colorRamp {
         case let ramp? where !ramp.stops.isEmpty && style.defaultCyclesPerSecond > 0:
@@ -124,8 +140,8 @@ internal import os
         }
     }
 
-    fileprivate var rails: BorderFlags {
-        let requested: BorderFlags = [tabbedRail ? .tabbedRail : [], stackedRail ? .stackedRail : []]
+    fileprivate var rails: OverlayFlags {
+        let requested: OverlayFlags = [tabbedRail ? .tabbedRail : [], stackedRail ? .stackedRail : []]
         return railSpan > 0 && railWidth > 0 ? requested : []
     }
 
@@ -502,6 +518,7 @@ struct FocusBorderShaderView: View {
     var body: some View {
         let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
+<<<<<<< rebuild
         let rate = CAFrameRateRange(minimum: min(15, configuration.framesPerSecond), maximum: configuration.framesPerSecond, preferred: configuration.framesPerSecond)
         ZStack {
             ForEach(configuration.strips(of: canvas, around: bounds, radii: cornerRadii).indexed(), id: \.index) { _, strip in
@@ -516,6 +533,17 @@ struct FocusBorderShaderView: View {
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
+||||||| base
+        HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
+            let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
+            let motion: BorderFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
+            let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
+=======
+        HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
+            let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
+            let motion: OverlayFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
+            let transparency: OverlayFlags = context.reduceTransparency ? .reduceTransparency : []
+>>>>>>> shaders
             let border = FocusBorderInstance(
                 bounds: bounds.offsetBy(dx: -strip.minX, dy: -strip.minY).overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
                 secondaryColor: configuration.secondaryColor?.linearRGBA(.displayP3) ?? context.theme.selection, glowColor: configuration.glowColor?.linearRGBA(.displayP3) ?? primary,

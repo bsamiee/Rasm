@@ -16,6 +16,124 @@ public struct ImageColorTable: Sendable {
     }
 }
 
+<<<<<<< rebuild
+||||||| base
+public enum ImageAtmosphere: Sendable {
+    case fog(depth: any MTLTexture, colors: ImageColorTable, settings: FogLayer, densityCoverage: (any MTLTexture)? = nil)
+    case stars(
+        colors: ImageColorTable, settings: StarfieldLayer, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil,
+        nebulaCoverage: (any MTLTexture)? = nil, dustCoverage: (any MTLTexture)? = nil)
+
+    public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
+        switch self {
+        case .fog(let depth, let colors, let settings, let densityCoverage):
+            let reads = densityCoverage.map { [$0] } ?? []
+            try ImageGPU.match([depth], target)
+            try ImageGPU.requireDisjoint(reads, from: target)
+            try RenderingError.require(
+                target.width == Int(settings.lens.width) && target.height == Int(settings.lens.height) && colors.texture.height == 1 && settings.density.value.isFinite
+                    && settings.density.least.isFinite && settings.start.isFinite && settings.start >= 0 && settings.extinction.isFinite && settings.extinction >= 0
+                    && settings.cutoff >= settings.start && settings.variation.isFinite && settings.variation >= 0 && settings.falloff.isFinite && settings.falloff >= 0 && settings.glow.isFinite
+                    && settings.glow >= 0 && abs(settings.forward) < 1, .parameters)
+            let record = ImageGPU.attach(settings, [(\.density.coverage, densityCoverage)])
+            return ImageGPU.kernel("fog_layer", into: target, reading: [colors.texture, depth], buffers: [.value(record)], indirectReads: reads)
+        case .stars(let colors, let settings, let densityCoverage, let sizeCoverage, let gainCoverage, let nebulaCoverage, let dustCoverage):
+            let masks: [(WritableKeyPath<StarfieldLayer, TextureTableHandle>, (any MTLTexture)?)] = [
+                (\.stars.elements.density.coverage, densityCoverage), (\.stars.elements.size.coverage, sizeCoverage), (\.stars.elements.gain.coverage, gainCoverage), (\.nebulaMask, nebulaCoverage),
+                (\.dustMask, dustCoverage)
+            ]
+            let reads = masks.compactMap(\.1)
+            try ImageGPU.requireDisjoint([colors.texture] + reads, from: target)
+            try RenderingError.require(([colors.texture] + reads).allSatisfy { $0.device === target.device }, .sameDevice)
+            try RenderingError.require(reads.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+            try RenderingError.require(reads.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
+            try RenderingError.require(reads.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))
+            switch reads.first(where: { !$0.usage.isEmpty && !$0.usage.contains(.shaderRead) }) {
+            case let texture?: throw .init(.unmet(.textureUsage(texture.usage)))
+            case nil: ()
+            }
+            let elements = settings.stars.elements
+            let clouded = settings.nebulaGain > 0 && settings.nebulaDensity > 0
+            let optics = settings.stars
+            let starScalars = [
+                elements.growth, elements.rise, elements.lifetime, elements.onset, elements.time, elements.zoom, elements.parallax, elements.fade, optics.flight, optics.halo, optics.spikes,
+                optics.points, optics.twinkle, optics.rate
+            ]
+            try RenderingError.require(
+                colors.texture.height == 1 && Int(settings.starColorCount) <= colors.count && (!clouded || Int(settings.starColorCount) < colors.count) && (0...1).contains(settings.nebulaDensity)
+                    && settings.nebulaGain.isFinite && settings.nebulaGain >= 0 && settings.dust.isFinite && settings.dust >= 0 && (0...1).contains(settings.dimming)
+                    && (settings.starColorCount == 0 || elements.spacing.isFinite && elements.spacing > 0) && starScalars.allSatisfy(\.isFinite)
+                    && [elements.density, elements.size, elements.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
+            var record = ImageGPU.attach(settings, masks)
+            record.stars.elements.levels = min(elements.levels, UInt32(UInt32.bitWidth))
+            record.stars.elements.evenness = Self.unit(elements.evenness)
+            record.stars.elements.density.value = Self.unit(elements.density.value)
+            return ImageGPU.kernel("starfield_layer", into: target, reading: [colors.texture], buffers: [.value(record)], indirectReads: reads)
+        }
+    }
+
+    fileprivate static func unit(_ value: Float) -> Float { value.isFinite ? min(max(value, 0), 1) : 0 }
+}
+
+=======
+public enum ImageAtmosphere: Sendable {
+    case fog(depth: any MTLTexture, colors: ImageColorTable, settings: FogLayer, densityCoverage: (any MTLTexture)? = nil)
+    case stars(
+        colors: ImageColorTable, settings: StarfieldLayer, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil,
+        nebulaCoverage: (any MTLTexture)? = nil, dustCoverage: (any MTLTexture)? = nil)
+
+    public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
+        switch self {
+        case .fog(let depth, let colors, let settings, let densityCoverage):
+            let reads = densityCoverage.map { [$0] } ?? []
+            try ImageGPU.match([depth], target)
+            try ImageGPU.requireDisjoint(reads, from: target)
+            try RenderingError.require(
+                target.width == Int(settings.lens.width) && target.height == Int(settings.lens.height) && colors.texture.height == 1 && settings.density.value.isFinite
+                    && settings.density.least.isFinite && settings.start.isFinite && settings.start >= 0 && settings.extinction.isFinite && settings.extinction >= 0
+                    && settings.cutoff >= settings.start && settings.variation.isFinite && settings.variation >= 0 && settings.falloff.isFinite && settings.falloff >= 0 && settings.glow.isFinite
+                    && settings.glow >= 0 && abs(settings.forward) < 1, .parameters)
+            let record = ImageGPU.attach(settings, [(\.density.coverage, densityCoverage)])
+            return ImageGPU.kernel("fog_layer", into: target, reading: [colors.texture, depth], buffers: [.value(record)], indirectReads: reads)
+        case .stars(let colors, let settings, let densityCoverage, let sizeCoverage, let gainCoverage, let nebulaCoverage, let dustCoverage):
+            let masks: [(WritableKeyPath<StarfieldLayer, TextureTableHandle>, (any MTLTexture)?)] = [
+                (\.stars.population.elements.density.coverage, densityCoverage), (\.stars.population.elements.size.coverage, sizeCoverage), (\.stars.population.elements.gain.coverage, gainCoverage), (\.nebulaMask, nebulaCoverage),
+                (\.dustMask, dustCoverage)
+            ]
+            let reads = masks.compactMap(\.1)
+            try ImageGPU.requireDisjoint([colors.texture] + reads, from: target)
+            try RenderingError.require(([colors.texture] + reads).allSatisfy { $0.device === target.device }, .sameDevice)
+            try RenderingError.require(reads.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+            try RenderingError.require(reads.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
+            try RenderingError.require(reads.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))
+            switch reads.first(where: { !$0.usage.isEmpty && !$0.usage.contains(.shaderRead) }) {
+            case let texture?: throw .init(.unmet(.textureUsage(texture.usage)))
+            case nil: ()
+            }
+            let elements = settings.stars.population.elements
+            let clouded = settings.nebulaGain > 0 && settings.nebulaDensity > 0
+            let optics = settings.stars
+            let starScalars = [
+                elements.separation, elements.attraction, elements.launch, elements.wander, elements.lifetime, elements.onset, elements.time, elements.zoom, elements.parallax, elements.fade,
+                optics.flight, optics.halo, optics.spikes, optics.twinkle, optics.twinkleRate, optics.crowding
+            ]
+            try RenderingError.require(
+                colors.texture.height == 1 && Int(settings.starColorCount) <= colors.count && (!clouded || Int(settings.starColorCount) < colors.count) && (0...1).contains(settings.nebulaDensity)
+                    && settings.nebulaGain.isFinite && settings.nebulaGain >= 0 && settings.dust.isFinite && settings.dust >= 0 && (0...1).contains(settings.dimming)
+                    && (settings.starColorCount == 0 || elements.spacing.isFinite && elements.spacing > 0 && optics.floor > 0) && starScalars.allSatisfy(\.isFinite)
+                    && [elements.density, elements.size, elements.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
+            var record = ImageGPU.attach(settings, masks)
+            record.stars.population.elements.levels = min(elements.levels, UInt32(UInt32.bitWidth))
+            record.stars.population.elements.evenness = Self.unit(elements.evenness)
+            record.stars.population.elements.density.value = Self.unit(elements.density.value)
+            return ImageGPU.kernel("starfield_layer", into: target, reading: [colors.texture], buffers: [.value(record)], indirectReads: reads)
+        }
+    }
+
+    fileprivate static func unit(_ value: Float) -> Float { value.isFinite ? min(max(value, 0), 1) : 0 }
+}
+
+>>>>>>> shaders
 public enum ImageMosaic: Sendable {
     case grid(cell: SIMD2<Float>, finish: MosaicFinish = .init(), grout: SIMD4<Float> = SIMD4(0, 0, 0, 1))
     case sites(MosaicSites, grout: SIMD4<Float> = SIMD4(0, 0, 0, 1))
@@ -61,8 +179,7 @@ public enum ImageMosaic: Sendable {
             let aligned = alignment.map { texture in
                 ImageGPU.kernel("glyph_alignment", into: texture, reading: [means], buffers: [.value(GlyphAlignment(luminance: settings.luminance, follow: followEdges))])
             }
-            return [
-                ImageGPU.kernel("cell_means", into: means, reading: [source]), ImageGPU.kernel("cell_means", into: glyphMeans, reading: [atlas]),
+            return try Self.averaged(source, into: means) + Self.averaged(atlas, into: glyphMeans) + [
                 ImageGPU.kernel("glyph_ranks", into: ranks, reading: [glyphMeans])
             ] + (aligned.map { [$0] } ?? []) + [
                 ImageGPU.kernel("glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
@@ -87,7 +204,7 @@ public enum ImageMosaic: Sendable {
         let siteMeans = try ImageGPU.surface(source, width: slots(source.width), height: slots(source.height))
         let fine = try settings.pitch > 4 ? Self.means(for: source, cell: SIMD2(repeating: settings.pitch / 4)) : nil
         let joint = try ImageGPU.table([grout], on: target.device)
-        let prepass = fine.map { [ImageGPU.kernel("cell_means", into: $0, reading: [source])] } ?? []
+        let prepass = try fine.map { means throws(RenderingError) in try Self.averaged(source, into: means) } ?? []
         return prepass + [
             ImageGPU.kernel("mosaic_site_means", into: siteMeans, reading: [source, fine ?? source], buffers: [.value(settings)]),
             ImageGPU.kernel("mosaic_sites", into: target, reading: [source, siteMeans, joint], buffers: [.value(settings)])
@@ -99,7 +216,12 @@ public enum ImageMosaic: Sendable {
     ) throws(RenderingError) -> [Pass] {
         try Self.requireFinish(finish)
         let joint = try ImageGPU.table([grout], on: target.device)
-        return [ImageGPU.kernel("cell_means", into: mean, reading: [source]), ImageGPU.kernel(kernel, into: target, reading: [source, mean, joint], buffers: [settings])]
+        return try Self.averaged(source, into: mean) + [ImageGPU.kernel(kernel, into: target, reading: [source, mean, joint], buffers: [settings])]
+    }
+
+    private static func averaged(_ source: any MTLTexture, into means: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let rows = try ImageGPU.surface(source, width: means.width)
+        return [ImageGPU.kernel("cell_means", into: rows, reading: [source]), ImageGPU.kernel("cell_means", into: means, reading: [rows])]
     }
 
     private static func means(for source: any MTLTexture, cell: SIMD2<Float>) throws(RenderingError) -> any MTLTexture {
@@ -154,8 +276,78 @@ public enum ImageMosaic: Sendable {
         let settings = HalftonePlates(
             cyan: plates.cyan.frame(pitch: pitch), magenta: plates.magenta.frame(pitch: pitch), yellow: plates.yellow.frame(pitch: pitch), key: plates.key.frame(pitch: pitch),
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), crossOnset: crossOnset, spot: shape, separation: plates.code, dotGain: dotGain, blackReplacement: blackReplacement,
+<<<<<<< rebuild
             inkLimit: inkLimit, inkGamma: inkGamma, centerOffset: centerOffset)
         return [ImageGPU.kernel("halftone_plates", into: target, reading: [source, inks.texture], buffers: [.value(settings)])]
+||||||| base
+            inkLimit: inkLimit, inkGamma: inkGamma, centerOffset: centerOffset)
+        return ImageGPU.kernel("halftone_plates", into: target, reading: [source, inks.texture], buffers: [.value(settings)])
+    }
+}
+
+public enum ImageGlassRelief: Sendable {
+    case raindrops(RaindropSurfaceParameters, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
+    case blocks(SurfaceParameters)
+    case canvas(SurfaceParameters)
+    case frosted(FrostedSurfaceParameters)
+    case tinyLens(SurfaceParameters)
+
+    public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .parameters)
+        let specification: (function: String, surface: SurfaceParameters, record: Pass.Argument)
+        switch self {
+        case .raindrops(let settings, let density, let size, let gain):
+            let reads = [density, size, gain].compactMap(\.self)
+            try ImageGPU.requireDisjoint(reads, from: target)
+            let drops = settings.elements
+            try RenderingError.require(
+                drops.spacing.isFinite && drops.spacing > 0 && (1...32).contains(drops.levels) && drops.time.isFinite
+                    && [drops.density, drops.size, drops.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite } && settings.length.isFinite && settings.length >= 1
+                    && (0...1).contains(settings.variation) && (0...1).contains(settings.softness), .parameters)
+            let record = ImageGPU.attach(settings, [(\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, gain)])
+            return ImageGPU.kernel("surface_raindrops", into: target, buffers: [.value(record)], indirectReads: reads)
+        case .blocks(let settings): specification = ("surface_blocks", settings, .value(settings))
+        case .canvas(let settings): specification = ("surface_canvas", settings, .value(settings))
+        case .frosted(let settings): specification = ("surface_frosted", settings.surface, .value(settings))
+        case .tinyLens(let settings): specification = ("surface_tiny_lens", settings, .value(settings))
+        }
+        try RenderingError.require(specification.surface.scale.isFinite && specification.surface.scale > 0, .parameters)
+        return ImageGPU.kernel(specification.function, into: target, buffers: [specification.record])
+=======
+            inkLimit: inkLimit, inkGamma: inkGamma, centerOffset: centerOffset, inks: .init(cyan: .init(x: 0.0015, y: 0.3535, z: 0.772), magenta: .init(x: 0.7977, y: 0.004, z: 0.2162), yellow: .init(x: 1, y: 0.8512, z: 0.0015)))
+        return ImageGPU.kernel("halftone_plates", into: target, reading: [source, inks.texture], buffers: [.value(settings)])
+    }
+}
+
+public enum ImageGlassRelief: Sendable {
+    case raindrops(RaindropSurfaceParameters, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
+    case blocks(SurfaceParameters)
+    case canvas(SurfaceParameters)
+    case frosted(FrostedSurfaceParameters)
+    case tinyLens(SurfaceParameters)
+
+    public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .parameters)
+        let specification: (function: String, surface: SurfaceParameters, record: Pass.Argument)
+        switch self {
+        case .raindrops(let settings, let density, let size, let gain):
+            let reads = [density, size, gain].compactMap(\.self)
+            try ImageGPU.requireDisjoint(reads, from: target)
+            let drops = settings.elements
+            try RenderingError.require(
+                drops.spacing.isFinite && drops.spacing > 0 && (1...32).contains(drops.levels) && drops.time.isFinite
+                    && [drops.density, drops.size, drops.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite } && settings.length.isFinite && settings.length >= 1
+                    && (0...1).contains(settings.variation) && (0...1).contains(settings.softness), .parameters)
+            let record = ImageGPU.attach(settings, [(\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, gain)])
+            return ImageGPU.kernel("surface_raindrops", into: target, buffers: [.value(record)], indirectReads: reads)
+        case .blocks(let settings): specification = ("surface_blocks", settings, .value(settings))
+        case .canvas(let settings): specification = ("surface_canvas", settings, .value(settings))
+        case .frosted(let settings): specification = ("surface_frosted", settings.surface, .value(settings))
+        case .tinyLens(let settings): specification = ("surface_tiny_lens", settings, .value(settings))
+        }
+        try RenderingError.require(specification.surface.scale.isFinite && specification.surface.scale > 0, .parameters)
+        return ImageGPU.kernel(specification.function, into: target, buffers: [specification.record])
+>>>>>>> shaders
     }
 }
 
@@ -167,17 +359,30 @@ extension StarfieldLayer: ImageKernel {
     public init(
         stars: StarParameters, frame: PackedFloat3x2, within: PackedFloat3x2, starColorCount: UInt32, nebula: NoiseSourceParameters, nebulaDensity: Float = 0.5, nebulaGain: Float = 0, dust: Float = 0,
         dimming: Float = 0, dustNoise: NoiseSourceParameters? = nil, dustBand: ClosedRange<Float> = 0.42...0.68, extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3), nebulaPower: Float = 2,
-        densityAlignment: (nebula: Float, dust: Float) = (1, 1), placementJitter: Float? = nil, variationInStops: (size: Float, gain: Float) = (0, 0), spikeRotation: Float = 0, spikeWidth: Float = 1
+        densityAlignment: (nebula: Float, dust: Float) = (1, 1)
     ) {
         func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
         let low = Self.unit(dustBand.lowerBound)
         self.init(
             stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain, dust: dust, dimming: dimming,
+<<<<<<< rebuild
             jitter: placementJitter.map(Self.unit) ?? -1, dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(), dustBand: SIMD2(low, max(low, Self.unit(dustBand.upperBound))),
             extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)), nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2,
             nebulaAlignment: Self.unit(densityAlignment.nebula), dustAlignment: Self.unit(densityAlignment.dust),
             variation: SIMD2(magnitude(abs(variationInStops.size)), magnitude(abs(variationInStops.gain))),
             spikeRotation: spikeRotation.isFinite ? spikeRotation.truncatingRemainder(dividingBy: 2 * .pi) : 0, spikeWidth: magnitude(spikeWidth))
+||||||| base
+            jitter: placementJitter.map(ImageAtmosphere.unit) ?? -1, dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
+            dustBand: SIMD2(low, max(low, ImageAtmosphere.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
+            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, nebulaAlignment: ImageAtmosphere.unit(densityAlignment.nebula),
+            dustAlignment: ImageAtmosphere.unit(densityAlignment.dust), variation: SIMD2(magnitude(abs(variationInStops.size)), magnitude(abs(variationInStops.gain))),
+            spikeRotation: spikeRotation.isFinite ? spikeRotation.truncatingRemainder(dividingBy: 2 * .pi) : 0, spikeWidth: magnitude(spikeWidth))
+=======
+            dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
+            dustBand: SIMD2(low, max(low, ImageAtmosphere.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
+            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, nebulaAlignment: ImageAtmosphere.unit(densityAlignment.nebula),
+            dustAlignment: ImageAtmosphere.unit(densityAlignment.dust), reserved: 0)
+>>>>>>> shaders
     }
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {

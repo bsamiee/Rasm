@@ -293,7 +293,7 @@ extension WarpEffect {
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let amount = axes * Float(strength)
             let radius = Float(sampleRadius * context.pixelLength)
-            let record = DisplacementRecord(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
+            let record = DisplacementUniforms(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
             let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount))
             return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
                 ? EffectDraw(warp: .displacement, record, images: [map?.picture(in: size)?.image], reach: reach) : .unchanged
@@ -306,7 +306,7 @@ extension WarpEffect {
         public var pinch: CGFloat = 0.015
 
         public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = EdgeCurlRecord(band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: Float(curl), pinch: Float(pinch))
+            let record = EdgeCurl(band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: Float(curl), pinch: Float(pinch))
             return EffectDraw(warp: .edgeCurl, record, reach: SIMD2(size.extent.x * 0.5 * abs(record.pinch), abs(record.curl)))
         }
     }
@@ -385,7 +385,7 @@ extension WarpEffect {
         public var midpoint: CGFloat = 0.5
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = EmbossRecord(
+            let record = Emboss(
                 facing: angle.direction, strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: Float(sampleRadius * context.pixelLength), midpoint: Float(min(max(midpoint, 0), 1)))
             return record.radius.isFinite && record.radius >= 0 && record.facing.x.isFinite && record.facing.y.isFinite && record.strength.isFinite
                 ? EffectDraw(warp: .emboss, record, reach: simd_abs(record.facing) * record.radius) : .unchanged

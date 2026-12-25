@@ -85,7 +85,7 @@ public struct ColorMatch: Sendable {
             case (_, nil): "match_apply"
             case (_, .some): "match_apply_protected"
             }
-        return [ImageGPU.kernel(kernel, into: target, reading: [source, model] + masks, buffers: [.value(settings), ImageGPU.origin])]
+        return [ImageGPU.kernel(kernel, into: target, reading: [source, model] + masks, buffers: [.value(settings)])]
     }
 }
 

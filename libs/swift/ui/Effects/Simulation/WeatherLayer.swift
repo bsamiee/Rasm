@@ -51,7 +51,7 @@ public enum WeatherLayer: Sendable {
         let validDistance = distance.lowerBound >= 0 && distance.upperBound > distance.lowerBound
         let validMotion = [shutter, rate, speed, gusts, sway].allSatisfy { $0 >= 0 } && (gustFrequency.map { $0.isFinite && $0 >= 0 } ?? true)
         let validAppearance = unit.allSatisfy((Float.zero...1).contains) && [appearance.trailLengthInCells, appearance.opacityFalloff].allSatisfy(\.isFinite)
-        let validScatter = flakeSpacing > 0 && amount.value.isFinite && (radius?.value.isFinite ?? true) && (1...WeatherRecord.maximumLayers).contains(layers)
+        let validScatter = flakeSpacing > 0 && amount.value.isFinite && (radius?.value.isFinite ?? true) && (1...WeatherUniforms.maximumLayers).contains(layers)
         let validTrail = appearance.trailLengthInCells >= 0 && appearance.opacityFalloff > 0
         let valid = [validDistance, validMotion, validAppearance, validScatter, validTrail, scalar.allSatisfy(\.isFinite), light.isFinite, time.isFinite].allSatisfy(\.self)
         try RenderingError.require(valid, .parameters)
@@ -65,7 +65,7 @@ public enum WeatherLayer: Sendable {
         let tintColor = SIMD4<Float>(tint.x * light, tint.y * light, tint.z * light, min(max(0, tint.w), 1))
         let velocity = wind - SIMD3<Float>(0, speed, 0)
         let boundedHaze = max(0, haze)
-        let record = WeatherRecord(
+        let record = WeatherUniforms(
             scatter: scatter.record(at: time.truncatingRemainder(dividingBy: 1024)), tint: tintColor, camera: camera, wind: velocity, view: SIMD2(distance.lowerBound, distance.upperBound),
             shutter: shutter, gusts: gusts, sway: sway, haze: boundedHaze, layers: UInt32(layers), gustRate: gustFrequency ?? -1, trailCells: appearance.trailLengthInCells,
             tailWidth: appearance.tailWidth, tailOpacity: appearance.tailOpacity, headOpacity: appearance.headOpacity, trailFalloff: appearance.opacityFalloff, edgeSoftness: appearance.edgeSoftness)
@@ -90,7 +90,7 @@ public enum WeatherLayer: Sendable {
         let validSlope = slopeDegrees.lowerBound >= 0 && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90
         try RenderingError.require(validTerrain && validAppearance && validLight && validSlope, .parameters)
         let slope = SIMD2(cos(slopeDegrees.upperBound * .pi / 180), cos(slopeDegrees.lowerBound * .pi / 180))
-        let record = SnowCoverRecord(
+        let record = SnowCover(
             tint: tint, sun: appearance.directLight, sky: appearance.diffuseLight, light: direction / directionSquared.squareRoot(), slope: slope, amount: min(max(0, amount), 1), grain: grain,
             height: height, feather: feather, erosion: edgeNoise, shade: depthShade, seed: seed, sparkle: appearance.sparkle, sparkleDensity: appearance.sparkleDensity,
             occlusion: appearance.edgeOcclusion, relief: appearance.relief, skyFill: appearance.skyFill, sparkleScale: appearance.sparkleScale, reserved: 0)

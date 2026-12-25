@@ -29,10 +29,10 @@ extension RayOptions {
     }
 }
 
-extension SunShadowRecord: ViewportRecord { public static let function = "viewport_sun_shadow" }
-extension SunlightRecord: ViewportRecord { public static let function = "viewport_sunlight_hours" }
-extension SkyExposureRecord: ViewportRecord { public static let function = "viewport_sky_exposure" }
-extension DaylightRampRecord: ViewportRecord { public static let function = "viewport_daylight_ramp" }
+extension SunShadow: ViewportRecord { public static let function = "viewport_sun_shadow" }
+extension Sunlight: ViewportRecord { public static let function = "viewport_sunlight_hours" }
+extension SkyExposure: ViewportRecord { public static let function = "viewport_sky_exposure" }
+extension DaylightRamp: ViewportRecord { public static let function = "viewport_daylight_ramp" }
 
 @MemberwiseInit(.public) public struct ViewportDaylight: Sendable {
     public enum SolarMeasure: Sendable {
@@ -45,7 +45,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
         case luminanceGradient(contrast: Float)
     }
 
-    public static let raysPerPass = SunlightRecord.rayLimit
+    public static let raysPerPass = Sunlight.rayLimit
 
     public let surface: ViewportSurfaces
     public let scene: ViewportAcceleration
@@ -55,7 +55,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
     // --- [SUN]
 
     public func sunShadow(from direction: SIMD3<Float>, angularRadius: Float = 0.00465, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let record = SunShadowRecord(sun: try viewportDirection(direction), up: try viewportDirection(up), rays: rays.reaching(scene), angularRadius: angularRadius)
+        let record = SunShadow(sun: try viewportDirection(direction), up: try viewportDirection(up), rays: rays.reaching(scene), angularRadius: angularRadius)
         return try record.pass(into: target, reading: surface.textures, arguments: [scene.argument])
     }
 
@@ -68,7 +68,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
         on ring: FrameRing, within budget: SubmissionBudget = SubmissionBudget(ceiling: raysPerPass)
     ) async throws(RenderingError) -> SubmissionBudget {
         let positions = try Self.positions(on: path, up: up, measure: measure)
-        return try await accumulate(positions.count, in: target, on: ring, within: budget, from: previous, label: SunlightRecord.function) { range, previous, target throws(RenderingError) in
+        return try await accumulate(positions.count, in: target, on: ring, within: budget, from: previous, label: Sunlight.function) { range, previous, target throws(RenderingError) in
             try pass(positions[range], measure: measure, into: target, adding: previous)
         }
     }
@@ -83,7 +83,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
         rays count: Int, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)? = nil, on ring: FrameRing,
         within budget: SubmissionBudget = SubmissionBudget(ceiling: raysPerPass)
     ) async throws(RenderingError) -> SubmissionBudget {
-        try await accumulate(max(1, count), in: target, on: ring, within: budget, from: previous, label: SkyExposureRecord.function) { range, previous, target throws(RenderingError) in
+        try await accumulate(max(1, count), in: target, on: ring, within: budget, from: previous, label: SkyExposure.function) { range, previous, target throws(RenderingError) in
             try pass(range, measure: measure, into: target, adding: previous)
         }
     }
@@ -93,7 +93,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
     public static func map(
         _ accumulation: any MTLTexture, positions: any MTLTexture, statistic: DaylightStatistic, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
-        try DaylightRampRecord(range: SIMD2(range.lowerBound, range.upperBound), statistic: statistic).pass(into: target, reading: [accumulation, positions], tables: [palette])
+        try DaylightRamp(range: SIMD2(range.lowerBound, range.upperBound), statistic: statistic).pass(into: target, reading: [accumulation, positions], tables: [palette])
     }
 
     // --- [ACCUMULATION]
@@ -129,7 +129,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
 
     private func pass(_ positions: ArraySlice<SIMD4<Float>>, measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
         try checkAccumulation(positions.count, target, previous: previous, format: .r32Float)
-        return try SunlightRecord(rays: rays.reaching(scene), count: UInt32(positions.count)).pass(
+        return try Sunlight(rays: rays.reaching(scene), count: UInt32(positions.count)).pass(
             into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(measure == .energy)],
             arguments: [scene.argument, .array(positions.isEmpty ? [.zero] : Array(positions))])
     }
@@ -142,7 +142,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
             case .luminanceGradient(let contrast): (true, contrast)
             }
         let reached = rays.reaching(scene, from: samples.lowerBound)
-        return try SkyExposureRecord(up: try viewportDirection(up), rays: reached, contrast: contrast, count: UInt32(samples.count)).pass(
+        return try SkyExposure(up: try viewportDirection(up), rays: reached, contrast: contrast, count: UInt32(samples.count)).pass(
             into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(weighted)], arguments: [scene.argument])
     }
 

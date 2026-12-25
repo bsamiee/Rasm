@@ -146,7 +146,7 @@ public enum LightingEffect: Sendable {
             ]
         }
 
-        private func record(scale: Double = 1, taps: Int = 0) -> LayerStylesRecord {
+        private func record(scale: Double = 1, taps: Int = 0) -> LayerStylesUniforms {
             let flags: LayerEffectFlags = [
                 shadow == nil ? [] : .dropShadow, inset == nil || insetMode == .satin ? [] : .innerShadow, inset == nil || insetMode == .shadow ? [] : .satin, outerGlow == nil ? [] : .outerGlow,
                 innerGlow == nil ? [] : .innerGlow, stroke == nil ? [] : .stroke, bevel == nil ? [] : .bevel
@@ -154,7 +154,7 @@ public enum LightingEffect: Sendable {
             let radius: (CGFloat?) -> Float = { value in Float(max(0, value ?? 0) * scale) }
             let vector: (CGSize?) -> SIMD2<Float> = { value in SIMD2(Float((value?.width ?? 0) * scale), Float((value?.height ?? 0) * scale)) }
             func profile(_ value: Float?) -> Float { value.map { $0.isFinite ? min(max($0, Float.ulpOfOne), 16) : 1 } ?? 1 }
-            return LayerStylesRecord(
+            return LayerStylesUniforms(
                 dropShadowOffset: vector(shadow?.offset), innerShadowOffset: vector(inset?.offset), facing: Self.facing(lighting), dropShadowRadius: radius(shadow?.blur.radius),
                 innerShadowRadius: radius(inset?.blur.radius), outerGlowRadius: radius(outerGlow?.radius), innerGlowRadius: radius(innerGlow?.radius), strokeWidth: radius(stroke?.width),
                 bevelDepth: radius(bevel?.depth), strokePosition: stroke?.position ?? .center, flags: flags, dropShadowFalloff: profile(shadow?.blur.falloff),
@@ -181,7 +181,7 @@ public enum LightingEffect: Sendable {
                     try allocator.buffer(of: SIMD2<UInt16>.self, count: 2 * width * height, label: "Effects.LayerStyles.Sites")
                 )
             }
-            let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
+            let edges = Edt(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
             let lines: (Int) -> Pass.Grid = { count in .threads(MTLSize(width: count, height: 2, depth: 1)) }
             let palette = colors(in: context).map { color in EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB) }
             let formats = LightJoinRecord(
@@ -212,7 +212,7 @@ public enum LightingEffect: Sendable {
         public var drivers: EffectDriver { from.drivers }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func emission(in context: EffectContext) -> LightSourceRecord {
+        private func emission(in context: EffectContext) -> LightSource {
             LightingEffect.emission(thresholdStops.map { stops in Float(exp2(stops)) } ?? 0, knee: Float(knee), coverage: from, context: context)
         }
 
@@ -264,7 +264,7 @@ public enum LightingEffect: Sendable {
 
         private var shares: SIMD3<Float> { pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1)) }
 
-        private func emission(in context: EffectContext) -> LightSourceRecord { LightingEffect.emission(threshold, knee: knee, coverage: from, context: context) }
+        private func emission(in context: EffectContext) -> LightSource { LightingEffect.emission(threshold, knee: knee, coverage: from, context: context) }
 
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let shares = shares
@@ -377,8 +377,8 @@ public enum LightingEffect: Sendable {
         public var drivers: EffectDriver { from.drivers }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func record(in context: EffectContext, budget: EffectBudget) -> GodRaysRecord {
-            GodRaysRecord(
+        private func record(in context: EffectContext, budget: EffectBudget) -> GodRays {
+            GodRays(
                 source: LightingEffect.emission(Float(exp2(thresholdStops)), knee: 0.1, coverage: from, context: context), origin: SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)),
                 density: Float(min(max(density, 0), 1.5)), decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)),
                 steps: UInt32(2 * (budget.maxBlurTaps + 4)))
@@ -422,7 +422,7 @@ public enum LightingEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(glowColor, tileColor) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = BacklitTileRecord(
+            let record = BacklitTile(
                 facing: LayerStyles.facing(lighting), radius: Float(max(0, cornerRadius)), falloff: Float(max(context.pixelLength, glowFalloff)), strength: Float(max(0, glowStrength)),
                 fill: Float(min(max(fill, 0), 1)), rounding: Float(min(max(rounding, 0), 1)))
             return EffectDraw(LightFunction.backlitTile, record, colors: [context.resolveColor(glowColor, fallback: \.accent), context.resolveColor(tileColor, fallback: \.canvas)])
@@ -503,12 +503,12 @@ public enum LightingEffect: Sendable {
 
     // --- [ENCODING]
 
-    fileprivate static func emission(_ threshold: Float, knee: Float, coverage: Coverage, context: EffectContext, opacity: Float = 0) -> LightSourceRecord {
-        LightSourceRecord(coverage: coverage.record(at: context.time), threshold: max(threshold, 0), knee: min(max(knee, 0), max(threshold, 0)), opacity: opacity)
+    fileprivate static func emission(_ threshold: Float, knee: Float, coverage: Coverage, context: EffectContext, opacity: Float = 0) -> LightSource {
+        LightSource(coverage: coverage.record(at: context.time), threshold: max(threshold, 0), knee: min(max(knee, 0), max(threshold, 0)), opacity: opacity)
     }
 
     fileprivate static func spread(
-        source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSourceRecord, destination: any MTLTexture, intensity: Float, core: Float, occlusion: Float, tint: SIMD4<Float>,
+        source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSource, destination: any MTLTexture, intensity: Float, core: Float, occlusion: Float, tint: SIMD4<Float>,
         context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         filtering: (any MTLTexture, any MTLTexture, inout PassGraph) throws(RenderingError) -> (first: any MTLTexture, green: (any MTLTexture)?, blue: (any MTLTexture)?)
     ) throws(RenderingError) {
@@ -526,12 +526,12 @@ public enum LightingEffect: Sendable {
     }
 
     fileprivate static func extracted(
-        _ source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSourceRecord, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+        _ source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSource, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
-        let selected = try session.resources(of: LightSourceRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+        let selected = try session.resources(of: LightSource.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Source")
         }
-        let frame = EffectFrameRecord(context, in: source.pixelFormat, size: MemoryLayout<LightSourceRecord>.size)
+        let frame = EffectFrame(context, in: source.pixelFormat, size: MemoryLayout<LightSource>.size)
         let extraction = EffectLibrary.pass("lighting_source", textures: [selected, source, mask], buffers: [.value(frame), .value(selection)])
         try EffectLibrary.encode([extraction], into: &graph)
         return selected

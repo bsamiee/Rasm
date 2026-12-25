@@ -63,7 +63,7 @@ internal import simd
         let field = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
         let offsets = try device.buffer(of: SIMD2<UInt16>.self, count: foreground.count)
         let sites = try device.buffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
-        let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
+        let edges = Edt(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
         let measured = try await encoded(into: field) { graph throws(RenderingError) in
             try EffectLibrary.encode(
                 [

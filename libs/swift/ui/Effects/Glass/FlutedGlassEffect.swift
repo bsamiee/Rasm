@@ -29,7 +29,7 @@ public import SwiftUI
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let reflection = lighting.glassLighting(in: context)
-        let record = FlutedGlassRecord(
+        let record = FlutedGlass(
             lighting: reflection.record, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound),
             reflectance: pointwiseMax(reflectance, .zero), profile: profile, pitch: Float(max(pitch, context.pixelLength)), depth: Float(max(depth, 0)), diffusion: Float(max(blur, 0)),
             phase: Float(phase.truncatingRemainder(dividingBy: 1)), rim: min(max(highlight, 0), 1), index: max(refractiveIndex, 1), legibility: min(max(preservesText, 0), 1),

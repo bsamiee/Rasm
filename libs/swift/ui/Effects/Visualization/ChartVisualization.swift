@@ -47,8 +47,8 @@ public struct SeriesSamples: Sendable {
                     } ?? 0
                 let block = Int(bucketSize)
                 let columns = block == 0 ? min(target.width, requested.count) : (requested.upperBound - 1) / block - requested.lowerBound / block + 1
-                let plan = SeriesReductionRecord(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucketSize: bucketSize, peak: peak)
-                let output = Pass.Argument.transient(Pass.Transient(bytes: columns * MemoryLayout<SeriesColumnRecord>.stride, label: "SeriesColumns"))
+                let plan = SeriesReduction(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucketSize: bucketSize, peak: peak)
+                let output = Pass.Argument.transient(Pass.Transient(bytes: columns * MemoryLayout<SeriesColumn>.stride, label: "SeriesColumns"))
                 let pass = EffectLibrary.pass("chart_reduce", buffers: [.buffer(buffer, offset: offset), output, .value(plan)], grid: .cooperative(RasterVisualization.grid(columns), simdgroups: 1))
                 return [pass, try draw(output, plan.columns)]
             }()
@@ -86,8 +86,8 @@ public enum ChartVisualization: Sendable {
             self.corner = RasterVisualization.unit(corner)
         }
 
-        fileprivate var packed: ScatterMarkRecord {
-            ScatterMarkRecord(location: location, radius: radius, shape: shape, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
+        fileprivate var packed: ScatterMarkUniforms {
+            ScatterMarkUniforms(location: location, radius: radius, shape: shape, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
         }
     }
 
@@ -129,7 +129,7 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(width.isFinite && width > 0 && baseline.isFinite, .parameters)
         let extent = RasterVisualization.extent(target)
         let bounds = try values.axis()
-        let uniforms = SeriesStyleRecord(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, RasterVisualization.unit(fillOpacity), 0), line: color)
+        let uniforms = SeriesStyle(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, RasterVisualization.unit(fillOpacity), 0), line: color)
         return try samples.plot(range, into: target, load: load) { columns, count throws(RenderingError) in
             Pass.render(into: target, load: load) {
                 .draw(
@@ -151,7 +151,7 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(peak.isFinite && peak > 0 && width.isFinite && width > 0 && gap.isFinite, .parameters)
         let bar = max(1, Double(width) + Double(max(0, gap)))
         let extent = RasterVisualization.extent(target)
-        let uniforms = WaveformStyleRecord(
+        let uniforms = WaveformStyleUniforms(
             viewport: SIMD4(extent.x, extent.y, peak, envelope), settings: SIMD4(RasterVisualization.unit(playhead), max(0, gap), width, RasterVisualization.unit(rmsContrast)), played: played,
             remaining: remaining)
         return try samples.plot(range, into: target, load: load, bucketWidth: bar, peak: peak) { columns, count in
@@ -173,7 +173,7 @@ public enum ChartVisualization: Sendable {
         let gap = max(0, cellGap)
         let sizing = RasterVisualization.unit(sizeByCount)
         let corner = cornerRoundness.map(RasterVisualization.unit) ?? (gap > 0 || sizing > 0 ? 0.14 : 0)
-        let uniforms = DensityStyleRecord(grid: grid.packed, view: viewport.packed, style: SIMD4(referenceCount, gap, sizing, corner))
+        let uniforms = DensityStyle(grid: grid.packed, view: viewport.packed, style: SIMD4(referenceCount, gap, sizing, corner))
         let render = EffectLibrary.pass(
             "density_resolve", textures: [target],
             buffers: [reduced.bins, .value(uniforms), .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)), .array(ramp.stops, accesses: [])])
@@ -194,7 +194,7 @@ public enum ChartVisualization: Sendable {
                 let buffer = try target.device.buffer(copying: packed.span, label: "ScatterMarks")
                 let reduced = try grid.accumulate(buffer, count: packed.count, packedMarks: true)
                 let extent = RasterVisualization.extent(target)
-                let uniforms = ScatterStyleRecord(style: SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), view: viewport.packed, grid: grid.packed, outline: outline)
+                let uniforms = ScatterStyle(style: SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), view: viewport.packed, grid: grid.packed, outline: outline)
                 let render = Pass.render(into: target, load: load) {
                     .draw(
                         .functions(vertex: "scatter_vertex", fragment: "scatter_marks", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
@@ -232,7 +232,7 @@ public enum ChartVisualization: Sendable {
 extension ChartVisualization.DensityGrid {
     fileprivate func accumulate(_ points: any MTLBuffer, count: Int, packedMarks: Bool = false) throws(RenderingError) -> (passes: [Pass], bins: Pass.Argument) {
         let cells = UInt64(dimensions.x) * UInt64(dimensions.y)
-        let (stride, kernel) = packedMarks ? (MemoryLayout<ScatterMarkRecord>.stride, "density_accumulate_marks") : (MemoryLayout<SIMD2<Float>>.stride, "density_accumulate")
+        let (stride, kernel) = packedMarks ? (MemoryLayout<ScatterMarkUniforms>.stride, "density_accumulate_marks") : (MemoryLayout<SIMD2<Float>>.stride, "density_accumulate")
         try RenderingError.require(cells <= UInt32.max, .capacity(Int(clamping: cells), limit: Int(UInt32.max)))
         try RenderingError.require(count >= 0 && count <= Int(UInt32.max) && count <= points.length / stride, .parameters)
         let bins = Pass.Transient(bytes: Int(cells) * MemoryLayout<UInt32>.stride, label: "DensityBins")

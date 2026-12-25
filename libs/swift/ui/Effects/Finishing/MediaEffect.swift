@@ -131,7 +131,7 @@ public enum MediaEffect: Sendable {
                 FilmMarkParameters(likelihood: 1, white: white, seed: SeedParameters(seed: Int32(bitPattern: seed), period: markPeriod, stream: SeedStream.filmMarks.rawValue))
             }
             let exposure = rate > 0 ? floor(time * rate) / rate : 0
-            let spots = { (scatter: Scatter, white: Float, softness: Float) -> (ScatterRecord, FilmSpotParameters) in
+            let spots = { (scatter: Scatter, white: Float, softness: Float) -> (ScatterUniforms, FilmSpotParameters) in
                 var record = scatter.record(at: exposure, stream: .filmMarks)
                 record.elements.seed = SeedParameters(seed: Int32(bitPattern: scatter.seed ^ seed), period: scatter.life > 0 ? 0 : markPeriod, stream: SeedStream.filmMarks.rawValue)
                 return (record, FilmSpotParameters(elements: .init(), mark: FilmMarkParameters(likelihood: 0, white: white, seed: .init()), softness: softness))
@@ -153,7 +153,7 @@ public enum MediaEffect: Sendable {
             let flutter = FlickerGain(
                 depth: Float(max(0, flicker)), position: Float(time * max(0, flickerRate)), octaves: fine,
                 seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.filmFlicker.rawValue))
-            let record = FilmDamageRecord(specks: small, dirt: dust, blotches: large, marks: marks, flutter: flutter, weave: offset)
+            let record = FilmDamage(specks: small, dirt: dust, blotches: large, marks: marks, flutter: flutter, weave: offset)
             return EffectDraw(MediaFunction.damage, record, images: [specks, dirt, blotches].flatMap { scatter in scatter.pictures(in: size) }, reach: .square(motion))
         }
     }
@@ -215,7 +215,7 @@ public enum MediaEffect: Sendable {
             let interference = VideoNoiseParameters(
                 level: SIMD2(level, level * 0.35), length: max(1, 3 * pixels / 1080), link: unit(noiseLink), lines: count,
                 seed: .init(seed: Int32(bitPattern: seed), period: tick, stream: SeedStream.videoNoise.rawValue))
-            let record = TapeStaticRecord(
+            let record = TapeStatic(
                 density: density, snow: snowy, noise: interference, tracking: Float(max(0, tracking)), bleed: Float(max(0, chromaBleed)) * shortSide / 1080, headSwitch: unit(headSwitch),
                 weave: Float(sin(context.time * 7)) * pixel * 0.4)
             return EffectDraw(
@@ -306,7 +306,7 @@ public enum MediaEffect: Sendable {
         public var drivers: EffectDriver { rate > 0 ? .clock : [] }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = DitherRecord(levels: Float(max(2, levels)), spread: Float(min(max(spread, 0), 2)), seed: rate > 0 ? seed &+ context.period(rate) : seed)
+            let record = Dither(levels: Float(max(2, levels)), spread: Float(min(max(spread, 0), 2)), seed: rate > 0 ? seed &+ context.period(rate) : seed)
             return EffectDraw(thresholds == nil ? mode.function : MediaFunction.blue, record, images: [thresholds])
         }
     }
@@ -349,10 +349,10 @@ public enum MediaEffect: Sendable {
 
         public var authoredColors: Set<Color> { [grout] }
 
-        private func record(shortSide: Float, pixel: Float) -> MosaicRecord {
+        private func record(shortSide: Float, pixel: Float) -> Mosaic {
             let share = shortSide / 1080
             let direction = SIMD2(Float(cos(light.radians)), Float(sin(light.radians))) * 0.65
-            return MosaicRecord(block: max(pixel, Float(blockSize) * share), grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: direction)
+            return Mosaic(block: max(pixel, Float(blockSize) * share), grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: direction)
         }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -393,7 +393,7 @@ public enum MediaEffect: Sendable {
         }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = GlyphMosaicRecord(pitch: pitch(shortSide: size.shortSide, pixel: Float(context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
+            let record = GlyphMosaic(pitch: pitch(shortSide: size.shortSide, pixel: Float(context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
             let atlas = MediaEffect.glyphs.map { Image(decorative: $0, scale: 1) }
             return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: context), images: [atlas], reach: .square(1.5 * record.pitch))
         }

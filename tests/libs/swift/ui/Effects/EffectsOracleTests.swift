@@ -178,9 +178,9 @@ struct EffectsOracleTests {
         let merge = InterfaceEffect.MergedContent(regions: regions).draw(in: size, context: .idle, budget: .full)
         let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: size, context: .idle, budget: .full)
         let counts = unsafe [
-            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: SpotlightRecord.self).regions },
-            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMergeRecord.self).regions },
-            gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ColorFieldRecord.self).points }
+            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Spotlight.self).regions },
+            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMerge.self).regions },
+            gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ColorField.self).points }
         ]
         expectNoDifference(counts, [1024, 1024, 64])
     }
