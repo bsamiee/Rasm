@@ -29,7 +29,7 @@ const TONE_ROLES = {
 
 const RESOLUTION = 2 ** -11;
 
-const FINENESS = 8;
+const FINENESS = 16;
 
 const HEADERS = { selector: /^\s*[^\s;\{\}][^;\{\}]*$/v, layer: /^-?[A-Z_a-z][\w\-]*(?:\.-?[A-Z_a-z][\w\-]*)*$/v };
 
@@ -68,7 +68,7 @@ const Tone = Schema.Literals(Struct.keys(Tones.fields));
 const Token = Schema.Literals([...Background.literals, ...Struct.keys(ROLES), ...Array.cartesianWith(['neutral', ...Tone.literals] as const, ToneRole.literals, (tone, channel) => `${tone}-${channel}` as const)]);
 
 const Settings = Schema.Struct({
-    canvas: Schema.Struct({ light: seed(0.96, 0.008, 260), dark: seed(0.15, 0.008, 260) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    canvas: Schema.Struct({ light: seed(0.957, 0.008, 260), dark: seed(0.15, 0.008, 260) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     tones: Schema.StructWithRest(Tones, [Schema.Record(Schema.String.check(Schema.isPattern(/^(?!neutral$)[a-z][\da-z]*(?:-[\da-z]+)*$/v, { expected: 'kebab-case tone name other than neutral, which the canvases give' })), Color.Input)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     variant: Variant.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Fidelity' }))),
     contrast: Contrast.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Standard' }))),
@@ -76,7 +76,7 @@ const Settings = Schema.Struct({
     distinction: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(Color.jnd)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.jnd))),
     contrastRequirements: Schema.Struct(Struct.Record(Struct.keys(Color.contrastRequirements), Color.ContrastRequirement)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.contrastRequirements))),
     steps: Schema.Struct({
-        tint: Schema.Struct({ disabled: amount(Step, 1), rest: amount(Step, 2), hover: amount(Step, 3), pressed: amount(Step, 4) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        tint: Schema.Struct({ disabled: amount(Step, 1), rest: amount(Step, 2), hover: amount(Step, 3), pressed: amount(Step, 3.75) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         fill: Schema.Struct({ hover: amount(Step, 2), pressed: amount(Step, 4) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         shadow: Schema.Struct({ rest: amount(Step, 4), key: amount(Step, 6), ambient: amount(Step, 2) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -293,7 +293,8 @@ const arrange = ({ mode, canvas: page, oppositeCanvas, tones, contrastRequiremen
     };
     const refused = (subject: string, { measure, required, reached }: { readonly measure: string; readonly required: number; readonly reached: number }) => ColorError.of({ _tag: 'Unsolved', measure, required, reached }, `${mode} ${subject}`);
     const [lightness, , hue] = canvas.to(spaces.OKLCH).coords;
-    const ends = [oppositeCanvas, opposite, ...[0, 180].map((turn) => (hue === null ? oppositeCanvas : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, space))];
+    const neutralEnds = [oppositeCanvas, opposite];
+    const coloredEnds = [0, 180].map((turn) => (hue === null ? oppositeCanvas : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, space));
     const place = ({ layout, least }: { readonly layout: (background: (typeof Background)['Type'], index: number) => readonly Color[]; readonly least: number }) =>
         Array.reduce(Array.tailNonEmpty(Background.literals), Result.map(Option.match(unread([canvas]), { onNone: () => Result.succeed(canvas), onSome: (reading) => Result.fail(refused('neutral-text on canvas', reading)) }), Array.of<Color>), (arranged, background, index) =>
             Result.flatMap(arranged, (placed) => {
@@ -302,8 +303,8 @@ const arrange = ({ mode, canvas: page, oppositeCanvas, tones, contrastRequiremen
                     Order.mapInput(Number.Order, (color) => color.luminance()),
                 );
                 const lines = [...(isElevated(background) ? [[lightest, Color.white] as const] : []), ...layout(background, index).map((end) => [canvas, end] as const)];
-                const positions = Array.range(least, FINENESS * Background.literals.length);
-                const required = (least * distinction) / FINENESS;
+                const positions = Array.range(Math.ceil(least * FINENESS), FINENESS * Background.literals.length);
+                const required = least * distinction;
                 const colorAt = ([[from, into], step]: readonly [readonly [Color, Color], number]) => viewing.toward(from, into, (step * distinction) / FINENESS).quantize(space);
                 return Array.findFirst(Array.cartesian(lines, positions), (candidate) => Option.liftPredicate(colorAt(candidate), (color) => Option.isNone(missing(placed, color, required)))).pipe(
                     Option.map((color) => Array.append(placed, color)),
@@ -314,11 +315,15 @@ const arrange = ({ mode, canvas: page, oppositeCanvas, tones, contrastRequiremen
     const planes = Background.literals.length - ElevatedBackground.literals.length;
     const layouts = Array.append(
         Array.makeBy(planes, (yielded) => (background: (typeof Background)['Type'], index: number) => (isElevated(background) ? [] : [index < planes - 1 - yielded ? oppositeCanvas : opposite])),
-        () => ends,
+        () => neutralEnds,
     );
-    const [first, ...others] = Array.cartesianWith([FINENESS, FINENESS - 1], layouts, (least, layout) => ({ layout, least }));
+    const distances = Array.make(1, 7 / 8);
+    const [first, ...others] = Array.appendAll(
+        Array.cartesianWith(distances, layouts, (least, layout) => ({ layout, least })),
+        Array.map(distances, (least) => ({ layout: () => [...neutralEnds, ...coloredEnds], least })),
+    );
     const together = (attempt: Parameters<typeof place>[0]) => Result.flatMap(place(attempt), (placed) => Option.match(unread(placed), { onNone: () => Result.succeed(placed), onSome: (reading) => Result.fail(refused('neutral-text on grounds', reading)) }));
-    return others.reduce((placed, attempt) => Result.orElse(placed, () => together(attempt)), together(first ?? { layout: () => ends, least: FINENESS }));
+    return others.reduce((placed, attempt) => Result.orElse(placed, () => together(attempt)), together(first));
 };
 
 // --- [COLORS]
