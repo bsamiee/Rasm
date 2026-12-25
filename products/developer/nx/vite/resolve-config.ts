@@ -7,13 +7,13 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }), { onExcessProperty: 'error' });
+const decodePluginApi = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }), { onExcessProperty: 'error' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const errorFor = (label: string) => (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? `${label}: ${cause.message}` : label);
 
-const enter = (defaultNodeEnv: 'production' | 'development', environment: NodeJS.ProcessEnv) =>
+const replaceEnv = (defaultNodeEnv: 'production' | 'development', environment: NodeJS.ProcessEnv) =>
     Effect.sync(() => {
         Record.keys<string, unknown>(process.env)
             .filter((key) => environment[key] === undefined)
@@ -25,7 +25,7 @@ const enter = (defaultNodeEnv: 'production' | 'development', environment: NodeJS
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { readonly entry: string; readonly environment: NodeJS.ProcessEnv; readonly outDir?: string }) {
+const resolveViteConfig = Effect.fnUntraced(function* ({ entry, environment, outDir }: { readonly entry: string; readonly environment: NodeJS.ProcessEnv; readonly outDir?: string }) {
     const require: (specifier: 'vite') => { readonly resolveConfig: (...args: [...Parameters<typeof resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Plugin[]) => void]) => ReturnType<typeof resolveConfig>; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
     const vite = yield* Effect.try({ try: () => require('vite'), catch: errorFor('resolves no vite package') });
     const serves = MutableRef.make(false);
@@ -56,14 +56,14 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
         });
     };
     const inherited = { ...process.env };
-    yield* enter('production', environment);
+    yield* replaceEnv('production', environment);
     const config = yield* resolveFor('build');
-    const declare = (resolved: typeof config) =>
+    const readPluginApis = (resolved: typeof config) =>
         Effect.forEach(
             resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
-            (input) => decodeDeclared(input),
+            (input) => decodePluginApi(input),
         );
-    const pluginApis = yield* declare(config);
+    const pluginApis = yield* readPluginApis(config);
     const builtEnvironments = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
     const envOf = (resolved: typeof config) => {
         const { envDir, mode, env } = resolved;
@@ -71,29 +71,29 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
         return { files: envDir === false ? [] : ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`].map((name) => join(envDir, name)), prefixes, keys: Record.keys(env).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))) };
     };
     const library = config.build.lib !== false;
-    const page = join(config.root, 'index.html');
-    const paged = existsSync(page);
-    const buildable = library || paged || config.builder !== undefined || builtEnvironments.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
-    const signals = pluginApis.some(({ readySignal }) => readySignal === true);
-    const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
-    const serveHeld = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(enter('development', inherited)), Effect.andThen(resolveFor('serve')), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
-    const active = serveHeld ?? config;
-    const serveDeclared = serveHeld === undefined ? [] : yield* declare(serveHeld);
+    const indexHtml = join(config.root, 'index.html');
+    const hasIndexHtml = existsSync(indexHtml);
+    const buildable = library || hasIndexHtml || config.builder !== undefined || builtEnvironments.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
+    const reportsReadiness = pluginApis.some((api) => api.readySignal === true);
+    const buildServed = MutableRef.get(serves) || (!library && (hasIndexHtml || reportsReadiness));
+    const serveConfig = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(replaceEnv('development', inherited)), Effect.andThen(resolveFor('serve')), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
+    const active = serveConfig ?? config;
+    const servePluginApis = serveConfig === undefined ? [] : yield* readPluginApis(serveConfig);
     return {
-        page,
-        cache: config.cacheDir,
+        indexHtml,
+        cacheDir: config.cacheDir,
         library,
         buildable,
-        signals: signals || serveDeclared.some(({ readySignal }) => readySignal === true),
-        served: buildServed || MutableRef.get(serves),
+        readySignal: reportsReadiness || servePluginApis.some((api) => api.readySignal === true),
+        hasServer: buildServed || MutableRef.get(serves),
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
         inputs: pluginApis.flatMap(({ inputs = [] }) => inputs),
-        written: [...builtEnvironments.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...pluginApis.flatMap(({ outputs = [] }) => outputs)].map((at) => resolve(config.root, at)),
-        building: envOf(config),
-        serving: Array.fromNullishOr(serveHeld).map(envOf),
+        outputs: [...builtEnvironments.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...pluginApis.flatMap(({ outputs = [] }) => outputs)].map((at) => resolve(config.root, at)),
+        buildEnv: envOf(config),
+        serveEnvs: Array.fromNullishOr(serveConfig).map(envOf),
     };
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { handle };
+export { resolveViteConfig };
