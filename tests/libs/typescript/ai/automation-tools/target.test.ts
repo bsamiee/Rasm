@@ -28,6 +28,7 @@ const restored = {
         dropped: 0,
         notices: [],
         calls: 1,
+        used: 0,
         running: [],
     }),
 };
@@ -191,7 +192,7 @@ it.effect('clears a restored target whose process is gone, and reports it gone',
         const { run, states } = yield* open({
             restored: {
                 handle: '019b76da-a800-7000-8000-000000000123',
-                body: ServerHandleStore.Record.make({ state: { [Target.key]: { held: ended, named: installation.url.href, attached: [installation.url.href], seen: [[gone, installation.url.href]], departed: [], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }),
+                body: ServerHandleStore.Record.make({ state: { [Target.key]: { held: ended, named: installation.url.href, attached: [installation.url.href], seen: [[gone, installation.url.href]], departed: [], opened: [gone] } }, dropped: 0, notices: [], calls: 2, used: 0, running: [] }),
             },
         });
         yield* states(Target).pipe(
