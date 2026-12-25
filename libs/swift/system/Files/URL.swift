@@ -93,3 +93,17 @@ extension URL {
         }
     }
 }
+
+extension Sequence<URL> {
+    public func withSecurityScope<Value, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Failure) -> Value {
+        let accessed = filter { url in url.startAccessingSecurityScopedResource() }
+        defer { accessed.forEach { url in url.stopAccessingSecurityScopedResource() } }
+        return try body()
+    }
+
+    public func withSecurityScope<Value, Failure: Error>(_ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let accessed = filter { url in url.startAccessingSecurityScopedResource() }
+        defer { accessed.forEach { url in url.stopAccessingSecurityScopedResource() } }
+        return try await body()
+    }
+}

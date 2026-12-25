@@ -1,6 +1,7 @@
 internal import Algorithms
 public import AppKit
 internal import CasePathsCore
+internal import Files
 public import Foundation
 public import SwiftUI
 internal import Synchronization
@@ -80,9 +81,7 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
     }
 
     public func withAcceptedFiles<Item, Value, Failure: Error>(_ items: [Item], url: (Item) -> URL, _ apply: ([Item]) throws(Failure) -> Value) throws(Failure) -> Value {
-        let accessed = items.map(url).uniqued().filter { file in file.isFileURL && file.startAccessingSecurityScopedResource() }
-        defer { accessed.forEach { file in file.stopAccessingSecurityScopedResource() } }
-        return try apply(acceptedItems(items, url: url))
+        try items.map(url).filter(\.isFileURL).withSecurityScope { () throws(Failure) in try apply(acceptedItems(items, url: url)) }
     }
 }
 

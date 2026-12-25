@@ -190,9 +190,7 @@ public actor ThemeStore {
     }
 
     @discardableResult public func importDocument(from file: URL) throws(InterfaceError) -> URL {
-        let scoped = file.startAccessingSecurityScopedResource() ? file : nil
-        defer { scoped?.stopAccessingSecurityScopedResource() }
-        let original = try Self.readBytes(file).data
+        let original = try [file].withSecurityScope { () throws(InterfaceError) in try Self.readBytes(file).data }
         let document = try Self.decode(original, from: file)
         return try coordinateWrite { directory, _ throws(InterfaceError) -> URL in
             let initialCatalog = try reconcile(in: directory)
