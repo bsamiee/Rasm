@@ -1,4 +1,4 @@
-import { Messages } from '@rasm/web-ui/messages';
+import { translate } from '@rasm/format/translate';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -6,7 +6,7 @@ import type { MediaAsset } from '#/asset';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const messages = Messages.make(
+const messages = translate(
     'en',
     { image: 'Image failed to load', video: 'Video failed to play', audio: 'Audio failed to play', model: 'Model failed to load', retry: 'Try again', original: 'Open original file' },
     {

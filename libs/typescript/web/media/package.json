@@ -48,6 +48,7 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
+        "@rasm/format": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "thumbhash": "catalog:"
     },

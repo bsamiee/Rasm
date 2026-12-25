@@ -1,3 +1,4 @@
+import { translate } from '@rasm/format/translate';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
@@ -18,7 +19,7 @@ const filmstripLayout = FocusStrip.Layout.make({ heroWidth: 72, neighborScale: 0
 
 const arrows = { ltr: { ArrowLeft: -1, ArrowRight: 1 }, rtl: { ArrowLeft: 1, ArrowRight: -1 } } as const satisfies Record<'ltr' | 'rtl', Record<'ArrowLeft' | 'ArrowRight', 1 | -1>>;
 
-const messages = Messages.make(
+const messages = translate(
     'en',
     { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
     { fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' }, ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' } },

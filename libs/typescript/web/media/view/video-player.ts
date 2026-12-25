@@ -1,3 +1,4 @@
+import { translate } from '@rasm/format/translate';
 import { Messages } from '@rasm/web-ui/messages';
 import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
@@ -9,7 +10,7 @@ import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const messages = Messages.make('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
+const messages = translate('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

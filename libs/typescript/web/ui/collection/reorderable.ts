@@ -88,9 +88,9 @@ const Reorderable = {
                     const celled = p.part('div', (b) => b.attrs({ role: row.cell }));
                     const movedNote = Option.flatMap(model.moved, (keys) => {
                         const movedSet: ReadonlySet<string> = new Set(keys);
-                        return sortable.moving === undefined ? Array.findFirstIndex(items, (e) => movedSet.has(key(e))).pipe(Option.map((at) => messages.Moved({ label: chosen(items, movedSet).map(label), position: at + 1, count: items.length }))) : Option.none();
+                        return sortable.moving === undefined ? Array.findFirstIndex(items, (e) => movedSet.has(key(e))).pipe(Option.map((at) => messages.Moved({ labels: chosen(items, movedSet).map(label), position: at + 1, count: items.length }))) : Option.none();
                     });
-                    const liveNote = Option.fromUndefinedOr(sortable.announcement).pipe(Option.flatMap((a) => Array.findFirst(items, (e) => key(e) === a.id).pipe(Option.map((e) => messages[a._tag]({ label: label(e), position: a.position, count: a.count })))));
+                    const liveNote = Option.fromUndefinedOr(sortable.announcement).pipe(Option.flatMap((a) => Array.findFirst(items, (e) => key(e) === a.id).pipe(Option.map((e) => messages[a._tag]({ labels: [label(e)], position: a.position, count: a.count })))));
                     return {
                         dragging: sortable.dragging,
                         selected,

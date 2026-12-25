@@ -24,6 +24,7 @@ const likenesses: readonly ((locale: Intl.Locale) => string)[] = [
         const { language, script } = locale.maximize();
         return `${language}-${script}`;
     },
+    ({ language }) => language,
 ];
 
 // --- [EXPORTS] -------------------------------------------------------------------------

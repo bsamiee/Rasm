@@ -1,4 +1,4 @@
-import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Iterable, Match, MutableHashMap, Option, Predicate, type Record, Schema } from 'effect';
+import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, Iterable, Match, MutableHashMap, Option, Predicate, type Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -35,6 +35,7 @@ class Format extends Data.Class<{
     readonly relativeTimeFormat?: Intl.RelativeTimeFormatOptions;
     readonly dateTimeFormat?: Intl.DateTimeFormatOptions;
 }> {
+    static readonly of = Function.memoize((locale: Intl.Locale) => new Format({ locales: locale }));
     readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options }));
     readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
     readonly #lists = memoize((options?: Intl.ListFormatOptions) => new Intl.ListFormat(this.locales, { ...this.listFormat, ...options }));

@@ -3,13 +3,8 @@ import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, type Component, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, ToasterRelay } from 'effect/ui/kit';
-import { BoundedCache } from '#/cache';
 import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const REGEX_CACHE_LIMIT = 32;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -224,8 +219,6 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const compilePattern = BoundedCache.make(REGEX_CACHE_LIMIT, (flags: string) => BoundedCache.make(REGEX_CACHE_LIMIT, (source: string) => Result.getSuccess(Result.try(() => new RegExp(source, flags)))));
-
 const promptValidator = Function.memoize(({ required, minLength, maxLength, pattern }: (typeof PromptProps)['Type']) =>
     Validation.make({
         value: {
@@ -234,7 +227,7 @@ const promptValidator = Function.memoize(({ required, minLength, maxLength, patt
                 ...Array.fromNullishOr(minLength).map(({ length, message }) => Validation.Rule.minLength(length, message)),
                 ...Array.fromNullishOr(maxLength).map(({ length, message }) => Validation.Rule.maxLength(length, message)),
                 ...Array.fromNullishOr(pattern).flatMap((p) =>
-                    compilePattern(p.flags ?? 'u')(p.source).pipe(
+                    Result.getSuccess(Result.try(() => new RegExp(p.source, p.flags ?? 'u'))).pipe(
                         Option.map((compiled) => Validation.Rule.pattern(compiled, p.message)),
                         Option.toArray,
                     ),
