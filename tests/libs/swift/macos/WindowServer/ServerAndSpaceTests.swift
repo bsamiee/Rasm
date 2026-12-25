@@ -1,6 +1,7 @@
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -253,6 +254,21 @@ struct ServerAndSpaceTests {
         expectNoDifference(recorded.count, 2)
         expectNoDifference(recorded.first?.spacesByDisplay[displayUUID], 1)
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func menusThatChangeInsideTheFrontAppAreReadAgainWithoutAnEvent() async throws {
+        let reads = Mutex(0)
+        let (changes, continuation) = ThrowingStream<Void, WindowServerError>.makeStream()
+        let updates = MenuBarClearanceMonitor.updates(on: changes, every: .seconds(3), clock: HeldClock()) {
+            let read = reads.withLock { count in
+                count += 1
+                return Double(count)
+            }
+            return [MenuBarClearance(displayID: 1, menuBarHeight: 32, leftOccupiedMaxX: read, rightOccupiedMinX: 900)]
+        }
+        let seen = try await updates.prefix(2).reduce(into: []) { seen, areas in seen += areas.map(\.leftOccupiedMaxX) }
+        continuation.finish()
+        expectNoDifference(seen, [1, 2])
     }
 
     @Test func performsBatchedWindowTransactionsAndAppliesStrictCatalogFiltering() throws {

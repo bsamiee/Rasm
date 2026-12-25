@@ -33,12 +33,19 @@ public final class MenuBarClearanceMonitor: Sendable {
     }
 
     public func updates(
-        settling interval: Duration = .milliseconds(50), clock: some Clock<Duration> = ContinuousClock()
+        every interval: Duration = .seconds(3), settling delay: Duration = .milliseconds(50), clock: some Clock<Duration> = ContinuousClock()
     ) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
         let displays = try WindowServerError.catching { try Display.reconfigurations() }
-        let windows = try connection.notifications(for: [.windowCreated, .windowDestroyed, .windowMoved, .windowResized, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged]
-        ).map { _ in () }
-        return chain([()].async.mapError(WindowServerError.init), merge(windows, displays).debounce(for: interval, clock: clock)).map { [self] _ in await clearances() }.removeDuplicates()
+        let fronts = try connection.notifications(for: [.activeSpaceChanged, .frontmostApplicationChanged]).map { _ in () }
+        return Self.updates(on: merge(fronts, displays), every: interval, settling: delay, clock: clock) { [self] in await clearances() }
+    }
+
+    static func updates(
+        on changes: some AsyncSequence<Void, WindowServerError> & Sendable, every interval: Duration, settling delay: Duration = .milliseconds(50), clock: some Clock<Duration>,
+        read: @escaping @Sendable () async -> [MenuBarClearance]
+    ) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
+        let ticks = AsyncTimerSequence(interval: max(.milliseconds(100), interval), clock: clock).map { _ in () }
+        return chain([()].async.mapError(WindowServerError.init), merge(changes.debounce(for: delay, clock: clock), ticks)).map { _ in await read() }.removeDuplicates()
     }
 
     private func occupancy(owner: pid_t?) async -> (menus: [CGRect], statusItems: [CGRect]) {
