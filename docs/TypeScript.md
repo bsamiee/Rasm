@@ -183,7 +183,7 @@ it.effect.prop(
 ```
 
 [INTERFACES]: `@rasm/testing/web/<name>` holds each helper a case drives a page with, under its name in kebab case:
-- Browser suites run in Chromium, Firefox and WebKit, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
+- Browser suites run in Chromium, Firefox and WebKit, and a file naming engines (`<module>.chromium.webkit.browser.test.ts`) runs in those alone
 - WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
 - `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs

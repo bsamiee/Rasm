@@ -24,7 +24,7 @@ const locate = (root: string, cache: string) => {
     return { root, name, cacheDir: join(cache, 'vite', 'node_modules', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
 };
 
-const browserInstances = ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/*.${other}.browser.test.ts`)] }));
+const browserInstances = ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}.browser.test.ts`)] }));
 
 const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
     declared.test?.browser === undefined
