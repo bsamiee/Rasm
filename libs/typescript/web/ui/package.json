@@ -38,6 +38,7 @@
         "./overlay/dialog": "./overlay/dialog.ts",
         "./overlay/host": "./overlay/host.ts",
         "./overlays/toasts": "./overlays/toasts.ts",
+        "./popup": "./popup.ts",
         "./preference": "./preference.ts",
         "./styles/base.css": "./styles/base.css",
         "./styles/collection.css": "./styles/collection.css",
