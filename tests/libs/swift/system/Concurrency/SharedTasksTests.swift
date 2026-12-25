@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import MemberwiseInit
 internal import Synchronization
 internal import TestSupport
@@ -18,22 +19,25 @@ internal import Testing
     private let tasks = SharedTasks<String, Int, Refusal>()
     private let gate = Deferred<Int, Refusal>()
 
-    @Test func callersOfOneKeyShareOneRunAndTheNextStartsAgain() async throws {
+    @Test func callersWaitingTogetherShareARunAndALaterOneStartsItsOwn() async {
         let starts = Atomic(0)
         let work = { @Sendable [gate] () async throws(Refusal) in
-            starts.add(1, ordering: .relaxed)
-            return try await gate.value()
+            let start = starts.add(1, ordering: .relaxed).newValue
+            _ = try await gate.value()
+            return start
         }
-        let waiting = (0..<3).map { _ in Task.immediate { await tasks.outcome(for: "image", work) } }
-        let other = try await tasks.value(for: "icon") { 1 }
+        let together = (0..<3).map { _ in Task.immediate { await tasks.outcome(for: "image", work) } }
         gate.resolve(7)
-        #expect(await waiting[0].value == .success(7))
-        #expect(await waiting[1].value == .success(7))
-        #expect(await waiting[2].value == .success(7))
-        #expect(other == 1)
-        #expect(starts.load(ordering: .relaxed) == 1)
-        #expect(try await tasks.value(for: "image", work) == 7)
-        #expect(starts.load(ordering: .relaxed) == 2)
+        let outcomes = [await together[0].value, await together[1].value, await together[2].value, await tasks.outcome(for: "image", work)]
+        expectNoDifference(outcomes, [.success(1), .success(1), .success(1), .success(2)])
+    }
+
+    @Test func aRunningKeyHoldsUpNoOther() async {
+        let image = Task.immediate { await tasks.outcome(for: "image") { [gate] () async throws(Refusal) in try await gate.value() } }
+        let icon = await tasks.outcome(for: "icon") { 1 }
+        gate.resolve(7)
+        let outcomes = [icon, await image.value]
+        expectNoDifference(outcomes, [.success(1), .success(7)])
     }
 
     @Test func aFailureReachesEveryCallerAndIsNotKept() async throws {
