@@ -4,9 +4,10 @@ import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { track } from '@rasm/web-interaction/track';
 import { Array, Number, Option, Record, Result, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, type View } from 'effect/ui';
-import type { CollectionLayout, CollectionList, CollectionRow } from '#/collection';
+import type { Collection } from '#/collection';
 import type { CollectionQuery } from '#/collections/query';
 import { decorate } from '#/decorate';
+import type { Localized } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -132,9 +133,8 @@ const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLE
 const CollectionTable = <Item, Name extends string = string, Msg = never, R = never>({
     cells,
     totals,
-}: { readonly cells?: Readonly<Partial<Record<NoInfer<Name>, (item: Item, text: View.Input<Msg>) => View.Input<Msg, R>>>>; readonly totals?: Readonly<Partial<Record<NoInfer<Name>, (items: readonly Item[]) => string>>> } = {}): CollectionLayout<Item, Msg, R> => ({
-    roles: { root: 'grid', list: 'rowgroup', row: 'row', cell: 'gridcell' },
-    draw: (h, collection) => {
+}: { readonly cells?: Readonly<Partial<Record<NoInfer<Name>, (item: Item, text: View.Input<Msg>) => View.Input<Msg, R>>>>; readonly totals?: Readonly<Partial<Record<NoInfer<Name>, (items: readonly Item[]) => string>>> } = {}) => ({
+    draw: (h: Localized<Msg>, collection: Collection<Item, Msg, R>): View.Input<Msg, R> => {
         const { fields, lists, query, rows, title } = collection;
         const messages = texts(h.reads.locale);
         const ids = Struct.keys(fields).filter((id) => !unprintable.has(fields[id]?.control._tag ?? ''));
@@ -196,30 +196,38 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                         .attrs({ class: 'part-CollectionTable-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': messages.width({ label }), 'aria-valuemin': `${widthLimits.minimum}`, 'aria-valuemax': `${widthLimits.maximum}`, 'aria-valuenow': `${width ?? pinnedWidth}` }),
                 );
         };
-        const row = ({ id, item, depth }: CollectionRow<Item>) =>
-            collection.row(h.tr.key(id).style({ '--depth': `${depth}` }), id).children(
-                visible.map((column, index) => {
-                    const text = collection.text(id, column.id);
-                    const content = cellRenderers[column.id]?.(item, text) ?? text;
-                    const element = column.id === title ? h.th.attr('scope', 'row') : h.td;
-                    return element
-                        .key(column.id)
-                        .attrs({ role: column.id === title ? 'rowheader' : 'gridcell', ...columnAttributes(column) })
-                        .style(columnStyle(column))
-                        .children(index === 0 ? h.div.class('part-CollectionTable-lead').children(collection.controls(id), h.div.class('part-Collection-item').children(content)) : content);
-                }),
-            );
-        const group = (list: CollectionList<Item>) => [
+        const row = ({ id, item, depth }: (typeof rows)[number]) =>
+            collection
+                .row(
+                    h.tr
+                        .key(id)
+                        .attr('role', 'row')
+                        .style({ '--depth': `${depth}` }),
+                    id,
+                )
+                .children(
+                    visible.map((column, index) => {
+                        const text = collection.text(id, column.id);
+                        const content = cellRenderers[column.id]?.(item, text) ?? text;
+                        const element = column.id === title ? h.th.attr('scope', 'row') : h.td;
+                        return element
+                            .key(column.id)
+                            .attrs({ role: column.id === title ? 'rowheader' : 'gridcell', ...columnAttributes(column) })
+                            .style(columnStyle(column))
+                            .children(index === 0 ? h.div.class('part-CollectionTable-lead').children(collection.controls(id), h.div.class('part-Collection-item').children(content)) : content);
+                    }),
+                );
+        const group = (list: (typeof lists)[number]) => [
             list.title === null
                 ? undefined
                 : collection
-                      .list(h.tbody.key(`heading:${list.id}`), list.id)
+                      .list(h.tbody.key(`heading:${list.id}`).attr('role', 'rowgroup'), list.id)
                       .children(
                           h.tr
                               .attrs({ class: 'part-CollectionTable-heading', role: 'row' })
                               .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.class('part-CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.class('part-Collection-count').children(`${list.count}`)))),
                       ),
-            ...collection.chunks(list.rows).map((chunk) => collection.chunk(collection.list(h.tbody.key(chunk.id), list.id), chunk).children(chunk.rows.map(row))),
+            ...list.chunks.map((chunk) => collection.chunk(collection.list(h.tbody.key(chunk.id), list.id), chunk.rows).children(chunk.rows.map(row))),
         ];
         const columnsId = h.id('columns', collection.label);
         const hasTotals = Record.keys(totalReaders).length > 0;
@@ -246,7 +254,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             decorate(h.div, 'scroller')
                 .key('scroller')
                 .children(
-                    collection.root(decorate(h.table, 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
+                    collection.root(decorate(h.table.attr('role', 'grid'), 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
                         lists.filter(({ count }) => count > 0).flatMap(group),
                         hasTotals

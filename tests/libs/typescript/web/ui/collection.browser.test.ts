@@ -24,7 +24,7 @@ const expectItems = (container: Element, expected: readonly string[]) => Effect.
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['movableTable'], ['pair'], ['growing'], ['empty']] as const)(
+it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['treeTable'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['movableTable'], ['pair'], ['emptyBasket'], ['growing'], ['empty']] as const)(
     'reads well to a screen reader: %s',
     Effect.fnUntraced(function* ([state]) {
         const { container } = yield* openCase(CollectionCases[state]);
@@ -153,6 +153,7 @@ it.effect(
 
 it.effect.each([
     ['tree', 'ArrowRight', 'ArrowLeft'],
+    ['treeTable', 'ArrowRight', 'ArrowLeft'],
     ['persian', 'ArrowLeft', 'ArrowRight'],
 ] as const)(
     'goes into and out of a branch by the arrows of the reader: %s',
@@ -392,11 +393,13 @@ it.live(
 const readPair = () => ['Library', 'Basket'].map((name) => itemTexts(page.getByRole('grid', { name }).element()));
 
 it.live.each([
-    ['takes a row of another collection', 'Ann', 'Cy 9', 'took a', [['Bo'], ['Cy 9', 'Ann', 'Cy 10']]],
+    ['takes a row of another collection', 'pair', 'Ann', { name: 'Cy 9', down: 24 }, 'took a', [['Bo'], ['Cy 9', 'Ann', 'Cy 10']]],
+    ['takes its first row', 'emptyBasket', 'Ann', { name: 'Nothing here yet', down: 0 }, 'took a', [['Bo'], ['Ann']]],
     [
         'still moves a row of its own',
+        'pair',
         'Cy 9',
-        'Cy 10',
+        { name: 'Cy 10', down: 24 },
         'took d',
         [
             ['Ann', 'Bo'],
@@ -405,8 +408,8 @@ it.live.each([
     ],
 ] as const)(
     'beside another collection, %s by pointer',
-    Effect.fnUntraced(function* ([, from, to, log, expected]) {
-        const { pointer } = yield* openCase(CollectionCases.pair);
+    Effect.fnUntraced(function* ([, state, from, to, log, expected]) {
+        const { pointer } = yield* openCase(CollectionCases[state]);
         const onName = (name: string, down = 0) => {
             const { left, top, height } = page.getByText(name, { exact: true }).element().getBoundingClientRect();
             return { coords: { x: left + 8, y: top + height / 2 + down } };
@@ -414,8 +417,8 @@ it.live.each([
         yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
         yield* pointer({ ...onName(from), keys: '[MouseLeft>]' });
         yield* pointer(onName(from, 12));
-        yield* pointer(onName(to, 24));
-        yield* pointer(onName(to, 26));
+        yield* pointer(onName(to.name, to.down));
+        yield* pointer(onName(to.name, to.down + 2));
         yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectLog(log);
         yield* Effect.promise(() => expect.poll(readPair).toStrictEqual(expected));

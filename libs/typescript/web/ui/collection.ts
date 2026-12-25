@@ -29,7 +29,7 @@ const treeIndent = 24;
 
 const averageRowsPerChunk = 17;
 
-const choosableRoles: ReadonlySet<string> = new Set(['option', 'row']);
+const selectionRoles: ReadonlySet<string> = new Set(['grid', 'listbox', 'option', 'row']);
 
 const SearchRef = Html.ref('CollectionSearch', 'input');
 
@@ -37,14 +37,7 @@ const SearchRef = Html.ref('CollectionSearch', 'input');
 
 type Values = Record.ReadonlyRecord<string, unknown>;
 
-const Roles = Schema.Struct({
-    root: Schema.Literals(['application', 'grid', 'group', 'list', 'listbox', 'region', 'table', 'treegrid']),
-    list: Schema.optionalKey(Schema.Literals(['cell', 'gridcell', 'group', 'list', 'rowgroup'])),
-    row: Schema.Literals(['group', 'listitem', 'option', 'row']),
-    cell: Schema.optionalKey(Schema.Literals(['cell', 'gridcell'])),
-});
-
-interface CollectionRow<Item> {
+interface Row<Item> {
     readonly id: string;
     readonly item: Item;
     readonly list: string;
@@ -52,55 +45,27 @@ interface CollectionRow<Item> {
     readonly position: number;
     readonly count: number;
     readonly expanded: boolean | null;
-    readonly selected: boolean;
-    readonly disabled: boolean | string;
 }
 
-interface CollectionChunk<Item> {
-    readonly id: string;
-    readonly rows: Array.NonEmptyReadonlyArray<CollectionRow<Item>>;
-}
-
-interface CollectionList<Item> {
-    readonly id: string;
-    readonly title: string | null;
-    readonly count: number;
-    readonly collapsed: boolean;
-    readonly rows: readonly CollectionRow<Item>[];
-}
-
-interface CollectionParts<Item, Msg, R = never> {
+interface Collection<Item, Msg, R = never> {
     readonly label: string;
     readonly query: CollectionQuery;
     readonly fields: RecordFields<Values>;
     readonly title: string;
-    readonly lists: readonly CollectionList<Item>[];
-    readonly rows: readonly CollectionRow<Item>[];
+    readonly lists: readonly { readonly id: string; readonly title: string | null; readonly count: number; readonly chunks: readonly { readonly id: string; readonly rows: Array.NonEmptyReadonlyArray<Row<Item>> }[] }[];
+    readonly rows: readonly Row<Item>[];
     readonly current: string | null;
-    readonly isInteractive: boolean;
-    readonly isSelectable: boolean;
-    readonly root: View.Part<(typeof containerTags)[number], []>;
+    readonly root: View.Part<(typeof containerTags)[number], [axis?: 'inline' | 'block']>;
     readonly list: View.Part<(typeof containerTags)[number], [id: string]>;
-    readonly chunks: (rows: readonly CollectionRow<Item>[]) => readonly CollectionChunk<Item>[];
-    readonly chunk: View.Part<(typeof containerTags)[number], [chunk: CollectionChunk<Item>]>;
+    readonly chunk: View.Part<(typeof containerTags)[number], [rows: Array.NonEmptyReadonlyArray<Row<Item>>]>;
     readonly row: View.Part<(typeof rowTags)[number], [id: string]>;
-    readonly cell: View.Part<string, []>;
     readonly expandButton: View.Part<'button', [id: string]>;
-    readonly checkbox: View.Part<'button', [ids: readonly string[], label: string]>;
     readonly rowTrigger: View.Part<(typeof triggerTags)[number], [id: string]>;
     readonly queryTrigger: View.Part<(typeof triggerTags)[number], [query: CollectionQuery]>;
     readonly queryMount: View.Part<(typeof triggerTags)[number], [changes: Mount.Issued<CollectionQuery, never, HTMLElement, never>]>;
     readonly controls: (id: string) => View.Input<Msg>;
     readonly item: (id: string) => View.Input<Msg, R>;
     readonly text: (id: string, field: string) => View.Input<Msg>;
-}
-
-interface CollectionLayout<Item, Msg, R = never> {
-    readonly roles: typeof Roles.Type;
-    readonly isEmptyVisible?: boolean;
-    readonly axis?: 'inline' | 'block' | undefined;
-    readonly labelList?: (id: string, locale: Intl.Locale) => string;
-    readonly draw: (h: Localized<Msg>, collection: CollectionParts<Item, Msg, R>) => View.Input<Msg, R>;
 }
 
 interface FieldTexts<A> {
@@ -135,7 +100,7 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends StyleO
     readonly lanes?: number;
     readonly groups?: 'stacked' | 'beside';
     readonly capacity?: number | Record.ReadonlyRecord<string, number>;
-    readonly layout?: CollectionLayout<Item, Msg, NoInfer<R>>;
+    readonly layout?: { readonly labelList?: (id: string, locale: Intl.Locale) => string; readonly draw: (h: Localized<Msg>, collection: Collection<Item, Msg, NoInfer<R>>) => View.Input<Msg, NoInfer<R>> };
     readonly anchor?: 'end';
     readonly search?: string;
     readonly filters?: (h: Localized<Msg>, options: { readonly schema: { readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>> }; readonly fields: RecordFields<Values>; readonly query: CollectionQuery }) => View.Input<Msg, R>;
@@ -165,24 +130,9 @@ interface Entry<Item> {
     readonly isBranch: boolean;
 }
 
-type VisibleRow<Item> = Omit<CollectionRow<Item>, 'selected' | 'disabled'>;
-
 interface Source<Item> {
     readonly items: readonly Item[];
     readonly total: number | null | undefined;
-}
-
-interface Arrangement<Item> {
-    readonly query: CollectionQuery;
-    readonly lists: readonly (Omit<CollectionList<Item>, 'rows'> & { readonly rows: readonly VisibleRow<Item>[] })[];
-    readonly rows: readonly VisibleRow<Item>[];
-    readonly entriesById: ReadonlyMap<string, Entry<Item>>;
-    readonly idsByList: Record.ReadonlyRecord<string, readonly string[]>;
-    readonly total: number | null;
-    readonly isFiltered: boolean;
-    readonly listAncestors: (id: string) => readonly string[];
-    readonly findPage: (id: string) => number | null;
-    readonly findRanges: (id: string, field: string) => Iterable<readonly [start: number, end: number]>;
 }
 
 const Refused = Schema.Array(Schema.Struct({ place: DragPlacement.Place, refusal: DragPlacement.Refusal }));
@@ -344,10 +294,7 @@ const orderAbsentLast = <A>(order: Order.Order<A>, descending: boolean): Order.O
 
 const startsChunk = ({ id }: { readonly id: string }): boolean => Hash.string(id) % averageRowsPerChunk === 0;
 
-const chunkRows = <Item>(rows: readonly CollectionRow<Item>[]): readonly CollectionChunk<Item>[] =>
-    Array.match(rows, { onEmpty: () => [], onNonEmpty: (present) => Array.groupWith(present, (row) => !startsChunk(row)).map((chunk) => ({ id: startsChunk(chunk[0]) ? `row:${chunk[0].id}` : `list:${chunk[0].list}`, rows: chunk })) });
-
-const deriveRoles = (isInteractive: boolean, isTree: boolean): typeof Roles.Type => (isInteractive || isTree ? { root: isTree ? 'treegrid' : 'grid', list: 'rowgroup', row: 'row', cell: 'gridcell' } : { root: 'list', list: 'list', row: 'listitem' });
+const chunkRows = <Item>(rows: readonly Row<Item>[]) => Array.match(rows, { onEmpty: () => [], onNonEmpty: (present) => Array.groupWith(present, (row) => !startsChunk(row)).map((chunk) => ({ id: startsChunk(chunk[0]) ? `row:${chunk[0].id}` : `list:${chunk[0].list}`, rows: chunk })) });
 
 const Collection = {
     of: <const F extends Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>, Item = Schema.Struct.Type<F>>(
@@ -368,6 +315,7 @@ const Collection = {
             readonly disabled?: (item: Item) => boolean | string;
         },
     ) => {
+        const isTree = children !== undefined;
         const record = RecordQuery<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema);
         const readRequest = Schema.decodeUnknownSync(Schema.toCodecJson(record));
         const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = fieldOptions;
@@ -436,7 +384,7 @@ const Collection = {
                     : Option.fromUndefinedOr(ranks.get(entry.id));
         };
 
-        const arrange = ({ items, total }: Source<Item>, requestedQuery: CollectionQuery, messages: ReturnType<typeof texts>): Arrangement<Item> => {
+        const arrange = ({ items, total }: Source<Item>, requestedQuery: CollectionQuery, messages: ReturnType<typeof texts>) => {
             const isServed = total !== undefined;
             const query = requestedQuery.reconcile(schema);
             const format = Format.of(messages.locale);
@@ -468,7 +416,7 @@ const Collection = {
             );
             const roots = siblings.get('') ?? [];
             const pageEntries = query.page === null || isServed ? roots : roots.slice((query.page.number - 1) * query.page.size, query.page.number * query.page.size);
-            const listRows = (level: readonly Entry<Item>[], list: string): readonly VisibleRow<Item>[] =>
+            const listRows = (level: readonly Entry<Item>[], list: string): readonly Row<Item>[] =>
                 level.flatMap(({ id, item, depth, isBranch }, index) => {
                     const isCollapsed = isBranch && !isFiltered && query.isCollapsed(id);
                     return [{ id, item, list, depth, position: index + 1, count: level.length, expanded: isBranch ? !isCollapsed : null }, ...(isCollapsed ? [] : listRows(siblings.get(id) ?? [], id))];
@@ -486,29 +434,24 @@ const Collection = {
             const groupedEntries = pageEntries.map((entry) => ({ entry, group: readGroup(entry) }));
             const entriesByGroup = Map.groupBy(groupedEntries, ({ group }) => group.value);
             const titles = new Map([...(control?._tag === 'Choice' ? control.options : []), ...groupedEntries.map(({ group }) => group)].map((group) => [group.value, group.title] as const));
-            const lists =
-                query.group === null
-                    ? [{ id: '', title: null, count: pageEntries.length, collapsed: false, rows: listRows(pageEntries, '') }]
-                    : [...titles].map(([id, label]) => ({
-                          id,
-                          title: label,
-                          count: entriesByGroup.get(id)?.length ?? 0,
-                          collapsed: query.isCollapsed(id),
-                          rows: query.isCollapsed(id)
-                              ? []
-                              : listRows(
-                                    (entriesByGroup.get(id) ?? []).map(({ entry }) => entry),
-                                    id,
-                                ),
-                      }));
+            const groups = query.group === null ? [{ id: '', label: null, level: pageEntries }] : [...titles].map(([id, label]) => ({ id, label, level: (entriesByGroup.get(id) ?? []).map(({ entry }) => entry) }));
+            const lists = groups.map(({ id, label, level }) => ({ id, title: label, count: level.length, chunks: chunkRows(query.group !== null && query.isCollapsed(id) ? [] : listRows(level, id)) }));
+            const idsByList: Record.ReadonlyRecord<string, readonly string[]> = {
+                '': [],
+                ...Record.fromEntries(entries.filter(({ isBranch }) => isBranch).map(({ id }) => [id, []] as const)),
+                ...Record.fromEntries(Array.fromIterable(siblings).map(([list, level]) => [list, level.map(({ id }) => id)] as const)),
+                ...(query.group !== null && Record.fromEntries(groups.map((group) => [group.id, group.level.map(({ id }) => id)] as const))),
+            };
             return {
                 query,
                 lists,
-                rows: lists.flatMap(({ rows }) => rows),
+                rows: lists.flatMap(({ chunks }) => chunks.flatMap((chunk) => chunk.rows)),
                 entriesById,
+                idsByList,
                 total: isServed ? total : matchingEntries.length,
+                isFiltered,
                 listAncestors,
-                findPage: (id) =>
+                findPage: (id: string) =>
                     query.page === null || isServed
                         ? null
                         : Math.floor(
@@ -517,18 +460,11 @@ const Collection = {
                                   roots.findIndex((entry) => entry.id === listAncestors(id).at(-1)),
                               ) / query.page.size,
                           ) + 1,
-                findRanges: (id, name) => matchesById?.get(id)?.ranges(name) ?? [],
-                isFiltered,
-                idsByList: {
-                    '': [],
-                    ...Record.fromEntries(entries.filter(({ isBranch }) => isBranch).map(({ id }) => [id, []] as const)),
-                    ...Record.fromEntries(Array.fromIterable(siblings).map(([list, level]) => [list, level.map(({ id }) => id)] as const)),
-                    ...(query.group !== null && Record.fromEntries(lists.map(({ id }) => [id, (entriesByGroup.get(id) ?? []).map(({ entry }) => entry.id)] as const))),
-                },
+                findRanges: (id: string, name: string) => matchesById?.get(id)?.ranges(name) ?? [],
             };
         };
-        const getCache = Function.memoize((_items: readonly Item[]) => MutableRef.make<{ readonly inputs: readonly unknown[]; readonly arrangement: Arrangement<Item> } | undefined>(undefined));
-        const arrangeCached = (source: Source<Item>, query: CollectionQuery, messages: ReturnType<typeof texts>): Arrangement<Item> => {
+        const getCache = Function.memoize((_items: readonly Item[]) => MutableRef.make<{ readonly inputs: readonly unknown[]; readonly arrangement: ReturnType<typeof arrange> } | undefined>(undefined));
+        const arrangeCached = (source: Source<Item>, query: CollectionQuery, messages: ReturnType<typeof texts>) => {
             const cache = getCache(source.items);
             const inputs = [source.total, query, messages];
             const previous = MutableRef.get(cache);
@@ -538,7 +474,7 @@ const Collection = {
         };
 
         const readBoard = (
-            { entriesById, idsByList, query }: Arrangement<Item>,
+            { entriesById, idsByList, query }: ReturnType<typeof arrange>,
             {
                 accept,
                 capacity,
@@ -567,7 +503,7 @@ const Collection = {
             };
         };
 
-        const moveItems = (items: readonly Item[], { idsByList, entriesById }: Arrangement<Item>, { ids, list, before }: Pick<CollectionMove<Item>, 'ids' | 'list' | 'before'>): readonly Item[] => {
+        const moveItems = (items: readonly Item[], { idsByList, entriesById }: ReturnType<typeof arrange>, { ids, list, before }: Pick<CollectionMove<Item>, 'ids' | 'list' | 'before'>): readonly Item[] => {
             const movedIds = new Set(ids);
             const movedItems = ids.flatMap((id) => Array.fromNullishOr(entriesById.get(id)).map(({ item }) => item));
             const insert = (level: readonly Item[]): readonly Item[] => {
@@ -582,7 +518,7 @@ const Collection = {
             return rebuild(items, '');
         };
 
-        const readSelection = ({ entriesById, query, total }: Arrangement<Item>, selected: HashSet.HashSet<string>, isAllMatching: boolean): CollectionSelection<Item> => ({
+        const readSelection = ({ entriesById, query, total }: ReturnType<typeof arrange>, selected: HashSet.HashSet<string>, isAllMatching: boolean): CollectionSelection<Item> => ({
             ids: new Set(selected),
             except: isAllMatching ? query : null,
             count: isAllMatching ? Option.getOrNull(Option.map(Option.fromNullishOr(total), (totalCount) => totalCount - HashSet.size(selected))) : HashSet.size(selected),
@@ -610,12 +546,10 @@ const Collection = {
                 label: Schema.String,
                 items: Schema.declare((value): value is readonly Item[] => Array.isArray(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'items come from the parent'), encode: SchemaGetter.succeed(null) })),
                 total: Schema.UndefinedOr(Schema.NullOr(Schema.Int)),
-                roles: Roles,
                 hasItemAction: Schema.Boolean,
                 hasLinks: Schema.Boolean,
                 isMovable: Schema.Boolean,
                 hasOwnLists: Schema.Boolean,
-                axis: Schema.UndefinedOr(Schema.Literals(['inline', 'block'])),
                 capacity: Schema.UndefinedOr(Schema.Union([Schema.Int, Schema.Record(Schema.String, Schema.Int)])),
                 dragType: Schema.UndefinedOr(Schema.String),
                 accept: Schema.UndefinedOr(Schema.Array(Schema.String)),
@@ -712,7 +646,7 @@ const Collection = {
                     Queried: ({ query: next }) => changeQuery(next, { focus: { ...model.focus, id: undefined } }),
                     ClearedFilters: () => {
                         const cleared = query.with({ text: '', conditions: [] });
-                        const hasFocusableRows = props.isSelectable || props.hasItemAction || props.roles.root === 'treegrid';
+                        const hasFocusableRows = props.isSelectable || props.hasItemAction || isTree;
                         const [first] = hasFocusableRows ? arrangeCached(props, cleared, texts($.reads.locale)).rows : [];
                         return first === undefined ? changeQuery(cleared).run(Command.asNoop(HtmlCommand.Focus.make({ ref: SearchRef }))) : changeQuery(cleared, requestFocus(first.id)).emit(...reportCurrent(first.id));
                     },
@@ -784,15 +718,14 @@ const Collection = {
                 const arrangement = arrangeCached(props, query, messages);
                 const selected = props.selected ?? model.selection.selected;
                 const isSelected = (id: string) => model.isAllMatching !== HashSet.has(selected, id);
-                const rows = new Map(arrangement.rows.map((row) => [row.id, row] as const));
+                const rowsById = new Map(arrangement.rows.map((row) => [row.id, row] as const));
                 const readDisabled = (item: Item) => disabled?.(item) ?? false;
-                const isInteractive = props.isSelectable || props.hasItemAction;
-                const isTree = props.roles.root === 'treegrid';
+                const isPressable = props.isSelectable || props.hasItemAction;
+                const isInteractive = isPressable || isTree;
                 const isRightToLeft = Locale.directionOf(messages.locale) === 'rtl';
                 const getLabel = (id: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => arrangement.lists.find((list) => list.id === id)?.title ?? '', onDefined: ({ item }) => formatField(item, titleField, messages) });
-                const lists = arrangement.lists.map((list) => ({ ...list, rows: list.rows.map(({ item, ...row }): CollectionRow<Item> => ({ item, ...row, selected: isSelected(row.id), disabled: readDisabled(item) })) }));
                 const readBranchKey = (id: string) => (event: Html.KeyPayload) => {
-                    const row = rows.get(id);
+                    const row = rowsById.get(id);
                     const { inward, outward } = isRightToLeft ? { inward: 'ArrowLeft', outward: 'ArrowRight' } : { inward: 'ArrowRight', outward: 'ArrowLeft' };
                     const child = arrangement.rows.find(({ list }) => list === id)?.id;
                     const expand = row?.expanded === false ? Message.Queried({ query: query.toggleCollapsed(id, false) }) : undefined;
@@ -819,17 +752,16 @@ const Collection = {
                     messages,
                     query,
                     title: titleField,
-                    lists,
-                    rows: lists.flatMap((list) => list.rows),
-                    current: rows.has(model.current ?? '') ? model.current : (arrangement.rows[0]?.id ?? null),
+                    lists: arrangement.lists,
+                    rows: arrangement.rows,
+                    current: rowsById.has(model.current ?? '') ? model.current : (arrangement.rows[0]?.id ?? null),
                     isInteractive,
-                    isSelectable: props.isSelectable,
                     isFiltered: arrangement.isFiltered,
                     total: arrangement.total,
                     selection: readSelection(arrangement, selected, model.isAllMatching),
                     hidden: arrangement.entriesById
                         .values()
-                        .filter(({ id }) => isSelected(id) && !rows.has(id))
+                        .filter(({ id }) => isSelected(id) && !rowsById.has(id))
                         .toArray().length,
                     formatField: (id: string, name: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => [], onDefined: ({ item }) => SearchMatcher.segments(formatField(item, name, messages), arrangement.findRanges(id, name)) }),
                     getItem: (id: string) => arrangement.entriesById.get(id)?.item,
@@ -838,51 +770,52 @@ const Collection = {
                     movable,
                     drag: model.drag,
                     container: p.part('div', (b) => {
-                        const element = b.attr('data-interactive', isInteractive ? '' : undefined).style({ '--indent': `${treeIndent}px` });
+                        const element = b.attr('data-interactive', isPressable ? '' : undefined).style({ '--indent': `${treeIndent}px` });
                         return props.isMovable ? element.onMount(DragDrop({ ...readBoard(arrangement, { ...props, refused: model.refused, selected }), disabled: !canReorder && !props.hasOwnLists }).pipe(Mount.map((event) => Message.Dragged({ event })))) : element;
                     }),
                     dragHandle: p.part('button', (b, id: string) => b.attrs({ type: 'button', 'aria-label': messages.move({ label: getLabel(id) }), [DragDrop.handle]: '', [RovingFocus.widget]: 'inner' })),
                     moveTrigger: p.part('button', (b, index: number) => b.on('click', Message.MovedSelection({ index }))),
                     movePosition: p.part('select', (b, index: number) => b.value(`${index}`).on('change', ({ value }) => Message.MovedSelection({ index: globalThis.Number(value) }))),
-                    root: p.part(containerTags, (b) =>
+                    root: p.part(containerTags, (b, axis?: 'inline' | 'block') =>
                         b
-                            .attrs({
-                                [DragDrop.zone]: props.isMovable && !props.hasOwnLists && query.group === null ? '' : undefined,
-                                role: props.roles.root === 'list' && query.group !== null ? 'group' : props.roles.root,
-                                'aria-label': props.label,
-                                'aria-multiselectable': props.isSelectable && choosableRoles.has(props.roles.row) ? 'true' : undefined,
-                            })
+                            .attrs({ [DragDrop.zone]: props.isMovable && !props.hasOwnLists && query.group === null ? '' : undefined, 'aria-label': props.label })
                             .onMount(
-                                RovingFocus({ current: model.current ?? undefined, typeahead: true, order: UndefinedOr.map(props.axis, (axis) => ({ groups: [arrangement.rows.map(({ id }) => id)], axis })), focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
+                                RovingFocus({ current: model.current ?? undefined, typeahead: true, order: axis && { groups: [arrangement.rows.map(({ id }) => id)], axis }, focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
                                     Mount.map((event) => RovingFocus.Event.match(event, { Moved: Message.Moved, Picked: Message.Picked, Toggled: ({ id, shift }) => Message.Selected({ event: ListSelection.ofPress(id, { shift }, { behavior: 'toggle' }) }), RequestedScroll: ({ id }) => Message.RequestedFocus({ id }) })),
                                 ),
-                            ),
+                            )
+                            .forward((node) => {
+                                const { role = '' } = node.elementAttrs;
+                                return node.attrs({ ...(isTree && role === 'grid' && { role: 'treegrid' }), 'aria-multiselectable': props.isSelectable && selectionRoles.has(role) ? 'true' : undefined });
+                            }),
                     ),
-                    list: p.part(containerTags, (b, id: string) => b.attrs({ role: props.roles.list, [DragDrop.zone]: props.isMovable ? id : undefined, 'data-drop': model.drag?.step === 'moved' && model.drag.list === id ? '' : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
-                    chunks: chunkRows<Item>,
-                    chunk: p.part(containerTags, (b, { rows: chunkedRows }: CollectionChunk<Item>) => b.attrs({ role: 'presentation', 'aria-label': undefined }).style({ '--row-count': `${chunkedRows.length}`, '--first-row': `${chunkedRows[0].position}` })),
+                    list: p.part(containerTags, (b, id: string) => b.attrs({ [DragDrop.zone]: props.isMovable ? id : undefined, 'data-drop': model.drag?.step === 'moved' && model.drag.list === id ? '' : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
+                    chunk: p.part(containerTags, (b, rows: Array.NonEmptyReadonlyArray<Row<Item>>) => b.attrs({ role: 'presentation', 'aria-label': undefined }).style({ '--row-count': `${rows.length}`, '--first-row': `${rows[0].position}` })),
                     row: p.part(rowTags, (b, id: string) => {
-                        const row = rows.get(id);
+                        const row = rowsById.get(id);
                         const isDisabled = UndefinedOr.map(row, ({ item }) => readDisabled(item)) ?? false;
-                        const element = b.attrs({
-                            role: props.roles.row,
-                            'aria-label': isInteractive || isTree ? getLabel(id) : undefined,
-                            [RovingFocus.item]: isInteractive || isTree ? id : undefined,
-                            [DragDrop.item]: props.isMovable ? id : undefined,
-                            'aria-selected': props.isSelectable && choosableRoles.has(props.roles.row) ? `${isSelected(id)}` : undefined,
-                            'aria-current': props.current === id ? 'true' : undefined,
-                            'aria-disabled': isDisabled === false ? undefined : 'true',
-                            'aria-description': Predicate.isString(isDisabled) ? isDisabled : undefined,
-                            ...(isTree && row !== undefined && { 'aria-level': `${row.depth + 1}`, 'aria-posinset': `${row.position}`, 'aria-setsize': `${row.count}`, 'aria-expanded': row.expanded === null ? undefined : `${row.expanded}` }),
-                            'data-selected': isSelected(id) ? '' : undefined,
-                            'data-current': model.current === id ? '' : undefined,
-                        });
-                        const focusable = isTree ? element.on('keydown', readBranchKey(id), { preventDefault: true }) : element;
-                        return isInteractive && !props.hasLinks ? focusable.on('click', ({ shift, ctrl, meta, pointerType }) => Message.Pressed({ id, shift, ctrl, meta, pointerType })) : focusable;
+                        const element = b
+                            .attrs({
+                                'aria-label': isInteractive ? getLabel(id) : undefined,
+                                [RovingFocus.item]: isInteractive ? id : undefined,
+                                [DragDrop.item]: props.isMovable ? id : undefined,
+                                'aria-current': props.current === id ? 'true' : undefined,
+                                'aria-disabled': isDisabled === false ? undefined : 'true',
+                                'aria-description': Predicate.isString(isDisabled) ? isDisabled : undefined,
+                                'data-selected': isSelected(id) ? '' : undefined,
+                                'data-current': model.current === id ? '' : undefined,
+                            })
+                            .forward((node) => {
+                                const { role = '' } = node.elementAttrs;
+                                const selectable = props.isSelectable && selectionRoles.has(role) ? node.attr('aria-selected', `${isSelected(id)}`) : node;
+                                return isTree && role === 'row' && row !== undefined
+                                    ? selectable.attrs({ 'aria-level': `${row.depth + 1}`, 'aria-posinset': `${row.position}`, 'aria-setsize': `${row.count}`, 'aria-expanded': row.expanded === null ? undefined : `${row.expanded}` }).on('keydown', readBranchKey(id), { preventDefault: true })
+                                    : selectable;
+                            });
+                        return isPressable && !props.hasLinks ? element.on('click', ({ shift, ctrl, meta, pointerType }) => Message.Pressed({ id, shift, ctrl, meta, pointerType })) : element;
                     }),
-                    cell: p.part((b) => b.attr('role', props.roles.cell)),
                     expandButton: p.part('button', (b, id: string) => {
-                        const isCollapsed = !(rows.get(id)?.expanded ?? !query.isCollapsed(id));
+                        const isCollapsed = !(rowsById.get(id)?.expanded ?? !query.isCollapsed(id));
                         return b.attrs({ type: 'button', 'aria-expanded': `${!isCollapsed}`, 'aria-label': messages[isCollapsed ? 'expand' : 'collapse']({ label: getLabel(id) }), [RovingFocus.widget]: 'inner' }).on('click', Message.Queried({ query: query.toggleCollapsed(id) }));
                     }),
                     checkbox: p.part('button', (b, ids: readonly string[], label: string) => {
@@ -915,7 +848,7 @@ const Collection = {
                             ),
                     ),
                     followsEnd: model.followsEnd,
-                    scroller: p.part('div', (b) => (isInteractive || isTree ? b : b.attrs({ tabindex: '0', role: 'group', 'aria-label': props.label })).onMount(FollowEnd({ followsEnd: model.followsEnd }).pipe(Mount.map((followsEnd) => Message.FollowChanged({ followsEnd }))))),
+                    scroller: p.part('div', (b) => (isInteractive ? b : b.attrs({ tabindex: '0', role: 'group', 'aria-label': props.label })).onMount(FollowEnd({ followsEnd: model.followsEnd }).pipe(Mount.map((followsEnd) => Message.FollowChanged({ followsEnd }))))),
                     endButton: p.part('button', (b) => b.on('click', Message.FollowChanged({ followsEnd: true }))),
                     endSentinel: p.part('div', (b) => b.onMount(HtmlMount.OnScreen({ rootMargin: '100%' }).pipe(Mount.map((isVisible) => Message.ChangedEndVisibility({ isVisible }))))),
                 };
@@ -934,13 +867,11 @@ const Collection = {
                     label,
                     items: source.rows,
                     total: source.total,
-                    roles: layout?.roles ?? deriveRoles(isSelectable || itemAction !== undefined, children !== undefined),
                     hasItemAction: itemAction !== undefined,
                     hasLinks: source.rows.some((item) => Option.isSome(readHref(item))),
                     isSelectable,
                     isMovable: onMove !== undefined,
                     hasOwnLists: layout?.labelList !== undefined,
-                    axis: layout?.axis,
                     capacity,
                     dragType,
                     accept,
@@ -961,12 +892,12 @@ const Collection = {
                     Moved: ({ move }) => onMove?.(move),
                 },
                 view: (parts) => {
-                    const { messages, selection, lists } = parts;
+                    const { messages, selection, lists, rows, isInteractive } = parts;
                     const format = Format.of(messages.locale);
                     const sharedMessages = LocaleProvider.text(messages.locale);
                     const text = (id: string, name: string) => parts.formatField(id, name).map(({ text: piece, matched }, index) => (matched ? h.mark.key(`${index}`).children(piece) : piece));
                     const item = (id: string): View.Input<Msg, R> => UndefinedOr.match(parts.getItem(id), { onUndefined: () => undefined, onDefined: (value) => draw?.(value, (name) => text(id, name)) ?? text(id, titleField) });
-                    const rowsById = new Map(parts.rows.map((row) => [row.id, row] as const));
+                    const rowsById = new Map(rows.map((row) => [row.id, row] as const));
                     const controls = (id: string): View.Input<Msg> => {
                         const row = rowsById.get(id);
                         const href = Option.flatMap(Option.fromUndefinedOr(row), (visibleRow) => readHref(visibleRow.item));
@@ -977,32 +908,46 @@ const Collection = {
                             Option.match(href, { onNone: () => undefined, onSome: (value) => h.a.key('link').attrs({ href: value, class: 'part-Collection-link', 'aria-label': parts.getLabel(id), [RovingFocus.widget]: '' }) }),
                         ];
                     };
-                    const collection: CollectionParts<Item, Msg, R> = { ...parts, fields, controls, item, text };
+                    const collection: Collection<Item, Msg, R> = { ...parts, fields, controls, item, text };
                     const button = (name: string) => decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', 'data-collection': name });
-                    const renderRow = (row: CollectionRow<Item>) => parts.row(h.div.key(row.id).style({ '--depth': `${row.depth}` }), row.id).children(parts.cell(h.div).children(controls(row.id), h.div.key('item').class('part-Collection-item').children(item(row.id))));
-                    const renderChunks = (rows: readonly CollectionRow<Item>[]) => parts.chunks(rows).map((chunk) => parts.chunk(h.div.key(chunk.id), chunk).children(chunk.rows.map(renderRow)));
-                    const renderList = (list: CollectionList<Item>) => {
-                        const limit = Predicate.isNumber(capacity) ? capacity : capacity?.[list.id];
-                        const count = limit === undefined ? format.number(list.count) : messages.full({ count: list.count, capacity: limit });
-                        const heading = h.div
-                            .key(`heading:${list.id}`)
-                            .attrs({ class: 'part-Collection-heading', role: parts.isInteractive ? 'row' : undefined, 'data-full': limit !== undefined && list.count >= limit ? '' : undefined })
-                            .children(h.div.attr('role', parts.isInteractive ? 'gridcell' : undefined).children(groups === 'stacked' ? parts.expandButton(h.button, list.id) : undefined, h.span.class('part-Collection-title').children(list.title ?? ''), h.span.class('part-Collection-count').children(count)));
-                        const body =
-                            list.count === 0
-                                ? [
-                                      h.div
-                                          .key('empty')
-                                          .attrs({ class: 'part-Collection-emptyList', role: parts.isInteractive ? 'row' : 'listitem' })
-                                          .children(h.div.attr('role', parts.isInteractive ? 'gridcell' : undefined).children(empty?.label ?? messages.empty)),
-                                  ]
-                                : renderChunks(list.rows);
-                        return parts.isInteractive ? parts.list(h.div.key(list.id).class('part-Collection-group'), list.id).children(heading, body) : h.div.key(list.id).class('part-Collection-group').children(heading, parts.list(h.div, list.id).children(body));
-                    };
                     const isGrouped = parts.query.group !== null;
-                    const renderRows = lanes === undefined ? renderChunks : Array.map(renderRow);
                     const visibleLists = lists.filter(({ count }) => groups === 'beside' || count > 0);
-                    const isEmpty = parts.rows.length === 0 && visibleLists.every(({ count }) => count === 0);
+                    const roles = isInteractive ? ({ root: 'grid', list: 'rowgroup', heading: 'row', row: 'row', cell: 'gridcell' } as const) : ({ root: isGrouped ? 'group' : 'list', list: 'list', heading: undefined, row: 'listitem', cell: undefined } as const);
+                    const renderRow = ({ id, depth }: Row<Item>) =>
+                        parts
+                            .row(
+                                h.div
+                                    .key(id)
+                                    .attr('role', roles.row)
+                                    .style({ '--depth': `${depth}` }),
+                                id,
+                            )
+                            .children(h.div.attrs({ class: 'part-Collection-cell', role: roles.cell }).children(controls(id), h.div.key('item').class('part-Collection-item').children(item(id))));
+                    const renderChunks = ({ chunks }: (typeof lists)[number]) => chunks.map((chunk) => parts.chunk(h.div.key(chunk.id), chunk.rows).children(chunk.rows.map(renderRow)));
+                    const renderLists = () =>
+                        visibleLists.map((list) => {
+                            const limit = Predicate.isNumber(capacity) ? capacity : capacity?.[list.id];
+                            const count = limit === undefined ? format.number(list.count) : messages.full({ count: list.count, capacity: limit });
+                            const heading = h.div
+                                .key(`heading:${list.id}`)
+                                .attrs({ class: 'part-Collection-heading', role: roles.heading, 'data-full': limit !== undefined && list.count >= limit ? '' : undefined })
+                                .children(h.div.attr('role', roles.cell).children(groups === 'stacked' ? parts.expandButton(h.button, list.id) : undefined, h.span.class('part-Collection-title').children(list.title ?? ''), h.span.class('part-Collection-count').children(count)));
+                            const body =
+                                list.count === 0
+                                    ? [
+                                          h.div
+                                              .key('empty')
+                                              .attrs({ class: 'part-Collection-emptyList', role: roles.row })
+                                              .children(h.div.attr('role', roles.cell).children(empty?.label ?? messages.empty)),
+                                      ]
+                                    : renderChunks(list);
+                            const group = h.div.key(list.id).class('part-Collection-group');
+                            return isInteractive ? parts.list(group.attr('role', roles.list), list.id).children(heading, body) : group.children(heading, parts.list(h.div.attr('role', roles.list), list.id).children(body));
+                        });
+                    const renderRows = lanes === undefined ? () => lists.flatMap(renderChunks) : () => rows.map(renderRow);
+                    const isEmpty = rows.length === 0 && visibleLists.every(({ count }) => count === 0);
+                    const emptyBox = h.div.key('empty').class('part-Collection-empty');
+                    const emptyList = isGrouped ? emptyBox : parts.list(emptyBox, '');
                     const emptyContent: readonly View.Input<Msg, R>[] = parts.isFiltered
                         ? [h.p(sharedMessages.noResults), parts.clearFiltersButton(button('clear-filters')).children(messages.clearFilters)]
                         : [h.p(empty?.label ?? messages.empty), empty?.description === undefined ? undefined : h.p(empty.description), empty?.trailing];
@@ -1015,16 +960,16 @@ const Collection = {
                             return reason === '' ? messages[step]({ labels: ids.every((id) => parts.getItem(id) !== undefined) ? ids.map(parts.getLabel) : [messages.rows(ids.length)], list: listLabel, place }) : reason;
                         },
                     });
-                    const drawEntries = (): View.Input<Msg, R> =>
-                        layout?.draw(h, collection) ??
+                    const drawList = () =>
                         parts
                             .root(
                                 h.div
                                     .key('rows')
-                                    .attrs({ 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
+                                    .attrs({ role: roles.root, 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
                                     .style(lanes === undefined ? {} : { '--lanes': `${lanes}` }),
                             )
-                            .children(isGrouped ? visibleLists.map(renderList) : renderRows(parts.rows));
+                            .children(isGrouped ? renderLists() : renderRows());
+                    const drawEntries = (): View.Input<Msg, R> => (layout === undefined ? drawList() : layout.draw(h, collection));
                     const drawRows = (): View.Input<Msg, R> =>
                         anchor === 'end' ? [parts.scroller(h.div.key('scroller')).children(h.div.children(drawEntries())), parts.followsEnd ? undefined : parts.endButton(button('scroll-to-end').class('part-Collection-scrollToEnd')).children(sharedMessages.scrollToEnd)] : drawEntries();
                     const count = selection.count ?? 0;
@@ -1073,13 +1018,8 @@ const Collection = {
                                       hasSelection ? parts.allMatchingButton(button('clear-selection'), false).children(messages.clear) : undefined,
                                   )
                             : undefined,
-                        isEmpty && groups === 'stacked' && layout?.isEmptyVisible !== true
-                            ? h.div
-                                  .key('empty')
-                                  .class('part-Collection-empty')
-                                  .children(...emptyContent)
-                            : drawRows(),
-                        more?._tag === 'Available' ? parts.endSentinel(h.div.key(`end:${parts.rows.length}`)) : undefined,
+                        isEmpty && groups === 'stacked' && layout?.labelList === undefined ? emptyList.children(...emptyContent) : drawRows(),
+                        more?._tag === 'Available' ? parts.endSentinel(h.div.key(`end:${rows.length}`)) : undefined,
                         more?._tag === 'Loading' ? h.div.key('loading').attrs({ class: 'part-Collection-more', role: 'status', 'aria-busy': 'true' }).children(messages.loading) : undefined,
                         more?._tag === 'Failed'
                             ? h.div
@@ -1091,7 +1031,7 @@ const Collection = {
                         h.div
                             .key('status')
                             .attrs({ role: 'status', 'data-visually-hidden': '' })
-                            .children(parts.isFiltered ? sharedMessages.results(parts.total ?? parts.rows.length) : ''),
+                            .children(parts.isFiltered ? sharedMessages.results(parts.total ?? rows.length) : ''),
                     );
                 },
             });
@@ -1101,4 +1041,4 @@ const Collection = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Collection, type CollectionChunk, type CollectionLayout, type CollectionList, type CollectionParts, type CollectionRow };
+export { Collection };

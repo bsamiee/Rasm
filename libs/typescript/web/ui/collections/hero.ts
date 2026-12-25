@@ -3,7 +3,7 @@ import { translate } from '@rasm/intl/translate';
 import { Array, Number, Predicate, Schema, Tuple } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
-import type { CollectionLayout, CollectionParts } from '#/collection';
+import type { Collection } from '#/collection';
 import { decorate } from '#/decorate';
 import type { Localized } from '#/localization';
 
@@ -98,7 +98,7 @@ const HeroViewport = Html.component({ name: 'CollectionHero', props: Schema.Stru
     }),
 });
 
-const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: CollectionHero<Item>, collection: CollectionParts<Item, Msg, R>) => {
+const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: CollectionHero<Item>, collection: Collection<Item, Msg, R>) => {
     const { rows, current } = collection;
     const messages = texts(h.reads.locale);
     const format = Format.of(h.reads.locale ?? messages.locale);
@@ -133,7 +133,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
                 drawOverflow('previous', layout.previousCount, Number.max(0, activeIndex - layout.capacity)),
                 viewport(h.div.class('part-Hero-viewport')).children(
                     collection
-                        .root(h.div.class('part-Hero-track'))
+                        .root(h.div.attrs({ class: 'part-Hero-track', role: 'listbox' }), geometry.axis ?? 'inline')
                         .style({ '--hero-size': `${geometry.width}px` })
                         .children(
                             layout.pairs.map(({ index, position, size }) =>
@@ -145,7 +145,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
                             layout.items.flatMap(({ index, scale, offset, position }) =>
                                 Array.fromNullishOr(rows[index]).map(({ id }) =>
                                     collection
-                                        .row(h.div.key(id).class('part-Hero-item'), id)
+                                        .row(h.div.key(id).attrs({ class: 'part-Hero-item', role: 'option' }), id)
                                         .style({ '--item-position': `${position}px`, '--item-scale': `${scale}`, '--offset': `${offset}` })
                                         .children(collection.item(id)),
                                 ),
@@ -158,7 +158,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
     });
 };
 
-const CollectionHero = Object.assign(<Item, Msg, R = never>(options: CollectionHero<Item>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'listbox', row: 'option' }, axis: options.axis ?? 'inline', draw: (h, collection) => draw(h, options, collection) }), { computeLayout });
+const CollectionHero = Object.assign(<Item, Msg, R = never>(options: CollectionHero<Item>) => ({ draw: (h: Localized<Msg>, collection: Collection<Item, Msg, R>) => draw(h, options, collection) }), { computeLayout });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
