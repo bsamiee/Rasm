@@ -204,7 +204,7 @@ enum Telemetry {
         let resource = (exporting ? process : nil).map { process in
             let attributes: [String: String?] = [
                 OTelAttribute.service.version: serviceVersion, OTelAttribute.service.instance.id: UUID().uuidString, OTelAttribute.process.pid: String(process.processIdentifier),
-                OTelAttribute.process.executable.name: process.processName, OTelAttribute.process.runtime.name: "swift", OTelAttribute.host.name: process.hostName,
+                OTelAttribute.process.executable.name: process.processName, OTelAttribute.process.runtime.name: "swift", OTelAttribute.host.name: try? process.nodeName,
                 OTelAttribute.host.id: try? process.hardwareUUID.uuidString, OTelAttribute.host.type: try? process.modelIdentifier, OTelAttribute.host.arch: try? process.architecture,
                 OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: try? process.operatingSystemBuild,
                 OTelAttribute.os.version: try? process.operatingSystemProductVersion

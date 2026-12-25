@@ -15,9 +15,23 @@ internal import struct os.OSSignposter
 
 @testable internal import Hosting
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private final class UnresolvedHost: ProcessInfo, @unchecked Sendable {
+    override var hostName: String {
+        Issue.record("The launch waits for the network to name this host")
+        return "resolved.example"
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TelemetryConfigurationTests {
+    @Test func namesTheHostOfAnExportWithoutAskingTheNetwork() {
+        let configuration = Telemetry.makeOTelConfiguration(from: ["OTEL_LOGS_EXPORTER": "otlp"], serviceName: "example.test", serviceVersion: nil, process: UnresolvedHost())
+        #expect(configuration.resourceAttributes["host.name"]?.isEmpty == false)
+    }
+
     @Test func configuresOTelSignalsAndPreferencesFallbacks() {
         let disabled = Telemetry.makeOTelConfiguration(from: ["OTEL_SDK_DISABLED": "true", "OTEL_LOGS_EXPORTER": "otlp"], serviceName: "example.test", serviceVersion: "1.0")
         expectNoDifference([disabled.logs.enabled, disabled.metrics.enabled, disabled.traces.enabled], [false, false, false])

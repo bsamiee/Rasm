@@ -71,6 +71,8 @@ extension ProcessInfo {
 
     // --- [SYSTEM]
 
+    public var nodeName: String { get throws(HostError) { try Sysctl("kern.hostname").string() } }
+
     public var operatingSystemProductVersion: String { get throws(HostError) { try Sysctl("kern.osproductversion").string() } }
 
     public var operatingSystemBuild: String { get throws(HostError) { try Sysctl("kern.osversion").string() } }
