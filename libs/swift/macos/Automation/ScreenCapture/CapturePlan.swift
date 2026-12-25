@@ -60,7 +60,7 @@ struct CapturePlan: Sendable {
                     } catch let fallback { throw error.adding([fallback]) }
                 }
             case .regions(let parts, let displays):
-                do throws(WindowServerError) { return (try await native.capture(parts, in: frame, options: CaptureOptions(longestSide: side), fallbackDisplays: displays), frame, false) } catch {
+                do throws(WindowServerError) { return (try await native.capture(parts, in: frame, options: CaptureOptions(longestSide: side), fallbackDisplays: displays).image, frame, false) } catch {
                     switch (error.canRetryBackingStore && !Task.isCancelled, backingStoreWindow) {
                     case (true, let number?):
                         do throws(WindowServerError) {
@@ -80,7 +80,11 @@ struct CapturePlan: Sendable {
 extension ApplicationSession {
     func capturePlan(_ source: Capture.Source, showing menus: Bool, content cached: SCShareableContent? = nil) async -> [Result<CapturePlan, AutomationError>] {
         let pid = instance.process.pid
-        let rows = InstanceState.Window.listed(in: connection, of: pid).keyed(by: \.number)
+        let rows: [CGWindowID: InstanceState.Window]
+        switch Result(catching: { () throws(AutomationError) in try InstanceState.Window.listed(in: connection, of: pid) }) {
+        case .success(let listed): rows = listed.keyed(by: \.number)
+        case .failure(let unread): return [.failure(unread)]
+        }
         let parents = rows.compactMapValues(\.parent)
         let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError>] =

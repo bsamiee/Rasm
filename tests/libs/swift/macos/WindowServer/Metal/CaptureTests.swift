@@ -27,9 +27,9 @@ private final class TestCaptureState: Sendable {
     func makeSource() -> WindowCaptureSource {
         WindowCaptureSource(
             backingStore: { [self] _, _, _ in state.withLock(\.backingStoreImages) },
-            screenCaptureKit: { [self] _, area, shot async throws(WindowServerError) -> (image: CGImage, bounds: CGRect) in
+            screenCaptureKit: { [self] _, area, shot async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) in
                 switch state.withLock(\.scImage) {
-                case let image?: (image, area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
+                case let image?: (Screenshot(image: image, hdrImage: nil), area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
                 case nil: throw WindowServerError.noBackingStore
                 }
             }, markTransient: { _ in })
@@ -107,6 +107,36 @@ struct CaptureTests {
         context.render(CIImage(color: .blue).cropped(to: area), to: buffer)
         expectNoDifference(try read(detached), first)
         #expect(try read(lent) != first)
+    }
+
+    @Test func aPictureJoinedFromPartsKeepsWhatIsBrighterThanWhite() async throws {
+        let space = CGColorSpace.extendedLinearSRGB
+        let layout = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
+        let bright = try #require(CGColorSpace(name: space).flatMap { space in CGColor(colorSpace: space, components: [2, 2, 2, 1]) })
+        let window = try CGImage.drawn(width: 40, height: 40, space: space, layout: layout, bitsPerComponent: 16, fill: bright)
+        let child = try CGImage.drawn(width: 40, height: 40, fill: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        let windows = [
+            WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 0, y: 0, width: 40, height: 40)), WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 60, y: 0, width: 40, height: 40), parentID: 10)
+        ]
+        let double = TestCaptureState()
+        double.state.withLock { current in current.backingStoreImages = [window, child] }
+        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }, windows: { _, _, _ in windows }))
+        var service = CaptureService(connection: connection, method: .backingStore, rejectsTransparentBackingStore: false)
+        service.source = double.makeSource()
+        let joined = try await service.captureWindow(10).image
+
+        let floats = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
+        let shown = try CGImage.drawn(width: joined.width, height: joined.height, space: space, layout: floats, bitsPerComponent: 32) { context in
+            context.contentToneMappingInfo = .none
+            context.draw(joined, in: CGRect(x: 0, y: 0, width: joined.width, height: joined.height))
+        }
+        let bytes = try #require(shown.dataProvider?.data as Data?)
+        let red = { (x: Int) -> Float in bytes.withUnsafeBytes { pixels in unsafe pixels.loadUnaligned(fromByteOffset: 20 * shown.bytesPerRow + x * MemoryLayout<SIMD4<Float>>.stride, as: Float.self) }
+        }
+        let (inWindow, between, inChild) = (red(20), red(50), red(80))
+        #expect(inWindow > 1.5)
+        #expect(between == 0)
+        #expect(abs(inChild - 1) < 0.05)
     }
 
     @Test func aReaderThatSkipsFramesHearsOfAllThatChangedAndOfOneRest() async throws {

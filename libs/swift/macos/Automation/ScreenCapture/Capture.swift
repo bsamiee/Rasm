@@ -99,7 +99,7 @@ public struct Capture: Encodable, Sendable {
                     let scale = CGFloat(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
                     let windows = content.windows.filter { window in window.frame.intersects(display.frame) }.map(\.windowID)
                     let image = try await AutomationError.catching {
-                        try await CaptureService.captureScreen(display.frame, options: CaptureOptions(scale: scale, longestSide: longestSide?.rawValue, ignoresShadows: false))
+                        try await CaptureService.captureScreen(display.frame, options: CaptureOptions(scale: scale, longestSide: longestSide?.rawValue, ignoresShadows: false)).image
                     }
                     return Self(image: image, frame: display.frame, windows: windows)
                 }
