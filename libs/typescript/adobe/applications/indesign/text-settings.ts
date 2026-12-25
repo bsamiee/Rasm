@@ -66,10 +66,10 @@ const FEATURE_FLAGS = {
     otfHistorical: 'hist',
     otfSlashedZero: 'zero',
 } as const satisfies { readonly [K in keyof TextDefault as TextDefault[K] extends boolean ? K : never]?: string };
-const FEATURE_MEMBERS: Record.ReadonlyRecord<keyof Pick<TextDefault, 'capitalization' | 'otfFigureStyle' | 'position'>, Record.ReadonlyRecord<string, readonly string[]>> = {
-    capitalization: { CAP_TO_SMALL_CAP: ['c2sc', 'smcp'], SMALL_CAPS: ['smcp'], NORMAL: [], ALL_CAPS: [], LOWER_CASE: [] } satisfies Record<MemberName<typeof Capitalization>, readonly string[]>,
-    otfFigureStyle: { TABULAR_LINING: ['tnum', 'lnum'], PROPORTIONAL_OLDSTYLE: ['pnum', 'onum'], PROPORTIONAL_LINING: ['pnum', 'lnum'], TABULAR_OLDSTYLE: ['tnum', 'onum'], DEFAULT_VALUE: [] } satisfies Record<MemberName<typeof OTFFigureStyle>, readonly string[]>,
-    position: { OT_SUPERSCRIPT: ['sups'], OT_SUBSCRIPT: ['subs'], OT_NUMERATOR: ['numr'], OT_DENOMINATOR: ['dnom'], NORMAL: [], SUPERSCRIPT: [], SUBSCRIPT: [] } satisfies Record<MemberName<typeof Position>, readonly string[]>,
+const GLYPH_MEMBERS: Record.ReadonlyRecord<keyof Pick<TextDefault, 'capitalization' | 'otfFigureStyle' | 'position'>, Record.ReadonlyRecord<string, Meaning>> = {
+    capitalization: { ALL_CAPS: { case: 'uppercase' }, LOWER_CASE: { case: 'lowercase' }, CAP_TO_SMALL_CAP: { tags: ['c2sc', 'smcp'] }, SMALL_CAPS: { tags: ['smcp'] }, NORMAL: {} } satisfies Record<MemberName<typeof Capitalization>, Meaning>,
+    otfFigureStyle: { TABULAR_LINING: { tags: ['tnum', 'lnum'] }, PROPORTIONAL_OLDSTYLE: { tags: ['pnum', 'onum'] }, PROPORTIONAL_LINING: { tags: ['pnum', 'lnum'] }, TABULAR_OLDSTYLE: { tags: ['tnum', 'onum'] }, DEFAULT_VALUE: {} } satisfies Record<MemberName<typeof OTFFigureStyle>, Meaning>,
+    position: { SUPERSCRIPT: { position: 'super' }, SUBSCRIPT: { position: 'sub' }, OT_SUPERSCRIPT: { tags: ['sups'] }, OT_SUBSCRIPT: { tags: ['subs'] }, OT_NUMERATOR: { tags: ['numr'] }, OT_DENOMINATOR: { tags: ['dnom'] }, NORMAL: {} } satisfies Record<MemberName<typeof Position>, Meaning>,
 };
 const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph: 'GlyphScaling' } as const, (suffix) => Record.map({ min: 'minimum', desired: 'desired', max: 'maximum' } as const, (prefix) => `${prefix}${suffix}` as const)) satisfies Record.ReadonlyRecord<
     string,
@@ -81,6 +81,7 @@ const stylisticSets = Array.makeBy(20, (index) => `ss${String(index + 1).padStar
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type MemberName<E> = Extract<keyof E, Uppercase<string>>;
+type Meaning = { readonly tags?: readonly string[]; readonly position?: CharacterStyle['position']; readonly case?: CharacterStyle['transform']['case'] };
 
 const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decode(SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
 const DirectionMember = Schema.Literals(['LEFT_TO_RIGHT_DIRECTION', 'RIGHT_TO_LEFT_DIRECTION'] as const satisfies readonly MemberName<typeof ParagraphDirectionOptions>[]).transform(['LTR', 'RTL']);
@@ -111,24 +112,35 @@ const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', '
     }),
 );
 const marks = Schema.Struct(Struct.Record(['x', 'y'], thousandths)).pipe(Schema.encodeKeys({ x: 'xOffsetDiacritic', y: 'yOffsetDiacritic' } as const satisfies Record<'x' | 'y', keyof TextDefault>));
-const features = Schema.Struct({ otfStylisticSets: Schema.Int, ...Record.map(FEATURE_FLAGS, () => Schema.Boolean), ...Record.map(FEATURE_MEMBERS, (table) => Schema.Literals(Record.keys(table))), opentypeFeatures: Schema.Tuple([Schema.String, Schema.Finite]).pipe(Schema.Array, Schema.optionalKey) }).pipe(
-    Schema.decodeTo(Schema.toType(CharacterStyle.fields.features), {
-        decode: SchemaGetter.transform(({ otfStylisticSets, opentypeFeatures = [], ...held }) => ({
-            ...Record.fromIterableWith([...stylisticSets.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...Record.collect(FEATURE_MEMBERS, (name, table) => table[held[name]] ?? []).flat()], (tag) => [tag, 1]),
-            ...Record.mapEntries(FEATURE_FLAGS, (tag, flag) => [tag, Number.Number(held[flag])]),
-            ...Record.fromEntries(opentypeFeatures),
-        })),
-        encode: SchemaGetter.transformEffect((chosen) => {
-            const isFlagged = (tag: string) => Option.exists(Record.get(chosen, tag), Number.isGreaterThan(0));
-            return Effect.map(Effect.all(Record.map(FEATURE_MEMBERS, (table, name) => inverse(table, (tags) => tags.every(isFlagged), `No ${name} member for the chosen features`))), (members) => {
-                const owned = new Set<string>([...stylisticSets, ...Record.values(FEATURE_FLAGS), ...Record.collect(members, (name, member) => FEATURE_MEMBERS[name][member] ?? []).flat()]);
-                return {
-                    otfStylisticSets: Number.sumAll(stylisticSets.map((tag, bit) => Number.Number(isFlagged(tag)) * 2 ** bit)),
-                    ...Record.map(FEATURE_FLAGS, isFlagged),
-                    ...members,
-                    ...Record.getSomes({ opentypeFeatures: Option.liftPredicate(Record.toEntries(Record.filter(chosen, (_, tag) => !owned.has(tag))), Array.isReadonlyArrayNonEmpty) }),
-                };
-            });
+const Glyphs = Schema.Struct(Struct.pick(CharacterStyle.fields, ['features', 'position', 'transform']));
+const glyphs = Schema.Struct({ otfStylisticSets: Schema.Int, ...Record.map(FEATURE_FLAGS, () => Schema.Boolean), ...Record.map(GLYPH_MEMBERS, (table) => Schema.Literals(Record.keys(table))), opentypeFeatures: Schema.Tuple([Schema.String, Schema.Finite]).pipe(Schema.Array, Schema.optionalKey) }).pipe(
+    Schema.decodeTo(Schema.toType(Glyphs), {
+        decode: SchemaGetter.transform(({ otfStylisticSets, opentypeFeatures = [], ...held }) => {
+            const { tags, position, transform } = meaning(held);
+            return {
+                features: { ...Record.fromIterableWith([...stylisticSets.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...tags], (tag) => [tag, 1]), ...Record.mapEntries(FEATURE_FLAGS, (tag, flag) => [tag, Number.Number(held[flag])]), ...Record.fromEntries(opentypeFeatures) },
+                position,
+                transform,
+            };
+        }),
+        encode: SchemaGetter.transformEffect(({ features, position, transform }) => {
+            const isFlagged = (tag: string) => Option.exists(Record.get(features, tag), Number.isGreaterThan(0));
+            const isWanted = ({ tags = [], position: placed = position, case: letters = transform.case }: Meaning) => tags.every(isFlagged) && placed === position && letters === transform.case;
+            return Effect.all(Record.map(GLYPH_MEMBERS, (table, name) => inverse(table, isWanted, `No ${name} member for the chosen features`))).pipe(
+                Effect.filterOrFail(
+                    (members) => Equal.equals(Struct.pick(meaning(members), ['position', 'transform']), { position, transform }),
+                    () => new SchemaIssue.InvalidValue({ message: `No capitalization member for the ${transform.case} transform` }),
+                ),
+                Effect.map((members) => {
+                    const owned = new Set<string>([...stylisticSets, ...Record.values(FEATURE_FLAGS), ...meaning(members).tags]);
+                    return {
+                        otfStylisticSets: Number.sumAll(stylisticSets.map((tag, bit) => Number.Number(isFlagged(tag)) * 2 ** bit)),
+                        ...Record.map(FEATURE_FLAGS, isFlagged),
+                        ...members,
+                        ...Record.getSomes({ opentypeFeatures: Option.liftPredicate(Record.toEntries(Record.filter(features, (_, tag) => !owned.has(tag))), Array.isReadonlyArrayNonEmpty) }),
+                    };
+                }),
+            );
         }),
     }),
 );
@@ -159,7 +171,7 @@ const hostSettings = {
             }),
         ),
         numberingSystem,
-        features,
+        glyphs,
         marks,
         leading: Schema.Union([Schema.Struct({ leading: Schema.Literal('AUTO' satisfies MemberName<typeof Leading>), autoLeading: percent }), Schema.Struct({ leading: Schema.Finite })]).pipe(
             Schema.decodeTo(Schema.toType(CharacterStyle.fields.leading), {
@@ -189,7 +201,8 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
     character: Schema.Struct({
         size: CharacterStyle.fields.size.annotate({ description: 'Output units per em. Use 1 for em units' }),
         smallCapScale: CharacterStyle.fields.smallCapScale.annotate({ description: 'Size of synthesized small capitals relative to the character size, from InDesign Small Cap. Chrome uses 0.7' }),
-        ...Struct.pick(CharacterStyle.fields, ['direction', 'numberingSystem', 'features', 'marks', 'leading']),
+        ...Glyphs.fields,
+        ...Struct.pick(CharacterStyle.fields, ['direction', 'numberingSystem', 'marks', 'leading']),
     }),
 }) {
     static readonly kashidaWidths = kashidaWidths;
@@ -197,6 +210,7 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
     static readonly encodeDeltas = Schema.encodeEffect(Schema.Struct({ kerning: thousandths, tracking: thousandths, baselineShift: Schema.Finite, marks }));
     static readonly decodeIncrement = Schema.decodeEffect(thousandths);
     static readonly Placement = Placement;
+    static readonly Glyphs = Glyphs;
     static readonly codec = (placement: typeof Placement.Type) => sections(placement);
 
     toJSON() {
@@ -207,6 +221,10 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeSettings = Schema.encodeOption(Schema.toCodecJson(TextSettings));
+const meaning = (members: Record.ReadonlyRecord<keyof typeof GLYPH_MEMBERS, string>) => {
+    const held = Record.map(GLYPH_MEMBERS, (table, name) => table[members[name]] ?? {});
+    return { tags: Record.values(held).flatMap(({ tags = [] }) => tags), position: held.position.position ?? 'normal', transform: { case: held.capitalization.case ?? 'none', fullWidth: false, fullSizeKana: false } };
+};
 const inverse = <K extends string, V>(table: Record.ReadonlyRecord<K, V>, wanted: Predicate.Predicate<V>, message: string) =>
     Effect.fromOption(
         Option.map(Record.findFirst(table, wanted), ([member]) => member),
@@ -217,7 +235,7 @@ const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placemen
     const [spine, fore] = TextDirection.toVisual(SPINE_TO_FORE[side], left, right);
     const sided = { left, center: 'center', right, justified: 'justified', spine, fore } as const;
     const justifications = Record.map(ALIGNMENTS, ({ _tag, edge }) => ({ _tag, side: sided[edge] }));
-    const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = { digitsType: NUMBERING, paragraphJustification: JUSTIFICATIONS, justification: justifications, ...FEATURE_MEMBERS };
+    const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = { digitsType: NUMBERING, paragraphJustification: JUSTIFICATIONS, justification: justifications, ...GLYPH_MEMBERS };
     const alignment = alignmentMembers.pipe(
         Schema.decodeTo(Schema.toType(ParagraphStyle.fields.alignment), {
             decode: SchemaGetter.transform(({ justification, singleWordJustification = 'FULLY_JUSTIFIED' }) => {

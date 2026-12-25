@@ -171,6 +171,37 @@ FakeInDesign.suite('InDesignText settings', (it) => {
         }),
     );
 
+    it.effect.each([
+        { host: { position: 'SUPERSCRIPT', capitalization: 'ALL_CAPS' }, position: 'super', letters: 'uppercase' },
+        { host: { position: 'SUBSCRIPT', capitalization: 'LOWER_CASE' }, position: 'sub', letters: 'lowercase' },
+        { host: { position: 'OT_SUPERSCRIPT', capitalization: 'SMALL_CAPS' }, position: 'normal', letters: 'none' },
+    ] as const)(
+        'reads $host as position $position in $letters letters, and keeps both through a change of features',
+        Effect.fnUntraced(function* ({ host, position, letters }) {
+            const target = readTarget(host);
+            const { character } = yield* target.settings();
+            assert.deepStrictEqual([character.position, character.transform], [position, { case: letters, fullWidth: false, fullSizeKana: false }]);
+            yield* target.change({ character: { features: { ss01: 1 } } });
+            assert.deepStrictEqual(
+                Record.map(host, (_, member) => String(target.text[member])),
+                host,
+            );
+        }),
+    );
+
+    it.effect(
+        'writes a position and a letter case beside features of the same host members, and refuses a case the host lacks',
+        Effect.fnUntraced(function* () {
+            const target = readTarget({ capitalization: 'SMALL_CAPS' });
+            const { character } = yield* target.change({ character: { position: 'sub', transform: { case: 'uppercase' } } });
+            assert.deepInclude<object>(target.text, { opentypeFeatures: [['smcp', 1]] });
+            assert.deepStrictEqual([String(target.text.position), String(target.text.capitalization)], ['SUBSCRIPT', 'ALL_CAPS']);
+            assert.deepStrictEqual([character.position, character.transform.case, character.features['smcp']], ['sub', 'uppercase', 1]);
+            assert.strictEqual((yield* Effect.flip(target.change({ character: { transform: { case: 'capitalize' } } })))._tag, 'SchemaError');
+            assert.strictEqual(String(target.text.capitalization), 'ALL_CAPS');
+        }),
+    );
+
     it.effect(
         'keeps alignment toward the binding where an equivalent physical edge would also hold',
         Effect.fnUntraced(function* () {

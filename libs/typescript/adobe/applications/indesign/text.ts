@@ -39,7 +39,10 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
                 const optional = Schema.Struct({ paragraph: schema.fields.paragraph.mapFields(Struct.map(Schema.optionalKey)), character: schema.fields.character.mapFields(Struct.map(Schema.optionalKey)), preferences: schema.fields.preferences.mapFields(Struct.map(Schema.optionalKey)) });
                 const encoded = yield* Schema.encodeEffect(optional)({
                     paragraph: Struct.pick(merged.paragraph, [...Struct.keys(paragraph), ...('direction' in paragraph ? (['alignment'] as const) : [])]),
-                    character: Struct.pick({ ...merged.character, features: { ...Record.fromIterableWith(held.character.features.opentypeFeatures ?? [], ([tag]) => [tag, 0]), ...merged.character.features } }, Struct.keys(character)),
+                    character: Struct.pick({ ...merged.character, glyphs: { ...Struct.pick(merged.character, ['position', 'transform']), features: { ...Record.fromIterableWith(held.character.glyphs.opentypeFeatures ?? [], ([tag]) => [tag, 0]), ...merged.character.features } } }, [
+                        ...Struct.keys(Struct.omit(character, glyphs)),
+                        ...(glyphs.some((field) => field in character) ? (['glyphs'] as const) : []),
+                    ]),
                     preferences: Record.filter(Struct.pick(merged.character, Struct.keys(schema.fields.preferences.fields)), (value, field) => !Equal.equals(value, settings.character[field])),
                 });
                 const current = flatten(held);
@@ -93,14 +96,19 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             const { schema } = TextSettings.codec(placed);
             const holders = { paragraph: text, character: text, preferences: Option.getOrElse(view.document, () => app).textPreferences };
             const held = yield* Fields.read(Schema.toEncoded(schema), `settings of ${text.toSpecifier()}`, () => Record.map(schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, (row) => Fields.pick(row, holders[group]))));
-            const { preferences, ...settings } = yield* Effect.orDie(Schema.decodeEffect(schema)(held));
-            return { placed, held, settings: TextSettings.make({ ...settings, character: { ...settings.character, ...preferences } }) };
+            const {
+                paragraph,
+                character: { glyphs: drawn, ...character },
+                preferences,
+            } = yield* Effect.orDie(Schema.decodeEffect(schema)(held));
+            return { placed, held, settings: TextSettings.make({ paragraph, character: { ...character, ...drawn, ...preferences } }) };
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const glyphs = Struct.keys(TextSettings.Glyphs.fields);
 const flatten = (grouped: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>>>): Record.ReadonlyRecord<string, unknown> => Record.fromEntries(Record.values(grouped).flatMap(Record.values).flatMap(Record.toEntries));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
