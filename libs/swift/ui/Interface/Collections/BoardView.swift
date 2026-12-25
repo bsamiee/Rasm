@@ -18,6 +18,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private let allows: (Card, ColumnID, ColumnID) -> Bool
     private let open: ((Card) -> Void)?
     private let onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)?
+    private let onDelete: ((Card) -> Void)?
     private let content: (Card) -> CardContent
     private let footer: (BoardColumn<ColumnID, Card>) -> Footer
     private let accessory: (BoardColumn<ColumnID, Card>) -> Accessory
@@ -32,13 +33,14 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     public init(
         _ board: Binding<Board<ColumnID, Card>>, allows: @escaping (_ card: Card, _ from: ColumnID, _ to: ColumnID) -> Bool = { _, _, _ in true }, open: ((Card) -> Void)? = nil,
-        onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent,
+        onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, onDelete: ((Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent,
         @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer, @ContentBuilder accessory: @escaping (BoardColumn<ColumnID, Card>) -> Accessory
     ) {
         _board = board
         self.allows = allows
         self.open = open
         self.onMove = onMove
+        self.onDelete = onDelete
         content = card
         self.footer = footer
         self.accessory = accessory
@@ -46,8 +48,10 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     public init(
         _ board: Binding<Board<ColumnID, Card>>, allows: @escaping (_ card: Card, _ from: ColumnID, _ to: ColumnID) -> Bool = { _, _, _ in true }, open: ((Card) -> Void)? = nil,
-        onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent
-    ) where Footer == EmptyView, Accessory == EmptyView { self.init(board, allows: allows, open: open, onMove: onMove, card: card, footer: { _ in EmptyView() }, accessory: { _ in EmptyView() }) }
+        onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, onDelete: ((Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent
+    ) where Footer == EmptyView, Accessory == EmptyView {
+        self.init(board, allows: allows, open: open, onMove: onMove, onDelete: onDelete, card: card, footer: { _ in EmptyView() }, accessory: { _ in EmptyView() })
+    }
 
     public var body: some View {
         ScrollView([.horizontal, .vertical]) {
@@ -115,7 +119,9 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             open?(card)
         }.focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(keys: RovingDelta.keys.union([.return]), phases: [.down, .repeat]) { press in navigate(press, from: card) }.reorderItem(
             card.id
-        ).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(open == nil ? [] : .isButton).accessibilityAction { open?(card) }.onAppear { focused = awaited == card.id ? card.id : focused }
+        ).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(open == nil ? [] : .isButton).accessibilityAction { open?(card) }.onDeleteCommand(
+            perform: onDelete.map { onDelete in { onDelete(card) } }
+        ).onAppear { focused = awaited == card.id ? card.id : focused }
     }
 
     private func navigate(_ press: KeyPress, from card: Card) -> KeyPress.Result {
