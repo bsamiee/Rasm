@@ -1,9 +1,9 @@
 import { symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { getOutputs, interpolate } from '@nx/devkit/internal';
+import { type BatchExecutorTaskResult, getOutputs, interpolate } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
-import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Semaphore, Stream } from 'effect';
+import { Array, Boolean, Cause, Effect, Exit, FileSystem, Function, Match, Predicate, Record, Schema, Semaphore, Stream } from 'effect';
 import { CodegenModule } from '#/codegen-module';
 import { install } from '#/delivery/install';
 import { NxError } from '#/errors';
@@ -114,20 +114,28 @@ const codegen = executor.batch(
                 );
                 yield* install(placed);
             }, Effect.scoped);
-            const attempts = new Map<string, ReturnType<typeof generate>>();
+            const attempts = new Map<string, Effect.Effect<readonly BatchExecutorTaskResult[], never, Effect.Services<ReturnType<typeof generate>>>>();
             yield* Effect.forEach(
                 loaded,
                 (task) =>
-                    Effect.suspend(() => Effect.forEach(taskGraph?.dependencies[task.id] ?? [], ({ id }) => attempts.get(id) ?? Effect.void, { concurrency: 'unbounded', discard: true })).pipe(
-                        Effect.andThen(generate(task)),
+                    Effect.suspend(() =>
+                        Effect.forEach(
+                            (taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(attempts.get(id))),
+                            Function.identity,
+                            { concurrency: 'unbounded' },
+                        ),
+                    ).pipe(
+                        Effect.flatMap((earlier) =>
+                            earlier.every((results) => results.some(({ result }) => result.success))
+                                ? Effect.matchCause(generate(task), { onSuccess: () => [{ task: task.id, result: { success: true, terminalOutput: '' } }], onFailure: (cause) => [{ task: task.id, result: { success: false, terminalOutput: Cause.pretty(cause) } }] })
+                                : Effect.succeed([]),
+                        ),
                         Effect.cached,
                         Effect.map((attempt) => attempts.set(task.id, attempt)),
                     ),
                 { discard: true },
             );
-            return Stream.fromIterable(attempts).pipe(
-                Stream.mapEffect(([task, attempt]) => Effect.matchCause(attempt, { onSuccess: () => ({ task, result: { success: true, terminalOutput: '' } }), onFailure: (cause) => ({ task, result: { success: false, terminalOutput: Cause.pretty(cause) } }) }), { concurrency: 'unbounded', unordered: true }),
-            );
+            return Stream.fromIterable(attempts.values()).pipe(Stream.mapEffect(Function.identity, { concurrency: 'unbounded', unordered: true }), Stream.flattenIterable);
         }).pipe(Stream.unwrap),
 );
 
