@@ -282,8 +282,9 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8)
         let field = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let painted = scene.painted { _, _ in (.init(image: field), .init(.zero), .normal) }
-        let compute = try device.output(.rgba16, 24, 8)
-        let raster = try device.output(.rgba16, 24, 8)
+        let compute = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .shaderWrite])
+        let raster = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .renderTarget])
+        try #require([compute, raster].map(painted.prefersRaster) == [false, true])
         await #expect(throws: RenderingError.unmet(.disjointStorage)) { _ = try await renderer.run([.vector(painted, into: field)]) }
         _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
         let bounds = try #require(scene.primitives.first).bounds
@@ -337,25 +338,18 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let completion = try await ring.awaitCompletion(ticket)
         let completed = completion.error == nil
         try #require(completed)
-        let expected: [SIMD4<UInt8>] = (0..<(width * height)).map { index in
-            let x = index % width
-            let y = index / width
+        let expected = Raster<SIMD4<UInt8>>(width: width, height: height) { x, y in
             let backdrop = (2..<35).contains(x) && (2..<25).contains(y)
             let clipIntersection = (9..<27).contains(x) && (6..<20).contains(y)
             let hole = (12..<21).contains(x) && (8..<16).contains(y)
             return backdrop ? (clipIntersection && !hole ? SIMD4(166, 121, 56, 255) : SIMD4(204, 128, 64, 255)) : .zero
         }
-        let renderTarget = try device.output(.rgba8, width, height)
+        let renderTarget = try device.output(.rgba8, width, height, usage: [.shaderRead, .renderTarget])
+        try #require(scene.prefersRaster(renderTarget))
         let renderer = try Renderer.shared(for: device)
         _ = try await renderer.run { Pass.vector(scene, into: renderTarget) }
-        try [("compute", texture), ("render", renderTarget)].forEach { pass, target in
-            let pixels = try target.raster(.rgba8).values
-            let fullImage = pixels.count == expected.count
-            let readback: Comment = "\(pass) readback"
-            try #require(fullImage, readback)
-            let mismatch = pixels.indices.first { pixels[$0].maximumDifference(from: expected[$0]) > 2 }
-            mismatch.map { mismatch in #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))") }
-        }
+        try texture.raster(.rgba8).expect(matches: expected, within: 2, "Compute route")
+        try renderTarget.raster(.rgba8).expect(matches: expected, within: 2, "Raster route")
     }
 
     @Test(.temporaryFolder) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {

@@ -64,10 +64,7 @@ extension CGImage {
         context.setFillColor(fill)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         draw(context)
-        return switch context.makeImage() {
-        case let image?: image
-        case nil: throw .image(width: width, height: height)
-        }
+        return try context.image()
     }
 }
 
@@ -85,7 +82,22 @@ extension Raster<SIMD4<UInt8>> {
     }
 }
 
+extension Raster<SIMD4<UInt8>> {
+    public func image(in space: CFString = CGColorSpace.sRGB) throws(AllocationError) -> CGImage {
+        let context = try CGContext.bitmap(width, height, space, .rgba8, bitsPerComponent: 8, bytesPerRow: width * MemoryLayout<SIMD4<UInt8>>.stride)
+        values.withUnsafeBytes { bytes in unsafe context.data.map { start in unsafe UnsafeMutableRawBufferPointer(start: start, count: bytes.count).copyMemory(from: bytes) } }
+        return try context.image()
+    }
+}
+
 extension CGContext {
+    fileprivate func image() throws(AllocationError) -> CGImage {
+        switch makeImage() {
+        case let image?: image
+        case nil: throw .image(width: width, height: height)
+        }
+    }
+
     fileprivate static func bitmap(_ width: Int, _ height: Int, _ space: CFString, _ layout: CGBitmapInfo, bitsPerComponent: Int, bytesPerRow: Int) throws(AllocationError) -> CGContext {
         let context = CGColorSpace(name: space).flatMap { space in
             unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: bytesPerRow, space: space, bitmapInfo: layout)
