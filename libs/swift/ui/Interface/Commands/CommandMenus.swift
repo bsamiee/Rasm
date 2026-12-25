@@ -64,7 +64,10 @@ public struct CommandMenus: Commands {
             }
             return Menu(title: section.title, placement: section.placement, entries: entries)
         }
-        let further = offered.map { section in Menu(title: section.title, placement: section.placement, entries: section.entries.filter { declared[$0.id] == nil }) }
+        let searched = Set(routing.centers.flatMap(\.groups).filter { group in !group.scope.listsAtRest }.flatMap(\.ids))
+        let further = offered.map { section in
+            Menu(title: section.title, placement: section.placement, entries: section.entries.filter { entry in declared[entry.id] == nil && !searched.contains(entry.id) })
+        }
         let all = standing + further
         let titles = all.map(\.title)
         let grouped = OrderedDictionary(grouping: all.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }

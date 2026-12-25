@@ -1,4 +1,5 @@
 internal import Accessibility
+internal import Algorithms
 internal import Color
 public import Foundation
 internal import MemberwiseInit
@@ -101,14 +102,14 @@ struct CommandPaletteView: View {
 
     var body: some View {
         CommandPaletteResults(
-            groups: center.inventory.results(for: query, in: center.groups, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
+            results: center.inventory.results(for: query, in: center.groups, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
             configuration: configuration, query: $query, onSelect: onSelect
         ).onExitCommand(perform: onDismiss)
     }
 }
 
 private struct CommandPaletteResults: View {
-    let groups: [(title: LocalizedStringResource, commands: [Command])]
+    let results: (scope: Character?, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])])
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
     @Binding var query: String
@@ -120,29 +121,48 @@ private struct CommandPaletteResults: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let matches = groups.flatMap(\.commands)
-        let titles = Dictionary(groups.flatMap { group in group.commands.map { command in (command.id, group.title) } }, uniquingKeysWith: { first, _ in first })
+        let matches = results.groups.flatMap(\.commands)
+        let titles = Dictionary(results.groups.flatMap { group in group.commands.map { command in (command.id, group.title) } }, uniquingKeysWith: { first, _ in first })
         let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
         let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
-        let matcher = SearchMatcher(query, locale: locale)
+        let matcher = SearchMatcher(results.terms, locale: locale)
+        let scopes = Array(center.groups.compactMap { section in section.scope.prefix.map { prefix in (prefix: prefix, title: section.title) } }.uniqued(on: \.prefix))
+        let legend = scopes.isEmpty ? nil : self.legend(scopes)
 
         PanelSections {
             searchField(eligible: order, active: activeID)
         } results: {
             switch matches.first {
-            case nil: ContentUnavailableView.search(text: query)
+            case nil: ContentUnavailableView.search(text: results.terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
             case .some:
                 ListBox(
                     Outline(matches), highlighted: $highlightedID, title: { $0.presentation.title }, section: { titles[$0.id] }, canActivate: { eligible.contains($0.id) },
                     activate: { command in onSelect(command.id) }
-                ) { command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.fittedScrollHeight(maxHeight: fittedHeight)
-                    .surface(.panel, in: theme.surfaceShape(.panel))
+                ) { command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.safeAreaBar(edge: .bottom, spacing: 0) {
+                    legend
+                }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
         }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
             highlightedID = activeHighlight(in: order, eligible: eligible)
         }.padding(.top, theme.spacing.xxl)
+    }
+
+    private func legend(_ scopes: [(prefix: Character, title: LocalizedStringResource)]) -> some View {
+        FlowLayout(spacing: theme.spacing.sm, lineSpacing: theme.spacing.xs) {
+            ForEach(scopes, id: \.prefix) { scope in
+                let isActive = results.scope == scope.prefix
+                Button {
+                    query = isActive ? results.terms : "\(scope.prefix)\(results.terms)"
+                } label: {
+                    HStack(spacing: theme.spacing.xs) {
+                        Text(verbatim: "\(scope.prefix)").monospaced()
+                        Text(scope.title)
+                    }.foregroundStyle(isActive ? theme.colors.accent : theme.colors.secondary).contentShape(.rect)
+                }.buttonStyle(.plain).focusable(false).accessibilityAddTraits(isActive ? .isSelected : [])
+            }
+        }.textRole(.caption).padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {

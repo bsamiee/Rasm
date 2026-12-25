@@ -4,6 +4,7 @@ internal import ConcurrencyExtras
 private import Containers
 public import Foundation
 internal import IdentifiedCollections
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
@@ -116,13 +117,20 @@ public enum CommandPlacement: Sendable {
     case replacing(CommandGroupPlacement)
 }
 
+@MemberwiseInit(.public) public struct CommandScope: Hashable, Sendable {
+    public var prefix: Character? = nil
+    public var listsAtRest: Bool = true
+    public var limit: Int? = nil
+}
+
 public struct CommandSection: Sendable {
     public var title: LocalizedStringResource
     public var placement: CommandPlacement
+    public var scope: CommandScope
     public var commands: [Command]
 
-    public init(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, @CommandBuilder commands: () -> [Command]) {
-        (self.title, self.placement, self.commands) = (title, placement, commands())
+    public init(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, scope: CommandScope = CommandScope(), @CommandBuilder commands: () -> [Command]) {
+        (self.title, self.placement, self.scope, self.commands) = (title, placement, scope, commands())
     }
 }
 
@@ -159,8 +167,9 @@ struct CommandInventory: Sendable {
         let title: LocalizedStringResource
         let ids: [CommandID]
         var placement = CommandPlacement.menu
+        var scope = CommandScope()
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title && lhs.ids == rhs.ids }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title && lhs.ids == rhs.ids && lhs.scope == rhs.scope }
     }
 
     private final class SearchIndexes: Sendable {
@@ -225,21 +234,32 @@ struct CommandInventory: Sendable {
 
     func results(
         for query: String, in sections: [Section], recent: [CommandID] = [], recentLimit: Int = 0, locale: Locale = .current, including: (Command) -> Bool = { _ in true }
-    ) -> [(title: LocalizedStringResource, commands: [Command])] {
-        let listed = sections.map { section in (title: section.title, commands: section.ids.compactMap { commands[id: $0] }.filter(including)) }
-        let owners = Dictionary(listed.enumerated().flatMap { offset, group in group.commands.map { command in (command.id, offset) } }, uniquingKeysWith: { first, _ in first })
-        let recents = OrderedSet(recent.uniqued().filter { owners[$0] != nil }.prefix(max(0, recentLimit)))
-        let groups: [(title: LocalizedStringResource, commands: [Command])] =
-            switch SearchMatcher(query, locale: locale).isEmpty {
-            case true:
-                [(LocalizedStringResource("Recent", bundle: .module), recents.compactMap { commands[id: $0] })]
-                    + listed.map { group in (group.title, group.commands.filter { command in !recents.contains(command.id) }) }
-            case false:
-                OrderedDictionary(grouping: searchIndexes.index(of: commands, locale: locale).ranked(query) { command in owners[command.id] != nil }) { command in owners[command.id] }.compactMap {
-                    owner, commands in owner.map { owner in (listed[owner].title, commands) }
-                }
+    ) -> (scope: Character?, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])]) {
+        let scope = query.first.flatMap { first in sections.contains { $0.scope.prefix == first } ? first : nil }
+        let terms = scope == nil ? query : String(query.dropFirst().drop(while: \.isWhitespace))
+        let searched = sections.filter { section in scope == nil || section.scope.prefix == scope }
+        let listed = searched.map { section in section.ids.compactMap { commands[id: $0] }.filter(including) }
+        let owners = listed.enumerated().reduce(into: [CommandID: Int]()) { owners, group in group.element.forEach { command in owners[command.id] = owners[command.id] ?? group.offset } }
+        let isAtRest = SearchMatcher(terms, locale: locale).isEmpty
+        let resting = searched.indices.filter { owner in scope != nil || searched[owner].scope.listsAtRest }
+        let recents = OrderedSet(recent.filter { owners[$0] != nil }.uniqued().prefix(isAtRest && scope == nil ? max(0, recentLimit) : 0))
+        let found: [(owner: Int, commands: [Command])] =
+            switch isAtRest {
+            case true: resting.map { owner in (owner, listed[owner].filter { command in !recents.contains(command.id) }) }
+            case false: ranked(terms, among: owners, locale: locale)
             }
-        return groups.filter { group in !group.commands.isEmpty }
+        let groups = found.map { owner, commands in
+            let limit = scope == nil ? searched[owner].scope.limit : nil
+            return (title: searched[owner].title, commands: Array(commands.prefix(max(0, limit ?? commands.count))))
+        }
+        let latest = (title: LocalizedStringResource("Recent", bundle: .module), commands: recents.compactMap { commands[id: $0] })
+        return (scope, terms, ([latest] + groups).filter { group in !group.commands.isEmpty })
+    }
+
+    private func ranked(_ terms: String, among owners: [CommandID: Int], locale: Locale) -> [(owner: Int, commands: [Command])] {
+        let found = searchIndexes.index(of: commands, locale: locale).ranked(terms) { command in owners[command.id] != nil }
+        let grouped = OrderedDictionary(grouping: found) { command in owners[command.id] }
+        return grouped.compactMap { owner, commands in owner.map { owner in (owner, commands) } }
     }
 
     func recording(_ id: CommandID, in recent: [CommandID], limit: Int) -> [CommandID] {

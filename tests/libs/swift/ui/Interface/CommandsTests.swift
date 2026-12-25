@@ -121,8 +121,21 @@ struct CommandsTests {
             Command("open", "Open in Tab") {}, Command("close", "Close") {}, Command("save", "Save") {}, Command("find", "Inspect", keywords: ["class"]) {}, Command("format", "Format") {}
         ])
         let sections = [CommandInventory.Section(title: "File", ids: ["open", "close", "save"]), .init(title: "Edit", ids: ["find", "format"])]
-        let groups = inventory.results(for: query, in: sections, recent: ["close", "missing", "close", "save"], recentLimit: 1)
-        expectNoDifference(groups.map { group in group.commands.map(\.id) }, expected)
+        let results = inventory.results(for: query, in: sections, recent: ["close", "missing", "close", "save"], recentLimit: 1)
+        expectNoDifference(results.groups.map { group in group.commands.map(\.id) }, expected)
+    }
+
+    @Test(
+        arguments: [
+            ("", nil, [["open"]]), ("re", nil, [["report"]]), ("#re", nil, [["report"]]), ("@", "@", [["report", "recipe"]]), ("@ re", "@", [["report", "recipe"]]), ("@reci", "@", [["recipe"]]),
+            ("@open", "@", [])
+        ] as [(String, Character?, [[CommandID]])]) func aPrefixListsAllOfItsGroupAndNothingElse(query: String, scope: Character?, expected: [[CommandID]])
+    {
+        let inventory = CommandInventory([Command("open", "Open") {}, Command("report", "Report") {}, Command("recipe", "Recipe") {}])
+        let files = CommandInventory.Section(title: "Files", ids: ["report", "recipe"], scope: CommandScope(prefix: "@", listsAtRest: false, limit: 1))
+        let results = inventory.results(for: query, in: [CommandInventory.Section(title: "File", ids: ["open"]), files], recent: ["open"])
+        expectNoDifference(results.scope, scope)
+        expectNoDifference(results.groups.map { group in group.commands.map(\.id) }, expected)
     }
 
     @Test(arguments: [("find", ["find", "close"]), ("open", ["open", "close"]), ("palette", ["close", "find"]), ("missing", ["close", "find"])] as [(CommandID, [CommandID])])

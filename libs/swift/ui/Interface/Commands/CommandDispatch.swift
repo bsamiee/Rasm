@@ -20,11 +20,12 @@ private struct CommandContribution: Equatable {
     let scopeDepth: Int?
     let title: LocalizedStringResource
     let placement: CommandPlacement
+    let scope: CommandScope
     let commands: IdentifiedArrayOf<Command>
     weak var actions: CommandSectionActions?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.center === rhs.center && lhs.source == rhs.source && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth && lhs.title == rhs.title
+        lhs.center === rhs.center && lhs.source == rhs.source && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth && lhs.title == rhs.title && lhs.scope == rhs.scope
             && lhs.commands.elementsEqual(rhs.commands) { left, right in left.isDeclared(as: right) }
     }
 }
@@ -74,7 +75,7 @@ enum WindowCommandAdmission: Equatable {
 
     public var sections: [CommandSection] {
         groups.map { group in
-            CommandSection(group.title, placement: group.placement) {
+            CommandSection(group.title, placement: group.placement, scope: group.scope) {
                 group.ids.compactMap { id in
                     inventory[id].map { command in
                         var listed = command.answering(isEnabled: canSubmit(id) && allowsWindowRoute(id)) { [weak self] () async throws(any Error) in
@@ -143,11 +144,13 @@ enum WindowCommandAdmission: Equatable {
         }
 
         let contributions = registrations.values.filter { $0.scopeDepth != nil }
-        let titles = contributions.map(\.title)
-        let grouped = OrderedDictionary(grouping: contributions.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }
+        let grouped = OrderedDictionary(grouping: contributions.enumerated()) { entry in
+            contributions.firstIndex { first in first.title == entry.element.title && first.scope == entry.element.scope } ?? entry.offset
+        }
         groups = grouped.compactMap { offset, entries in
             let ids = OrderedSet(entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] })
-            return ids.isEmpty ? nil : entries.first.map { first in CommandInventory.Section(title: titles[offset], ids: Array(ids), placement: first.element.placement) }
+            let first = contributions[offset]
+            return ids.isEmpty ? nil : CommandInventory.Section(title: first.title, ids: Array(ids), placement: first.placement, scope: first.scope)
         }
         windowCommands?.reconcile()
     }
@@ -713,6 +716,7 @@ private struct CommandRegistration: ViewModifier {
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.overlayPresentation) private var overlayPresentation
     @Environment(\.commandScopeDepth) private var scopeDepth
+    @Environment(\.commandScope) private var scope
     @Environment(\.reportActionFailure) private var reportActionFailure
     @State private var registered: CommandContribution?
     @State private var actions = CommandSectionActions()
@@ -731,7 +735,7 @@ private struct CommandRegistration: ViewModifier {
                 }
         }
         let contribution = CommandContribution(
-            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, placement: placement,
+            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, placement: placement, scope: scope,
             commands: IdentifiedArray(forwarded, uniquingIDsWith: { _, last in last }), actions: actions)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
@@ -764,12 +768,15 @@ private struct CommandRegistration: ViewModifier {
 extension EnvironmentValues {
     @Entry public var commandCenter: CommandCenter?
     @Entry var commandScopeDepth: Int? = 0
+    @Entry var commandScope = CommandScope()
 }
 
 extension View {
     public func commands(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, @CommandBuilder _ commands: () -> [Command]) -> some View {
         modifier(CommandRegistration(title: title, placement: placement, commands: commands()))
     }
+
+    public func commandScope(_ scope: CommandScope) -> some View { environment(\.commandScope, scope) }
 
     func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) -> some View {
         background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }
