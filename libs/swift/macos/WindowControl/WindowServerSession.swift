@@ -63,8 +63,9 @@ struct WindowServerSession: Sendable {
             case .performSystemCommand(let windowID, let pid, .minimize): try await connection.perform(.minimize, on: window(windowID, of: pid))
             case .performSystemCommand(let windowID, let pid, .minimizeOthers): try await connection.perform(.minimizeAll, on: window(windowID, of: pid))
             case .performSystemCommand(let windowID, let pid, .close): try await connection.perform(.close, on: window(windowID, of: pid))
-            case .parkWindow(let windowID, let displayBounds, let requiringSpace): _ = try parkRegistry.park(windowID: windowID.rawValue, displayBounds: displayBounds, requiringSpace: requiringSpace)
-            case .unparkWindow(let windowID, let spaceID): _ = try parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
+            case .parkWindow(let windowID, let displayBounds, let requiringSpace):
+                _ = try await parkRegistry.park(windowID: windowID.rawValue, displayBounds: displayBounds, requiringSpace: requiringSpace)
+            case .unparkWindow(let windowID, let spaceID): _ = try await parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
             case .flashToast(let title, let subtitle, let displayID):
                 let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
                 await hud.flash(title: title, subtitle: subtitle, on: displayID, under: settings.policy, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })

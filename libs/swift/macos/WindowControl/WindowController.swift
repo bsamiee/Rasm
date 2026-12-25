@@ -175,7 +175,7 @@ public actor WindowController: Service {
         try loadSettings()
         try await WindowControlError.catching { try await hud.configure(state.settings.overlays) }
         try await reloadWorkspaceLayouts()
-        let session = try liveSession()
+        let session = try await liveSession()
         await Permission.request([.accessibility]).forEach { missing in logger.warning("\(missing)") }
         let hotkeys = await claimed.value
         let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), KeyboardLayout.inputSourceChanges().map(DesktopEvent.keyboardLayoutChanged))
@@ -249,7 +249,7 @@ public actor WindowController: Service {
             await hud.shutdown()
             shown = DesktopOverlays()
             let shortcuts = await hotkeys.restoreSymbolicHotKeys().failures
-            let parked = WindowControlError.failure { () throws(WindowControlError) in try WindowControlError.catching { try session.parkRegistry.shutdown() } }
+            let parked = await WindowControlError.failure { () async throws(WindowControlError) in try await WindowControlError.catching { try await session.parkRegistry.shutdown() } }
             return [desktop, parked] + shortcuts.map(Optional.some)
         }
         session.connection.accessibility.shutdown()
@@ -279,19 +279,21 @@ public actor WindowController: Service {
         }
     }
 
-    private func liveSession() throws(WindowControlError) -> WindowServerSession {
+    private func liveSession() async throws(WindowControlError) -> WindowServerSession {
         switch session {
         case let open?: return open
         case nil:
             let live = try WindowControlError.catching { try WindowServerSession(stateDirectory: stateDirectory, hud: hud, clock: clock) }
-            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch {
+            session = live
+            do throws(WindowServerError) { _ = try await live.parkRegistry.recoverPendingJournal() } catch {
                 switch error {
                 case .recoveryPending: logger.warning("Parked windows remain pending recovery", error: error)
-                default: throw WindowControlError.windowServer(error)
+                default:
+                    session = nil
+                    throw WindowControlError.windowServer(error)
                 }
             }
             do throws(WindowServerError) { try live.showHiddenWindows() } catch { logger.warning("Windows hidden by an animation could not be shown again", error: error) }
-            session = live
             return live
         }
     }
@@ -852,7 +854,7 @@ public actor WindowController: Service {
         switch planned.compactMap({ $0[case: \.switchNativeSpace] }).first {
         case let target? where effects == nil:
             do throws(WindowControlError) {
-                let connection = try liveSession().connection
+                let connection = try await liveSession().connection
                 let display: UUID? =
                     switch target {
                     case .spaceID: next.pendingActivation?.destination.surface.displayUUID
@@ -1072,7 +1074,7 @@ public actor WindowController: Service {
 
     private func show(_ overlays: DesktopOverlays, in desktop: DesktopState) async throws(WindowControlError) {
         let isNeeded = effects == nil && (session != nil || overlays != DesktopOverlays())
-        let live = isNeeded ? try liveSession() : nil
+        let live = isNeeded ? try await liveSession() : nil
         shown = overlays
         await live?.show(overlays, in: desktop)
     }

@@ -309,7 +309,7 @@ struct ServerAndSpaceTests {
 
     // --- [SPACES]
 
-    @Test(.temporaryFolder) func reparkWhileAnotherWindowStillUsesTheSpace() throws {
+    @Test(.temporaryFolder) func reparkWhileAnotherWindowStillUsesTheSpace() async throws {
         let directory = try TemporaryFolder.current.url
         let client = TestSpaceState()
         let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -319,20 +319,20 @@ struct ServerAndSpaceTests {
             state.memberships = [77: [5], 88: [5]]
         }
         let registry = UnmanagedSpaceRegistry(client: client.makeUnmanagedClient(), stateDirectory: FilePath(directory.path(percentEncoded: false)))
-        let first = try registry.park(windowID: 77, displayBounds: display)
-        let second = try registry.park(windowID: 88, displayBounds: display)
+        let first = try await registry.park(windowID: 77, displayBounds: display)
+        let second = try await registry.park(windowID: 88, displayBounds: display)
         expectNoDifference(first.placement, second.placement)
-        let restored = try registry.unpark(windowID: 77)
+        let restored = try await registry.unpark(windowID: 77)
         expectNoDifference(restored?.id, 77)
         expectNoDifference(client.state.withLock(\.memberships), [77: [5], 88: [900]])
-        let repeated = try registry.park(windowID: 77, displayBounds: display)
+        let repeated = try await registry.park(windowID: 77, displayBounds: display)
         expectNoDifference(repeated.placement, first.placement)
-        try registry.shutdown()
+        try await registry.shutdown()
         expectNoDifference(client.state.withLock(\.memberships), [77: [5], 88: [5]])
         expectNoDifference(client.state.withLock(\.destroyedSpaces), [900])
     }
 
-    @Test(.temporaryFolder) func failedParkingReleasesTheEmptySpaceWithoutMovingTheOriginalWindow() throws {
+    @Test(.temporaryFolder) func failedParkingReleasesTheEmptySpaceWithoutMovingTheOriginalWindow() async throws {
         let directory = try TemporaryFolder.current.url
         let client = TestSpaceState()
         let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -342,13 +342,13 @@ struct ServerAndSpaceTests {
             state.moveStatus = .cannotComplete
         }
         let registry = UnmanagedSpaceRegistry(client: client.makeUnmanagedClient(), stateDirectory: FilePath(directory.path(percentEncoded: false)))
-        #expect(throws: WindowServerError.self) { try registry.park(windowID: 77, displayBounds: display) }
-        try registry.shutdown()
+        await #expect(throws: WindowServerError.self) { try await registry.park(windowID: 77, displayBounds: display) }
+        try await registry.shutdown()
         expectNoDifference(client.state.withLock(\.memberships), [77: [5]])
         expectNoDifference(client.state.withLock(\.destroyedSpaces), [900])
     }
 
-    @Test(.temporaryFolder) func recoversParkingJournalAndRestoresOffscreenFallback() throws {
+    @Test(.temporaryFolder) func recoversParkingJournalAndRestoresOffscreenFallback() async throws {
         let dir = try TemporaryFolder.current.url
         let spaceDouble = TestSpaceState()
         let journalURL = dir.appending(component: "spaces-journal.json")
@@ -361,71 +361,72 @@ struct ServerAndSpaceTests {
             current.frames = [77: frame, 88: frame]
             current.memberships = [77: [5], 88: [5]]
         }
-        let parked = try registry.park(windowID: 77, displayBounds: display)
+        let parked = try await registry.park(windowID: 77, displayBounds: display)
         expectNoDifference(parked.placement, .space(id: 900, restore: 5))
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
         spaceDouble.state.withLock { current in current.moveStatus = .cannotComplete }
-        let refusal = #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() }
+        let refusal = await #expect(throws: WindowServerError.self) { try await registry.recoverPendingJournal() }
         let isPending: Bool? = refusal?.is(\.recoveryPending)
         expectNoDifference(isPending, true)
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [])
 
         spaceDouble.state.withLock { current in current.moveStatus = .success }
-        let recovered = try registry.recoverPendingJournal()
+        let recovered = try await registry.recoverPendingJournal()
         expectNoDifference(recovered.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
         expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.spaceID), [900, 5])
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
         spaceDouble.state.withLock { current in current.createStatus = .notImplemented }
-        let fallback = try registry.park(windowID: 88, displayBounds: display)
+        let fallback = try await registry.park(windowID: 88, displayBounds: display)
         expectNoDifference(fallback.placement, .offscreen(frame: CGRect(x: 1919, y: 1079, width: 640, height: 480)))
         expectNoDifference(spaceDouble.state.withLock(\.frames)[88], CGRect(x: 1919, y: 1079, width: 640, height: 480))
-        try registry.shutdown()
+        try await registry.shutdown()
         expectNoDifference(spaceDouble.state.withLock(\.frames)[88], frame)
 
         spaceDouble.state.withLock { $0.createStatus = .success }
-        _ = try registry.park(windowID: 77, displayBounds: display)
+        _ = try await registry.park(windowID: 77, displayBounds: display)
         let relaunched = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
-        let restoredAfterRelaunch = try relaunched.recoverPendingJournal()
+        let restoredAfterRelaunch = try await relaunched.recoverPendingJournal()
         expectNoDifference(restoredAfterRelaunch.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.memberships)[77], [5])
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900, 901])
     }
 
-    private func loggingOut(ended: Bool = true, spaceSurvives: Bool = false, _ body: (UnmanagedSpaceRegistry, TestSpaceState) throws -> Void) throws {
+    private func loggingOut(ended: Bool = true, spaceSurvives: Bool = false, _ body: (UnmanagedSpaceRegistry, TestSpaceState) async throws -> Void) async throws {
         let directory = try TemporaryFolder.current.path
         let double = TestSpaceState()
         double.state.withLock { state in (state.frames, state.memberships) = ([77: Self.window], [77: [5]]) }
         let earlier = UnmanagedSpaceRegistry(client: double.makeUnmanagedClient(), stateDirectory: directory)
-        _ = try earlier.park(windowID: 77, displayBounds: Self.display)
-        try withExtendedLifetime(earlier) {
-            double.state.withLock { state in
-                (state.memberships, state.endedSessions) = ([77: [5]], ended ? [1] : [])
-                state.createdSpaces.removeAll { _ in !spaceSurvives }
-            }
-            try body(UnmanagedSpaceRegistry(client: double.makeUnmanagedClient(session: 2), stateDirectory: directory), double)
+        _ = try await earlier.park(windowID: 77, displayBounds: Self.display)
+        double.state.withLock { state in
+            (state.memberships, state.endedSessions) = ([77: [5]], ended ? [1] : [])
+            state.createdSpaces.removeAll { _ in !spaceSurvives }
         }
+        try await body(UnmanagedSpaceRegistry(client: double.makeUnmanagedClient(session: 2), stateDirectory: directory), double)
+        withExtendedLifetime(earlier) {}
     }
 
-    @Test(.temporaryFolder, arguments: [(false, [UInt64]()), (true, [900])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(spaceSurvives: Bool, destroyed: [UInt64]) throws {
-        try loggingOut(spaceSurvives: spaceSurvives) { registry, double in
-            expectNoDifference(try registry.recoverPendingJournal(), [])
+    @Test(.temporaryFolder, arguments: [(false, [UInt64]()), (true, [900])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(spaceSurvives: Bool, destroyed: [UInt64]) async throws {
+        try await loggingOut(spaceSurvives: spaceSurvives) { registry, double in
+            let recovered = try await registry.recoverPendingJournal()
+            expectNoDifference(recovered, [])
             expectNoDifference(double.state.withLock(\.destroyedSpaces), destroyed)
-            try registry.shutdown()
+            try await registry.shutdown()
         }
     }
 
-    @Test(.temporaryFolder) func aWindowOfAProcessThatStillRunsInAnotherLoginStaysPending() throws {
-        try loggingOut(ended: false) { registry, _ in #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() } }
+    @Test(.temporaryFolder) func aWindowOfAProcessThatStillRunsInAnotherLoginStaysPending() async throws {
+        try await loggingOut(ended: false) { registry, _ in await #expect(throws: WindowServerError.self) { try await registry.recoverPendingJournal() } }
     }
 
-    @Test(.temporaryFolder) func aNumberThatAnEndedProcessLeftParkedCanBeParkedAgain() throws {
-        try loggingOut { registry, double in
-            expectNoDifference(try registry.park(windowID: 77, displayBounds: Self.display).placement, .space(id: 900, restore: 5))
-            try registry.shutdown()
+    @Test(.temporaryFolder) func aNumberThatAnEndedProcessLeftParkedCanBeParkedAgain() async throws {
+        try await loggingOut { registry, double in
+            let parked = try await registry.park(windowID: 77, displayBounds: Self.display)
+            expectNoDifference(parked.placement, .space(id: 900, restore: 5))
+            try await registry.shutdown()
             expectNoDifference(double.state.withLock(\.memberships), [77: [5]])
         }
     }
