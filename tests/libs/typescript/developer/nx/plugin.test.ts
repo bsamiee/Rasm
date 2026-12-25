@@ -239,6 +239,23 @@ describe('cached entries', () => {
         expect([workspace.root, first, second].map((root) => existsSync(join(root, 'data/reading.hash')))).toStrictEqual(written);
     });
 
+    it('are stored once more after the list of workspaces changed, and by no later hit', async ({ workspace }) => {
+        const plugin = reading(['tool.lock']);
+        const cached = NxWorkspace.dataDirectory(workspace.root, 'reading.hash');
+        const stores = async () => {
+            utimesSync(cached, 1000, 1000);
+            await inferred(plugin, workspace.root, 'tool.lock');
+            return statSync(cached).mtimeMs !== 1_000_000;
+        };
+        workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'read.txt': 'first', 'pnpm-workspace.yaml': 'packages: [app]\n' });
+        await inferred(plugin, workspace.root, 'tool.lock');
+
+        const unchanged = await stores();
+        workspace.write({ 'pnpm-workspace.yaml': 'packages: [app, tools]\n' });
+
+        expect([unchanged, await stores(), await stores()]).toStrictEqual([false, true, false]);
+    });
+
     it('read an installed file again only where its size or time differs, and keep the inference where its content is equal', async ({ workspace }) => {
         const plugin = reading(['tool.lock']);
         const described = (text: string) => inferred(plugin, workspace.write({ 'read.txt': text }).root, 'tool.lock').then((lib) => lib?.metadata?.description);

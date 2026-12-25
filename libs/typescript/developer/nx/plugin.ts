@@ -669,7 +669,8 @@ const makePluginContext = <Options>(
             },
         }),
         upgrade: (
-            row: TargetDescription & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: Pick<(typeof upgrade)['options']['Encoded'], 'commands'> & { readonly cwd?: string } },
+            row: TargetDescription &
+                Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: Pick<(typeof upgrade)['options']['Encoded'], 'commands'> & { readonly cwd?: string } },
         ): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             verb: 'upgrade',
@@ -967,7 +968,7 @@ const Plugin = Object.assign(
             inferredEdges.set(dependencyKey(workspaceRoot, raw), ordered.flatMap(Struct.get('edges')));
             const freshStamps = current && Array.isArrayNonEmpty(evaluated) ? yield* computeStamps(workspaceRoot, evaluated, files, isProject) : [];
             const fresh = Array.zipWith(evaluated, freshStamps, (entry, stamp) => ({ ...entry, stamp }));
-            const dirty = fresh.length > 0 || stored.length !== hits.size;
+            const dirty = fresh.length > 0 || stored.length !== hits.size || prior?.workspaces.definitions !== definitions;
             const groups = () => Record.values(Array.groupBy([...hits.values(), ...fresh], ({ environment }) => hashObject(environment))).map((group) => ({ environment: group[0].environment, nodes: group.map(Struct.omit(['environment'])) }));
             const write = Effect.suspend(() =>
                 publishCache<StoredNodes>(cachePath, envGen, (entries) => ({
