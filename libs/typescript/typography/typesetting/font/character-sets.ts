@@ -26,7 +26,7 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         return yield* Schema.decodeEffect(CharacterSets)({ sets: Record.map(Array.groupBy(rows.flatMap(Record.toEntries), Tuple.get(0)), (entries) => new Set(Array.map(entries, Tuple.get(1)).filter(Predicate.isTruthy))) });
     });
     static readonly exemplars = Effect.fn('CharacterSets.exemplars')(function* (language: string) {
-        const { CaseMapper, CodePointSetData, ExemplarCharacters, GeneralCategoryGroup, IndicConjunctBreak, Locale, Script, ScriptWithExtensions } = yield* Effect.promise(() => import('icu'));
+        const { CaseMapper, CodePointSetData, ExemplarCharacters, GeneralCategory, GeneralCategoryGroup, IndicConjunctBreak, Locale, Script, ScriptWithExtensions } = yield* Effect.promise(() => import('icu'));
         const sets = yield* Effect.try({
             try: () =>
                 Record.map(
@@ -35,9 +35,10 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
                 ),
             catch: TypographyError.from({ _tag: 'Unsupported' }, `language ${language}`),
         });
-        const codespace = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.all()).iterRanges());
+        const uncharacterized = [GeneralCategory.PrivateUse, GeneralCategory.Surrogate].reduce((group, category) => group.union(category.toGroup()), GeneralCategory.Unassigned.toGroup());
+        const assigned = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(uncharacterized.complement()).iterRanges());
         const members = Record.map(sets, (set) =>
-            codespace
+            assigned
                 .values()
                 .filter((point) => set.contains(point))
                 .map((point) => String.fromCodePoint(point))

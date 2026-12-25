@@ -65,8 +65,12 @@ class TextFrame extends Data.Class<{
         const thread = decodeThread(given);
         const direction = Array.headNonEmpty(paragraphs).bidi.base();
         const widest = paragraphs.map((paragraph) => paragraph.measure(0).width);
-        const flow = (widths: Widths) => {
-            const composed = Array.map(paragraphs, (paragraph, at) => paragraph.compose(Array.getUnsafe(widths, at)));
+        const flow = (widths: Widths, prior?: { readonly widths: Widths; readonly composed: readonly Array.NonEmptyReadonlyArray<Line>[] }) => {
+            const composed = Array.map(paragraphs, (paragraph, at) => {
+                const row = Array.getUnsafe(widths, at);
+                const held = prior !== undefined && holds(Array.getUnsafe(prior.widths, at))(row) ? prior.composed[at] : undefined;
+                return held ?? paragraph.compose(row);
+            });
             const slots = Array.flatMap(composed, (lines, at) => Array.map(lines, (line, index): Slot => ({ paragraph: Array.getUnsafe(paragraphs, at), place: { paragraph: at, index }, line, lines: lines.length, previous: paragraphs[at - 1]?.style, widest: Array.getUnsafe(widest, at) })));
             const [, filled] = Array.mapAccum(thread, slots, (rest: readonly Slot[], options) => {
                 const until = rest.findIndex(({ paragraph, place }, at) => at > 0 && place.index === 0 && STARTS[paragraph.style.keep.start].frame);
@@ -76,12 +80,12 @@ class TextFrame extends Data.Class<{
             });
             return { composed, filled };
         };
-        const settle = (widths: Widths, seen: readonly Widths[]): ReturnType<typeof flow>['filled'] => {
-            const { composed, filled } = flow(widths);
+        const settle = (widths: Widths, seen: readonly Widths[], prior?: Parameters<typeof flow>[1]): ReturnType<typeof flow>['filled'] => {
+            const { composed, filled } = flow(widths, prior);
             const bands = new Map(filled.flatMap(({ columns }) => columns.flatMap(({ seats }) => seats.map(({ slot, band }) => [slot.line, band.width] as const))));
             const tight = composed.map((lines, at) => lines.map((line, index) => bands.get(line) ?? lineWidthAt(Array.getUnsafe(widths, at), index)));
             const next = seen.some(same(tight)) ? tight.map((row, at) => row.map((value, index) => Math.min(value, lineWidthAt(Array.getUnsafe(widths, at), index)))) : tight;
-            return same(next)(widths) ? filled : settle(next, [widths, ...seen]);
+            return same(next)(widths) ? filled : settle(next, [widths, ...seen], { widths, composed });
         };
         const initial = widthOf(Array.headNonEmpty(thread));
         return Array.map(
@@ -134,7 +138,8 @@ const greatest = (target: number, over: (amount: number) => boolean) => {
     const [low, high] = bisect(0, target, over);
     return over(high) ? low : high;
 };
-const same = (state: Widths) => (tried: Widths) => state.every((row, at) => row.every((value, index) => value === lineWidthAt(Array.getUnsafe(tried, at), index)));
+const holds = (tried: readonly number[]) => (row: readonly number[]) => row.every((value, index) => value === lineWidthAt(tried, index));
+const same = (state: Widths) => (tried: Widths) => state.every((row, at) => holds(Array.getUnsafe(tried, at))(row));
 const penalty = ({ paragraph, place: { index }, lines, previous }: Slot): Reason | undefined => {
     const ends = Match.valueTags(paragraph.style.keep.lines, { None: () => [], Together: () => ['keep' as const], Ends: ({ start, end }) => [...(index < start ? ['orphan' as const] : []), ...(lines - index < end ? ['widow' as const] : [])] });
     const within = index > 0 ? ends : [];
@@ -247,12 +252,12 @@ const fill = (options: typeof Options.Type, direction: TextDirection, slots: rea
         });
         return { taken, filled, bottom: Number.ReducerMax.combineAll([0, ...filled.map(({ seats }) => seats.at(-1)?.baseline ?? 0)]) };
     };
-    const holds = (target: number) => (height: number) => {
+    const takes = (target: number) => (height: number) => {
         const { taken, bottom } = at(height);
         return taken >= target && bottom <= height;
     };
-    const height = grow ? Math.max(box.height, at(bisect(0, at(Infinity).bottom, holds(slots.length))[1]).bottom) : box.height;
-    const { taken, filled } = at(balance ? bisect(0, height, holds(at(height).taken))[1] : height);
+    const height = grow ? Math.max(box.height, at(bisect(0, at(Infinity).bottom, takes(slots.length))[1]).bottom) : box.height;
+    const { taken, filled } = at(balance ? bisect(0, height, takes(at(height).taken))[1] : height);
     return { taken, box: { ...Struct.pick(box, ['y']), width: widthOf(options), height }, violations: filled.flatMap(Struct.get('violations')), columns: Array.map(filled, ({ left, seats }) => ({ left, seats: distribute(options, height, { left, seats }) })) };
 };
 
