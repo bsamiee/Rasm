@@ -126,9 +126,8 @@ static inline auto widened(const Surface_state held, const float scale) -> Surfa
 }
 
 template <typename Ground>
-static inline auto leveled(const Surface_state held, const float leveling, const Ground ground) -> Leveled_ground {
+static inline auto leveled(const Surface_state held, const float leveling, const Surface_state bare, const Ground ground) -> Leveled_ground {
     const float scale = metal::max(0.5F * leveling / held.site.footprint(), 1.0F);
-    const Surface_state bare = ground(held);
     const auto smoothed = [&] {
         const Dual<2> broad = ground(widened(held, scale)).coat - held.coat;
         return held.coat + Dual<2>(broad.value, broad.slope / scale, broad.curvature * (1.0F / (scale * scale)));
@@ -317,7 +316,7 @@ inline auto material_coating::over(const Surface_state bare, const Dual<2> level
 
 template <typename Ground>
 inline auto material_coating::over(const Surface_state held, const Ground ground) const -> Surface_state {
-    const Leveled_ground under = leveled(held, film.leveling, ground);
+    const Leveled_ground under = leveled(held, film.leveling, ground(held), ground);
     return film.thickness > 0.0F ? over(under.bare, under.broad, under.bare) : under.bare;
 }
 

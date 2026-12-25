@@ -341,13 +341,14 @@ static inline uint32_t vector_dash_slices(const vector_view view, const vector_s
     const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
     const uint32_t entries = stroke.dash_count < vector_dash_limit ? stroke.dash_count : vector_dash_limit;
     const uint32_t doubled = (entries & 1U) + 1U;
+    const simd_float4 counts = simd_float(simd_make_uint4(doubled, entries * doubled, vector_curve_dash_limit, vector_slice_dashes));
     float period = 0.0F;
-    for (uint32_t index = 0U; index < entries; ++index) { period += (float)doubled * (dashes[stroke.first_dash + index] > 0.0F ? dashes[stroke.first_dash + index] : 0.0F); }
+    for (uint32_t index = 0U; index < entries; ++index) { period += dashes[stroke.first_dash + index] > 0.0F ? counts.x * dashes[stroke.first_dash + index] : 0.0F; }
     const float unit = stroke.space == vector_width_space_path ? 1.0F : __builtin_sqrtf(__builtin_fabsf(simd_determinant(vector_shape_matrix(view, shape))));
     const float cycles = period > 0.0F ? (unit * shape.longest_curve + 2.0F * vector_stroke_reach(stroke)) / period + 4.0F : 0.0F;
-    const float count = cycles * 0.5F * (float)(entries * doubled);
-    const float slices = __builtin_ceilf((count < (float)vector_curve_dash_limit ? count : (float)vector_curve_dash_limit) / (float)vector_slice_dashes);
-    return slices > 1.0F ? (uint32_t)slices : 1U;
+    const float drawn = cycles * 0.5F * counts.y;
+    const float slices = __builtin_ceilf((drawn < counts.z ? drawn : counts.z) / counts.w);
+    return slices > 1.0F ? simd_uint(simd_make_float2(slices, 0.0F)).x : 1U;
 }
 
 static inline bool vector_drawable(const vector_view view, const vector_storage storage) {
@@ -383,14 +384,14 @@ static inline vector_storage vector_arranged(
 
 MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0")
 
-static inline uint32_t vector_deepest_tile(const vector_view view, const vector_shape* const shapes, const vector_placement* const placements, int32_t* const changes) {
+static inline uint32_t vector_deepest_tile(const vector_view view, const vector_shape* const shapes, const vector_placement* const placements, uint32_t* const changes) {
     const simd_uint2 grid = vector_tile_grid(view);
     const uint32_t stride = grid.x + 1U;
-    int32_t most = 0;
+    uint32_t most = 0U;
     for (uint32_t index = 0U; index < view.shape_count; ++index) {
         const simd_uint2 first = placements[index].shown.first;
         const simd_uint2 last = first + placements[index].shown.extent;
-        const int32_t drawn = shapes[index].drawn != 0U && placements[index].shown.extent.x > 0U ? 1 : 0;
+        const uint32_t drawn = shapes[index].drawn != 0U && placements[index].shown.extent.x > 0U ? 1U : 0U;
         changes[first.y * stride + first.x] += drawn;
         changes[first.y * stride + last.x] -= drawn;
         changes[last.y * stride + first.x] -= drawn;
@@ -398,14 +399,19 @@ static inline uint32_t vector_deepest_tile(const vector_view view, const vector_
     }
     for (uint32_t row = 0U; row < grid.y; ++row) {
         for (uint32_t column = 0U; column < grid.x; ++column) {
-            const int32_t left = column > 0U ? changes[row * stride + column - 1U] : 0;
-            const int32_t above = row > 0U ? changes[(row - 1U) * stride + column] : 0;
-            const int32_t corner = column > 0U && row > 0U ? changes[(row - 1U) * stride + column - 1U] : 0;
+            const uint32_t left = column > 0U ? changes[row * stride + column - 1U] : 0U;
+            const uint32_t above = row > 0U ? changes[(row - 1U) * stride + column] : 0U;
+            const uint32_t corner = column > 0U && row > 0U ? changes[(row - 1U) * stride + column - 1U] : 0U;
             changes[row * stride + column] += left + above - corner;
             most = changes[row * stride + column] > most ? changes[row * stride + column] : most;
         }
     }
-    return (uint32_t)most;
+    return most;
+}
+
+static inline vector_resolve_kind vector_resolve_kind_of(const vector_storage storage, const bool meshes) {
+    const uint32_t shallow = 8U;
+    return meshes || storage.mask_depth > shallow ? vector_resolve_kind_nested : storage.mask_depth > 0U ? vector_resolve_kind_masked : vector_resolve_kind_plain;
 }
 
 static inline uint32_t vector_resolve_layers(const vector_resolve_kind kind) { return kind == vector_resolve_kind_plain ? 32U : kind == vector_resolve_kind_masked ? 8U : 1U; }

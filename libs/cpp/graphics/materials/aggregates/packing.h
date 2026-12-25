@@ -130,8 +130,8 @@ constexpr constant uint particle_span = 8U;
 constexpr constant uint particle_batch = 16U;
 constexpr constant uint particle_contacts = 4U;
 constexpr constant uint particle_contenders = 16U;
-constexpr constant uint particle_visits = 192U;
-constexpr constant uint particle_clearances = 288U;
+constexpr constant uint particle_visits = 160U;
+constexpr constant uint particle_clearances = 224U;
 constexpr constant uint particle_halvings = 7U;
 constexpr constant uint particle_refinements = 6U;
 constexpr constant float particle_swing = 4.0F;
@@ -458,8 +458,7 @@ struct Particle_window {
 
     auto held(const uint batch) const -> uint {
         const uint start = batch * particle_batch;
-        return fold(
-            Steps<particle_batch>(metal::subsat(count.x * count.y * count.z, start)), 0U, [&](const uint index, const uint mask) { return mask | uint(hopeful(start + index)) << index; });
+        return fold(Steps<particle_batch>(metal::subsat(count.x * count.y * count.z, start)), 0U, [&](const uint index, const uint mask) { return mask | uint(hopeful(start + index)) << index; });
     }
 
     auto body(const Particle_site found) const -> Particle { return placed(found.cell, separated(found.cell, found.place, found.size, found.limit), found.size); }
@@ -618,9 +617,11 @@ inline auto material_packing::operator()(const Surface_location at, const materi
                 hits[rank] = hit(body, nearest, near ? loosened(body, beneath) : 0.0F, held.first);
                 falling[rank] = {{body.center, normal, metal::max(0.0F, beneath)}, seating(body)};
                 const float order = standing(hits[rank]);
-                const Settled next{so.contacts.met(order, rank),
+                const Settled next{
+                    so.contacts.met(order, rank),
                     {metal::min(so.depths.x, below), metal::max(so.depths.y, below + falling[rank].path.depth)},
-                    metal::max(so.margin, metal::length(body.center - column.below(below)) + falling[rank].margin)};
+                    metal::max(so.margin, metal::length(body.center - column.below(below)) + falling[rank].margin)
+                };
                 return order < INFINITY ? next : so;
             };
             return contenders.order(rank) < INFINITY ? weighed() : so;

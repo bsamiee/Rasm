@@ -5,7 +5,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_strand_directions = 96, material_strand_candidates = 1280, material_strand_wiped = 3200, material_strand_furred = 5120 };
+enum { material_strand_directions = 96, material_strand_tooled = 384, material_strand_candidates = 1280, material_strand_wiped = 2816, material_strand_furred = 5120 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -335,8 +335,11 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
             };
             return {distinct && metal::abs(drop) < among.beyond && second.x < (closed ? metal::max(1.0F, circuit / (sites * level.columns)) : 1.0F) * richest ? occupied() : sum, finer, level.scale};
         };
-        const Laid laid = fold_groups(
-            Steps<Candidates + 2U * most_families>(), levels * families, Laid{Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, Dual<2>(0.0F), scales.x}, family, candidate);
+        const Laid laid = fold_groups(Steps<Candidates + 2U * most_families>(),
+            levels * families,
+            Laid{Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, Dual<2>(0.0F), scales.x},
+            family,
+            candidate);
         return with<&Strand_sample::height, &Strand_sample::spread, &Strand_sample::clear, &Strand_sample::tangent>(
             laid.sum, laid.finer + laid.sum.height + raised * left, metal::max(laid.sum.spread, float3(0.0F, 0.0F, -INFINITY)), metal::saturate(laid.sum.clear), safe_normalize(laid.sum.tangent));
     };

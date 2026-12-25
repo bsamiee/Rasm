@@ -87,7 +87,8 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
 
 inline auto material_leather::operator()(const Surface_state held) const -> Surface_state {
     const bool filmed = finish.film.thickness > 0.0F;
-    const Leveled_ground under = leveled(held, filmed ? finish.film.leveling : 0.0F, [&](const Surface_state raw) { return raw >> hide >> emboss; });
+    const auto embossed = [&](const Surface_state raw) { return raw >> hide >> emboss; };
+    const Leveled_ground under = leveled(held, filmed ? finish.film.leveling : 0.0F, embossed(held), embossed);
     const Surface_state dressed = under.bare >> dye >> dressing;
     return (filmed ? finish.over(dressed, under.broad, dressed) : dressed) >> perforation >> quilting;
 }

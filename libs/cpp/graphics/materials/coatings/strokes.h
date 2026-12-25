@@ -71,7 +71,7 @@ static inline auto peaked(const Dual<2> standard, const float peaking) -> Dual<2
 }
 
 static inline auto tooled(const material_strokes tool, const Strand_guide path, const float leveling, const uint key) -> Stroked {
-    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key))(path); };
+    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key)).drawn<material_strand_tooled>(path); };
     const auto dabbed = [&] {
         const Surface_location run{float3(path.along.value, path.across.value, 0.0F), float3(path.along.slope.x, path.across.slope.x, 0.0F), float3(path.along.slope.y, path.across.slope.y, 0.0F)};
         const float scale = metal::max(leveling / run.footprint(), 1.0F);

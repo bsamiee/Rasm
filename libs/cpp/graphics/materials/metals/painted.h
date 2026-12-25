@@ -35,7 +35,7 @@ inline auto material_painted_metal::operator()(const Surface_state held) const -
     const auto rusting = with<&material_corrosion::system, &material_corrosion::age>(corrosion, with<&material_corrosion_system::attack>(corrosion.system, failure), age * bare);
     const auto running = with<&material_leaks::sources, &material_leaks::age>(leaks, failure, age * bare);
     const Surface_state attacked = held >> metal;
-    return running.over(coats.over(held, [&](const Surface_state at) { return at >> metal >> rusting; }, attacked), attacked);
+    return running.over(coats.over(held, attacked >> rusting, [&](const Surface_state at) { return at >> metal >> rusting; }, attacked), attacked);
 }
 
 #endif

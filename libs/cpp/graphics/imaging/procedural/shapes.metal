@@ -19,6 +19,9 @@ constexpr constant uint bolt_trunk_chains = (bolt_trunk_nodes - 1U) / bolt_chain
 constexpr constant uint bolt_max_forks = (1U << bolt_limit_levels) - 1U;
 constexpr constant uint bolt_max_nodes = bolt_trunk_nodes + bolt_max_forks * bolt_fork_nodes;
 constexpr constant uint bolt_max_chains = bolt_trunk_chains + bolt_max_forks;
+constexpr constant uint copies_most = 24U;
+constexpr constant uint copies_taps = 5U;
+constexpr constant uint copies_steps = 4096U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +29,19 @@ struct Bolt_chain {
     float4 bounds;
     float radius;
     bool active;
+};
+
+struct Placed_copy {
+    Scattered element;
+    float2 offset;
+    float scale;
+};
+
+struct Copies {
+    metal::array<Placed_copy, copies_most> latest;
+    metal::array<Field_sample, copies_most> fields;
+    metal::array<float2, copies_most> slopes;
+    metal::array<float2, copies_most> covers;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -139,23 +155,73 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     const float4 outline = colors.read(uint2(0U));
     const uint seed = seeded(style.seed);
     const device uchar* const instructions = step_after<Shape_copies>(buffer);
-    const auto stamp = [&](const float4 held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> float4 {
+    Copies copies;
+    const auto near = [&](const uint held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> uint {
         const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
         const float limit = size + rim;
-        const auto drawn = [&] {
-            const float scale = size / parameters.radius;
-            const auto turned = rotation(parameters.turn * (2.0F * item.draw.x - 1.0F));
-            const Facing facing(scatter_attitude(parameters.elements, item, float2(0.0F)), parameters.thinness);
-            const auto placed = [&](const float2 place) { return turned * (facing.local(place) * float2(1.0F, -1.0F)); };
-            const auto sampled = [&](const float2 place) { return field_sample(instructions, parameters.program, placed(place) / scale); };
-            const Field_sample field = sampled(offset);
-            const float band = style.band * facing.steepness([&](const float2 place) { return scale * sampled(place).distance; }, offset, pixel);
-            const float2 coverage = shape_coverages(with<&Shape_layer::band>(style, band), {field.distance * scale, field.width * scale}, placed(offset), branch(seed, item.key), pixel);
-            const float weight = metal::saturate(item.gain * item.share);
-            return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : blend_normal_premul(held, shape_paint(coverage, fill, outline) * weight);
+        const bool seen = size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame);
+        const auto kept = [&] {
+            copies.latest[held % copies_most] = {item, offset, size / parameters.radius};
+            return held + 1U;
         };
-        return size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame) ? drawn() : held;
+        return seen ? kept() : held;
     };
-    const float4 drawn = scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float4(0.0F), stamp);
+    const uint found = scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), 0U, near);
+    const uint count = metal::min(found, copies_most);
+    const auto place = [&](const uint age) { return (found - 1U - age) % copies_most; };
+    const auto facing_of = [&](const uint slot) { return Facing(scatter_attitude(parameters.elements, copies.latest[slot].element, float2(0.0F)), parameters.thinness); };
+    const auto placed = [&](const uint slot, const float2 offset) {
+        return rotation(parameters.turn * (2.0F * copies.latest[slot].element.draw.x - 1.0F)) * (facing_of(slot).local(offset) * float2(1.0F, -1.0F));
+    };
+
+    struct Tap {
+        float2 point;
+        uint slot;
+        uint side;
+        uint count;
+    };
+
+    each(Steps<copies_most>(count), [&](const uint slot) { copies.fields[slot] = field_empty(); });
+    const auto opened = [&](const uint group) {
+        constexpr metal::array<float2, copies_taps> beside{{float2(0.0F), float2(0.5F, 0.0F), float2(-0.5F, 0.0F), float2(0.0F, 0.5F), float2(0.0F, -0.5F)}};
+        const uint slot = place(group / copies_taps);
+        const uint side = group % copies_taps;
+        const bool read = side == 0U || !facing_of(slot).upright();
+        return Tap{placed(slot, copies.latest[slot].offset + pixel * beside[side]) / copies.latest[slot].scale, slot, side, read ? parameters.program.count : 0U};
+    };
+    fold_groups(Steps<copies_steps>(), count * copies_taps, Field_stack<>{instructions}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) {
+        const Field_stack<> stack = (step == 0U ? Field_stack<>{instructions} : held).stepped(tap.point);
+        const auto closed = [&] {
+            const float scale = copies.latest[tap.slot].scale;
+            const float risen = (tap.side % 2U == 1U ? scale : -scale) * stack.samples[0].distance;
+            copies.fields[tap.slot] = tap.side == 0U ? Field_sample{stack.samples[0].distance * scale, stack.samples[0].width * scale} : copies.fields[tap.slot];
+            copies.slopes[tap.slot] = tap.side == 0U ? float2(0.0F) : copies.slopes[tap.slot] + (tap.side < 3U ? float2(risen, 0.0F) : float2(0.0F, risen));
+            return stack;
+        };
+        return step + 1U == tap.count ? closed() : stack;
+    });
+    const auto styled = [&](const uint slot) {
+        return with<&Shape_layer::band>(style, style.band * (facing_of(slot).upright() ? 1.0F : metal::max(metal::length(copies.slopes[slot]) / pixel, 1.0F)));
+    };
+    const auto oriented = [&](const uint slot) { return inverted ? field_inverted(copies.fields[slot]) : copies.fields[slot]; };
+    const uint2 rough = fold(Steps<copies_most>(count), uint2(copies_most), [&](const uint rank, const uint2 held) {
+        const uint slot = place(count - 1U - rank);
+        copies.covers[slot] = shape_coverages(styled(slot), oriented(slot), 0.0F);
+        return shape_banded(styled(slot), oriented(slot)) ? uint2(slot, held.x) : held;
+    });
+    each(Steps<2U>(), [&](const uint index) {
+        const uint slot = rough[index];
+        const auto torn = [&] {
+            const Placed_copy copy = copies.latest[slot];
+            copies.covers[slot] = shape_coverages(styled(slot), copies.fields[slot], placed(slot, copy.offset), branch(seed, copy.element.key), pixel);
+        };
+        slot < copies_most ? torn() : void();
+    });
+    const float4 drawn = fold(Steps<copies_most>(count), float4(0.0F), [&](const uint rank, const float4 held) {
+        const uint slot = place(count - 1U - rank);
+        const float2 coverage = copies.covers[slot];
+        const float weight = metal::saturate(copies.latest[slot].element.gain * copies.latest[slot].element.share);
+        return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : blend_normal_premul(held, shape_paint(coverage, fill, outline) * weight);
+    });
     output.write(inverted ? shape_paint(float2(1.0F - drawn.x, drawn.y), fill, outline) : drawn, position);
 }

@@ -213,13 +213,13 @@ struct Outline_distance {
         const Edges found = fold(Steps<exposure_parts>(), Edges{{}, edge(0U)}, [&](const uint at, const Edges held) {
             const bool after = edge(at + 1U);
             const auto turning = [&] {
-                return fold(Steps<halvings>(count <= narrowed ? halvings : 0U), float2(0.0F, 1.0F), [&](const uint, const float2 span) {
+                return fold(Steps<halvings>(), float2(0.0F, 1.0F), [&](const uint, const float2 span) {
                     const float middle = 0.5F * (span.x + span.y);
                     const bool same = divides(metal::integral_constant<uint, narrowed>{}, (float(at) + middle) / float(exposure_parts)) == held.before;
                     return same ? float2(middle, span.y) : float2(span.x, middle);
                 });
             };
-            const float2 turn = held.before != after ? turning() : float2(0.0F, 1.0F);
+            const float2 turn = held.before != after && count <= narrowed ? turning() : float2(1.0F, 0.0F);
             const float2 kept = held.before && after ? float2(0.0F, 1.0F) : held.before ? float2(0.0F, turn.x) : after ? float2(turn.y, 1.0F) : float2(1.0F, 0.0F);
             Edges next{held.exposure, after};
             next.exposure.first[at] = uchar(metal::ceil(kept.x * finest));

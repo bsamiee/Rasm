@@ -29,7 +29,7 @@ typedef struct ROLE(finish, 0.3F) material_paint {
     STAGE
 #ifdef __METAL_VERSION__
     template <typename Ground>
-    auto over(const struct Surface_state held, const Ground ground, const struct Surface_state attacked) const -> struct Surface_state;
+    auto over(const struct Surface_state held, const struct Surface_state bare, const Ground ground, const struct Surface_state attacked) const -> struct Surface_state;
 #endif
 } material_paint;
 
@@ -77,9 +77,9 @@ inline auto material_flakes::operator()(const Surface_state held) const -> Surfa
 }
 
 template <typename Ground>
-inline auto material_paint::over(const Surface_state held, const Ground ground, const Surface_state attacked) const -> Surface_state {
+inline auto material_paint::over(const Surface_state held, const Surface_state bare, const Ground ground, const Surface_state attacked) const -> Surface_state {
     const auto widest = [](const material_film film) { return film.thickness > 0.0F ? film.leveling : 0.0F; };
-    const Leveled_ground under = leveled(held, metal::max3(widest(primer.film), widest(color.film), widest(clear.film)), ground);
+    const Leveled_ground under = leveled(held, metal::max3(widest(primer.film), widest(color.film), widest(clear.film)), bare, ground);
     const auto coated = [&](const Surface_state below, const material_coating coat, const float laid) {
         return coat.film.thickness > 0.0F ? coat.over(below, mix(below.coat, under.broad + laid, under.share(coat.film.leveling)), attacked) : below;
     };
