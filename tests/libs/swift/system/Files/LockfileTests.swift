@@ -24,7 +24,7 @@ private struct WorkError: Error, Equatable {}
         let failure = await #expect(throws: FileError.self) {
             try await Lockfile.withLocks([Lockfile(kept), Lockfile(lost)], clock: ImmediateClock()) {
                 do { try lost.removeDirectory() } catch { Issue.record(error) }
-                _ = await AsyncStream<Never>.makeStream().stream.first { _ in true }
+                _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
             }
         }
         expectNoDifference(failure?.errors.map { error in error[case: \.lockLost] }, [lost, lost])
