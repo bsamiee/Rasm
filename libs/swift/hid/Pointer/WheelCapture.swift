@@ -37,11 +37,11 @@ extension WheelEvent.Timing {
         case (.impulse, _):
             let owner = admit(nil)
             return (capture, owner, owner != nil)
-        case _ where elapsed < 0: return (capture, nil, false)
         case (.gesture(.began), _),
             (.gesture(.changed), nil) where policy.admitsOrphanChange && phase.contains(.changed):
             let owner = admit(capture?.owner)
             return (owner.map { owner in WheelCapture(owner: owner, phase: .gesture, timestamp: timestamp) }, owner, owner != nil)
+        case _ where elapsed < 0: return (capture, nil, false)
         case (.gesture(.changed), .gesture): return pass(to: .gesture)
         case (.gesture(.ended), .gesture): return pass(to: .handoff)
         case (.momentum(.began), .gesture) where coasts, (.momentum(.began), .handoff), (.momentum(.changed), .handoff), (.momentum(.changed), .momentum): return pass(to: .momentum)

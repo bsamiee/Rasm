@@ -63,6 +63,12 @@ private let gestures: [Gesture] = [
             .fingers(.changed, at: .nan, owner: nil), .fingers(.changed, at: 1.02, owner: "list")
         ]),
     Gesture(
+        testDescription: "a new gesture starts although the last one was stamped later than now",
+        steps: [
+            .fingers(.began, at: 900, offering: "list", owner: "list", starts: true), .fingers(.changed, at: 1, owner: nil),
+            .fingers(.began, at: 1.02, offering: "map", owner: "map", starts: true, replacing: "list"), .fingers(.changed, at: 1.04, owner: "map")
+        ]),
+    Gesture(
         testDescription: "a gesture no target takes stays unowned",
         steps: [.fingers(.began, at: 1, offering: nil, owner: nil), .fingers(.ended, at: 1.02, owner: nil), .momentum(.began, at: 1.03, owner: nil)])
 ]
