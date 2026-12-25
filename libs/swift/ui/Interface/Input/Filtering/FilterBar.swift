@@ -49,7 +49,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                     }.pickerStyle(.menu).labelsHidden().fixedSize() : nil
                 query.isEmpty ? nil : Button(LocalizedStringResource.clear) { query.clear() }.buttonStyle(.borderless)
             }
-            query.criteria.isEmpty ? nil : FlowLayout(spacing: spacing, lineSpacing: spacing) { ForEach($query.criteria) { $criterion in pill($criterion, in: fields[id: criterion.fieldID]) } }
+            query.criteria.isEmpty ? nil : FlowLayout(spacing: spacing, lineSpacing: spacing) { ForEach(query.criteria) { criterion in pill($query[criterion], in: fields[id: criterion.fieldID]) } }
         }.onChange(of: editing) { closed, _ in query.criteria.removeAll { $0.id == closed && $0.condition.admitsAll && !$0.isLocked } }.motionAnimation(.micro, value: query.criteria.ids)
     }
 

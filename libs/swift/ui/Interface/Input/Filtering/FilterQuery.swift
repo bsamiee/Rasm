@@ -200,6 +200,11 @@ public struct FilterQuery<FieldID: Hashable & Sendable>: Hashable, Sendable {
         (self.searchText, self.conjunction, self.criteria) = (searchText, conjunction, IdentifiedArray(criteria, uniquingIDsWith: { first, _ in first }))
     }
 
+    subscript(criterion: Criterion) -> Criterion {
+        get { criteria[id: criterion.id] ?? criterion }
+        set { criteria[id: criterion.id] = criteria[id: criterion.id].map { _ in newValue } }
+    }
+
     public var isEmpty: Bool { searchText.allSatisfy(\.isWhitespace) && criteria.allSatisfy(\.isLocked) }
 
     public mutating func clear() { self = Self(conjunction: conjunction, criteria: criteria.filter(\.isLocked)) }

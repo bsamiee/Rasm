@@ -78,6 +78,15 @@ struct FilterQueryTests {
         expectNoDifference(try records.map(predicate.evaluate), admitted)
     }
 
+    @Test func aLateEditOfARemovedCriterionChangesNoOther() {
+        let (gone, kept) = (FilterQuery<Field>.Criterion(fieldID: .title, condition: .text(.init())), FilterQuery<Field>.Criterion(fieldID: .done, condition: .flag(true)))
+        var query = FilterQuery<Field>(criteria: [gone, kept])
+        query[kept].condition = .flag(false)
+        query.criteria.remove(id: gone.id)
+        query[gone].condition = .text(.init(.contains, "late"))
+        expectNoDifference(query.criteria.map(\.condition), [.flag(false)])
+    }
+
     @Test func aLockedCriterionOutlivesClear() {
         var query = FilterQuery<Field>(searchText: "a", criteria: [.init(fieldID: .done, condition: .flag(true), isLocked: true), .init(fieldID: .score, condition: .number(.init(.less, 1)))])
         query.clear()
