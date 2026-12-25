@@ -12,8 +12,9 @@ import type { InstanceEvent } from '@rasm/macos-automation/application/instance-
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import type { AutomationError } from '@rasm/macos-automation/errors';
-import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
@@ -32,7 +33,7 @@ const Completed = Schema.Struct({ handle: Schema.optionalKey(Schema.String), com
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEntry = Schema.decodeUnknownSync(InterfaceMapEntry);
+const decodeEntry = Schema.decodeUnknownSync(InterfaceMap.Entry);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -70,10 +71,10 @@ const SyntheticApplication: {
     readonly frame: typeof frame;
     readonly target: typeof target;
     readonly remembered: typeof remembered;
-    readonly entry: (title: string, controls: Readonly<Record<string, unknown>>, options?: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly verified?: string }) => InterfaceMapEntry;
+    readonly entry: (title: string, controls: Readonly<Record<string, unknown>>, options?: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly verified?: string }) => InterfaceMap['containers'][string];
     readonly supervised: <E, R>(task: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) => Effect.Effect<void, E, Exclude<R, Scope.Scope>>;
-    readonly container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly Element[] } & Partial<typeof Element.cases.container.Type>) => typeof Element.cases.container.Type;
-    readonly control: (ref: number, locator: string, options: { readonly text: string } & Partial<typeof Element.cases.control.Type>) => typeof Element.cases.control.Type;
+    readonly container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly InterfaceElement[] } & Partial<typeof InterfaceElement.cases.container.Type>) => typeof InterfaceElement.cases.container.Type;
+    readonly control: (ref: number, locator: string, options: { readonly text: string } & Partial<typeof InterfaceElement.cases.control.Type>) => typeof InterfaceElement.cases.control.Type;
     readonly open: (options?: {
         readonly map?: InterfaceMap;
         readonly read?: (scope: typeof InterfaceTree.Scope.Type) => Effect.Effect<InterfaceTree, AutomationError>;
@@ -85,7 +86,7 @@ const SyntheticApplication: {
     }) => Effect.Effect<
         {
             readonly run: <A, E>(
-                task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>,
+                task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMapStore | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>,
             ) => Effect.Effect<{ readonly value: A; readonly result: McpSchema.CallToolResult }, E | Error | McpSchema.McpErrorBase>;
             readonly client: McpTest.Client;
             readonly running: SubscriptionRef.SubscriptionRef<readonly Instance[]>;
@@ -105,8 +106,8 @@ const SyntheticApplication: {
     remembered,
     entry: (title, controls, { openers = [], ...stated } = {}) => decodeEntry({ container: { title, kind: 'window', modal: false, scopes: [], stats: stats(stated), openers: openers.map((opener) => ({ ...opener, stats: stats(stated) })) }, controls }),
     supervised: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
-    container: (ref, locator, options) => Element.cases.container.make({ ref, locator, kind: 'window', ...options }),
-    control: (ref, locator, { text, ...options }) => Element.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
+    container: (ref, locator, options) => InterfaceElement.cases.container.make({ ref, locator, kind: 'window', ...options }),
+    control: (ref, locator, { text, ...options }) => InterfaceElement.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
     open: Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed({ sequence: 0, elements: [] }), client = {}, catalog: overrides = {}, launch = unexpected, restored, install } = {}) {
         const [running, events, watches, stored] = yield* Effect.all([SubscriptionRef.make<readonly Instance[]>([instance]), PubSub.unbounded<InstanceEvent>(), SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]), Ref.make(map)]);
         const handlers = AutomationRpcs.toLayer({
@@ -147,17 +148,7 @@ const SyntheticApplication: {
         });
         const entries = Effect.succeed([installation]);
         const catalog = ApplicationCatalog.of({ entries, byBundle: Effect.succeed({ [installation.url.href]: installation }), changes: Stream.succeed([installation]), find: () => Effect.succeed(installation), resolve: () => Effect.succeed(installation), ...overrides });
-        const maps = InterfaceMap.Store.of({
-            read: () => Ref.get(stored).pipe(Effect.map((held) => ({ en: held }))),
-            use: (_, use) =>
-                use({
-                    present: Ref.get(stored),
-                    observe: unexpected,
-                    learn: (described) => Ref.modify(stored, (held) => held.learn(described)),
-                    prove: (proofs) => Ref.update(stored, (held) => proofs.reduce((next, proof) => next.prove(proof), held)).pipe(Effect.as(undefined)),
-                    observePointer: (pointer) => Ref.update(stored, (held) => held.observePointer(pointer)).pipe(Effect.as(undefined)),
-                }),
-        });
+        const maps = InterfaceMapStore.of({ read: () => Ref.get(stored).pipe(Effect.map((held) => ({ en: held }))), use: (_, use) => use({ present: Ref.get(stored), modify: (step) => Ref.modify(stored, step), update: (step) => Ref.update(stored, step).pipe(Effect.as(undefined)) }) });
         const host = Host.of({
             memory: Effect.die('unrequested memory'),
             thermal: Effect.die('unrequested thermal'),
@@ -173,7 +164,7 @@ const SyntheticApplication: {
         const state = install === undefined ? '/synthetic/state' : yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()).pipe(Effect.provide(layer));
         const services = Context.make(AutomationClient, automation).pipe(
             Context.add(ApplicationCatalog, catalog),
-            Context.add(InterfaceMap.Store, maps),
+            Context.add(InterfaceMapStore, maps),
             Context.add(Host, host),
             Context.add(Path.Path, path),
             Context.add(SecureRandom.SecureRandom, random),
@@ -210,7 +201,7 @@ const SyntheticApplication: {
             { protocols: [McpProtocol.v2025_11_25] },
         );
         const handle = yield* Ref.make<string | undefined>(restored?.handle);
-        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>) {
+        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | ServerHandle | Layer.Success<typeof Target.layer> | AutomationClient | ApplicationCatalog | InterfaceMapStore | Host | Cli | Path.Path | Context.Service.Identifier<typeof ShownImages.LongestSide> | SecureRandom.SecureRandom>) {
             const done = yield* Deferred.make<Exit.Exit<A, E>>();
             const action = task.pipe(
                 Effect.provideContext(services),

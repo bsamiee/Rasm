@@ -5,7 +5,8 @@ import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
+import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
@@ -145,7 +146,7 @@ const resolveBatch = Effect.fnUntraced(function* (run: Run, state: Instance['sta
                     pointer: (pointing) => resolvePointer(run, state, index, pointing),
                     press: ({ at, ...pressed }) => (isReference(at) ? Effect.succeed([plain(index, { ...pressed, at })]) : resolvePress(run, index, { ...pressed, at })),
                 }).pipe(
-                    Effect.mapError(AutomationError.normalize),
+                    Effect.mapError(AutomationError.classify),
                     Effect.result,
                     Effect.map((resolved) => {
                         const contacts = Array.getSuccesses([resolved])
@@ -175,7 +176,7 @@ const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], en
     const { target, into, longestSide } = run;
     const { index, operation, step } = Array.headNonEmpty(entries);
     const drawn = yield* Option.match(operation, { onNone: () => Effect.succeedNone, onSome: (stated) => draw(run, stated) }).pipe(
-        Effect.mapError(AutomationError.normalize),
+        Effect.mapError(AutomationError.classify),
         Effect.result,
         Effect.map(Result.match({ onFailure: (error): Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> => error.pipe(Result.fail, Option.some), onSuccess: Option.map(Result.succeed) })),
     );
@@ -246,7 +247,7 @@ const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state
 const act = Effect.fnUntraced(function* ({ steps, record, ...given }: Given) {
     const target = yield* Target.current;
     const { live, row } = target;
-    const [server, maps, { awaitRunning }, seen, longestSide, integration] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), ShownImages.LongestSide, Integration]);
+    const [server, maps, { awaitRunning }, seen, longestSide, integration] = yield* Effect.all([AutomationClient, InterfaceMapStore, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), ShownImages.LongestSide, Integration]);
     const run: Run = { ...given, target, longestSide, record: record ?? given.into !== undefined, source: yield* Effect.cached(integration.source(row)) };
     yield* server.changes.pipe(
         Stream.filter(({ instance }) => instance === live.instance),
@@ -261,7 +262,8 @@ const act = Effect.fnUntraced(function* ({ steps, record, ...given }: Given) {
     const state = Option.match(Array.last(replies), { onNone: () => live.state, onSome: Struct.get('state') });
     const observed = Array.sortWith(Chunk.toReadonlyArray(yield* Ref.get(seen)), Struct.get('sequence'), Order.Number);
     yield* refresh(target, state, ran.filter(({ outcome }) => Result.isSuccess(outcome)).map(Struct.get('step')), observed);
-    yield* maps.use(live, ({ prove }) => prove(ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((proof) => ({ ...proof, outcome }))))));
+    const proofs = ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((proof) => ({ ...proof, outcome }))));
+    yield* maps.use(live, ({ update }) => update((map) => proofs.reduce((proven, proof) => proven.prove(proof), map)));
     yield* awaitRunning;
 
     // --- [RESULTS]

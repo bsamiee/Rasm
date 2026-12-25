@@ -4,11 +4,11 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Element } from '@rasm/macos-automation/interface/element';
-import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import type { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import type { ServerHandle } from '@rasm/mcp/server';
-import { Array, type Duration, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, type Duration, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/handle/application-interface';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -31,7 +31,7 @@ const ATTRIBUTES = ['AXRole', 'AXSubrole', 'AXIdentifier', 'AXTitle', 'AXDescrip
 const sameElements = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
 const sameState = Option.makeEquivalence(Schema.toEquivalence(Instance.State));
 
-const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, { in: within, space }: Given, point: typeof Element.Point.Type) {
+const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, { in: within, space }: Given, point: typeof InterfaceElement.Point.Type) {
     const server = yield* AutomationClient;
     const { instance, state } = target.live;
     const place = yield* target.place({ state, within, space });
@@ -40,7 +40,7 @@ const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, 
     const { matches, ...result } = yield* server.query({ instance, query: { root: { _tag: 'point', at, ...certain }, attributes: ATTRIBUTES } });
     const hits = yield* Effect.forEach(matches, (match) =>
         server.actions({ instance, ref: match.reference }).pipe(
-            Effect.mapError(AutomationError.normalize),
+            Effect.mapError(AutomationError.classify),
             Effect.result,
             Effect.map((actions) => ({ ...match, actions })),
         ),
@@ -65,8 +65,8 @@ const changed = Effect.fnUntraced(function* (target: ApplicationInterface, befor
             Stream.filter((event) => event.instance === instance && event.change._tag !== 'started'),
             Stream.map(Option.some),
         ),
-        SubscriptionRef.changes(running).pipe(
-            Stream.map((rows) => Option.map(Record.get(Instance.byInstance(rows), instance), Struct.get('state'))),
+        Instance.changes(running, instance).pipe(
+            Stream.map(Option.map(Struct.get('state'))),
             Stream.changesWith(sameState),
             Stream.drop(1),
             Stream.map(() => Option.none<InstanceEvent>()),
@@ -180,7 +180,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
     const focus = Option.firstSomeOf([menu, opened, subject]);
     const pages = yield* isSearch && Option.isNone(subject) && !unopened ? target.fill() : Effect.succeed([]);
     const merged = Option.getOrElse(yield* target.last(), () => read);
-    const descendants = (ref: typeof Element.Ref.Type): readonly Node[] => Option.toArray(shown.get(ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descendants(child.ref))]);
+    const descendants = (ref: typeof InterfaceElement.Ref.Type): readonly Node[] => Option.toArray(shown.get(ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descendants(child.ref))]);
     const under = Option.map(focus, (node) => (node.live ? Array.drop(descendants(node.element.ref), 1) : merged.recall(node.element.locator)));
     const among = unopened ? Option.some(merged.map.unopened.flatMap(({ control }) => merged.locate(control))) : under;
     const recalled = Option.match(focus, { onNone: Array.empty<Node>, onSome: (node) => (node.live ? [] : [node, ...merged.recall(node.element.locator)]) });
@@ -193,7 +193,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
     const next = Option.gen(function* () {
         const { ref } = yield* Option.filter(reading, InterfaceTree.Scope.isAnyOf(['rows']));
         const { element } = yield* shown.get(ref);
-        const { total } = yield* Option.liftPredicate(element, Element.isAnyOf(['control']));
+        const { total } = yield* Option.liftPredicate(element, InterfaceElement.isAnyOf(['control']));
         const listed = InterfaceIndex.rows(element);
         return yield* (total === undefined ? listed >= Tools.rows : total > from + listed) ? Option.some({ in: ref, from: from + listed }) : Option.none();
     });
@@ -203,12 +203,12 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
         ...(Array.isReadonlyArrayNonEmpty(past) && { remembered: Record.map(remembered, Array.map(Struct.get('item'))) }),
         ...next.pipe(Option.bindTo('next'), Option.getOrUndefined),
         ...event.pipe(Option.map(Struct.get('change')), Option.bindTo('event'), Option.getOrUndefined),
-        unread: pages.filter(({ total, read: rows }) => total > Result.getOrElse(rows, () => 0)).map(({ read: rows, ...page }) => ({ ...page, read: Result.mapError(rows, AutomationError.normalize) })),
+        unread: pages.filter(({ total, read: rows }) => total > Result.getOrElse(rows, () => 0)).map(({ read: rows, ...page }) => ({ ...page, read: Result.mapError(rows, AutomationError.classify) })),
         cursorTools: cursorTools.filter((named) => named !== tool),
     };
 });
 
-const inspect = Effect.fnUntraced(function* (given: Given): Effect.fn.Return<Tool.Success<typeof Tools.inspect>, Error, ApplicationCatalog | AutomationClient | Host | InterfaceMap | ServerHandle | TargetWatches | Scope.Scope> {
+const inspect = Effect.fnUntraced(function* (given: Given): Effect.fn.Return<Tool.Success<typeof Tools.inspect>, Error, ApplicationCatalog | AutomationClient | Host | InterfaceMapStore | ServerHandle | TargetWatches | Scope.Scope> {
     const target = yield* Target.current;
     const shown = yield* given.at === undefined ? inspectTree(target, given) : inspectPoint(target, given, given.at);
     return { ...shown, ...(yield* Target.condition([target.live.instance])) };

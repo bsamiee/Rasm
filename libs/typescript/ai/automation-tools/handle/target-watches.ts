@@ -83,11 +83,7 @@ class TargetWatches extends Context.Service<TargetWatches>()('@rasm/automation-t
                     Stream.filterMap(Result.fromOption(Function.constVoid)),
                     Stream.mapEffect(({ read }) => Effect.fromResult(read)),
                 );
-                const exits = SubscriptionRef.changes(server.running).pipe(
-                    Stream.dropWhile((listed) => !Record.has(Instance.byInstance(listed), instance)),
-                    Stream.filter((listed) => !Record.has(Instance.running(listed), instance)),
-                    Stream.mapEffect(() => ended),
-                );
+                const exits = Instance.exit(server.running, instance).pipe(Effect.andThen(ended), Stream.fromEffect);
                 return yield* Effect.fromOption(yield* answers.pipe(Stream.merge(exits), Stream.runHead), () => ended);
             }),
         };

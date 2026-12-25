@@ -6,7 +6,7 @@ import { Instance } from '#/application/instance';
 import { InstanceEvent } from '#/application/instance-event';
 import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
-import { Element } from '#/interface/element';
+import { InterfaceElement } from '#/interface/element';
 import { InterfaceObservation } from '#/interface/observation';
 import { InterfaceQuery } from '#/interface/query';
 import { InterfaceTree } from '#/interface/tree';
@@ -48,10 +48,10 @@ class AutomationRpcs extends RpcGroup.make(
     request('release', { instance }, Schema.Void),
     request('activate', { instance }, Instance.ActivationState),
     request('quit', { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, Schema.Struct({ state: Instance.State, released })),
-    request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
+    request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(InterfaceElement.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
     request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
     request('actions', { instance, ref: InterfaceQuery.Reference }, Schema.Array(InterfaceQuery.Action)),
-    request('intern', { instance, locators: Schema.Array(Element.Locator) }, Schema.Array(Element.Ref)),
+    request('intern', { instance, locators: Schema.Array(InterfaceElement.Locator) }, Schema.Array(InterfaceElement.Ref)),
     request('act', Action.fields, Action.Outcome),
     request('execute', { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, Schema.Struct({ reply: Schema.Json, written: Action.Written, released })),
     request('capture', { instance, ...Capture.fields }, Capture.Outcome),

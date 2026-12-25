@@ -10,7 +10,7 @@ import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { Launching, Quitting } = Target.Hold;
+const { launching, quitting } = Target.Hold.cases;
 const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -99,7 +99,7 @@ it.effect('reports that an application hid, except while a call launches it', ()
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
             const { happen, holding, next } = yield* targeted(settle);
             const hidden = { _tag: 'hidden', hidden: true } as const;
-            assert.deepStrictEqual(yield* holding([Launching({ instance: instance.instance, name: installation.name })], happen(2, hidden)), []);
+            assert.deepStrictEqual(yield* holding([launching.make({ instance: instance.instance, name: installation.name })], happen(2, hidden)), []);
             yield* settle;
             yield* happen(3, hidden);
             assert.deepStrictEqual(yield* next, [notice(hidden)]);
@@ -121,7 +121,7 @@ it.effect('keeps the target of a process whose crash report is pending, and repo
 
 it.effect.each([
     { ended: 'nobody here quits', holds: [], reported: true },
-    { ended: 'a call here quits', holds: [Quitting({ instance: instance.instance })], reported: false },
+    { ended: 'a call here quits', holds: [quitting.make({ instance: instance.instance })], reported: false },
 ])('clears the target of a process $ended (reports exit: $reported)', ({ holds, reported }) =>
     supervised(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {

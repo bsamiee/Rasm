@@ -3,8 +3,8 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import type { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Data, Effect, Filter, Function, HashMap, Number, Option, Predicate, Result, Struct } from 'effect';
@@ -20,7 +20,7 @@ const APPLICATION = InterfaceTree.Scope.cases.application.make({});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Ref = typeof Element.Ref.Type;
+type Ref = typeof InterfaceElement.Ref.Type;
 type Node = ReturnType<InterfaceIndex['recall']>[number];
 
 class ApplicationInterface extends Data.Class<{ readonly row: typeof ApplicationCatalog.Application.Type; readonly live: typeof Instance.Watched.Type }> {
@@ -64,7 +64,7 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
         return Effect.gen({ self: this }, function* () {
             const { row, live } = this;
             const { instance } = live;
-            const [server, maps, handle, { source }] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ServerHandle, Integration]);
+            const [server, maps, handle, { source }] = yield* Effect.all([AutomationClient, InterfaceMapStore, ServerHandle, Integration]);
             const [map, last, client] = yield* Effect.all([maps.use(live, Struct.get('present')), this.last(), source(row)], { concurrency: 'unbounded' });
             const whole = scope._tag === 'application';
             const within = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ routes }) => HashMap.get(routes, scope.ref)) : Option.none();
@@ -83,11 +83,11 @@ class ApplicationInterface extends Data.Class<{ readonly row: typeof Application
                 onNone: () => Effect.succeed({ model: accessible, routes: HashMap.empty<Ref, typeof InterfaceDescription.LocatorPath.Type>() }),
                 onSome: (described) =>
                     Effect.flatMap(
-                        maps.use(live, ({ learn }) => learn(described)),
+                        maps.use(live, ({ modify }) => modify((held) => held.learn(described))),
                         (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance, locators })),
                     ),
             });
-            yield* maps.use(live, ({ observePointer }) => observePointer(model.pointer));
+            yield* maps.use(live, ({ update }) => update((held) => held.observePointer(model.pointer)));
             const stated = { ...model, elements: Array.unionWith(model.elements, menus.flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
             return {
                 stated,

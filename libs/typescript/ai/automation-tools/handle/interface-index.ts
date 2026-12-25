@@ -1,7 +1,7 @@
 import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Element } from '@rasm/macos-automation/interface/element';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { SearchError } from '@rasm/search/errors';
@@ -10,18 +10,18 @@ import { Array, Context, Data, DateTime, flow, Function, HashMap, HashSet, Match
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ContainerKind = Element.cases.container.fields.kind;
+const ContainerKind = InterfaceElement.cases.container.fields.kind;
 const WORD = /[\p{L}\p{Nd}]/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Ref = typeof Element.Ref.Type;
-type Container = typeof Element.cases.container.Type;
+type Ref = typeof InterfaceElement.Ref.Type;
+type Container = typeof InterfaceElement.cases.container.Type;
 type Entry = InterfaceMap['containers'][string];
-type Remembered = { readonly locator: typeof Element.Locator.Type } & (({ readonly _tag: 'container' } & Entry['container']) | ({ readonly _tag: 'control' } & Entry['controls'][string]));
+type Remembered = { readonly locator: typeof InterfaceElement.Locator.Type } & (({ readonly _tag: 'container' } & Entry['container']) | ({ readonly _tag: 'control' } & Entry['controls'][string]));
 type Node = ReturnType<typeof trace> & { readonly token: Option.Option<string> } & (
-        | { readonly live: true; readonly element: Element; readonly containers: Array.NonEmptyReadonlyArray<Container>; readonly value: Option.Option<typeof Element.AttributeValue.Type> }
-        | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }> & { readonly trail: readonly string[] }>; readonly value: Option.Option<typeof Element.Value.Type> }
+        | { readonly live: true; readonly element: InterfaceElement; readonly containers: Array.NonEmptyReadonlyArray<Container>; readonly value: Option.Option<typeof InterfaceElement.AttributeValue.Type> }
+        | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }> & { readonly trail: readonly string[] }>; readonly value: Option.Option<typeof InterfaceElement.Value.Type> }
     );
 type Live = Extract<Node, { readonly live: true }>;
 type Refusal = AutomationError | SearchError;
@@ -38,13 +38,13 @@ class InterfaceIndex extends Data.Class<{
 }> {
     static readonly Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/automation-tools/handle/interface-index/Last', { defaultValue: Option.none });
     static readonly Kinds = { menu: Schema.is(ContainerKind.pick(['menu'])), menus: Schema.is(ContainerKind.pick(['menuBar', 'menu'])), transient: Schema.is(ContainerKind.pick(['menuBar', 'menu', 'statusItem'])), statusItem: Schema.is(ContainerKind.pick(['statusItem'])) };
-    static readonly unread = (instance: Instance['instance'], map: InterfaceMap, elements: readonly Element[] = []) =>
+    static readonly unread = (instance: Instance['instance'], map: InterfaceMap, elements: readonly InterfaceElement[] = []) =>
         new InterfaceIndex({ instance, map, tree: { sequence: 0, elements }, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty(), interned: HashMap.empty() });
-    static readonly isMenuOpener = (node: Node): node is Live & { readonly element: Extract<Element, { readonly _tag: 'control' }> } =>
+    static readonly isMenuOpener = (node: Node): node is Live & { readonly element: Extract<InterfaceElement, { readonly _tag: 'control' }> } =>
         node.live && node.element._tag === 'control' && ((node.element.kind !== 'choice' && node.element.opens !== undefined) || (node.element.opensPopup === true && InterfaceIndex.Kinds.menus(Array.lastNonEmpty(node.containers).kind)));
 
     static readonly isUnopenedMenuItem = (node: Node) => !node.live && inMenu(node);
-    static readonly rows = (collection: Element) => Array.countBy(collection.children, (child) => child._tag === 'control' && child.kind === 'row');
+    static readonly rows = (collection: InterfaceElement) => Array.countBy(collection.children, (child) => child._tag === 'control' && child.kind === 'row');
     static readonly segments = (path: string) => String.split(path, '>').map(String.trim).filter(String.isNonEmpty);
 
     // --- [VIEWS]
@@ -58,10 +58,10 @@ class InterfaceIndex extends Data.Class<{
         const nodes = [...shown, ...carried];
         return {
             nodes,
-            byRef: HashMap.fromIterable([...shown.flatMap((node) => Element.matchOrElse(node.element, { control: ({ opens }) => Array.fromNullishOr(opens).map((ref) => [ref, node] as const) }, Array.empty)), ...[...carried, ...shown].map((node) => [node.element.ref, node] as const)]),
+            byRef: HashMap.fromIterable([...shown.flatMap((node) => InterfaceElement.matchOrElse(node.element, { control: ({ opens }) => Array.fromNullishOr(opens).map((ref) => [ref, node] as const) }, Array.empty)), ...[...carried, ...shown].map((node) => [node.element.ref, node] as const)]),
             located: Record.map(
                 Array.groupBy(
-                    nodes.flatMap((node) => Element.matchOrElse(node.element, { option: Array.empty }, ({ locator }) => [{ at: locator, node }])),
+                    nodes.flatMap((node) => InterfaceElement.matchOrElse(node.element, { option: Array.empty }, ({ locator }) => [{ at: locator, node }])),
                     Struct.get('at'),
                 ),
                 Array.map(Struct.get('node')),
@@ -140,7 +140,7 @@ class InterfaceIndex extends Data.Class<{
     region(at: Ref | readonly [x: number, y: number, ...rest: number[]], windows: readonly number[]) {
         const regions = this.nodes.flatMap(({ element, containers }) =>
             Option.gen(this, function* () {
-                const control = yield* Option.filter(Option.liftPredicate(element, Element.isAnyOf(['control'])), ({ kind }) => kind === 'region');
+                const control = yield* Option.filter(Option.liftPredicate(element, InterfaceElement.isAnyOf(['control'])), ({ kind }) => kind === 'region');
                 const [[left, top], [width, height]] = yield* Option.fromUndefinedOr(control.frame);
                 const window = containers.findLast((each) => each.window !== undefined)?.window;
                 const eligible = !HashMap.has(this.unvisited, element.ref) && (window === undefined || windows.length === 0 || windows.includes(window));
@@ -155,7 +155,7 @@ class InterfaceIndex extends Data.Class<{
     unfilled() {
         return this.nodes
             .map(Struct.get('element'))
-            .filter(Element.isAnyOf(['control']))
+            .filter(InterfaceElement.isAnyOf(['control']))
             .filter((each) => each.kind === 'collection' && (each.total ?? 0) > InterfaceIndex.rows(each) && !HashMap.has(this.unvisited, each.ref) && !Option.exists(HashMap.get(this.filled, each.ref), Number.isGreaterThanOrEqualTo(this.tree.sequence)));
     }
 
@@ -182,7 +182,7 @@ class InterfaceIndex extends Data.Class<{
 
     // --- [SEARCH]
 
-    find({ query, kind, among }: { readonly query: string; readonly kind: Option.Option<(typeof Element.cases.control.Type)['kind']>; readonly among: Option.Option<readonly Node[]> }) {
+    find({ query, kind, among }: { readonly query: string; readonly kind: Option.Option<(typeof InterfaceElement.cases.control.Type)['kind']>; readonly among: Option.Option<readonly Node[]> }) {
         const { last, descends } = split(query);
         const kept = Option.getOrElse(among, () => [...this.nodes, ...this.recall()]).filter((each) => descends(each.above) && (Option.isNone(kind) || (each.element._tag === 'control' && Option.contains(kind, each.element.kind))));
         const ranked = rankNodes(kept, last);
@@ -320,7 +320,7 @@ class InterfaceIndex extends Data.Class<{
         });
     }
 
-    narrow(elements: readonly Element[]) {
+    narrow(elements: readonly InterfaceElement[]) {
         return new InterfaceIndex({ ...this, tree: { ...this.tree, elements }, unvisited: HashMap.empty() });
     }
 
@@ -349,9 +349,13 @@ class InterfaceIndex extends Data.Class<{
         const adopt = (ref: Ref) => (Option.contains(host, ref) ? rooted.filter((root) => Option.isNone(held(root.ref))).map(graft) : []);
         const graft = (version: Container): Container => ({
             ...version,
-            children: [...version.children.filter((child) => !isContainer(child) || HashMap.has(fresh, child.ref)).map(Element.matchOrElse({ container: graft }, Function.identity)), ...Option.match(held(version.ref), { onNone: Array.empty<Element>, onSome: ({ children }) => sift(children) }), ...adopt(version.ref)],
+            children: [
+                ...version.children.filter((child) => !isContainer(child) || HashMap.has(fresh, child.ref)).map(InterfaceElement.matchOrElse({ container: graft }, Function.identity)),
+                ...Option.match(held(version.ref), { onNone: Array.empty<InterfaceElement>, onSome: ({ children }) => sift(children) }),
+                ...adopt(version.ref),
+            ],
         });
-        const sift = (elements: readonly Element[]): readonly Element[] =>
+        const sift = (elements: readonly InterfaceElement[]): readonly InterfaceElement[] =>
             elements
                 .filter(isContainer)
                 .flatMap((kept) =>
@@ -370,7 +374,7 @@ class InterfaceIndex extends Data.Class<{
         const versions = HashMap.toValues(fresh).map((version) => {
             const listed = (now.get(version.ref) ?? []).map(({ element }) => element);
             const refs = new Set(listed.map(({ ref }) => ref));
-            const controls = listed.filter(Element.isAnyOf(['control']));
+            const controls = listed.filter(InterfaceElement.isAnyOf(['control']));
             const rows = Number.sumAll(controls.filter(({ kind }) => kind === 'collection').map(({ total = 0 }) => total));
             return { version, short: version.truncated || rows > Array.countBy(controls, ({ kind }) => kind === 'row'), lacking: (was.get(version.ref) ?? []).filter(({ element }) => !refs.has(element.ref)) };
         });
@@ -407,7 +411,7 @@ class InterfaceIndex extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isContainer = Element.isAnyOf(['container']);
+const isContainer = InterfaceElement.isAnyOf(['container']);
 const holder = (node: Node) => (node.live ? Option.none() : Option.some(Array.lastNonEmpty(node.containers)));
 const inMenu = ({ containers }: Node) => InterfaceIndex.Kinds.menu(Array.lastNonEmpty<Pick<Container, 'kind'>>(containers).kind);
 
@@ -438,7 +442,7 @@ const captionOf = ({ kind, title, ref }: Container) => caption(kind, label(title
 const nameOf = ({ token, path }: Node) => Option.orElse(token, () => path);
 const texts = (each: Node) => [
     ...Option.toArray(each.name),
-    ...Option.toArray<typeof Element.AttributeValue.Type | typeof Element.Value.Type>(each.value)
+    ...Option.toArray<typeof InterfaceElement.AttributeValue.Type | typeof InterfaceElement.Value.Type>(each.value)
         .map((value) => (Predicate.hasProperty(value, 'value') ? value.value : value))
         .filter(Predicate.isString),
     ...Match.value(each).pipe(
@@ -452,9 +456,9 @@ const rankNames = SearchMatcher.default.rank({ fields: { name: { value: ({ name 
 
 // --- [NODES]
 
-const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Live[] =>
+const flatten = (elements: readonly InterfaceElement[], above: readonly string[], containers: readonly Container[]): readonly Live[] =>
     elements.flatMap((element) => {
-        const { named, value } = Element.match(element, {
+        const { named, value } = InterfaceElement.match(element, {
             container: (held): { readonly named: string | undefined; readonly value: Live['value'] } => ({ named: held.title, value: Option.none() }),
             control: (held) => (held.kind === 'label' && held.value?._tag === 'text' ? { named: held.value.value, value: Option.none() } : { named: held.label?.text, value: Option.fromUndefinedOr(held.value) }),
             option: (held) => ({ named: held.label, value: Option.none() }),

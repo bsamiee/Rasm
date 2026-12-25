@@ -178,6 +178,20 @@ describe('AutomationClient subscription', () => {
     );
 
     it.effect(
+        'reads a push longer than the 16 MiB a line may hold by default',
+        Effect.fnUntraced(function* () {
+            const { peer, subscription, client } = yield* connectedClient;
+            const name = 'C'.repeat(17 * 2 ** 20);
+            yield* peer.push(subscription, { ...LISTED, installations: [{ ...APP, name }] });
+            const listed = yield* SubscriptionRef.changes(client.installed).pipe(
+                Stream.filter(({ installations }) => installations.some((each) => each.name.length === name.length)),
+                Stream.runHead,
+            );
+            assert.isTrue(Option.isSome(listed));
+        }),
+    );
+
+    it.effect(
         'publishes a changed instance',
         Effect.fnUntraced(function* () {
             const { peer, subscription, client } = yield* connectedClient;

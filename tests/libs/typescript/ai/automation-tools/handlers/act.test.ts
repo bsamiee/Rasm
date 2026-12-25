@@ -8,6 +8,7 @@ import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
@@ -116,10 +117,10 @@ it.effect('passes remembered route on implicit press, omits it on explicit actio
         yield* run(act(yield* decodeAct({ steps: [{ at: 2, action: 'AXShowMenu' }] })));
         yield* run(act(yield* decodeAct({ steps: [{ at: 3, action: 'AXShowMenu' }] })));
         assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 2, from: 'window' }], [{ _tag: 'press', at: 2, action: 'AXShowMenu' }], [{ _tag: 'press', at: 3, action: 'AXShowMenu' }]]);
-        const afterExplicit = yield* run(InterfaceMap.Store.use(({ read }) => read(installation.identifier)));
+        const afterExplicit = yield* run(InterfaceMapStore.use(({ read }) => read(installation.identifier)));
         assert.deepStrictEqual(afterExplicit.value['en']?.route({ container: 'main', control: 'export' }), Option.none());
         yield* run(act(yield* decodeAct({ steps: [{ at: 3 }] })));
-        const afterImplicit = yield* run(InterfaceMap.Store.use(({ read }) => read(installation.identifier)));
+        const afterImplicit = yield* run(InterfaceMapStore.use(({ read }) => read(installation.identifier)));
         const afterImplicitEn = afterImplicit.value['en'];
         assertDefined(afterImplicitEn);
         assertSome(afterImplicitEn.route({ container: 'main', control: 'export' }), 'window');
@@ -156,7 +157,7 @@ it.effect('opens what hides a remembered control first, names the step that bloc
 
 it.effect.each([
     { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), expected: Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) })) },
-    { reply: 'refuses', answer: Effect.fail(canvasRefusal), expected: Result.fail(AutomationError.normalize(canvasRefusal)) },
+    { reply: 'refuses', answer: Effect.fail(canvasRefusal), expected: Result.fail(AutomationError.classify(canvasRefusal)) },
 ])('delivers a canvas pointer only once and returns the linked source’s outcome: $reply', ({ answer, expected }) =>
     Effect.gen(function* () {
         const [operated, acted] = yield* Effect.all([Ref.make(0), Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([])]);

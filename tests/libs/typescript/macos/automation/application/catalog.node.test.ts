@@ -46,7 +46,7 @@ const catalogService = Effect.fnUntraced(function* <E extends Error = never>(
     );
     const server = Layer.mock(AutomationClient, { installed: offered, running, ...client });
     const service = yield* ApplicationCatalog.make(options.lister?.(offered)).pipe(Effect.provide(server), Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
-    return { service, offered, logs };
+    return { service, offered, running, logs };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -119,7 +119,7 @@ describe('ApplicationCatalog.lookup', () => {
         'names the URLs of two preferred copies matching one form',
         Effect.fnUntraced(function* () {
             const error = yield* Effect.flip(ApplicationCatalog.lookup({ rows: [...rows, archive], query: 'Leaf Reader', further: needNoSearch, prefer: HashSet.make(reader.url.href, archive.url.href) }));
-            assert.deepStrictEqual({ reason: error.reason._tag, candidates: error.candidates }, { reason: 'Ambiguous', candidates: [reader.url.href, archive.url.href] });
+            assert.deepStrictEqual({ reason: error.reason._tag, candidates: error.candidates }, { reason: 'Ambiguous', candidates: [`Leaf Reader (${reader.url.href})`, `Leaf Reader (${archive.url.href})`] });
         }),
     );
 
@@ -211,11 +211,22 @@ describe(ApplicationCatalog, () => {
     );
 
     it.effect(
-        'finds the application of a running instance',
+        'finds the application of a running instance, and of one that has left the running list',
         Effect.fnUntraced(function* () {
             const instance = yield* Schema.decodeEffect(Instance.fields.instance)('42@100');
-            const { service } = yield* catalogService(listing([editor]), { instances: [Instance.make({ instance, identifier: editor.identifier, url: editor.url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) })] });
+            const { service, running } = yield* catalogService(listing([editor]), { instances: [Instance.make({ instance, identifier: editor.identifier, url: editor.url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) })] });
             assert.strictEqual((yield* service.find('42@100')).url.href, editor.url.href);
+            yield* SubscriptionRef.set(running, []);
+            assert.strictEqual((yield* service.find('42@100')).url.href, editor.url.href);
+        }),
+    );
+
+    it.effect(
+        'looks a name up that reads as a URL of its own scheme',
+        Effect.fnUntraced(function* () {
+            const studio = installed('Canvas: Studio', 'example.studio');
+            const { service } = yield* catalogService(listing([editor, studio]));
+            assert.strictEqual((yield* service.find('Canvas: Studio')).url.href, studio.url.href);
         }),
     );
 

@@ -7,7 +7,7 @@ import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import type { ServerHandle } from '@rasm/mcp/server';
@@ -45,8 +45,8 @@ const AutomationTools = {
     settings: [ShownImages.LongestSide] as const,
     layer: ({ descriptions, ...given }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof ReturnType<typeof toolkit>['tools'], typeof Tools.execute_script.name>, string>>> } & Partial<(typeof Integration)['Service']> = {}): Layer.Layer<
         never,
-        Layer.Error<ReturnType<typeof InterfaceMap.layer>>,
-        Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof ShownImages.LongestSide> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>
+        Layer.Error<ReturnType<typeof InterfaceMapStore.layer>>,
+        Layer.Services<ReturnType<typeof InterfaceMapStore.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof ShownImages.LongestSide> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>
     > => {
         const integration = { ...Integration.defaultValue(), ...given };
         const tools = toolkit(integration.render !== undefined);
@@ -57,7 +57,7 @@ const AutomationTools = {
             Layer.merge(notices),
             Layer.provide(Target.layer),
             Layer.provide(Layer.succeed(Integration, integration)),
-            Layer.provide(Layer.unwrap(Cli.useSync(({ state, user }) => InterfaceMap.layer(state, user)))),
+            Layer.provide(Layer.unwrap(Cli.useSync(({ state, user }) => InterfaceMapStore.layer(state, user)))),
             Layer.provide(SecureRandom.layerWebCrypto),
         );
     },

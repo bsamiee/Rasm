@@ -1,6 +1,6 @@
 import { spawn } from '@rasm/process/child/spawn';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, Cause, Chunk, Context, Effect, Fiber, Number, Option, PubSub, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Chunk, Context, Effect, Fiber, Layer, Number, Option, PubSub, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import type { ChildProcess } from 'effect/process';
 import { RpcClient, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -109,7 +109,9 @@ class AutomationClient extends Context.Service<AutomationClient>()('@rasm/macos-
             ended: Effect.mapError(ended, (cause) => AutomationError.of({ _tag: 'ended' }, executable, { cause })),
         };
     }),
-}) {}
+}) {
+    static readonly layer = (...given: Parameters<typeof AutomationClient.make>) => Layer.effect(AutomationClient, AutomationClient.make(...given));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

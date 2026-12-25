@@ -22,6 +22,7 @@
         "./errors": "./errors.ts",
         "./interface/description": "./interface/description.ts",
         "./interface/element": "./interface/element.ts",
+        "./interface/map-store.node": "./interface/map-store.node.ts",
         "./interface/map.node": "./interface/map.node.ts",
         "./interface/observation": "./interface/observation.ts",
         "./interface/query": "./interface/query.ts",

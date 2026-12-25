@@ -14,6 +14,6 @@ Cli.run(
             'Rasad drives Mac applications outside the scope of dedicated MCP servers. Use applications to select a target and inspect to read its windows, dialogs, menus, and controls.',
             'Use view for a custom canvas or viewport. Pass the returned image ID as space when inspecting or acting on a pixel. Set button to none to hover and use path for a drag.',
         ],
-        app: () => AutomationTools.layer().pipe(Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make()))),
+        app: () => AutomationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer())),
     }),
 );

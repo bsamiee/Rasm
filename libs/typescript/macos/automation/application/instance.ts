@@ -1,6 +1,6 @@
-import { Array, Filter, Function, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Filter, Function, Option, Predicate, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { AutomationError } from '#/errors';
-import { Element } from '#/interface/element';
+import { InterfaceElement } from '#/interface/element';
 import { omitDefault } from '#/omit-default';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,14 +67,14 @@ const CrashReport = Schema.Struct({
     faultingThread: Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey),
 });
 const Window = Schema.Struct({
-    number: Element.WindowNumber,
+    number: InterfaceElement.WindowNumber,
     title: Schema.optionalKey(Schema.String),
-    frame: Element.Frame,
+    frame: InterfaceElement.Frame,
     onScreen: Schema.Boolean,
     minimized: omitDefault(Schema.Boolean, false),
     spaces: omitDefault(Schema.Array(Schema.Struct({ id: Schema.Natural, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })), []),
-    container: Schema.optionalKey(Element.Ref),
-    kind: Schema.optionalKey(Element.cases.container.fields.kind),
+    container: Schema.optionalKey(InterfaceElement.Ref),
+    kind: Schema.optionalKey(InterfaceElement.cases.container.fields.kind),
     document: Schema.optionalKey(Schema.String),
     prompting: omitDefault(Schema.Boolean, false),
     presented: Schema.Boolean,
@@ -131,6 +131,12 @@ class Instance extends Schema.Opaque<Instance>()(
     static readonly byInstance = Function.memoize((rows: readonly Instance[]) => Record.fromIterableBy(rows, Struct.get('instance')));
     static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
     static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), Instance.isAlive));
+    static readonly changes = (running: SubscriptionRef.SubscriptionRef<readonly Instance[]>, instance: Instance['instance']) =>
+        running.pipe(
+            SubscriptionRef.changes,
+            Stream.map((rows) => Record.get(Instance.byInstance(rows), instance)),
+        );
+    static readonly exit = (running: SubscriptionRef.SubscriptionRef<readonly Instance[]>, instance: Instance['instance']) => Instance.changes(running, instance).pipe(Stream.dropWhile(Option.isNone), Stream.filter(Predicate.not(Option.exists(Instance.isAlive))), Stream.runHead, Effect.asVoid);
     static readonly runs =
         ({ url }: Pick<Instance, 'url'>) =>
         (instance: Instance) =>

@@ -7,7 +7,7 @@ import { inspect } from '@rasm/automation-tools/handlers/inspect';
 import { Target } from '@rasm/automation-tools/target';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import type { Element } from '@rasm/macos-automation/interface/element';
+import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { ServerHandle } from '@rasm/mcp/server';
@@ -22,7 +22,7 @@ const resolved = (held: InterfaceIndex, at: number | string) => Effect.fromResul
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, control, entry, installation, instance, open, remembered, target } = SyntheticApplication;
-const index = (elements: readonly Element[], map = InterfaceMap.empty) => InterfaceIndex.unread(instance.instance, map, elements);
+const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceIndex.unread(instance.instance, map, elements);
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
 const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
 

@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { Element } from '#/interface/element';
+import { InterfaceElement } from '#/interface/element';
 import { Shortcut } from '#/interface/shortcut';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,12 +10,12 @@ const Pointer = Schema.Struct({
     help: Schema.optionalKey(Schema.String),
     holding: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     operations: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    cursor: Schema.optionalKey(Schema.TaggedUnion({ system: { name: Schema.String }, custom: { digest: Schema.String, hotSpot: Element.Point, size: Element.Point } })),
-    draggingFrame: Schema.optionalKey(Element.Frame),
+    cursor: Schema.optionalKey(Schema.TaggedUnion({ system: { name: Schema.String }, custom: { digest: Schema.String, hotSpot: InterfaceElement.Point, size: InterfaceElement.Point } })),
+    draggingFrame: Schema.optionalKey(InterfaceElement.Frame),
 });
-class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: Element.cases.container.fields.children, pointer: Schema.optionalKey(Pointer) })) {
+class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: InterfaceElement.cases.container.fields.children, pointer: Schema.optionalKey(Pointer) })) {
     static readonly Pointer = Pointer;
-    static readonly Scope = Schema.TaggedUnion({ application: {}, container: { ref: Element.Ref }, menu: { ref: Element.Ref }, rows: { ref: Element.Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) }, text: { ref: Element.Ref }, menus: {} });
+    static readonly Scope = Schema.TaggedUnion({ application: {}, container: { ref: InterfaceElement.Ref }, menu: { ref: InterfaceElement.Ref }, rows: { ref: InterfaceElement.Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) }, text: { ref: InterfaceElement.Ref }, menus: {} });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

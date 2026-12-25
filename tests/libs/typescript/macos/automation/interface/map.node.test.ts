@@ -1,86 +1,33 @@
-import { layer as nodeServicesLayer } from '@effect/platform-node/NodeServices';
-import { assert, describe, it, layer } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { assertDefined } from '@effect/vitest/utils';
-import { Catalog } from '@rasm/database/catalog';
-import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import type { Installation } from '@rasm/macos-automation/application/installation';
-import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
-import { InterfaceObservation } from '@rasm/macos-automation/interface/observation';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import type { InterfaceObservation } from '@rasm/macos-automation/interface/observation';
 import type { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Array, DateTime, Deferred, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
-import { SqlClient } from 'effect/sql';
-import { TestConsole } from 'effect/testing';
+import { Array, DateTime, Formatter, Option, Predicate, Record, Result, Struct } from 'effect';
+import { LayoutApplication } from '#/interface/layout-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeObservation = Schema.decodeSync(InterfaceObservation);
 const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, (option) => Struct.omit(option, ['locator']))));
-const storedReads = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT locator, body ->> '$.container.stats.last' AS last FROM containers ORDER BY locator`);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const { BUILDS, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, NEW_ITEM, OWNER, RECENT, RECENT_ITEM, START, UNITS, UNIT_CHOICE, WIDTH, locate, newDocument, observation } = LayoutApplication;
 const TOGGLE = '["AXCheckBox","Facing Pages"]';
-const LAYOUT = '["AXWindow","Layout"]';
-const DIALOG = '["AXDialog","New Document"]';
-const START = Temporal.Instant.from('2026-11-25T09:00:00Z').epochMilliseconds;
-const OWNER = { username: 'alice', homedir: '/Users/alice' } as const;
-const locate = <const Control extends { readonly role: string; readonly label: { readonly text: string } }>(control: Control) => [Formatter.formatJson([control.role, control.label.text]), control] as const;
-const [BUTTON, BUTTON_SHAPE] = locate({ kind: 'action', role: 'AXButton', label: { text: 'Apply' }, positional: false });
-const [RECENT, RECENT_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } });
 const [CLOSE, CLOSE_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } });
 const [CLOSE_ALL, CLOSE_ALL_ITEM] = locate({ ...CLOSE_ITEM, label: { text: 'Close All' }, alternate: CLOSE });
-const [NEW, NEW_ITEM] = locate({ ...RECENT_ITEM, label: { text: 'New Document…' } });
-const [UNITS, UNIT_CHOICE] = locate({ kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' } });
-const [WIDTH, WIDTH_CONTROL] = locate({ kind: 'measure', role: 'AXButton', label: { text: 'Width' }, help: 'Page width', positional: true, parent: DIALOG });
 const MENU_PATH = ['AXMenuBarItem', 'Window', 'AXMenu'] as const;
 const MENU = Formatter.formatJson(MENU_PATH);
 const SUBMENU = Formatter.formatJson([...MENU_PATH, RECENT_ITEM.role, RECENT_ITEM.label.text, 'AXMenu']);
 const POSITIONAL = { ...BUTTON_SHAPE, positional: true } as const;
-const BUNDLE = 'example.synthetic.layout';
-const BUILDS = ['22.1.0.19', '22.2.0.4'] as const;
 const TOOLBAR: typeof InterfaceDescription.LocatorPath.Type = [['toolbar', 'tool']];
 const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
-const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"role":"AXWindow"}]';
-const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
-const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof InterfaceObservation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
-    decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(opened), at: instant(at), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
 const observedMap = (reads: readonly InterfaceObservation[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
 const customPointer = (tool: string, digest: string): typeof InterfaceTree.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
-const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
-
-const newDocument = [
-    observation({ container: LAYOUT, kind: 'window', layer: 0, size: [1440, 900], conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }], controls: { [NEW]: { ...NEW_ITEM, shortcut: { key: 'n', modifiers: ['command'] } } } }),
-    observation({
-        container: DIALOG,
-        kind: 'dialog',
-        title: 'New Document',
-        modal: true,
-        layer: 8,
-        size: [720, 480],
-        at: 1,
-        opener: { container: LAYOUT, control: NEW },
-        conditions: [
-            { _tag: 'value', at: UNITS, value: 'Millimeters' },
-            { _tag: 'documents', held: false },
-            { _tag: 'modal', at: DIALOG },
-        ],
-        controls: { [UNITS]: { ...UNIT_CHOICE, options: ['Inches', 'Millimeters', 'Points'] }, [WIDTH]: WIDTH_CONTROL },
-        layout: {
-            [WIDTH]: [
-                [24, 96],
-                [120, 22],
-            ],
-        },
-        values: { [UNITS]: 'Millimeters', [WIDTH]: '210 mm' },
-    }),
-] as const;
 
 const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }, { readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }]) =>
     InterfaceDescription.make({
@@ -318,6 +265,11 @@ describe('InterfaceMap.observe', () => {
         assert.deepStrictEqual(control?.value, Option.some('<private>'));
     });
 
+    it('stores text as it is where an account states no name and a document is the root folder', () => {
+        const [, map] = InterfaceMap.empty.observe(observation({ documents: ['/'], controls: { [BUTTON]: { ...BUTTON_SHAPE, label: { text: 'Width - Height' } } } }), { username: '', homedir: '' });
+        assert.deepStrictEqual(map.containers[DOCUMENT]?.controls[BUTTON]?.label, Option.some({ text: 'Width - Height' }));
+    });
+
     it('keeps a menu and the submenu it opened across a truncated read', () => {
         const menu = observation({ container: MENU, kind: 'menu', controls: { [RECENT]: RECENT_ITEM, [CLOSE]: { ...CLOSE_ITEM, separated: true }, [CLOSE_ALL]: CLOSE_ALL_ITEM } });
         const submenu = observation({ container: SUBMENU, kind: 'menu', opener: { container: MENU, control: RECENT } });
@@ -373,6 +325,12 @@ describe('InterfaceMap.observe', () => {
 });
 
 describe(InterfaceMap, () => {
+    it('serves what it remembers of an application whose bundle states no build', () => {
+        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).prove({ at: { container: DIALOG, control: UNITS }, from: 'window', outcome: Result.succeed({ proof: 'change', tried: [], popUps: [], disturbed: [] }) });
+        assert.deepStrictEqual(map.coverage.containers, { window: 1, dialog: 1 });
+        assert.deepStrictEqual(map.route({ container: DIALOG, control: UNITS }), Option.some('accessibility'));
+    });
+
     it('serves the label learned from a selected option while the source lists it under another', () => {
         const first = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} });
         const [learned, once] = first.learn(toolbarDescription('Rectangle Tool', [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]));
@@ -426,18 +384,7 @@ describe(InterfaceMap, () => {
     it('remembers where a write started when only the focused route passed', () => {
         const at = { container: DIALOG, control: UNITS };
         const focused = observedMap(newDocument).prove({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
-        const reread = Record.get(focused.containers, DIALOG).pipe(
-            Option.map(Schema.encodeSync(InterfaceMapEntry)),
-            Option.flatMap((entry) =>
-                Option.map(
-                    Record.modify(entry.controls, UNITS, (control) => ({ ...control, route: { failed: [], ...control.route, passed: 'focused' as const } })),
-                    (controls) => ({ ...entry, controls }),
-                ),
-            ),
-            Option.map(Schema.decodeUnknownSync(InterfaceMapEntry)),
-            Option.map((entry) => new InterfaceMap({ application: focused.application, containers: { ...focused.containers, [DIALOG]: entry } })),
-        );
-        assert.deepStrictEqual({ remembered: focused.route(at), stored: Option.map(reread, (map) => map.route(at)) }, { remembered: Option.some('accessibility'), stored: Option.some(Option.none()) });
+        assert.deepStrictEqual(focused.route(at), Option.some('accessibility'));
     });
 
     it('learns no route from a step that proved nothing', () => {
@@ -523,133 +470,4 @@ describe(InterfaceMap, () => {
             Option.some({ ...known, containers: known.containers.toSorted() }),
         );
     });
-});
-
-layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMap storage', (suite) => {
-    suite.effect(
-        'reads back on a second start every container the first start wrote',
-        Effect.fnUntraced(function* () {
-            const opened = yield* storageLayer;
-            const written = yield* InterfaceMap.open(BUNDLE, 'en', OWNER).pipe(
-                Effect.tap(({ observe }) => Effect.forEach(newDocument, observe)),
-                Effect.flatMap(Struct.get('present')),
-                Effect.scoped,
-                Effect.provide(opened),
-            );
-            assert.deepStrictEqual(Record.keys(written.containers).toSorted(), [DIALOG, LAYOUT].toSorted());
-            assert.deepStrictEqual(yield* InterfaceMap.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened))), written);
-        }),
-    );
-
-    suite.effect(
-        'writes a container only when a read changed what it remembers',
-        Effect.fnUntraced(function* () {
-            const opened = yield* storageLayer;
-            const [, dialog] = newDocument;
-            const original = [
-                { locator: DIALOG, last: instant(1) },
-                { locator: LAYOUT, last: instant(0) },
-            ];
-            yield* Effect.gen(function* () {
-                const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
-                yield* Effect.forEach(newDocument, map.observe);
-                assert.deepStrictEqual(yield* storedReads, original);
-                yield* Effect.forEach(newDocument, (read) => map.observe(Struct.assign(read, { at: DateTime.add(read.at, { minutes: 1 }) })));
-                assert.deepStrictEqual(yield* storedReads, original);
-                const { [LAYOUT]: opener } = (yield* map.present).containers;
-                assertDefined(opener);
-                assert.deepStrictEqual(opener.controls[NEW]?.opens, Option.some(DIALOG));
-                yield* map.observe(Struct.assign(dialog, { opened: DateTime.add(dialog.at, { minutes: 2 }), at: DateTime.add(dialog.at, { minutes: 2 }) }));
-                assert.strictEqual((yield* map.present).containers[LAYOUT], opener);
-            }).pipe(Effect.scoped, Effect.provide(opened));
-            assert.deepStrictEqual(yield* storedReads.pipe(Effect.provide(Layer.fresh(opened))), [
-                { locator: DIALOG, last: instant(3) },
-                { locator: LAYOUT, last: instant(0) },
-            ]);
-        }),
-    );
-
-    suite.effect.each([
-        { name: 'a label stored as bare text', corrupt: (sql: SqlClient.SqlClient) => sql`UPDATE containers SET body = replace(body, '"label":{"text":"Apply"}', '"label":"Apply"') WHERE locator = ${DOCUMENT}` },
-        { name: 'a container condition it does not hold', corrupt: (sql: SqlClient.SqlClient) => sql`UPDATE containers SET body = json_set(body, '$.container.scopes[0].atoms[0]', 2) WHERE locator = ${DOCUMENT}` },
-        { name: 'a control condition it does not hold', corrupt: (sql: SqlClient.SqlClient) => sql`UPDATE containers SET body = json_set(body, '$.controls.apply.presence.present[0]', 2) WHERE locator = ${DOCUMENT}` },
-    ])(
-        'drops a stored container with $name until it is read again',
-        Effect.fnUntraced(function* ({ corrupt }) {
-            const opened = yield* storageLayer;
-            const present = [{ _tag: 'documents', held: true }] as const;
-            const absent = [{ _tag: 'documents', held: false }] as const;
-            const read = observation({ conditions: present, controls: { apply: BUTTON_SHAPE } });
-            const missed = observation({ conditions: absent, at: 1, opened: 0 });
-            const neighbor = observation({ container: LAYOUT });
-
-            const written = yield* Effect.gen(function* () {
-                const sql = yield* SqlClient.SqlClient;
-                const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
-                yield* Effect.forEach([read, missed, neighbor], map.observe);
-                yield* corrupt(sql);
-                return yield* map.present;
-            }).pipe(Effect.scoped, Effect.provide(opened));
-
-            const stale = yield* InterfaceMap.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened)));
-            assert.deepStrictEqual(stale, new InterfaceMap({ application: written.application, containers: Record.remove(written.containers, DOCUMENT) }));
-
-            const rewritten = yield* InterfaceMap.open(BUNDLE, 'en', OWNER).pipe(
-                Effect.flatMap(({ observe }) => observe(read)),
-                Effect.andThen(InterfaceMap.read(BUNDLE, 'en')),
-                Effect.scoped,
-                Effect.provide(Layer.fresh(opened)),
-            );
-            assert.deepStrictEqual(rewritten.containers[DOCUMENT]?.controls['apply']?.label, Option.some({ text: 'Apply' }));
-            assert.deepStrictEqual(
-                (yield* TestConsole.logLines).filter((line) => Predicate.isObject(line) && !Error.isError(line)),
-                [{ bundle: BUNDLE, language: 'en', table: 'containers', locator: DOCUMENT }],
-            );
-        }),
-    );
-
-    suite.effect(
-        'holds one map per application and language across its instances',
-        Effect.fnUntraced(function* () {
-            const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-            const decodeInstance = Schema.decodeEffect(Instance.fields.instance);
-            const [firstId, secondId, frenchId, unrelatedId] = yield* Effect.all([decodeInstance('101@1001'), decodeInstance('102@1002'), decodeInstance('103@1003'), decodeInstance('104@1004')]);
-            const first = { instance: firstId, identifier: BUNDLE, language: 'en' };
-            const second = { ...first, instance: secondId };
-            const french = { ...first, instance: frenchId, language: 'fr' };
-            const unrelated = { ...first, instance: unrelatedId, identifier: 'example.synthetic.other' };
-            const observed = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
-            const different = observation({ container: LAYOUT, title: 'Separate language' });
-            const running = yield* SubscriptionRef.make<readonly Instance[]>(
-                [first, second, french, unrelated].map((watched) => Instance.make({ ...watched, url: new URL('file:///Synthetic.app'), state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) })),
-            );
-            const installed = yield* SubscriptionRef.make<typeof Installation.Listing.Type>({ installations: [], unreadable: [] });
-            const delivered = yield* Deferred.make<void>();
-            const observations = Stream.make(AutomationRpcs.Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), AutomationRpcs.Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
-                Stream.onEnd(Deferred.succeed(delivered, undefined)),
-            );
-
-            const maps = InterfaceMap.layer(folder, OWNER).pipe(Layer.provide(Layer.mock(AutomationClient, { running, installed, observations })));
-            yield* Effect.gen(function* () {
-                const store = yield* InterfaceMap.Store;
-                yield* Deferred.await(delivered);
-                const english = (yield* store.read(BUNDLE))['en'];
-                assertDefined(english);
-                assert.deepStrictEqual(Record.keys(english.containers), [DOCUMENT]);
-
-                yield* store.use(first, (map) => map.observe(Struct.assign(observed, { at: DateTime.add(observed.at, { seconds: 10 }) })));
-                const shared = yield* store.use(second, Struct.get('present'));
-                assert.deepStrictEqual(Record.keys(shared.containers), [DOCUMENT]);
-                assert.deepStrictEqual(shared.containers[DOCUMENT]?.container.stats.last, DateTime.makeUnsafe(START + 10_000));
-                assert.deepStrictEqual(yield* store.use(french, Struct.get('present')), InterfaceMap.empty);
-                assert.deepStrictEqual(yield* store.use(unrelated, Struct.get('present')), InterfaceMap.empty);
-
-                yield* store.use(french, (map) => map.observe(different));
-                assert.deepStrictEqual(
-                    Record.map(yield* store.read(BUNDLE), (map) => Record.keys(map.containers)),
-                    { en: [DOCUMENT], fr: [LAYOUT] },
-                );
-            }).pipe(Effect.provide(maps));
-        }),
-    );
 });

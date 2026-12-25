@@ -6,8 +6,8 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
@@ -27,11 +27,11 @@ const rows = 20;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Element.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
+type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof InterfaceElement.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
 
 // --- [INPUTS]
 
-const At = Schema.Union([Element.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
+const At = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
 const ActionTarget = Schema.Union([Action.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from an Accessibility hit test' });
 const Image = Schema.String.check(Schema.isUUID());
 const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the latest image of the selected window when available.' });
@@ -112,24 +112,24 @@ const Strain = Host.Pressure.mapFields(
 const condition = { session: Schema.optionalKey(AutomationRpcs.Session), pressure: Schema.optionalKey(AutomationError.Result(Strain)) };
 const ShownFrame = Capture.Frame.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 
-const Label = Schema.Union([Schema.String, Element.cases.control.fields.label.schema]).pipe(
-    Schema.decodeTo(Schema.toType(Element.cases.control.fields.label.schema), SchemaTransformation.transform({ decode: (given) => (Predicate.isString(given) ? { text: given } : given), encode: (label) => (label.source === undefined ? label.text : label) })),
+const Label = Schema.Union([Schema.String, InterfaceElement.cases.control.fields.label.schema]).pipe(
+    Schema.decodeTo(Schema.toType(InterfaceElement.cases.control.fields.label.schema), SchemaTransformation.transform({ decode: (given) => (Predicate.isString(given) ? { text: given } : given), encode: (label) => (label.source === undefined ? label.text : label) })),
 );
 
 const isInt = Schema.is(Schema.Int);
-const isFrame = Schema.is(Element.Frame);
+const isFrame = Schema.is(InterfaceElement.Frame);
 
-const ShownValue = Schema.Union([Element.Value, Element.AttributeValue]).pipe(
+const ShownValue = Schema.Union([InterfaceElement.Value, InterfaceElement.AttributeValue]).pipe(
     Schema.decodeTo(
-        Element.AttributeValue,
-        SchemaTransformation.transform<typeof Element.AttributeValue.Type, typeof Element.Value.Type | typeof Element.AttributeValue.Type>({
-            decode: Match.type<typeof Element.Value.Type | typeof Element.AttributeValue.Type>().pipe(
-                Match.withReturnType<typeof Element.AttributeValue.Type>(),
+        InterfaceElement.AttributeValue,
+        SchemaTransformation.transform<typeof InterfaceElement.AttributeValue.Type, typeof InterfaceElement.Value.Type | typeof InterfaceElement.AttributeValue.Type>({
+            decode: Match.type<typeof InterfaceElement.Value.Type | typeof InterfaceElement.AttributeValue.Type>().pipe(
+                Match.withReturnType<typeof InterfaceElement.AttributeValue.Type>(),
                 Match.when(Predicate.isBoolean, (value) => ({ _tag: 'bool', value })),
                 Match.when(Predicate.isNumber, (value) => (isInt(value) ? { _tag: 'integer', value } : { _tag: 'real', value })),
                 Match.when(Predicate.isString, (value) => ({ _tag: 'text', value })),
                 Match.when(isFrame, (value) => ({ _tag: 'rect', value })),
-                Match.orElse((value: typeof Element.AttributeValue.Type) => value),
+                Match.orElse((value: typeof InterfaceElement.AttributeValue.Type) => value),
             ),
             encode: (value) => (value._tag === 'bool' || value._tag === 'integer' || value._tag === 'real' || value._tag === 'text' || value._tag === 'rect' ? value.value : value),
         }),
@@ -137,15 +137,15 @@ const ShownValue = Schema.Union([Element.Value, Element.AttributeValue]).pipe(
 );
 const shownChildren = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement)), []);
 const ShownElement: Schema.Codec<ShownElement, Schema.Json> = Schema.Union([
-    Schema.Struct({ ...Struct.omit(Element.cases.container.fields, ['children', ...HIDDEN.container]), _tag: Schema.tagDefaultOmit(Element.cases.container.fields._tag.schema.literal), children: shownChildren }),
-    Schema.Struct({ ...Struct.omit(Element.cases.control.fields, ['children', ...HIDDEN.control]), _tag: Schema.tagDefaultOmit(Element.cases.control.fields._tag.schema.literal), label: Schema.optionalKey(Label), value: Schema.optionalKey(ShownValue), children: shownChildren }),
-    Schema.Struct({ ...Struct.omit(Element.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(Element.cases.option.fields._tag.schema.literal), children: shownChildren }),
+    Schema.Struct({ ...Struct.omit(InterfaceElement.cases.container.fields, ['children', ...HIDDEN.container]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.container.fields._tag.schema.literal), children: shownChildren }),
+    Schema.Struct({ ...Struct.omit(InterfaceElement.cases.control.fields, ['children', ...HIDDEN.control]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.control.fields._tag.schema.literal), label: Schema.optionalKey(Label), value: Schema.optionalKey(ShownValue), children: shownChildren }),
+    Schema.Struct({ ...Struct.omit(InterfaceElement.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.option.fields._tag.schema.literal), children: shownChildren }),
 ]);
 const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
 const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
-const Recalled = Schema.Struct({ ref: Element.Ref, kind: Schema.Union([InterfaceMapEntry.fields.container.fields.kind, InterfaceMapEntry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(Element.Value) });
+const Recalled = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Value) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
 
 // --- [TOOLS]
@@ -227,10 +227,10 @@ const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
     parameters: Schema.Struct({
         in: Schema.optionalKey(At.annotate({ description: `Window for a point hit test. For an interface read, container or control read in full: menu items, ${rows} rows of a collection, text runs, control actions.` })),
-        at: Schema.optionalKey(Element.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
+        at: Schema.optionalKey(InterfaceElement.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
         space: Space,
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
-        kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
+        kind: Schema.optionalKey(InterfaceElement.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
         unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
         from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
@@ -241,12 +241,14 @@ const inspect = Tool.make('inspect', {
     ),
     success: Schema.Struct({
         tree,
-        hit: Schema.optionalKey(InterfaceQuery.Results.mapFields((fields) => ({ ...fields, at: Element.Point, window: Schema.optionalKey(Element.WindowNumber), matches: Schema.Array(fields.matches.value.mapFields(Struct.assign({ actions: AutomationError.Result(Schema.Array(InterfaceQuery.Action)) }))) }))),
+        hit: Schema.optionalKey(
+            InterfaceQuery.Results.mapFields((fields) => ({ ...fields, at: InterfaceElement.Point, window: Schema.optionalKey(InterfaceElement.WindowNumber), matches: Schema.Array(fields.matches.value.mapFields(Struct.assign({ actions: AutomationError.Result(Schema.Array(InterfaceQuery.Action)) }))) })),
+        ),
         items: ShownElement.pipe(Schema.Array, Schema.optionalKey),
         remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Recalled)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
-        next: Schema.optionalKey(Schema.Struct({ in: Element.Ref, from: InterfaceTree.Scope.cases.rows.fields.from })),
+        next: Schema.optionalKey(Schema.Struct({ in: InterfaceElement.Ref, from: InterfaceTree.Scope.cases.rows.fields.from })),
         event: Schema.optionalKey(InstanceEvent.fields.change),
-        unread: omitDefault.optional(Schema.Array(Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) })), []),
+        unread: omitDefault.optional(Schema.Array(Schema.Struct({ ref: InterfaceElement.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) })), []),
         cursorTools: omitDefault.optional(Schema.Array(Schema.String), []),
         ...condition,
     }),
@@ -260,7 +262,7 @@ const Tools = {
     inspect,
     clipboard: Tool.make('clipboard', {
         description: 'Reads the clipboard with the reference a press step takes as to, copying its text',
-        success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: Element.Ref })), ...condition }),
+        success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...condition }),
         failure: Schema.ErrorInstance(),
         dependencies: [ServerHandle],
     }).annotate(Tool.Readonly, true),

@@ -84,7 +84,7 @@ Cli.run(
                     Declarations.make.pipe(
                         Layer.effect(Declarations),
                         Layer.merge(Layer.effect(Applications, Applications.make)),
-                        Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make(ProductRegistry.fromInstallations))),
+                        Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)),
                         Layer.provideMerge([
                             Layer.effect(ProductRegistry, Applications.Registry),
                             Path.Path.pipe(

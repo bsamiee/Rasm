@@ -110,13 +110,13 @@ const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(descr
 
 interface Branch<Tag extends string> {
     readonly _tag: Tag;
-    readonly children: readonly Element[];
+    readonly children: readonly InterfaceElement[];
 }
-type Element = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
+type InterfaceElement = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
 
-const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<Element, Schema.Json> => Element)), []);
-const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, TextRange, Value, WindowNumber });
+const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
+const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, TextRange, Value, WindowNumber });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Element };
+export { InterfaceElement };

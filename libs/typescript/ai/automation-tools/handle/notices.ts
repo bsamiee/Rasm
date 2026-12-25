@@ -1,7 +1,7 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Element } from '@rasm/macos-automation/interface/element';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Data, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -16,7 +16,7 @@ interface Application {
     readonly unresponsive: Option.Option<InstanceEvent['at']>;
 }
 const { change: Change } = InstanceEvent.fields;
-const ContainerKind = Element.cases.container.fields.kind;
+const ContainerKind = InterfaceElement.cases.container.fields.kind;
 const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 
 class Known extends Data.Class<{ readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] }> {
@@ -103,7 +103,7 @@ const notices = Layer.effectDiscard(
                         },
                         prompting: ({ container }) => notify({ key: `${instance}/${container}` }),
                         consenting: () => notify(),
-                        hidden: () => (isTarget && !targets.some(({ holds }) => holds.some((each) => each._tag === 'Launching' && each.instance === instance)) ? notify() : Option.none()),
+                        hidden: () => (isTarget && !targets.some(({ holds }) => holds.some((each) => each._tag === 'launching' && each.instance === instance)) ? notify() : Option.none()),
                         status: ({ status }) => (isStalled === (status._tag === 'unresponsive') ? Option.none() : notify({ key: instance })),
                         announced: () => (isTarget ? notify() : Option.none()),
                         reported: whenStalled,

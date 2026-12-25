@@ -39,7 +39,7 @@ describe(AutomationError, () => {
 
     it.each([
         { name: 'an automation error', error: AutomationError.of({ _tag: 'absent' }, 'window', { cause: deep }), json: { ...ABSENT_JSON, cause: written } },
-        { name: 'a native error', error: AutomationError.normalize(new TypeError('top', { cause: deep })), json: { name: 'TypeError', message: 'top', cause: written } },
+        { name: 'a native error', error: AutomationError.classify(new TypeError('top', { cause: deep })), json: { name: 'TypeError', message: 'top', cause: written } },
     ])('writes two causes beneath $name', ({ error, json }) => {
         const encoded = Schema.encodeSync(THROWN_JSON)(error);
         assert.deepStrictEqual<unknown>(encoded, json);
@@ -59,9 +59,9 @@ describe(AutomationError, () => {
         assert.deepStrictEqual<unknown>(Schema.encodeSync(STATED_JSON)(AutomationError.of({ _tag: 'absent' }, 'window', { cause: undefined })), ABSENT_JSON);
     });
 
-    it('normalizes an automation error to itself', () => {
+    it('classifies an automation error as itself', () => {
         const error = AutomationError.of({ _tag: 'absent' }, 'window');
-        assert.strictEqual(AutomationError.normalize(error), error);
+        assert.strictEqual(AutomationError.classify(error), error);
     });
 
     it('reads a search error as a search error', () => {

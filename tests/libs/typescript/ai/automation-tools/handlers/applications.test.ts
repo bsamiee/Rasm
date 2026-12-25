@@ -46,7 +46,10 @@ it.effect('reopens an application when open is given the instance id of a proces
         const gone = Instance.fields.instance.make('321@654');
         const relaunched = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('777@888') }));
         const held = { bundle: installation.url.href, instance: gone };
-        const restored = { handle: '019b76da-a800-7000-8000-000000000456', body: ServerHandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) };
+        const restored = {
+            handle: '019b76da-a800-7000-8000-000000000456',
+            body: ServerHandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [[gone, installation.url.href]], departed: [], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }),
+        };
         const publish = yield* Deferred.make<SubscriptionRef.SubscriptionRef<readonly Instance[]>>();
         const { run, running, states } = yield* open({
             restored,

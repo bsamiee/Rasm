@@ -39,7 +39,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     static readonly of = (reason: AutomationError['reason'], subject: string, { values = [], ...rest }: Partial<Pick<AutomationError, 'values' | 'recoverySuggestion' | 'cause'>> = {}): AutomationError =>
         AutomationError.make({ reason, values, message: [subject, String.noCase(reason._tag === 'reported' ? reason.code : reason._tag), values.join(', ')].filter(String.isNonEmpty).join(' '), ...rest });
 
-    static readonly normalize = (thrown: unknown, causes: number = CAUSES): AutomationError | SearchError =>
+    static readonly classify = (thrown: unknown, causes: number = CAUSES): AutomationError | SearchError =>
         isThrown(thrown)
             ? thrown
             : AutomationError.make({
@@ -49,10 +49,12 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
                             domain: textOf(thrown.name),
                             message: textOf(thrown.message),
                             ...('recoverySuggestion' in thrown && Predicate.isString(thrown.recoverySuggestion) && { recoverySuggestion: thrown.recoverySuggestion }),
-                            ...(thrown.cause !== undefined && causes > 0 && { cause: AutomationError.normalize(thrown.cause, causes - 1) }),
+                            ...(thrown.cause !== undefined && causes > 0 && { cause: AutomationError.classify(thrown.cause, causes - 1) }),
                         }
                       : { domain: 'Defect', message: textOf(thrown) }),
               });
+
+    static readonly toResult = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.mapError(AutomationError.classify), Effect.result);
 
     static readonly refuses =
         (...tags: readonly AutomationError['reason']['_tag'][]) =>
@@ -70,7 +72,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
                     ...(reason._tag === 'foreign' ? { name: domain } : { _tag: domain, reason: reason._tag === 'reported' ? reason.code : reason._tag, values }),
                     message,
                     ...(recoverySuggestion !== undefined && { recoverySuggestion }),
-                    ...(cause !== undefined && { cause: AutomationError.normalize(cause, CAUSES - 1) }),
+                    ...(cause !== undefined && { cause: AutomationError.classify(cause, CAUSES - 1) }),
                 }),
             }),
         ),

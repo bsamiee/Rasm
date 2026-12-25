@@ -3,8 +3,9 @@ import type { Installation } from '@rasm/macos-automation/application/installati
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import { InterfaceMapStore } from '@rasm/macos-automation/interface/map-store.node';
+import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server, ServerHandle } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
@@ -30,7 +31,7 @@ const LatestOpen = Context.Reference<{ readonly call: number }>('@rasm/automatio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isWindow = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
+const isWindow = Schema.is(InterfaceElement.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
 const isPresenting = (state: Instance['state']) => Instance.windows(state).some(({ onScreen, presented, minimized, prompting, kind, title }) => onScreen && presented && !minimized && (prompting || (kind === undefined ? Boolean(title?.trim()) : isWindow(kind))));
 const targetOf = ({ held }: TargetState, rows: readonly Instance[]) =>
     held.pipe(
@@ -69,13 +70,13 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     const running = Array.findFirst(yield* SubscriptionRef.get(server.running), (each) => isPlain && each.instance === application && Instance.isAlive(each));
     const opened = yield* Option.match(running, {
         onSome: ({ instance }) => Effect.succeed({ instance, created: false, replacedOnDisk: false, failed: [], opened: Option.none<Schema.Json>() }),
-        onNone: () => server.launch({ url: row.url, documents, ...starting }, ({ instance }) => Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' }))),
+        onNone: () => server.launch({ url: row.url, documents, ...starting }, ({ instance }) => Effect.andThen(Target.hold([Target.Hold.cases.launching.make({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' }))),
     });
     yield* stillLatest;
-    const activation = yield* activate ? server.activate({ instance: opened.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.asSome) : Effect.succeedNone;
+    const activation = yield* activate ? server.activate({ instance: opened.instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone;
     const live = yield* claim(opened.instance);
     const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
-    const read = yield* new ApplicationInterface({ row, live }).read().pipe(Effect.mapError(AutomationError.normalize), Effect.result);
+    const read = yield* new ApplicationInterface({ row, live }).read().pipe(AutomationError.toResult);
     const drivers = Array.countBy(Option.toArray(targets).flat(), (each) => each.targets(live.instance));
     return {
         target: live.instance,
@@ -99,12 +100,10 @@ const close = Effect.fnUntraced(function* ({ application, wait = Duration.infini
             onSome: ({ name }) => AutomationError.of({ _tag: 'notOpen' }, name, { values: Array.match(foreign, { onEmpty: () => ['not running'], onNonEmpty: ([{ url }]) => [`runs from ${url.href}, not opened by you`] }) }),
         }),
     );
-    yield* Target.hold(closing.map(({ instance }) => Target.Hold.Quitting({ instance })));
-    const outcomes = yield* Effect.forEach(
-        closing,
-        ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(wait)}`)) }), Effect.mapError(AutomationError.normalize), Effect.result),
-        { concurrency: 'unbounded' },
-    );
+    yield* Target.hold(closing.map(({ instance }) => Target.Hold.cases.quitting.make({ instance })));
+    const outcomes = yield* Effect.forEach(closing, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(wait)}`)) }), AutomationError.toResult), {
+        concurrency: 'unbounded',
+    });
     const exited = Array.zipWith(closing, outcomes, ({ instance }, outcome) => (Option.exists(Result.getSuccess(outcome), Predicate.not(Instance.isAlive)) ? [instance] : [])).flat();
     const listed = yield* SubscriptionRef.changes(server.running).pipe(
         Stream.filter((rows) => !exited.some((instance) => Record.has(Instance.running(rows), instance))),
@@ -117,10 +116,10 @@ const close = Effect.fnUntraced(function* ({ application, wait = Duration.infini
 // --- [LISTING]
 
 const describe = Effect.fnUntraced(function* (application: string) {
-    const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ServerHandle, Target.find(application)]);
+    const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMapStore, ServerHandle, Target.find(application)]);
     const [dictionary, mapped, instances, target] = yield* Effect.all([
-        Option.isNone(row.drivenBy) ? server.dictionary({ url: row.url }).pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.asSome) : Effect.succeedNone,
-        maps.read(row.identifier).pipe(Effect.mapError(AutomationError.normalize), Effect.result),
+        Option.isNone(row.drivenBy) ? server.dictionary({ url: row.url }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone,
+        maps.read(row.identifier).pipe(AutomationError.toResult),
         SubscriptionRef.get(server.running),
         handle.get(Target),
     ]);

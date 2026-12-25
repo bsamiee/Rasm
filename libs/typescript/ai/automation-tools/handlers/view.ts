@@ -91,7 +91,7 @@ const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space,
             return Array.isReadonlyArrayNonEmpty(numbers) ? [{ each, source: Source.cases.windows.make({ numbers }) }] : [];
         });
         const open = yield* Effect.fromOption(Option.liftPredicate(showing, Array.isReadonlyArrayNonEmpty), () => AutomationError.of({ _tag: 'notOpen' }, named));
-        yield* Target.hold(open.map(({ each: { instance } }) => Target.Hold.Using({ instance })));
+        yield* Target.hold(open.map(({ each: { instance } }) => Target.Hold.cases.using.make({ instance })));
         return yield* Effect.forEach(open, ({ each, source }, index) => capture(each, source, index), { concurrency: 'unbounded' });
     });
     const object = Effect.gen(function* () {

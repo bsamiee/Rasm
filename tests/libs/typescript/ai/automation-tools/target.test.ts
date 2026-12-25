@@ -21,8 +21,16 @@ const decodeUnwatched = Schema.decodeUnknownEffect(Schema.Struct({ notices: Sche
 
 const { installation, instance, open, window } = SyntheticApplication;
 const unwatched = Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: instance.state, listeningPorts: Result.succeed([]) });
-const held = { bundle: installation.url.href, instance: instance.instance };
-const restored = { handle: '019b76da-a800-7000-8000-000000000777', body: ServerHandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [instance.instance] } }, dropped: 0, notices: [], calls: 1, running: [] }) };
+const restored = {
+    handle: '019b76da-a800-7000-8000-000000000777',
+    body: ServerHandleStore.Record.make({
+        state: { [Target.key]: { held: { bundle: installation.url.href, instance: instance.instance }, named: installation.url.href, attached: [installation.url.href], seen: [[instance.instance, installation.url.href]], departed: [], opened: [instance.instance] } },
+        dropped: 0,
+        notices: [],
+        calls: 1,
+        running: [],
+    }),
+};
 const application = (name: string, stated: Partial<typeof installation> = {}) =>
     ApplicationCatalog.Application.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, product: name, channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular', ...stated });
 const runs = ({ identifier, name, url }: typeof installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
@@ -83,8 +91,8 @@ it.effect('releases a scoped Using hold without discarding the attached target',
     Effect.gen(function* () {
         const { run } = yield* open();
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Target.hold([Target.Hold.Using({ instance: instance.instance })]).pipe(Effect.andThen(state), Effect.scoped));
-        assert.deepStrictEqual(value.holds, [Target.Hold.Using({ instance: instance.instance })]);
+        const { value } = yield* run(Target.hold([Target.Hold.cases.using.make({ instance: instance.instance })]).pipe(Effect.andThen(state), Effect.scoped));
+        assert.deepStrictEqual(value.holds, [Target.Hold.cases.using.make({ instance: instance.instance })]);
         const after = yield* run(state);
         assert.deepStrictEqual(after.value.holds, []);
         assert.deepStrictEqual(after.value.holding, HashSet.make(instance.instance));
@@ -98,7 +106,7 @@ it.effect.each([
     Effect.gen(function* () {
         const { run, running } = yield* open();
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Target.hold([Target.Hold.Quitting({ instance: instance.instance })]).pipe(Effect.andThen(SubscriptionRef.set<readonly Instance[]>(running, listed)), Effect.scoped, Effect.andThen(state)));
+        const { value } = yield* run(Target.hold([Target.Hold.cases.quitting.make({ instance: instance.instance })]).pipe(Effect.andThen(SubscriptionRef.set<readonly Instance[]>(running, listed)), Effect.scoped, Effect.andThen(state)));
         assert.strictEqual(value.quitting(instance.instance), kept);
     }),
 );
@@ -181,10 +189,13 @@ it.effect('clears a restored target whose process is gone, and reports it gone',
         const gone = Instance.fields.instance.make('321@654');
         const ended = { bundle: installation.url.href, instance: gone };
         const { run, states } = yield* open({
-            restored: { handle: '019b76da-a800-7000-8000-000000000123', body: ServerHandleStore.Record.make({ state: { [Target.key]: { held: ended, named: installation.url.href, attached: [installation.url.href], seen: [ended], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) },
+            restored: {
+                handle: '019b76da-a800-7000-8000-000000000123',
+                body: ServerHandleStore.Record.make({ state: { [Target.key]: { held: ended, named: installation.url.href, attached: [installation.url.href], seen: [[gone, installation.url.href]], departed: [], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }),
+            },
         });
         yield* states(Target).pipe(
-            Stream.filter((targets) => targets.some(({ held: target, opened }) => Option.isNone(target) && !HashSet.has(opened, gone))),
+            Stream.filter((targets) => targets.some(({ held, opened }) => Option.isNone(held) && !HashSet.has(opened, gone))),
             Stream.runHead,
         );
         const { value, result } = yield* run(state);

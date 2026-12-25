@@ -7,7 +7,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server, ServerHandle } from '@rasm/mcp/server';
-import { Array, Context, Effect, Equal, Equivalence, Function, HashMap, HashSet, Layer, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Layer, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { AutomationToolsError } from '#/errors';
 import { ApplicationInterface } from '#/handle/application-interface';
 import { TargetState } from '#/handle/target-state';
@@ -16,7 +16,6 @@ import { TargetWatches } from '#/handle/target-watches';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Application = typeof ApplicationCatalog.Application.Type;
-type Hold = TargetState['holds'][number];
 
 const { Hold } = TargetState;
 
@@ -47,26 +46,24 @@ const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given
 
 // --- [ENDS]
 
-const interruptions =
-    (application: string) =>
-    <E, R>(found: Stream.Stream<Option.Option<Instance>, E, R>) =>
-        found.pipe(
-            Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ state }) => isInterrupting(state) })),
-            Stream.mapEffect((standing) => Effect.orDie(encodeEnd({ application, ...Option.match(standing, { onNone: () => ({}), onSome: Struct.pick(['state']) }) }))),
-        );
-const prompts = ({ changes, running }: AutomationClient['Service'], application: string, instance: Instance['instance']) =>
+const endOf =
+    (application: string, stated: Partial<Pick<Extract<InstanceEvent['change'], { readonly _tag: 'prompting' }>, 'container'>> = {}) =>
+    (standing: Option.Option<Instance>) =>
+        Effect.orDie(encodeEnd({ application, ...stated, ...standing.pipe(Option.map(Struct.pick(['state'])), Option.getOrUndefined) }));
+const interruptions = <E, R>(application: string, standings: Stream.Stream<Option.Option<Instance>, E, R>) => standings.pipe(Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ state }) => isInterrupting(state) })), Stream.mapEffect(endOf(application)));
+const interrupted = ({ changes, running }: AutomationClient['Service'], application: string, instance: Instance['instance'], standings = Instance.changes(running, instance)) =>
     changes.pipe(
         Stream.filterMap((event) => (event.instance === instance && event.change._tag === 'prompting' ? Result.succeed(event.change.container) : Result.failVoid)),
         Stream.mapEffect((container) =>
             SubscriptionRef.get(running).pipe(
-                Effect.flatMap((rows) => encodeEnd({ application, container, ...Record.get(Instance.byInstance(rows), instance).pipe(Option.map(Struct.pick(['state'])), Option.getOrUndefined) })),
-                Effect.orDie,
+                Effect.map((rows) => Record.get(Instance.byInstance(rows), instance)),
+                Effect.flatMap(endOf(application, { container })),
             ),
         ),
+        Stream.merge(interruptions(application, standings)),
     );
-const blocking = (application: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), interruptions(application)));
 
-const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
+const hold = Effect.fnUntraced(function* (taken: readonly (typeof Hold.Type)[]) {
     const [server, { returnEarly }] = yield* Effect.all([AutomationClient, ToolCall]);
     const { running } = server;
     const rows = Instance.byInstance(yield* SubscriptionRef.get(running));
@@ -74,19 +71,18 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
         change((target) => target.with({ holds: [...target.holds, ...taken] })),
         Effect.fnUntraced(function* () {
             const live = Instance.running(yield* SubscriptionRef.get(running));
-            const released = taken.filter((each) => each._tag !== 'Quitting' || Record.has(live, each.instance));
-            yield* change((target) => target.with({ holds: Array.differenceWith(Equivalence.strictEqual<Hold>())(target.holds, released) }));
+            const released = taken.filter((each) => each._tag !== 'quitting' || Record.has(live, each.instance));
+            yield* change((target) => target.release(released));
         }),
     );
-    const track = (instance: Instance['instance'], application: string, isQuitting: boolean) =>
-        SubscriptionRef.changes(running).pipe(
-            Stream.map((listed) => Record.get(Instance.byInstance(listed), instance)),
-            Stream.dropWhile(Option.isNone),
-            Stream.takeWhile((found) => !isQuitting || Option.exists(found, Instance.isAlive)),
-            interruptions(application),
-            Stream.merge(prompts(server, application, instance)),
-        );
-    const early = taken.flatMap(Hold.$match({ Using: Array.empty<ReturnType<typeof track>>, Launching: ({ instance, name }) => [track(instance, name, false)], Quitting: ({ instance }) => Option.toArray(Record.get(rows, instance)).map(({ name, identifier }) => track(instance, name ?? identifier, true)) }));
+    const listed = (instance: Instance['instance']) => Stream.dropWhile(Instance.changes(running, instance), Option.isNone);
+    const early = taken.flatMap(
+        Hold.match({
+            using: Array.empty<ReturnType<typeof interrupted>>,
+            launching: ({ instance, name }) => [interrupted(server, name, instance, listed(instance))],
+            quitting: ({ instance }) => Option.toArray(Record.get(rows, instance)).map(({ name, identifier }) => interrupted(server, name ?? identifier, instance, Stream.takeWhile(listed(instance), Option.exists(Instance.isAlive)))),
+        }),
+    );
     yield* Array.isReadonlyArrayNonEmpty(early) ? returnEarly(Stream.mergeAll(early, { concurrency: 'unbounded' })) : Effect.void;
 });
 
@@ -95,7 +91,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
 const Target = Object.assign(TargetState.Handle, {
     Hold,
     hold,
-    blocking,
+    blocking: (application: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => interruptions(application, Stream.map(SubscriptionRef.changes(running), find))),
     find: attach(Struct.get('find')),
     resolve: attach(Struct.get('resolve')),
     layer: Layer.effect(TargetWatches, TargetWatches.make).pipe(
@@ -103,37 +99,27 @@ const Target = Object.assign(TargetState.Handle, {
             Layer.effectDiscard(
                 Effect.gen(function* () {
                     const [{ running }, catalog, served] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server]);
-                    yield* served.persist(TargetState.Handle.key, TargetState.Handle, TargetState.Stored);
-                    const [restored, rows, bundles] = yield* Effect.all([Stream.runHead(served.states(TargetState.Handle)), SubscriptionRef.get(running), catalog.byBundle]);
-                    const alive = Instance.running(rows);
-                    const gone = Option.getOrElse(restored, Array.empty<TargetState>)
-                        .flatMap(({ known }) => HashMap.toEntries(known))
-                        .filter(([instance]) => !Record.has(alive, instance));
-                    yield* served.events({
-                        stream: Stream.make(new Set(gone.map(([instance]) => instance))),
-                        route: (left, state) => {
-                            const target = Context.get(state, TargetState.Handle);
-                            const lost = HashMap.toEntries(target.known).filter(([instance]) => left.has(instance));
-                            const events = lost.map(([instance, bundle]) => ({ application: Option.match(Record.get(bundles, bundle), { onNone: () => bundle, onSome: Struct.get('name') }), instance, change: { _tag: 'gone' } }));
-                            return Array.isReadonlyArrayEmpty(events) ? Option.none() : Option.some({ notice: { event: events }, state: Context.add(state, TargetState.Handle, target.without(lost.map(([instance]) => instance))) });
-                        },
-                    });
+                    yield* served.persist(TargetState.Handle.key, TargetState.Handle, TargetState);
+                    const bundles = yield* catalog.byBundle;
                     yield* served.events({
                         stream: SubscriptionRef.changes(running).pipe(
+                            Stream.map(Instance.running),
                             Stream.mapAccum(
-                                () => ({ previous: alive, isFirst: true }),
-                                ({ previous, isFirst }, listed) => {
-                                    const current = Instance.running(listed);
-                                    const appeared = Record.values(current).filter(({ instance }) => isFirst || !Record.has(previous, instance));
-                                    const disappeared = Record.values(previous).flatMap(({ instance }) => (Record.has(current, instance) ? [] : [instance]));
-                                    return [{ previous: current, isFirst: false }, appeared.length + disappeared.length === 0 ? [] : [{ appeared, disappeared }]] as const;
+                                () => Option.none<ReturnType<typeof Instance.running>>(),
+                                (previous, current) => {
+                                    const before = Option.getOrElse(previous, Record.empty<Instance['instance'], Instance>);
+                                    const appeared = Record.values(current).filter(({ instance }) => !Record.has(before, instance));
+                                    const disappeared = Record.values(before).flatMap(({ instance }) => (Record.has(current, instance) ? [] : [instance]));
+                                    return [Option.some(current), Option.isSome(previous) && appeared.length + disappeared.length === 0 ? [] : [{ current, appeared, disappeared, isFirst: Option.isNone(previous) }]] as const;
                                 },
                             ),
                         ),
-                        route: (listed, state) => {
+                        route: ({ current, appeared, disappeared, isFirst }, state) => {
                             const target = Context.get(state, TargetState.Handle);
-                            const next = target.listed(listed);
-                            return Equal.equals(next, target) ? Option.none() : Option.some({ state: Context.add(state, TargetState.Handle, next) });
+                            const lost = isFirst ? HashMap.toEntries(target.known).filter(([instance]) => !Record.has(current, instance)) : [];
+                            const next = target.without(lost.map(([instance]) => instance)).listed({ appeared, disappeared });
+                            const events = lost.map(([instance, bundle]) => ({ application: Option.match(Record.get(bundles, bundle), { onNone: () => bundle, onSome: Struct.get('name') }), instance, change: { _tag: 'gone' } }));
+                            return Equal.equals(next, target) ? Option.none() : Option.some({ state: Context.add(state, TargetState.Handle, next), ...(Array.isReadonlyArrayNonEmpty(events) && { notice: { event: events } }) });
                         },
                     });
                 }),
@@ -160,7 +146,7 @@ const Target = Object.assign(TargetState.Handle, {
             }),
         );
         const live = isWatched(seen) ? seen : { ...(yield* watches.reply(seen.instance)), state: seen.state };
-        yield* hold([Hold.Using({ instance: live.instance })]);
+        yield* hold([Hold.cases.using.make({ instance: live.instance })]);
         return new ApplicationInterface({ row, live });
     }),
     set: Effect.fnUntraced(function* ({ row, instance }: { readonly row: Application; readonly instance: Instance['instance'] }) {
@@ -172,21 +158,14 @@ const Target = Object.assign(TargetState.Handle, {
     }),
     ends: Effect.gen(function* () {
         const [server, { held }, bundles] = yield* Effect.all([AutomationClient, ServerHandle.use((handle) => handle.get(TargetState.Handle)), ApplicationCatalog.use(Struct.get('byBundle'))]);
-        const named = Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance })));
-        return yield* Option.match(named, {
-            onNone: () => Effect.succeed(Stream.never),
-            onSome: ({ name, instance }) =>
-                Effect.map(
-                    blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)),
-                    Stream.merge(prompts(server, name, instance)),
-                ),
-        });
+        const named = Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => interrupted(server, name, instance)));
+        return Option.getOrElse(named, () => Stream.never);
     }),
     condition: Effect.fnUntraced(function* (instances: readonly Instance['instance'][], isTroubled: boolean = false) {
         const [{ session, running }, { pressure }] = yield* Effect.all([AutomationClient, Host]);
         const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
         const isStrained = isTroubled || instances.some((instance) => Option.exists(Record.get(listed, instance), ({ state }) => state._tag !== 'running' || state.status._tag !== 'responding'));
-        const [screen, strain] = yield* Effect.all([session, isStrained ? pressure.pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.asSome) : Effect.succeedNone]);
+        const [screen, strain] = yield* Effect.all([session, isStrained ? pressure.pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone]);
         return { ...screen.pipe(Option.filter(Predicate.not(Equal.equals(AutomationRpcs.Session.make({})))), Option.bindTo('session'), Option.getOrUndefined), ...strain.pipe(Option.bindTo('pressure'), Option.getOrUndefined) };
     }),
 });

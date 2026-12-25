@@ -2,7 +2,7 @@ import { Duration, Effect, Number, Predicate, Schema, SchemaTransformation, Stru
 import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
-import { Element } from '#/interface/element';
+import { InterfaceElement } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
 import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
@@ -70,15 +70,15 @@ const gesture = <Position extends Schema.Top>(position: Position) =>
 
 const RouteKind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
 const from = Schema.optionalKey(RouteKind.pick(['accessibility', 'window', 'focused']));
-const Target = Schema.Union([Element.Ref, InterfaceQuery.Reference]);
+const Target = Schema.Union([InterfaceElement.Ref, InterfaceQuery.Reference]);
 const Step = Schema.Union([
     Schema.TaggedStruct('key', { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...timing, from }).check(
         ...paced,
         Schema.makeFilter(({ key, text }: Pressed) => (key === undefined) !== (text === undefined), { expected: 'key or text' }),
         Schema.makeFilter(({ text, modifiers: held = [], hold = Duration.zero, edge }: Pressed) => text === undefined || isCharacter(text) || (Duration.isZero(hold) && edge === undefined && !held.some(isCommanding)), { expected: 'multi-character text without hold, edge, command, or control' }),
     ),
-    gesture(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
-    Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Element.Value), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from }).check(
+    gesture(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
+    Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(InterfaceElement.Value), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(
         Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' }),
     ),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: Span }),
@@ -86,27 +86,27 @@ const Step = Schema.Union([
 
 // --- [OUTCOMES]
 
-const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber } });
+const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: InterfaceElement.WindowNumber }, focused: { number: InterfaceElement.WindowNumber } });
 const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
         description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
     }),
-    frame: Schema.optionalKey(Element.Frame),
+    frame: Schema.optionalKey(InterfaceElement.Frame),
     route: Schema.optionalKey(Route),
     inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean }).annotate({ description: 'Posted event count and receipt from the target process, independent of the observed result.' })),
     tried: omitDefault(Schema.Array(Schema.Struct({ route: RouteKind, failure: AutomationError.Json })), []),
     activation: Schema.optionalKey(Instance.ActivationState),
-    popUps: omitDefault(Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })), []),
+    popUps: omitDefault(Schema.Array(Schema.Struct({ window: InterfaceElement.WindowNumber, closed: Schema.Boolean })), []),
     scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
-    resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
+    resolved: Schema.optionalKey(Schema.Struct({ ref: InterfaceElement.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
     evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Schema.Int), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
-    openedContainer: Schema.optionalKey(Element.Ref),
+    openedContainer: Schema.optionalKey(InterfaceElement.Ref),
     restored: Schema.optionalKey(AutomationError.Json),
     blockedBy: Schema.optionalKey(Schema.Natural),
     disturbed: omitDefault(Schema.Array(Schema.Struct({ invariant: Schema.Literals(['pointer', 'front', 'keyFocus', 'keyWindow', 'windowOrder', 'windowFrame']), repaired: Schema.Boolean })), []),
 });
 const Pasteboard = Schema.Struct({
-    locator: Element.Locator,
+    locator: InterfaceElement.Locator,
     types: Schema.Array(Schema.String),
     accessBehavior: Schema.Union([Schema.Literals(['default', 'ask', 'alwaysAllow', 'alwaysDeny']), Schema.Int]),
     detectedPatterns: omitDefault(Schema.Array(Schema.String), []),
