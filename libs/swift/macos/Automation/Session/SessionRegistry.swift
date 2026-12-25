@@ -85,20 +85,6 @@ public actor SessionRegistry {
         case bundleIdentifier(String)
     }
 
-    public final class Attachment: Sendable {
-        public let session: ApplicationSession
-        private let finish: @Sendable () async -> Void
-
-        fileprivate init(session: ApplicationSession, finish: @escaping @Sendable () async -> Void) { (self.session, self.finish) = (session, finish) }
-
-        deinit {
-            let finish = finish
-            Task { await finish() }
-        }
-
-        public func release() async { await finish() }
-    }
-
     private struct HeldSession: Sendable {
         let session: ApplicationSession
         let ready = Broadcast<Void>()
@@ -361,7 +347,7 @@ public actor SessionRegistry {
 
     // --- [SESSIONS]
 
-    public nonisolated func attach(_ target: Target) async throws(AutomationError) -> Attachment {
+    public nonisolated func withSession<Value>(for target: Target, _ body: (ApplicationSession) async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let app: RunningApplication =
             switch target {
             case .instance(let identity): try instance(identity.process, matching: { NSPredicate(value: true) })
@@ -374,7 +360,9 @@ public actor SessionRegistry {
             }
         let id = UUID()
         let session = try await admissions.withLock(for: app.process) { () async throws(AutomationError) in try await self.attached(to: app, owner: id) }
-        return Attachment(session: session) { [weak self] in await self?.detach(app.process, owner: id, matching: session) }
+        let value = await Result { () async throws(AutomationError) in try await body(session) }
+        await withTaskCancellationShield { await detach(app.process, owner: id, matching: session) }
+        return try value.get()
     }
 
     private nonisolated func matchingBundle(_ identifier: String) throws(AutomationError) -> RunningApplication? {
