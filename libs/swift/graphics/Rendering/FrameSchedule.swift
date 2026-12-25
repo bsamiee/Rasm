@@ -60,7 +60,7 @@ final class FrameSchedule: Sendable {
         var frames: Deque<Frame> = []
         var last: GPUCommitMetrics.ID = 0
         var completed: GPUCommitMetrics.ID = 0
-        var deadline: CommandDeadline<GPUCommitMetrics.ID>
+        var deadline: QueueDeadline<GPUCommitMetrics.ID>
         var isWatched = false
         var overdue: RenderingError?
         var fault: Fault?
@@ -116,7 +116,7 @@ final class FrameSchedule: Sendable {
 
     init(depth: Int, limit: Duration, access: GPUAccess) {
         self.access = access
-        state = Mutex(State(free: Deque(0..<depth), deadline: CommandDeadline(limit: limit)))
+        state = Mutex(State(free: Deque(0..<depth), deadline: QueueDeadline(limit: limit)))
     }
 
     var inFlightCount: Int { state.withLock { $0.frames.count } }
@@ -185,7 +185,7 @@ final class FrameSchedule: Sendable {
             try held.check()
             held.last += 1
             let id = held.last
-            held.deadline.committed(id, at: now)
+            held.deadline.added(id, at: now)
             let settle: @Sendable (Result<Feedback, RenderingError>) -> Void = { outcome in
                 answer(id, outcome)
                 signal()
