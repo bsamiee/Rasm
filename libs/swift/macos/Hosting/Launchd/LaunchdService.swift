@@ -74,13 +74,6 @@ public struct LaunchdService: Sendable {
 
     public var status: SMAppService.Status { kind.service.status }
 
-    var boundedExitTimeout: Duration? {
-        switch declaration?.plist.exitTimeOut {
-        case .bounded(let duration): duration
-        case .systemDefined, .infinite, nil: nil
-        }
-    }
-
     @MainActor public func statuses(whenActivating application: NSApplication = .shared) -> some AsyncSequence<SMAppService.Status, Never> {
         let (stream, updates) = AsyncStream.makeStream(of: SMAppService.Status.self, bufferingPolicy: .bufferingNewest(1))
         let center = NotificationCenter.default
