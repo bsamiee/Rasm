@@ -131,14 +131,14 @@ it.effect(
 );
 
 it.effect(
-    'reads a failed template again, then serves the first good one from its cache alone',
+    'reads a failed template again, then serves the first good one from its cache, or each new one where caching is off',
     Effect.fnUntraced(function* () {
-        const revisions = [undefined, 'first', 'second'].values();
+        const revisions = [undefined, 'first', 'second', 'third'].values();
         const read = (path: string) => Effect.suspend(() => UndefinedOr.match(revisions.next().value, { onUndefined: () => HostingError.of({ _tag: 'Unavailable', status: 503 }, path), onDefined: (revision) => Effect.succeed(SHELL.replace('</body>', `${revision} revision</body>`)) }));
         const [cached, uncached] = yield* Effect.all([HtmlRenderer.make(read), HtmlRenderer.make(read, { cache: false })]);
-        const shown = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
+        const shown = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second|third) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
         assert.deepStrictEqual((yield* Effect.flip(cached.template('/plans/'))).reason, { _tag: 'Unavailable', status: 503 });
-        assert.deepStrictEqual(yield* Effect.all([shown(cached), shown(cached), shown(uncached)]), ['first revision', 'first revision', 'second revision']);
+        assert.deepStrictEqual(yield* Effect.all([shown(cached), shown(cached), shown(uncached), shown(uncached)]), ['first revision', 'first revision', 'second revision', 'third revision']);
     }),
 );
 

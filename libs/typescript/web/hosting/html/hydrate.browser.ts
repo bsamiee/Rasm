@@ -16,8 +16,8 @@ const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EPro
         Predicate.isString(container) ? Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), HostingError.from({ _tag: 'Missing' }, container))) : Effect.succeed(container),
         Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), HostingError.from({ _tag: 'Missing' }, stateNode))).pipe(Effect.flatMap(Function.flow(decodeState, Effect.mapError(HostingError.from({ _tag: 'Invalid' }, stateNode))))),
     ]);
-    const resolved: Component.PropsInput<Props, EP | Schema.SchemaError, RP> = props ?? HtmlHydrate.decodeProps(component, state);
-    return yield* HtmlHydrate.hydrateEffect(component, resolved, root, state, mount);
+    const rootProps: Component.PropsInput<Props, EP | Schema.SchemaError, RP> = props ?? HtmlHydrate.decodeProps(component, state);
+    return yield* HtmlHydrate.hydrateEffect(component, rootProps, root, state, mount);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

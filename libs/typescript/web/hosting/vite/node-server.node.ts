@@ -70,8 +70,8 @@ const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly
                 build: { write },
                 environments: { client, [App.bundle.environment]: server },
             } = config;
-            const stages = error === undefined && write && name === (this.meta.watchMode ? 'client' : App.bundle.environment);
-            return stages && client !== undefined && server !== undefined && existsSync(resolve(root, client.build.outDir)) ? stageAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir, App.bundle.assets)).pipe(Effect.asVoid, Effect.runPromise) : undefined;
+            const shouldStage = error === undefined && write && name === (this.meta.watchMode ? 'client' : App.bundle.environment);
+            return shouldStage && client !== undefined && server !== undefined && existsSync(resolve(root, client.build.outDir)) ? stageAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir, App.bundle.assets)).pipe(Effect.asVoid, Effect.runPromise) : undefined;
         },
     },
     buildApp: {

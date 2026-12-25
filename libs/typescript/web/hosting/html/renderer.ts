@@ -38,7 +38,7 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
             headers,
             cookies,
             cacheTags = [],
-            ...stated
+            ...overrides
         }: PageOptions &
             Pick<NonNullable<Parameters<typeof HtmlServer.renderToHtml>[2]>, 'key' | 'static' | 'includeProps'> & {
                 readonly status?: number | undefined;
@@ -49,7 +49,7 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
             } = {},
     ) {
         const renderer = yield* HtmlRenderer;
-        const { responses = ResponsePolicy.make({}), noncePlaceholder, deadline, ...options } = { ...renderer.pageOptions, includeProps: stated.static !== true, ...stated };
+        const { responses = ResponsePolicy.make({}), noncePlaceholder, deadline, ...options } = { ...renderer.pageOptions, includeProps: overrides.static !== true, ...overrides };
         const [policy, fillTemplate] = yield* Effect.all([responses.issue(), renderer.template(template, noncePlaceholder)]);
         const settings = { ...options, nonce: policy.nonces.style };
         const page = yield* deadline === undefined ? Effect.map(HtmlServer.renderToHtml(component, props, settings), (rendered) => ({ ...rendered, late: Stream.empty })) : HtmlServer.renderToStream(component, props, { ...settings, deadline });

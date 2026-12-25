@@ -22,7 +22,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
     const state: { config?: ResolvedConfig; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
     const isDrawing = (root: string, file: string, event: 'create' | 'update' | 'delete') => state.watched.has(file) || (event === 'create' && posix.dirname(file) === normalizePath(resolve(root, dirname(icon))) && posix.extname(file) === '.svg');
-    const [built, invalidate] = Effect.runSync(
+    const [render, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);
             const invalid = HostingError.from({ _tag: 'Invalid' }, icon);
@@ -95,7 +95,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
                         Option.match({
                             onNone: () => Effect.sync(() => next()),
                             onSome: (body) =>
-                                built.pipe(
+                                render.pipe(
                                     Effect.matchCause({
                                         onFailure: (cause) => next(Cause.squash(cause)),
                                         onSuccess: ({ assets }) => Option.match(Record.get(assets, pathname), { onNone: () => next(), onSome: ({ type, bytes }) => response.setHeader('Content-Type', type).setHeader('Content-Length', bytes.byteLength).setHeader('Cache-Control', cacheControl).end(body(bytes)) }),
@@ -115,7 +115,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
         },
         generateBundle() {
             return Effect.gen({ self: this }, function* () {
-                const { assets } = yield* built;
+                const { assets } = yield* render;
                 state.watched.forEach((file) => {
                     this.addWatchFile(file);
                 });
@@ -124,7 +124,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
                 });
             }).pipe(Effect.runPromise);
         },
-        transformIndexHtml: () => built.pipe(Effect.map(Struct.get('tags')), Effect.runPromise),
+        transformIndexHtml: () => render.pipe(Effect.map(Struct.get('tags')), Effect.runPromise),
     };
 };
 

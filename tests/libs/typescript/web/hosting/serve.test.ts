@@ -9,7 +9,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
-import { Context, DateTime, Effect, FileSystem, Formatter, Layer, Queue, Record, Schedule, Schema, String, Struct } from 'effect';
+import { Context, DateTime, Effect, FileSystem, Formatter, Layer, Queue, Record, Schedule, Schema, Stream, String, Struct } from 'effect';
 import { HttpClient, type HttpClientResponse } from 'effect/http';
 import { CorePaths } from 'miniflare';
 import { createBuilder, createServer, type InlineConfig, type Plugin } from 'vite';
@@ -37,6 +37,7 @@ export default { ...served, fetch: async (request, env, context) => (request.met
 
 const build = (config: InlineConfig, { server, ...options }: Parameters<typeof hostedApp>[1]) => Effect.promise(() => createBuilder({ configFile: false, logLevel: 'warn', ...config, plugins: [hostedApp(hosting, { server: resolve(root, server), ...options })] }).then((builder) => builder.buildApp()));
 
+const template = (title: string) => `<!DOCTYPE html><html lang="en"><head><title>${title}</title></head><body><div id="app"><!--app-html--></div></body></html>`;
 const decodeAddress = Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }));
 const read = Effect.flatMap(({ text }: HttpClientResponse.HttpClientResponse) => text);
 
@@ -50,7 +51,9 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
         Effect.gen(function* () {
             vi.stubEnv('NODE_ENV', 'production');
             const [outDir, publicDir] = yield* Effect.all([folder, folder]);
-            yield* FileSystem.FileSystem.use((files) => files.writeFileString(join(publicDir, PLAN), 'Plan of the first floor'));
+            const files = yield* FileSystem.FileSystem;
+            yield* files.makeDirectory(join(publicDir, 'plans'));
+            yield* Effect.forEach(Record.toEntries({ [PLAN]: 'Plan of the first floor', 'plans/index.html': template('Plans'), 'sheet.html': template('Sheet') }), ([name, text]) => files.writeFileString(join(publicDir, name), text), { discard: true });
             yield* build({ root, publicDir, build: { outDir, emptyOutDir: true } }, { server: 'server/main.ts', worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } });
             return join(outDir, App.bundle.environment, `${App.bundle.entry}.js`);
         }),
@@ -83,6 +86,30 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
             yield* validateHtml(html);
             const script = yield* Effect.fromNullishOr(/<script [^>]*src="(?<src>[^"]+)"/v.exec(html)?.groups?.['src']).pipe(Effect.flatMap((src) => client.get(src)));
             assert.deepStrictEqual([script.status, script.headers['cache-control']], [200, 'public, max-age=31536000, immutable']);
+        }),
+    );
+
+    methods.effect.each(['Node', 'workerd'] as const)(
+        'renders into the template a page names, and refuses one its assets lack at each request, on %s',
+        Effect.fnUntraced(function* (host) {
+            const [state, identity] = yield* Effect.all([folder, Identity.encodeEnv(forwarded)]);
+            const { client, written } = yield* hosts[host](state, identity);
+            const answers = yield* Effect.forEach(['/plans/', '/sheet.html', '/missing.html', '/missing.html', '/../index.js'], (name) =>
+                Effect.flatMap(client.get('/print', { urlParams: { template: name } }), ({ status, text }) => Effect.map(text, (html) => [status, /<title[^>]*>(?<title>[^<]*)/v.exec(html)?.groups?.['title']])),
+            );
+            assert.deepStrictEqual(answers, [
+                [200, 'Plans'],
+                [200, 'Sheet'],
+                [503, undefined],
+                [503, undefined],
+                [503, undefined],
+            ]);
+            const refusals = yield* Stream.fromIterableEffectRepeat(written).pipe(
+                Stream.map((line) => /"body":"(?<body>[^"]*)"/v.exec(line)?.groups?.['body']),
+                Stream.take(3),
+                Stream.runCollect,
+            );
+            assert.deepStrictEqual(refusals, ['/missing.html: unavailable', '/missing.html: unavailable', '/../index.js: unavailable']);
         }),
     );
 
