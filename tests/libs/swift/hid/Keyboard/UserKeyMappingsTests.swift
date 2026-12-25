@@ -38,6 +38,23 @@ struct UserKeyMappingsTests {
         expectNoDifference(refusal[case: \.malformedMapping], capsLock)
         expectNoDifference(try UserKeyMappings.destinations(of: [rightControl], in: entries), [rightControl: [f19]])
     }
+
+    @Test func whatAChangeReturnsUndoesIt() throws {
+        var entries = mapped
+        let apply = { (destinations: [HIDUsage: [HIDUsage]]) throws(KeyboardError) in
+            try UserKeyMappings.apply(
+                destinations.mapValues { usages in UserKeyMappings.Change(replacement: usages) }, read: { () throws(KeyboardError) in entries },
+                write: { edited in
+                    entries = edited
+                    return true
+                })
+        }
+        let previous = try apply([capsLock: [f18], f19: [escape]])
+        expectNoDifference(try UserKeyMappings.destinations(of: [capsLock, f19], in: entries), [capsLock: [f18], f19: [escape]])
+        _ = try apply(previous)
+        expectNoDifference(Set(entries), Set(mapped))
+    }
+
     @Test func tellsAnotherWritersChangeFromARefusal() throws {
         let changes = [capsLock: UserKeyMappings.Change(expected: [escape], replacement: [f18])]
         let foreign = [entry(0x7_0000_0004, 0x7_0000_0005)]
@@ -55,7 +72,7 @@ struct UserKeyMappingsTests {
         }
         let edited = try UserKeyMappings.entries(mapped, applying: changes)
         let (applied, before) = (outcome([mapped, mapped, edited], true), outcome([mapped, mapped + foreign], true))
-        #expect(throws: Never.self) { try applied.result.get() }
+        expectNoDifference(try applied.result.get(), [capsLock: [escape]])
         expectNoDifference(applied.written, [edited])
         expectNoDifference(#expect(throws: KeyboardError.self) { try before.result.get() }?[case: \.mappingConflict], HIDUsage(mapping: 0x7_0000_0004))
         expectNoDifference(before.written, [])

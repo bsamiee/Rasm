@@ -19,7 +19,7 @@ public enum UserKeyMappings: Hashable, Sendable {
     }
 
     @MemberwiseInit(.public) public struct Change: Equatable, Sendable {
-        public let expected: [HIDUsage]
+        @Init(default: nil) public let expected: [HIDUsage]?
         public let replacement: [HIDUsage]
     }
 
@@ -65,13 +65,14 @@ public enum UserKeyMappings: Hashable, Sendable {
         return try Self.destinations(of: sources, in: Self.entries(in: property.read()))
     }
 
-    public func apply(_ changes: [HIDUsage: Change]) throws(KeyboardError) {
+    @discardableResult public func apply(_ changes: [HIDUsage: Change]) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let property = try property()
-        try Self.apply(changes, read: { () throws(KeyboardError) in try Self.entries(in: property.read()) }, write: { entries in property.write(entries as CFArray) })
+        return try Self.apply(changes, read: { () throws(KeyboardError) in try Self.entries(in: property.read()) }, write: { entries in property.write(entries as CFArray) })
     }
 
-    static func apply(_ changes: [HIDUsage: Change], read: () throws(KeyboardError) -> [NSDictionary], write: ([NSDictionary]) -> Bool) throws(KeyboardError) {
+    static func apply(_ changes: [HIDUsage: Change], read: () throws(KeyboardError) -> [NSDictionary], write: ([NSDictionary]) -> Bool) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let current = try read()
+        let previous = try destinations(of: Set(changes.keys), in: current)
         let edited = try entries(current, applying: changes)
         try expect(current, read)
         switch edited == current || write(edited) {
@@ -79,6 +80,7 @@ public enum UserKeyMappings: Hashable, Sendable {
         case false: throw .mappingRefused
         }
         try expect(edited, read)
+        return changes.mapKeyedValues { source, _ in previous[source, default: []] }
     }
 
     private static func expect(_ expected: [NSDictionary], _ read: () throws(KeyboardError) -> [NSDictionary]) throws(KeyboardError) {
@@ -126,10 +128,10 @@ public enum UserKeyMappings: Hashable, Sendable {
     static func entries(_ entries: [NSDictionary], applying changes: [HIDUsage: Change]) throws(KeyboardError) -> [NSDictionary] {
         let current = try destinations(of: Set(changes.keys), in: entries)
         let ordered = changes.sorted { lhs, rhs in lhs.key.mapping < rhs.key.mapping }
-        switch ordered.first(where: { source, change in current[source, default: []] != change.expected }) {
+        switch ordered.first(where: { source, change in change.expected != nil && change.expected != current[source, default: []] }) {
         case let conflict?: throw .mappingConflict(conflict.key)
         case nil:
-            let edited = ordered.filter { _, change in change.expected != change.replacement }
+            let edited = ordered.filter { source, change in current[source, default: []] != change.replacement }
             let sources = Set(edited.map(\.key))
             return entries.filter { entry in usage(sourceKey, in: entry).map(sources.contains) != true }
                 + edited.flatMap { source, change in change.replacement.map { destination in [sourceKey: source.mapping, destinationKey: destination.mapping] as NSDictionary } }
