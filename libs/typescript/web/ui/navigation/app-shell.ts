@@ -42,6 +42,8 @@ const landmarksOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[
 
 const scrollerOf = (node: Element) => scrollContainers(node).find(({ free, element }) => free.y || element === node.ownerDocument.scrollingElement)?.element;
 
+const barOf = (node: Element) => node.querySelector(':scope > [data-pinned]') ?? node.querySelector(':scope > header');
+
 const followLayout = (node: HTMLElement) =>
     Stream.callback<never>(() =>
         Effect.acquireRelease(
@@ -52,8 +54,7 @@ const followLayout = (node: HTMLElement) =>
                     scroller?.style.setProperty('scroll-padding-block-start', `${height}px`);
                 };
                 const apply = () => {
-                    const bar = node.querySelector(':scope > [data-pinned]') ?? node.querySelector(':scope > header');
-                    const height = bar?.getBoundingClientRect().height ?? 0;
+                    const height = barOf(node)?.getBoundingClientRect().height ?? 0;
                     const scroller = scrollerOf(node);
                     node.style.setProperty('--app-shell-bar', `${height}px`);
                     pad(scroller instanceof HTMLElement ? scroller : undefined, height);
@@ -66,9 +67,10 @@ const followLayout = (node: HTMLElement) =>
                 const sizes = new ResizeObserver(apply);
                 const observe = () => {
                     sizes.disconnect();
-                    [node, ...node.children].forEach((element) => {
-                        sizes.observe(element, { box: 'border-box' });
+                    Array.fromNullishOr(barOf(node)).forEach((bar) => {
+                        sizes.observe(bar, { box: 'border-box' });
                     });
+                    apply();
                 };
                 const parts = new MutationObserver(observe);
                 parts.observe(node, { childList: true });

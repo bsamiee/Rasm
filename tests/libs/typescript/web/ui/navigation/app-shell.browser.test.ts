@@ -10,6 +10,7 @@ import { Effect, Layer, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Route, Router, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
+import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { AppShellCases } from '#/navigation/app-shell.cases';
 
@@ -155,18 +156,29 @@ it.live(
 );
 
 it.live(
-    'stops a linked heading below the bar that stays, by the whole height of that bar',
+    'stops a linked heading below the bar that stays, by the whole height of that bar, and follows a bar that grows with no loop of measures',
     Effect.fnUntraced(function* () {
+        const signal = yield* Effect.abortSignal;
+        const reportLoop = vi.fn<(event: ErrorEvent) => void>();
+        globalThis.addEventListener('error', reportLoop, { signal });
         yield* openShell('pinned');
         const roof = page.getByRole('link', { name: 'Roof' });
         const bar = roof.element().closest('[data-pinned]');
-        assert(bar !== null);
+        assert(bar instanceof HTMLElement);
         yield* click(roof);
         const heading = page.getByRole('heading', { name: 'Roof' });
         yield* Effect.promise(() => expect.element(heading).toHaveFocus());
         yield* Effect.promise(() => expect.poll(() => heading.element().getBoundingClientRect().top - bar.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(-1));
 
-        expect(Number.parseFloat(document.documentElement.style.scrollPaddingBlockStart)).toBeCloseTo(bar.getBoundingClientRect().height, 0);
+        const measuresBar = () => expect.poll(() => Number.parseFloat(document.documentElement.style.scrollPaddingBlockStart) - bar.getBoundingClientRect().height).toBeCloseTo(0, 0);
+        yield* Effect.promise(measuresBar);
+
+        yield* Effect.promise(() => page.viewport(900, 2400));
+        bar.style.paddingBlock = '40px';
+        yield* Effect.promise(measuresBar);
+        yield* Effect.promise(() => expect.poll(() => Math.round(sheets.element().getBoundingClientRect().height)).toBe(Math.round(2400 - bar.getBoundingClientRect().height)));
+
+        expect(reportLoop).not.toHaveBeenCalled();
     }),
 );
 
