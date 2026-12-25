@@ -1,39 +1,71 @@
 internal import AppKit
 internal import CustomDump
+internal import IOKit.hidsystem
 internal import Keyboard
 internal import SwiftUI
 internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let rightCommand = NSEvent.ModifierFlags(rawValue: UInt(NX_COMMANDMASK | NX_DEVICERCMDKEYMASK))
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CommandsTests {
-    @Test func physicalShortcutValidatesModifiersAndRoundTripsSystemShortcut() {
-        expectNoDifference(PhysicalShortcut(keyCodes: [], modifiers: []), nil)
-        expectNoDifference(PhysicalShortcut(keyCodes: [Keyboard::Modifier.command.key.code], modifiers: []), nil)
-        expectNoDifference(PhysicalShortcut(keyCodes: [Key.Special.capsLock.codes.key], modifiers: [.command]), nil)
+    // --- [SHORTCUTS]
 
-        let system = SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command, .shift])
-        let physical = PhysicalShortcut(system)
-        expectNoDifference(physical.keyCodes, [system.keyCode])
-        #expect(physical.modifiers.contains([.command, .shift]))
-        expectNoDifference(physical.systemShortcut, system)
+    @Test(
+        arguments: [
+            ([], [], false), ([], .capsLock, false), ([], .command, true), ([.space], [], true), ([.space, .tab], .command, true), ([.capsLock], .command, false), ([.space, .fn], .command, false)
+        ] as [([Key.Special], NSEvent.ModifierFlags, Bool)]) func aShortcutHoldsAModifierOrKeysThatAreNone(keys: [Key.Special], modifiers: NSEvent.ModifierFlags, isShortcut: Bool)
+    { expectNoDifference(PhysicalShortcut(keyCodes: Set(keys.map { key in key.codes.key }), modifiers: modifiers) != nil, isShortcut) }
+
+    @Test(
+        arguments: [
+            ([.space], rightCommand, SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command])),
+            ([.left], .function, SystemShortcut(keyCode: Key.Special.left.codes.key, modifiers: [.function])), ([.space, .tab], .command, nil), ([], .command, nil)
+        ] as [([Key.Special], NSEvent.ModifierFlags, SystemShortcut?)]) func theSystemTakesOneKeyWithItsModifiersOfEitherSide(
+            keys: [Key.Special], modifiers: NSEvent.ModifierFlags, system: SystemShortcut?
+        )
+    { expectNoDifference(PhysicalShortcut(keyCodes: Set(keys.map { key in key.codes.key }), modifiers: modifiers)?.systemShortcut, system) }
+
+    @Test func aShortcutOfTheSystemKeepsItsKeyAndModifiers() {
+        let left = Key.Special.left.codes.key
+        expectNoDifference(PhysicalShortcut(SystemShortcut(keyCode: left, modifiers: [.function, .option])), PhysicalShortcut(keyCodes: [left], modifiers: [.function, .option]))
     }
 
-    @Test func physicalKeysTracksPressReleaseAndFunctionTranslation() {
-        var keys = PhysicalKeys(modifiers: [.function])
-        let homeCode = UInt16(Key.Special.home.codes.key)
-        let leftCode = UInt16(Key.Special.left.codes.key)
-        let firstPress = keys.press(homeCode)
-        let duplicatePress = keys.press(homeCode)
-        #expect(firstPress)
-        #expect(!duplicatePress)
-        expectNoDifference(keys.keyCodes, [leftCode])
-        expectNoDifference(keys.hardwareKey(for: leftCode), homeCode)
-        keys.release(homeCode)
-        expectNoDifference(keys.keyCodes, [])
+    // --- [KEYS]
+
+    @Test(
+        arguments: [
+            (.function, .home, .left), (.function, .end, .right), (.function, .pageUp, .up), (.function, .pageDown, .down), (.function, .forwardDelete, .delete), (.function, .space, .space),
+            ([], .home, .home)
+        ] as [(NSEvent.ModifierFlags, Key.Special, Key.Special)]) func aKeyPressedWithFunctionIsTheOneUnderTheFinger(modifiers: NSEvent.ModifierFlags, reported: Key.Special, pressed: Key.Special)
+    {
+        var keys = PhysicalKeys(modifiers: modifiers)
+        _ = keys.press(reported.codes.key)
+        expectNoDifference(keys.keyCodes, [pressed.codes.key])
     }
+
+    @Test func aHeldKeyIsFoundByItsOtherCodeOnceFunctionIsLetGo() {
+        let (home, left) = (Key.Special.home.codes.key, Key.Special.left.codes.key)
+        var keys = PhysicalKeys(modifiers: .function)
+        _ = keys.press(home)
+        expectNoDifference([home, left, Key.Special.right.codes.key].map { key in keys.hardwareKey(for: key) }, [home, home, nil])
+    }
+
+    @Test func aHeldKeyIsPressedOnceUntilItIsReleased() {
+        let space = Key.Special.space.codes.key
+        var keys = PhysicalKeys(modifiers: [])
+        let held = [keys.press(space), keys.press(space)]
+        keys.release(space)
+        let again = keys.press(space)
+        expectNoDifference(held + [again], [true, false, true])
+    }
+
+    // --- [COMMANDS]
 
     @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
         let modifier = Keyboard::Modifier.command
@@ -82,32 +114,28 @@ struct CommandsTests {
         expectNoDifference(commands.map(inventory.shortcutLabel), [labels[0], nil, labels[1], labels[2], nil])
     }
 
-    @Test func commandInventorySearchAndRecentsRankDeterministically() {
-        let commands: [Command] = [
-            Command("format", "Format Document", keywords: ["pretty"], action: {}), Command("find", "Find in Files", subtitle: "Workspace Search", action: {}),
-            Command("close", "Close Tab", action: {})
-        ]
-        let inventory = CommandInventory(commands)
-
-        let recentFirst = inventory.results(query: "", recent: ["close", "missing"], recentLimit: 1)
-        expectNoDifference(recentFirst.map(\.id), ["close", "format", "find"])
-
-        let searched = inventory.results(query: "pretty")
-        expectNoDifference(searched.map(\.id), ["format"])
-
-        let updatedRecent = inventory.recording("find", in: ["close", "find", "format"], limit: 2)
-        expectNoDifference(updatedRecent, ["find", "close"])
+    @Test(
+        arguments: [
+            ("", ["close", "missing"], nil, ["close", "format", "find"]), ("", ["close", "find"], 1, ["close", "format", "find"]), ("", [], nil, ["format", "find", "close"]),
+            ("pretty", ["close"], nil, ["format"]), ("workspace", [], nil, ["find"])
+        ] as [(String, [CommandID], Int?, [CommandID])]) func aSearchListsItsMatchesAndNoQueryListsRecentCommandsFirst(query: String, recent: [CommandID], recentLimit: Int?, listed: [CommandID])
+    {
+        let inventory = CommandInventory([
+            Command("format", "Format Document", keywords: ["pretty"]) {}, Command("find", "Find in Files", subtitle: "Workspace Search") {}, Command("close", "Close Tab") {}
+        ])
+        expectNoDifference(inventory.results(query: query, recent: recent, recentLimit: recentLimit).map(\.id), listed)
     }
 
-    @MainActor @Test func commandPerformRespectsEnabledFlag() async throws {
-        var count = 0
-        let disabled = Command("disabled", "Disabled", isEnabled: false) { count += 1 }
-        let enabled = Command("enabled", "Enabled", isEnabled: true) { count += 1 }
-        let didRunDisabled = try await disabled.perform()
-        #expect(!didRunDisabled)
-        expectNoDifference(count, 0)
-        let didRunEnabled = try await enabled.perform()
-        #expect(didRunEnabled)
-        expectNoDifference(count, 1)
+    @Test(arguments: [("find", ["find", "close"]), ("open", ["open", "close"]), ("palette", ["close", "find"]), ("missing", ["close", "find"])] as [(CommandID, [CommandID])])
+    func aCommandThatRanLeadsTheRecentOnes(ran: CommandID, recent: [CommandID]) {
+        let inventory = CommandInventory([Command("close", "Close") {}, Command("find", "Find") {}, Command("open", "Open") {}, Command("palette", "Commands", recordsRecent: false) {}])
+        expectNoDifference(inventory.recording(ran, in: ["close", "find"], limit: 2), recent)
+    }
+
+    @MainActor @Test(arguments: [(true, 1), (false, 0)]) func onlyAnEnabledCommandRuns(isEnabled: Bool, expected: Int) async throws {
+        var runs = 0
+        let hasRun = try await Command("save", "Save", isEnabled: isEnabled) { runs += 1 }.perform()
+        expectNoDifference(hasRun, isEnabled)
+        expectNoDifference(runs, expected)
     }
 }
