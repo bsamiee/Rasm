@@ -2,7 +2,7 @@ import { Array, Data, Effect, Function, Option, type Record, String } from 'effe
 import { Base64 } from 'effect/encoding';
 import type { RegExpRiskDiagnostic } from 'extendscript-compat';
 import { CompiledScript } from '#/compiled-script';
-import { lower } from '#/lower';
+import { lowerScript } from '#/lower-script';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,9 +23,9 @@ class ScriptCompiler extends Data.Class<{
     readonly compile = Effect.fn('ScriptCompiler.compile')(function* (this: ScriptCompiler, body: string) {
         const { targets, lineOffset = 0, program = Function.identity, wrap = (lowered, _label, encoded) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(encoded)}`, async = false } = this;
         const label = `Run ${Array.findFirst(String.linesIterator(body), String.hasNonWhitespace).pipe(Option.match({ onNone: () => 'script', onSome: String.trim }))}`;
-        const typedProgram = { text: program(`((alert, confirm, prompt) => ${async ? 'async ' : ''}function body() {\n${body}\n})((...message) => undefined, (...message) => false, (...message) => null)`), line: (at: number) => Option.liftPredicate(at - 1, (bodyLine) => bodyLine > 0) };
-        const { code, risks, map, origin } = yield* lower(typedProgram.text, { filename: 'body.ts', targets }).pipe(Effect.mapError((error) => new CompiledScript({ label, program: typedProgram, source: typedProgram }).locate(error)));
-        return new CompiledScript({ label, program: typedProgram, source: { text: wrap(code, label, map), line: (at) => Option.flatMap(origin(at - lineOffset), typedProgram.line) }, risks: risks.map(({ kind, line }) => ({ ...RISKS[kind], line: Option.flatMap(origin(line), typedProgram.line) })) });
+        const typedProgram = { text: program(`((alert, confirm, prompt) => ${async ? 'async ' : ''}function body() {\n${body}\n})((...message) => undefined, (...message) => false, (...message) => null)`), line: (programLine: number) => Option.liftPredicate(programLine - 1, (bodyLine) => bodyLine > 0) };
+        const { code, risks, map, origin } = yield* lowerScript(typedProgram.text, { filename: 'body.ts', targets }).pipe(Effect.mapError((error) => new CompiledScript({ label, program: typedProgram, source: typedProgram }).locate(error)));
+        return new CompiledScript({ label, program: typedProgram, source: { text: wrap(code, label, map), line: (sourceLine) => Option.flatMap(origin(sourceLine - lineOffset), typedProgram.line) }, risks: risks.map(({ kind, line }) => ({ ...RISKS[kind], line: Option.flatMap(origin(line), typedProgram.line) })) });
     });
 }
 

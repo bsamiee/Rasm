@@ -23,9 +23,9 @@ describe(CompiledScript, () => {
     it.effect(
         'refuses a reply no script of ours writes, naming the script',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(SCRIPT.decode(Schema.String)(undefined));
-            assert.instanceOf(failed, ObjectModelError);
-            assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Refused' }, 'reply to Run layer.name']);
+            const failure = yield* Effect.flip(SCRIPT.decode(Schema.String)(undefined));
+            assert.instanceOf(failure, ObjectModelError);
+            assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Refused' }, 'reply to Run layer.name']);
         }),
     );
 
