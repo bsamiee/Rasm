@@ -7,10 +7,10 @@ import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
 const workspace = ({ cacheDir = process.env['CACHE_DIR'] ?? '.cache' }: { readonly cacheDir?: string | undefined } = {}): Plugin => ({
     name: '@rasm/vite/workspace',
     sharedDuringBuild: true,
-    config({ root = '.', cacheDir: stated, experimental }) {
+    config({ root = '.', cacheDir: userCacheDir, experimental }) {
         const folder = resolve(root);
         const top = searchForWorkspaceRoot(folder);
-        return { cacheDir: stated ?? resolve(top, cacheDir, 'vite', 'node_modules', relative(top, folder)), experimental: { importAttributes: experimental?.importAttributes ?? true } };
+        return { cacheDir: userCacheDir ?? resolve(top, cacheDir, 'vite', 'node_modules', relative(top, folder)), experimental: { importAttributes: experimental?.importAttributes ?? true } };
     },
     options: (options) => ({ ...options, experimental: { lazyBarrel: true, ...options.experimental } }),
     outputOptions(options) {

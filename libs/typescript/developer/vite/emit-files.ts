@@ -78,13 +78,13 @@ const emitFiles = ({
                 const assets = yield* Effect.forEach(
                     yield* select(this.environment.config.root),
                     Effect.fnUntraced(function* ({ include, root, filter, dest }) {
-                        const found = yield* fs.glob(filter, { root });
+                        const matches = yield* fs.glob(filter, { root });
                         const unmatched = include.filter((rule) => {
                             const alone = PathFilter.select([rule]);
-                            return alone.rules.some(({ _tag }) => _tag === 'Include') && found.every((file) => PathFilter.excludes(alone, file));
+                            return alone.rules.some(({ _tag }) => _tag === 'Include') && matches.every((file) => PathFilter.excludes(alone, file));
                         });
                         yield* Array.isArrayNonEmpty(unmatched) ? new Cause.NoSuchElementError(`no file under ${root} matches ${Formatter.format(unmatched)}`) : Effect.void;
-                        return yield* Effect.forEach(found, (file) => Effect.map(fs.readFile(join(root, file)), (source) => ({ type: 'asset', fileName: posix.join(dest, file), originalFileName: join(root, file), source }) satisfies Rolldown.EmittedAsset), { concurrency: 'unbounded' });
+                        return yield* Effect.forEach(matches, (file) => Effect.map(fs.readFile(join(root, file)), (source) => ({ type: 'asset', fileName: posix.join(dest, file), originalFileName: join(root, file), source }) satisfies Rolldown.EmittedAsset), { concurrency: 'unbounded' });
                     }),
                     { concurrency: 'unbounded' },
                 );
