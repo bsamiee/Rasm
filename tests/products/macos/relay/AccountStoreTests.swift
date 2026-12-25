@@ -166,6 +166,19 @@ private actor InMemoryClient: ProviderClient {
 
     // --- [USAGE]
 
+    @Test func requestedUsageIsTheReadingOrAnErrorAndNeverZeroForNothingRead() async throws {
+        let window = try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: nil, observedAt: .testEpoch)
+        try await Running.store(["ada"], active: "ada", folder: TemporaryFolder.current.url, readUsage: { _ in AccountUsage(windows: [window], observedAt: .testEpoch) }) { running in
+            let used = try await running.store.readUse(of: running.account("ada").id)
+            expectNoDifference(used, 0.4)
+        }
+        try await Running.store(["ada"], active: "ada", folder: TemporaryFolder.current.url, readUsage: { _ in throw CancellationError() }) { running in
+            let account = try running.account("ada")
+            account.confirmUsage(false)
+            await #expect(throws: AccountError.self) { try await running.store.readUse(of: account.id) }
+        }
+    }
+
     @Test func readingThatArrivesAfterItsOperationWasReplacedIsDropped() async throws {
         let (calls, reply) = Call<UUID, AccountUsage>.held()
         @Sendable func readUsage(_ id: UUID) async throws -> AccountUsage { try await withTaskCancellationShield { try await reply(id) } }

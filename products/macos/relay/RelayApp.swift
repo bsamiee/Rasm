@@ -108,13 +108,15 @@ internal import UserNotifications
         }
     }
 
-    private func answer(_ response: NotificationDelivery.Response, in session: StatusItemSession) {
-        let account = response.information["account"].flatMap(UUID.init(uuidString:)).flatMap { id in store.accounts[id: id] }
-        switch (response.action, account) {
-        case (.chosen, let account?): store.activate(account)
-        case (.opened, _):
+    private func answer(_ response: NotificationDelivery.Response, in session: StatusItemSession) async {
+        let account = response.information["account"].flatMap(UUID.init(uuidString:))
+        func open() {
             UserDefaults.standard.set(response.information["provider"], forKey: Self.defaultsKeys.provider)
             session.isPresented = true
+        }
+        switch (response.action, account) {
+        case (.chosen, let id?): do throws(AccountError) { try await store.switchAccount(to: id) } catch { error.isCancellation ? () : open() }
+        case (.opened, _): open()
         case (.chosen, nil), (.answered, _), (.dismissed, _): ()
         }
     }

@@ -118,7 +118,8 @@ internal import Tracing
         switch (model.signIn, model.failure) {
         case (let cause?, _): throw .signInRequired(model.provider, cause)
         case (nil, let failure?) where failure.operation == .refresh: throw failure.cause
-        case (nil, _): return model.usedFraction(at: now())
+        case (nil, _) where model.usage != nil && !model.usageIsStale: return model.usedFraction(at: now())
+        case (nil, _): throw .usageUnavailable(model.provider)
         }
     }
 
