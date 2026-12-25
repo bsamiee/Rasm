@@ -225,7 +225,7 @@ Files cross by Git's rules:
 - `boatparty` rounds modification times under `output_dirs` down to whole seconds after each command, as a restore truncates them
 - Outputs outside `output_dirs` can look older than their sources after a restore, and their tools rebuild
 - Step `codegen` generates the ignored sources `hk` reads, and its failure stops no command, as a broken Nx graph would otherwise end every one
-- A Forge move reruns no `codegen`, as a sandbox lives until it is idle and the next one takes its sources from a newer base
+- Lockfile and Forge moves rerun no `codegen`, as a sandbox lives until it is idle and the next one takes its sources from a newer base
 - Step `assets` clones the assets checkout sparse, with the files Linux suites read alone, as each file adds to a restore
 - Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
 
