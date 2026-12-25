@@ -70,6 +70,7 @@ public struct ImageWarp: Sendable {
                 return ImageRecord(
                     ReprojectionMapParameters(map: map(.reprojection), output: output, input: input, turn: rotation, outputWindow: .init(), inputWindow: .init()),
                     attaching: [(\.outputWindow, outputWindow), (\.inputWindow, inputWindow)])
+            case .displacement(_, .wave(let wave)) where wave.count > 64: throw .unmet(.capacity(Int(wave.count), limit: 64))
             case .displacement(let center, let displacement):
                 let (kind, payload) = displacement.payload
                 return ImageRecord(DisplacementMapParameters(map: map(.displacement), center: center, field: kind), followedBy: [payload])

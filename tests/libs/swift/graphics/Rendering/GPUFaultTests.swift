@@ -18,6 +18,13 @@ private indirect enum Reported {
     }
 }
 
+private final class EndlessFailure: CustomNSError, Sendable {
+    static let errorDomain = "MTL4CommandQueueErrorDomain"
+
+    var errorCode: Int { 1 }
+    var errorUserInfo: [String: Any] { [NSUnderlyingErrorKey: self] }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct GPUFaultTests {
@@ -36,8 +43,5 @@ struct GPUFaultTests {
         #expect(GPUFault(displaced.error) == .displaced)
     }
 
-    @Test func endsOnAnErrorThatNamesItselfAsItsCause() {
-        let endless = (0..<10_000).reduce(Reported.driver(5).error) { cause, _ in NSError(domain: "MTL4CommandQueueErrorDomain", code: 1, userInfo: [NSUnderlyingErrorKey: cause]) }
-        #expect(GPUFault(endless) == .timedOut)
-    }
+    @Test func endsOnAnErrorThatNamesItselfAsItsCause() { #expect(GPUFault(EndlessFailure()) == .timedOut) }
 }

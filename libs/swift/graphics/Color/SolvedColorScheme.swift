@@ -396,8 +396,14 @@ private struct Derivation {
     private func minimum(_ role: SolvedColorScheme.Role) -> Contrast { configuration.contrast(of: role) ?? Contrast() }
 
     private func wash(_ role: SolvedColorScheme.Role, over grounds: [PerceptualColor]) -> PerceptualColor {
-        let ink = configuration.policy.inks[role].flatMap(seeds.color(of:)) ?? (role == .shadow ? black : pole)
-        return viewing.wash(ink, over: grounds, minimumDistance: configuration.separation(of: role) ?? 0)
+        let distance = configuration.separation(of: role) ?? 0
+        let ink = configuration.policy.inks[role].flatMap { source in
+            seeds.color(of: source).map { seed in
+                grounds.allSatisfy { ground in isDistinct(viewing.distance(from: ground, to: seed), by: distance) }
+                    ? seed : seed.withContrast(minimum(source), against: grounds, in: gamut, toward: isLight ? .darker : .lighter, view: viewing.corresponding).color
+            }
+        }
+        return viewing.wash(ink ?? (role == .shadow ? black : pole), over: grounds, minimumDistance: distance)
     }
 
     private func step(from source: PerceptualColor, toward target: PerceptualColor, by step: Double) -> PerceptualColor {
