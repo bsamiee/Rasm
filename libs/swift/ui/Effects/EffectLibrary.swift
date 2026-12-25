@@ -20,7 +20,7 @@ public enum EffectLibrary: Sendable {
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorFunction.self, GradeFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, TransitionFunction.self
     ]
 
     // --- [PIPELINES]
@@ -43,26 +43,15 @@ public enum EffectLibrary: Sendable {
         let image = Image(systemName: "square.fill")
         func draws(of family: (some EffectFunction).Type) -> [EffectDraw] { family.allCases.map { function in EffectDraw(function, UInt32.zero) } }
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
-        let mask = ImageTransition.Map.coverage(.image(image))
-        let transitions: [ImageTransition] = [
-            .linearCrossfade(), .mapWipe(.noise()), .containerMorph(from: bounds.insetBy(dx: 10, dy: 10), to: bounds), .displaceCrossfade(), .crossZoom(), .whipPan(), .pageCurl(), .tileFlip(),
-            .panelFold(), .liquidWipe(), .genie(), .crosswarp(), .swirl(), .pixelate(), .radialSweep(), .windDissolve(), .geometricGrid(), .fluidDust(), .mapWipe(mask), .tileFlip(delay: mask),
-            .geometricGrid(order: mask)
-        ]
         let charts: [any InlineSurfaceEffect] = [
             IsolineBands(interval: 0.1, indexEvery: 5, lineWidth: 1, bandFill: 0.5, low: .blue, high: .red, ink: .black),
             GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25),
             ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
         ]
-        let effects =
-            charts
-            + transitions.flatMap { transition -> [any InlineSurfaceEffect] in
-                transition.maskImage == nil ? [transition.frame(at: 0.5), transition.frame(at: 0.5, to: image)] : [transition.frame(at: 0.5)]
-            }
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
         return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.flatMap { draw in [draw.inline, draw.limited(by: EffectLimit(), at: 0, in: bounds.size).inline] }
-            + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
+            + charts.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {

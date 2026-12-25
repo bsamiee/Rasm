@@ -21,6 +21,15 @@ typedef struct shader_transition_frame {
     metal_pixel_encoding output;
 } shader_transition_frame;
 
+typedef enum shader_transition_second : uint32_t { shader_transition_second_cleared, shader_transition_second_image, shader_transition_second_layer } shader_transition_second;
+
+typedef struct shader_transition_layer {
+    float progress;
+    shader_transition_second second;
+    uint32_t columns;
+    uint32_t rows;
+} shader_transition_layer;
+
 typedef enum shader_transition_map_kind : uint32_t {
     shader_transition_map_kind_direction,
     shader_transition_map_kind_radial,
@@ -43,6 +52,7 @@ typedef struct shader_transition_map {
 } shader_transition_map;
 
 static_assert(sizeof(shader_transition_frame) == 28U && alignof(shader_transition_frame) == 4U);
+static_assert(sizeof(shader_transition_layer) == 16U && alignof(shader_transition_layer) == 4U);
 static_assert(sizeof(shader_transition_map) == 80U && alignof(shader_transition_map) == 16U);
 
 // --- [MOTION]

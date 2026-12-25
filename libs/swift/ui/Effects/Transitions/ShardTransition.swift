@@ -17,7 +17,7 @@ public struct ShardTransition: Equatable, Sendable {
         fileprivate let vertexCount: Int
 
         internal func encode(
-            from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, frame: TransitionFrame, context: EffectContext, graph: inout PassGraph
+            from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, frame: PairFrame, context: EffectContext, graph: inout PassGraph
         ) throws(RenderingError) {
             let fadeStart = transitionProgress(settings.fade.lowerBound)
             let fade = SIMD2(fadeStart, max(fadeStart, transitionProgress(settings.fade.upperBound)))

@@ -9,21 +9,23 @@ private let sweptTaps = [8, 32]
 
 private let tileColumns = [8, 24]
 
-private func transitions(_ resolution: Resolution) -> [(name: String, work: [String: String], transition: ImageTransition)] {
+private func transitions(_ resolution: Resolution) -> [(name: String, work: [String: String], transition: any PairedTransition)] {
     let extent = CGSize(width: resolution.width, height: resolution.height)
     let region = { (origin: CGFloat, share: CGFloat) in CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height) }
-    let catalog: KeyValuePairs<String, ImageTransition> = [
-        "liquidWipe": .liquidWipe(), "genie": .genie(), "crosswarp": .crosswarp(), "swirl": .swirl(), "pixelate": .pixelate(), "radialSweep": .radialSweep(), "windDissolve": .windDissolve(),
-        "geometricGrid": .geometricGrid(), "fluidDust": .fluidDust(), "linearCrossfade": .linearCrossfade(highlightWeight: 0.3), "mapWipe": .mapWipe(.noise(), softness: 0.08),
-        "containerMorph": .containerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55)), "displaceCrossfade": .displaceCrossfade(), "pageCurl": .pageCurl(), "panelFold": .panelFold()
+    let catalog: KeyValuePairs<String, any PairedTransition> = [
+        "liquidWipe": ImageTransition.LiquidWipe(), "genie": ImageTransition.Genie(), "crosswarp": ImageTransition.Crosswarp(), "swirl": ImageTransition.Swirl(),
+        "pixelate": ImageTransition.Pixelate(), "radialSweep": ImageTransition.RadialSweep(), "windDissolve": ImageTransition.WindDissolve(), "geometricGrid": ImageTransition.GeometricGrid(),
+        "fluidDust": ImageTransition.FluidDust(), "linearCrossfade": ImageTransition.LinearCrossfade(highlightWeight: 0.3), "mapWipe": ImageTransition.MapWipe(map: .noise(), softness: 0.08),
+        "containerMorph": ImageTransition.ContainerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55)), "displaceCrossfade": ImageTransition.DisplaceCrossfade(),
+        "pageCurl": ImageTransition.PageCurl(), "panelFold": ImageTransition.PanelFold()
     ]
     return catalog.map { name, transition in (name: name, work: [String: String](), transition: transition) }
         + sweptTaps.flatMap { taps in
             [
-                (name: "crossZoom", work: ["taps": "\(taps)"], transition: ImageTransition.crossZoom(taps: taps)),
-                (name: "whipPan", work: ["taps": "\(taps)"], transition: ImageTransition.whipPan(taps: taps))
+                (name: "crossZoom", work: ["taps": "\(taps)"], transition: ImageTransition.CrossZoom(taps: taps)),
+                (name: "whipPan", work: ["taps": "\(taps)"], transition: ImageTransition.WhipPan(taps: taps))
             ]
-        } + tileColumns.map { columns in (name: "tileFlip", work: ["columns": "\(columns)"], transition: ImageTransition.tileFlip(columns: columns)) }
+        } + tileColumns.map { columns in (name: "tileFlip", work: ["columns": "\(columns)"], transition: ImageTransition.TileFlip(columns: columns)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -32,7 +34,7 @@ internal enum TransitionsSuite {
     internal static func register() {
         let resolution = Resolution.fullHD
         transitions(resolution).forEach { name, work, transition in
-            registerMetalWorkload("ImageTransition.encode", tags: work.merging(["transition": name, "resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
+            registerMetalWorkload("PairedTransition.encode", tags: work.merging(["transition": name, "resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
                 return WorkloadDescriptor(label: "Transition.\(name)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)

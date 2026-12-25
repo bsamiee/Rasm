@@ -155,7 +155,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Simulation` `CurveTubeScene.encode`: curve geometry turns non-opaque (`gpu_ns`)
 - `Simulation` `GroundCover.encode`: `ground_cover` ignores its distance thinning (`gpu_ns`)
 - `Simulation` `TrailAgents.encode`: `TrailAgents` cache keys on time, reallocating agents and fields (`alloc_count`)
-- `Transitions` `ImageTransition.encode`: `ImageTransition.minifies` holds for every case, building pyramids for all (`gpu_ns`)
+- `Transitions` `PairedTransition.encode`: `TransitionDraw.minifies` holds for every transition, building pyramids for all (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.bokehDissolve`: `filterablePyramid` builds the full mip chain (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.flowMorph`: `pair_FlowMorph_kernel` iterates its consistency check (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.depthPush`: `depthPush` takes 64 steps at every setting (`gpu_ns`)

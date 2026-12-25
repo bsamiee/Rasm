@@ -149,7 +149,7 @@ struct EffectsOracleTests {
         let blue = try device.texture(.rgba8sRGB, 1, 1) { _, _ in SIMD4<UInt8>(0, 0, 255, 255) }
         let output = try device.output(.rgba32, 1, 1)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try ImageTransition.mapWipe(.noise()).encode(
+            try ImageTransition.MapWipe(map: .noise()).encode(
                 from: red, progress: progress, into: output, graph: &graph, to: blue, pixels: (.init(space: .sRGB, alpha: .straight), nil, .init(space: .extendedLinearSRGB)), budget: .reduced)
         }
         _ = try await ticket.completion()
@@ -167,7 +167,7 @@ struct EffectsOracleTests {
         let space = PixelColorSpace.extendedLinearSRGB
         let progress: CGFloat = 0.5
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try ImageTransition.panelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
+            try ImageTransition.PanelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
                 from: source, progress: progress, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)), budget: .full)
         }
         _ = try await ticket.completion()
@@ -179,9 +179,9 @@ struct EffectsOracleTests {
     @Test(
         .gpu,
         arguments: [
-            ImageTransition.liquidWipe(feather: .fraction(0)), .liquidWipe(amplitude: 2, feather: .fraction(0)), .mapWipe(.clock(center: .topLeading), softness: 0),
-            .mapWipe(.clock(center: .leading), softness: 0), .radialSweep(feather: 0, center: .bottomTrailing)
-        ]) func aWipeTakesItsWholeTime(_ wipe: ImageTransition) async throws
+            ImageTransition.LiquidWipe(feather: .fraction(0)), ImageTransition.LiquidWipe(amplitude: 2, feather: .fraction(0)), ImageTransition.MapWipe(map: .clock(center: .topLeading), softness: 0),
+            ImageTransition.MapWipe(map: .clock(center: .leading), softness: 0), ImageTransition.RadialSweep(feather: 0, center: .bottomTrailing)
+        ] as [any PairedTransition]) func aWipeTakesItsWholeTime(_ wipe: any PairedTransition) async throws
     {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
@@ -199,11 +199,15 @@ struct EffectsOracleTests {
         #expect(revealed[1] < black.width * black.height)
     }
 
-    @MainActor @Test(.gpu, arguments: [ImageTransition.mapWipe(.direction(.zero), softness: 0), .mapWipe(.clock()), .geometricGrid(feather: 0), .radialSweep(feather: 0)])
-    func swappedViewsFillTheirFrameTogether(_ transition: ImageTransition) throws {
+    @MainActor @Test(
+        .gpu,
+        arguments: [
+            ImageTransition.MapWipe(map: .direction(.zero), softness: 0), ImageTransition.MapWipe(map: .clock()), ImageTransition.GeometricGrid(feather: 0), ImageTransition.RadialSweep(feather: 0)
+        ] as [any PairedTransition]) func swappedViewsFillTheirFrameTogether(_ transition: any PairedTransition) throws
+    {
         let size = CGSize(width: 40, height: 24)
-        let drawn = try [ImageTransition.Share.leaving, .arriving].map { share in
-            let pass = transition.pass(in: size, progress: 0.5, destination: nil, share: share, context: .idle, budget: .full)
+        let drawn = try [TransitionStage.Share.leaving, .arriving].map { share in
+            let pass = transition.layer(at: 0.5, in: size, share: share, context: .idle, budget: .full).inline
             return try Offscreen().raster(of: Color.white.visualEffect { view, _ in view.applying(pass, isEnabled: true) }, size: size).values
         }
         #expect(zip(drawn[0], drawn[1]).allSatisfy { leaving, arriving in abs(Int(leaving.w) + Int(arriving.w) - 255) <= 2 })

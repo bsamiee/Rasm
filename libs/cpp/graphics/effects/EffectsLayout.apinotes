@@ -621,15 +621,17 @@ Tags:
 
     - { Name: shader_transition_map_kind, SwiftName: TransitionMapKind, EnumKind: CFClosedEnum }
     - { Name: shader_transition_displacement, SwiftName: TransitionDisplacement, EnumKind: CFClosedEnum }
-    - { Name: shader_transition_frame, SwiftName: TransitionFrame }
+    - { Name: shader_transition_frame, SwiftName: PairFrame }
+    - { Name: shader_transition_second, SwiftName: TransitionSecond, EnumKind: CFClosedEnum }
+    - { Name: shader_transition_layer, SwiftName: TransitionLayer }
     - { Name: shader_transition_map, SwiftName: TransitionMap }
     - Name: shader_linear_crossfade
-      SwiftName: LinearCrossfade
+      SwiftName: LinearCrossfadeRecord
       Fields:
           - { Name: highlight_weight, SwiftName: highlightWeight }
-    - { Name: shader_map_wipe, SwiftName: MapWipe }
+    - { Name: shader_map_wipe, SwiftName: MapWipeRecord }
     - Name: shader_container_morph
-      SwiftName: ContainerMorph
+      SwiftName: ContainerMorphRecord
       Fields:
           - { Name: from_rect, SwiftName: fromRect }
           - { Name: to_rect, SwiftName: toRect }
@@ -638,42 +640,42 @@ Tags:
           - { Name: pixel_length, SwiftName: pixelLength }
           - { Name: shadow_feather, SwiftName: shadowFeather }
     - Name: shader_displace_crossfade
-      SwiftName: DisplaceCrossfade
+      SwiftName: DisplaceCrossfadeRecord
       Fields:
           - { Name: blur_radius, SwiftName: blurRadius }
     - { Name: shader_transition_shutter, SwiftName: TransitionShutter }
-    - { Name: shader_cross_zoom, SwiftName: CrossZoom }
-    - { Name: shader_whip_pan, SwiftName: WhipPan }
+    - { Name: shader_cross_zoom, SwiftName: CrossZoomRecord }
+    - { Name: shader_whip_pan, SwiftName: WhipPanRecord }
     - { Name: shader_transition_material, SwiftName: TransitionMaterial }
-    - { Name: shader_page_curl, SwiftName: PageCurl }
-    - { Name: shader_tile_flip, SwiftName: TileFlip }
-    - { Name: shader_panel_fold, SwiftName: PanelFold }
+    - { Name: shader_page_curl, SwiftName: PageCurlRecord }
+    - { Name: shader_tile_flip, SwiftName: TileFlipRecord }
+    - { Name: shader_panel_fold, SwiftName: PanelFoldRecord }
     - Name: shader_bokeh_dissolve
-      SwiftName: BokehDissolve
+      SwiftName: BokehDissolveRecord
       Fields:
           - { Name: highlight_gain, SwiftName: highlightGain }
     - Name: shader_flow_morph
-      SwiftName: FlowMorph
+      SwiftName: FlowMorphRecord
       Fields:
           - { Name: maximum_travel, SwiftName: maximumTravel }
-    - { Name: shader_depth_push, SwiftName: DepthPush }
+    - { Name: shader_depth_push, SwiftName: DepthPushRecord }
     - Name: shader_shard_break
       SwiftName: ShardBreak
       Fields:
           - { Name: rim_width, SwiftName: rimWidth }
     - { Name: shader_transition_shard, SwiftName: TransitionShard }
     - Name: shader_liquid_wipe
-      SwiftName: LiquidWipe
+      SwiftName: LiquidWipeRecord
       Fields:
           - { Name: highlight_width, SwiftName: highlightWidth }
-    - { Name: shader_genie_warp, SwiftName: GenieWarp }
-    - { Name: shader_crosswarp, SwiftName: Crosswarp }
-    - { Name: shader_swirl, SwiftName: Swirl }
-    - { Name: shader_pixelate, SwiftName: Pixelate }
-    - { Name: shader_radial_sweep, SwiftName: RadialSweep }
-    - { Name: shader_wind_dissolve, SwiftName: WindDissolve }
-    - { Name: shader_geometric_grid, SwiftName: GeometricGrid }
-    - { Name: shader_fluid_dust, SwiftName: FluidDust }
+    - { Name: shader_genie_warp, SwiftName: GenieWarpRecord }
+    - { Name: shader_crosswarp, SwiftName: CrosswarpRecord }
+    - { Name: shader_swirl, SwiftName: SwirlRecord }
+    - { Name: shader_pixelate, SwiftName: PixelateRecord }
+    - { Name: shader_radial_sweep, SwiftName: RadialSweepRecord }
+    - { Name: shader_wind_dissolve, SwiftName: WindDissolveRecord }
+    - { Name: shader_geometric_grid, SwiftName: GeometricGridRecord }
+    - { Name: shader_fluid_dust, SwiftName: FluidDustRecord }
 
     # --- [PARTICLES]
 
