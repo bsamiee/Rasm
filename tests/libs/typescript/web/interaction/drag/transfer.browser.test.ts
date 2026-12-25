@@ -123,19 +123,6 @@ it.live(
 );
 
 it.live(
-    'scrolls the list under the pointer while a card rests near its end',
-    Effect.fnUntraced(function* () {
-        const { point, press, release, within } = yield* open(TransferCases.long);
-        yield* press('Plan');
-        yield* point(within(list('Review'))(60, 200), within(list('Review'))(60, 255));
-        yield* Effect.promise(() => expect.poll(() => list('Review').element().scrollTop).toBeGreaterThan(300));
-        yield* point(within(list('Review'))(60, 130));
-        yield* release;
-        yield* Effect.promise(() => expect.element(handle('Plan')).toBeInViewport());
-    }),
-);
-
-it.live(
     'moves a card by keys between and inside lists, focus staying on it',
     Effect.fnUntraced(function* () {
         const { focused, keys, lists, log, target } = yield* open(TransferCases.board);

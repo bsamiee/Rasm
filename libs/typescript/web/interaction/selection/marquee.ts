@@ -1,4 +1,4 @@
-import { Array, Effect, MutableHashMap, Number, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, MutableHashMap, Number, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Move } from '#/pointer/move';
 import { Rects } from '#/rects';
@@ -46,23 +46,20 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
         (['x', 'y', 'width', 'height'] as const).forEach((name) => {
             node.style.setProperty(`--marquee-${name}`, UndefinedOr.match(drawn[name], { onUndefined: () => null, onDefined: (length) => `${length}px` }));
         });
-    return withLatest(args, changes, Move.stream(node, drags(args), Stream.map(changes, drags))).pipe(
+    const moves = EdgeScroll.stream(node, Move.stream(node, drags(args), Stream.map(changes, drags)), (move) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: node } : undefined));
+    return withLatest(args, changes, moves).pipe(
         Stream.mapAccum(
             (): { readonly from: Point; readonly known: MutableHashMap.MutableHashMap<string, DOMRect> } => ({ from: { x: 0, y: 0 }, known: MutableHashMap.empty() }),
-            (drawing, [move, { item }]) => (Move.Event.guards.Started(move) ? ([{ from: inContent(node, move), known: MutableHashMap.empty<string, DOMRect>() }, []] as const) : ([drawing, [{ ...drawing, move, item }]] as const)),
+            (drawing, [move, { item }]) => {
+                const covers = (held: Point & Parameters<typeof combine>[0]) => {
+                    const drawn = box(drawing.from, inContent(node, held));
+                    paint(drawn);
+                    return Event.Covered({ ids: cover(node, item, drawing.known, drawn), combine: combine(held) });
+                };
+                const reports: readonly (typeof Event.Type)[] = Move.Event.matchOrElse(move, { Moved: (moved) => [covers(moved)], Ended: (ended) => [covers(ended), Event.Settled()], Cancelled: () => [Event.Restored()] }, () => []);
+                return [Move.Event.guards.Started(move) ? { from: inContent(node, move), known: MutableHashMap.empty<string, DOMRect>() } : drawing, reports] as const;
+            },
         ),
-        Stream.switchMap(({ from, known, move, item }) => {
-            const covers = (to: Point, held: Parameters<typeof combine>[0]) => {
-                const drawn = box(from, inContent(node, to));
-                paint(drawn);
-                return Event.Covered({ ids: cover(node, item, known, drawn), combine: combine(held) });
-            };
-            return Move.Event.matchOrElse(
-                move,
-                { Moved: (moved) => EdgeScroll.stream(node, Stream.succeed(Struct.pick(moved, ['x', 'y']))).pipe(Stream.map((to) => covers(to, moved))), Ended: (ended) => Stream.fromIterable([covers(ended, ended), Event.Settled()]), Cancelled: () => Stream.succeed(Event.Restored()) },
-                () => Stream.empty,
-            );
-        }),
         Stream.changesWith((one, other) => Event.guards.Covered(one) && Event.guards.Covered(other) && one.combine === other.combine && Array.makeEquivalence<string>(Object.is)(one.ids, other.ids)),
         Stream.tap((event) => (Event.guards.Covered(event) ? Effect.void : Effect.sync(() => paint({})))),
     );

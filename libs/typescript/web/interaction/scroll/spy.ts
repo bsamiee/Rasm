@@ -10,12 +10,7 @@ const Event = Schema.Struct({ id: Schema.String, scrolled: Schema.Boolean });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pixels = (length: string, extent: number) => ((globalThis.Number.parseFloat(length) || 0) * (length.endsWith('%') ? extent : 100)) / 100;
-
-const sides = {
-    block: { padding: 'scrollPaddingBlockStart', margin: 'scrollMarginBlockStart', extent: 'clientHeight', content: 'scrollHeight', offset: 'scrollTop', start: 'top', end: 'bottom' },
-    inline: { padding: 'scrollPaddingInlineStart', margin: 'scrollMarginInlineStart', extent: 'clientWidth', content: 'scrollWidth', offset: 'scrollLeft', start: 'left', end: 'right' },
-} as const;
+const sides = { block: { margin: 'scrollMarginBlockStart', extent: 'clientHeight', content: 'scrollHeight', offset: 'scrollTop', start: 'top', end: 'bottom' }, inline: { margin: 'scrollMarginInlineStart', extent: 'clientWidth', content: 'scrollWidth', offset: 'scrollLeft', start: 'left', end: 'right' } } as const;
 
 const resting = (node: HTMLElement, { item, ids, axis = 'block', requested }: typeof Args.Type): Option.Option<string> => {
     const wanted = ids && new Set(ids);
@@ -26,15 +21,13 @@ const resting = (node: HTMLElement, { item, ids, axis = 'block', requested }: ty
     return Option.gen(function* () {
         const { element: scroller, frame } = yield* Option.flatMap(Array.head(items), ({ element }) => Array.head(scrollers(element.parentElement ?? element)));
         const side = sides[axis];
-        const style = getComputedStyle(scroller);
-        const mirrored = axis === 'inline' && style.direction === 'rtl';
+        const mirrored = axis === 'inline' && getComputedStyle(scroller).direction === 'rtl';
         const extent = scroller[side.extent];
         const box = frame();
-        const origin = pixels(style[side.padding], extent);
         const ended = Math.ceil(Math.abs(scroller[side.offset]) + extent) >= scroller[side.content];
         const placed = items.map(({ id, element }) => {
             const rect = element.getBoundingClientRect();
-            return { id, start: (mirrored ? box[side.end] - rect[side.end] : rect[side.start] - box[side.start]) - origin - pixels(getComputedStyle(element)[side.margin], extent) };
+            return { id, start: (mirrored ? box[side.end] - rect[side.end] : rect[side.start] - box[side.start]) - (globalThis.Number.parseFloat(getComputedStyle(element)[side.margin]) || 0) };
         });
         const seen = placed.filter(({ start }) => start > -1 && start < extent - 1);
         const arrived = Array.sortWith(

@@ -103,43 +103,39 @@ const follow = (node: Element, { id, payload, origin }: Drag, point?: Point) => 
 const drags = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const options = ({ hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ threshold: 4, handle: `[${item}]`, ignore: controls, hold, disabled });
     const effectOf = ({ alt }: { readonly alt: boolean }) => (alt ? 'copy' : 'move');
-    return withLatest(args, changes, Move.stream(node, options(args), Stream.map(changes, options))).pipe(
+    const held = withLatest(args, changes, Move.stream(node, options(args), Stream.map(changes, options))).pipe(
         Stream.mapAccum(
             () => Option.none<Drag>(),
-            (held, [move, now]) => {
-                const drag = Move.Event.guards.Started(move) ? lift(node, now, move) : held;
+            (last, [move, now]) => {
+                const drag = Move.Event.guards.Started(move) ? lift(node, now, move) : last;
                 return [drag, Option.toArray(Option.map(drag, (moving) => ({ drag: moving, move, now })))] as const;
             },
         ),
-        Stream.switchMap(({ drag, move, now }) => {
+    );
+    return EdgeScroll.stream(node, held, ({ drag, move }) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: under(node, move, drag.payload) } : undefined)).pipe(
+        Stream.flatMap(({ drag, move, now }) => {
             const { payload } = drag;
             const settle = (event: typeof Event.Type) => {
                 follow(node, drag);
-                return Stream.succeed([event]);
+                return Stream.succeed(event);
             };
             return Move.Event.matchOrElse(
                 move,
                 {
-                    Moved: (moved) =>
-                        EdgeScroll.stream(under(node, moved, payload), Stream.succeed(Struct.pick(moved, ['x', 'y']))).pipe(
-                            Stream.map((point) => {
-                                follow(node, drag, point);
-                                return [Event.Hovered({ target: landing(node, now, payload, point), effect: effectOf(moved) })];
-                            }),
-                        ),
+                    Started: () => Stream.succeed(Event.Lifted({ payload, target: outside, by: 'pointer' })),
+                    Moved: (moved) => {
+                        follow(node, drag, moved);
+                        return Stream.succeed(Event.Hovered({ target: landing(node, now, payload, moved), effect: effectOf(moved) }));
+                    },
                     Ended: (ended) => {
                         const target = landing(node, now, payload, ended);
                         return settle(Placement.Target.guards.Outside(target) ? Event.Cancelled() : Event.Dropped({ payload, target, effect: effectOf(ended) }));
                     },
                     Cancelled: () => settle(Event.Cancelled()),
                 },
-                () => Stream.succeed([]),
-            ).pipe(Stream.map((events) => ({ payload, events })));
+                () => Stream.empty,
+            );
         }),
-        Stream.mapAccum(
-            () => Option.none<typeof Placement.Payload.Type>(),
-            (lifted, { payload, events }) => [Option.some(payload), [...(Option.exists(lifted, (last) => last === payload) ? [] : [Event.Lifted({ payload, target: outside, by: 'pointer' })]), ...events]] as const,
-        ),
         Stream.changes,
         Stream.ensuring(
             Effect.sync(() =>
