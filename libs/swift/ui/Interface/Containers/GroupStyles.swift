@@ -80,8 +80,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             switch target {
             case .header: toggle(configuration) { header(configuration) { indicator(configuration) }.contentShape(.rect) }
-            case .indicator:
-                header(configuration) { toggle(configuration) { indicator(configuration).padding(theme.spacing.xs).contentShape(.rect) }.accessibilityLabel(Text("Options", bundle: .module)) }
+            case .indicator: header(configuration) { toggle(configuration) { indicator(configuration).padding(theme.spacing.xs).contentShape(.rect) }.accessibilityLabel(Text(.options)) }
             }
 
             configuration.isExpanded ? configuration.content.padding(.leading, theme.spacing.md) : nil

@@ -46,7 +46,7 @@ private final class WorkbenchDividerSplitView: NSSplitView, NSGestureRecognizerD
             addGestureRecognizer(recognizer)
         }
         setAccessibilityHelp(String(localized: "Windowing.SplitDivider.Hint", bundle: .module))
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: String(localized: "Reset split", bundle: .module)) { [weak self] in self?.onReset?() ?? false }])
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: String(localized: LocalizedStringResource.resetSplit)) { [weak self] in self?.onReset?() ?? false }])
     }
 
     func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool { ownsDivider(at: event.locationInWindow) }

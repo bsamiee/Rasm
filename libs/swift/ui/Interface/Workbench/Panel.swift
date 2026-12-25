@@ -51,16 +51,16 @@ struct PanelDescriptor: Sendable {
     static func closeTitle(_ title: LocalizedStringResource) -> LocalizedStringResource { LocalizedStringResource("Close \(String(localized: title))", bundle: .module) }
 
     private var question: CloseQuestion? {
-        let cancel = Overlay.Answer(LocalizedStringResource("Cancel", bundle: .module), role: .cancel, value: CloseAnswer.cancel)
+        let cancel = Overlay.Answer(LocalizedStringResource.cancel, role: .cancel, value: CloseAnswer.cancel)
         return switch (isDirty, closePrompt) {
         case (true, let prompt):
             CloseQuestion(
                 title: prompt ?? LocalizedStringResource("Do you want to save the changes made to “\(String(localized: title))”?", bundle: .module),
                 message: LocalizedStringResource("Your changes will be lost if you don’t save them.", bundle: .module),
-                answers: (save == nil ? [] : [Overlay.Answer(LocalizedStringResource("Save", bundle: .module), value: .save)]) + [
+                answers: (save == nil ? [] : [Overlay.Answer(LocalizedStringResource.save, value: .save)]) + [
                     Overlay.Answer(LocalizedStringResource("Don't Save", bundle: .module), role: .destructive, value: .discard), cancel
                 ])
-        case (false, let prompt?): CloseQuestion(title: prompt, message: nil, answers: [Overlay.Answer(LocalizedStringResource("Close", bundle: .module), value: .discard), cancel])
+        case (false, let prompt?): CloseQuestion(title: prompt, message: nil, answers: [Overlay.Answer(LocalizedStringResource.close, value: .discard), cancel])
         case (false, nil): nil
         }
     }
@@ -102,12 +102,12 @@ struct PanelLabel: View {
     var body: some View {
         HStack(spacing: spacing ?? theme.spacing.xs) {
             switch panel.isBusy {
-            case true: ProgressView().controlSize(.mini).accessibilityLabel(Text("In progress", bundle: .module))
+            case true: ProgressView().controlSize(.mini).accessibilityLabel(Text(.inProgress))
             case false: panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
             }
             Text(panel.title).italic(isPreview).lineLimit(1).truncationMode(.middle).helpWhenTruncated(Text(panel.title))
             panel.detail.map { detail in Text(detail).monospacedDigit().foregroundStyle(theme.colors.secondary).lineLimit(1).layoutPriority(1) }
-            panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
+            panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text(.unsavedChanges)) : nil
         }
     }
 }

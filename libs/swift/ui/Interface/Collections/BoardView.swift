@@ -104,9 +104,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             header(column)
             LazyVStack(alignment: .leading, spacing: theme.spacing.item) {
                 ForEach(column.cards) { card in row(card) }.reorderable(collectionID: column.id)
-                column.cards.isEmpty
-                    ? Text("No cards", bundle: .module).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).frame(maxWidth: .infinity, minHeight: theme.board.emptyColumnHeight)
-                    : nil
+                column.cards.isEmpty ? Text(.noCards).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).frame(maxWidth: .infinity, minHeight: theme.board.emptyColumnHeight) : nil
             }
             footer(column)
         }.padding(theme.spacing.contentPadding).frame(width: theme.board.columnWidth, alignment: .topLeading).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.panel)).accessibilityElement(

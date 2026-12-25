@@ -180,8 +180,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             tree: tree, activePane: active, sizes: sizes, hostsTabs: steps != nil, window: window, onTreeChanged: { next in commit(next) }, onFocusChanged: { pane in activate(pane) },
             content: { [isDragging = dragSource != nil] pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane, isDragging: isDragging) })
         let commandTarget = active.flatMap { entries[$0] == nil ? nil : $0 }
-        return host.commands(LocalizedStringResource("Panels", bundle: .module), placement: .after(.sidebar)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission)
-        { _, admission in history = history.mapping(admission.apply) }.onChange(of: [desired, shown], initial: true) {
+        return host.commands(LocalizedStringResource.panels, placement: .after(.sidebar)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission) { _, admission in
+            history = history.mapping(admission.apply)
+        }.onChange(of: [desired, shown], initial: true) {
             history.commit(shown.tree)
             $layout.commit(shown)
         }.task(id: closeRequest) {
@@ -199,14 +200,12 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let canClose = activePane.map { panel?.isPinned != true && !closing.contains($0) } ?? false
         let zoom: (title: LocalizedStringResource, systemImage: String, pane: Pane?) =
             tree.zoomedPane == nil
-            ? (LocalizedStringResource("Zoom Panel", bundle: .module), "arrow.up.left.and.arrow.down.right", activePane)
-            : (LocalizedStringResource("Restore Panel Layout", bundle: .module), "arrow.down.right.and.arrow.up.left", nil)
+            ? (LocalizedStringResource.zoomPanel, "arrow.up.left.and.arrow.down.right", activePane) : (LocalizedStringResource.restorePanelLayout, "arrow.down.right.and.arrow.up.left", nil)
         let (left, right): (MoveCommandDirection, MoveCommandDirection) = layoutDirection == .rightToLeft ? (.right, .left) : (.left, .right)
         let extensions: [(id: CommandID, title: LocalizedStringResource, key: KeyEquivalent, direction: MoveCommandDirection)] = [
-            ("interface.workbench.extend-left", LocalizedStringResource("Extend Panel Left", bundle: .module), .leftArrow, left),
-            ("interface.workbench.extend-right", LocalizedStringResource("Extend Panel Right", bundle: .module), .rightArrow, right),
-            ("interface.workbench.extend-up", LocalizedStringResource("Extend Panel Up", bundle: .module), .upArrow, .up),
-            ("interface.workbench.extend-down", LocalizedStringResource("Extend Panel Down", bundle: .module), .downArrow, .down)
+            ("interface.workbench.extend-left", LocalizedStringResource.extendPanelLeft, .leftArrow, left),
+            ("interface.workbench.extend-right", LocalizedStringResource.extendPanelRight, .rightArrow, right), ("interface.workbench.extend-up", LocalizedStringResource.extendPanelUp, .upArrow, .up),
+            ("interface.workbench.extend-down", LocalizedStringResource.extendPanelDown, .downArrow, .down)
         ]
         let extended = { @MainActor (tree: SplitTree<Pane>, direction: MoveCommandDirection) in
             activePane.map { tree.resizing($0, toward: direction, by: metrics.dividerAccessibilityStep, in: SplitTree<Pane>.unitBounds) } ?? tree
@@ -221,7 +220,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let (undo, redo) = steps ?? (undoing, redoing)
         let layoutCommands: [Command] =
             [
-                Command("interface.workbench.close", LocalizedStringResource("Close Panel", bundle: .module), systemImage: "xmark", isEnabled: canClose) {
+                Command("interface.workbench.close", LocalizedStringResource.closePanel, systemImage: "xmark", isEnabled: canClose) {
                     switch activePane {
                     case let pane?: await close(pane)
                     case nil: break
@@ -229,14 +228,14 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 }.targeting(activePane),
                 Command("interface.workbench.zoom", zoom.title, systemImage: zoom.systemImage, isEnabled: activePane != nil && tree.count > 1) { commit(layout.tree.settingZoom(zoom.pane)) }.targeting(
                     activePane),
-                Command("interface.workbench.equalize", LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
+                Command("interface.workbench.equalize", LocalizedStringResource.equalizePanels, systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
                     animated { commit(layout.tree.equalized()) }
-                }, Command("interface.workbench.undo-layout", LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: undo != nil) { undo?() },
-                Command("interface.workbench.redo-layout", LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: redo != nil) { redo?() },
-                Command("interface.workbench.previous", LocalizedStringResource("Previous Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
+                }, Command("interface.workbench.undo-layout", LocalizedStringResource.undoLayoutChange, systemImage: "arrow.uturn.backward", isEnabled: undo != nil) { undo?() },
+                Command("interface.workbench.redo-layout", LocalizedStringResource.redoLayoutChange, systemImage: "arrow.uturn.forward", isEnabled: redo != nil) { redo?() },
+                Command("interface.workbench.previous", LocalizedStringResource.previousPanel, isEnabled: tree.visiblePanes.count > 1) {
                     activate(layout.tree.orderedNeighbor(of: activePane, direction: .back))
                 }.targeting(activePane),
-                Command("interface.workbench.next", LocalizedStringResource("Next Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
+                Command("interface.workbench.next", LocalizedStringResource.nextPanel, isEnabled: tree.visiblePanes.count > 1) {
                     activate(layout.tree.orderedNeighbor(of: activePane, direction: .forward))
                 }.targeting(activePane)
             ] + extendCommands
@@ -245,8 +244,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             let canInsert = tree.isEmpty || tree.insertion(beside: activePane, allows: canSplit) != nil
             let visible = Set(tree.settingZoom(nil).visiblePanes)
             let panes = Set(tree.leaves)
-            let reset = Command("interface.workbench.reset-layout", LocalizedStringResource("Reset Panel Layout", bundle: .module), systemImage: "arrow.counterclockwise", isEnabled: tree != standard)
-            { commit(standard) }
+            let reset = Command("interface.workbench.reset-layout", LocalizedStringResource.resetPanelLayout, systemImage: "arrow.counterclockwise", isEnabled: tree != standard) { commit(standard) }
             return layoutCommands + [reset]
                 + entries.compactMap { pane, child in
                     let panel = child.containerValues.workbenchPanel
@@ -374,7 +372,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
             Group {
                 switch content {
                 case let content?: content
-                case nil: ProgressView(LocalizedStringResource("Loading", bundle: .module))
+                case nil: ProgressView(LocalizedStringResource.loading)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.focusable(interactions: .activate).focusSection().onMoveCommand(perform: onMoveFocus).modifier(
@@ -391,7 +389,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 .onDragSessionUpdated { session in isDragging.commit(session.isUnderway(after: isDragging.wrappedValue)) }
 
             switch panel.isPinned {
-            case true: Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module))
+            case true: Image(systemName: "pin.fill").accessibilityLabel(Text(.pinned))
             case false: Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)) }.buttonStyle(.borderless).help(Text(closeTitle))
             }
         }.font(theme.typography.caption).padding(.horizontal, metrics.headerHorizontalPadding ?? theme.spacing.sm).padding(.vertical, metrics.headerVerticalPadding ?? theme.spacing.xs).surface(
@@ -400,12 +398,10 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
             panel.isPinned ? nil : Button(closeTitle, action: onClose)
             destinations.isEmpty
                 ? nil
-                : Menu(LocalizedStringResource("Move Panel", bundle: .module)) {
+                : Menu(LocalizedStringResource.movePanel) {
                     ForEach(destinations, id: \.id) { target in
                         Menu(target.title) {
-                            ForEach(edges.filter { canMove(target.id, $0) }, id: \.self) { edge in
-                                Button(edge?.titles.place ?? LocalizedStringResource("Swap", bundle: .module)) { move(target.id, edge) }
-                            }
+                            ForEach(edges.filter { canMove(target.id, $0) }, id: \.self) { edge in Button(edge?.titles.place ?? LocalizedStringResource.swap) { move(target.id, edge) } }
                         }
                     }
                 }

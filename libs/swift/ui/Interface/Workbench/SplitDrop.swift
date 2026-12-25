@@ -95,10 +95,10 @@ extension Edge {
 
     var titles: (place: LocalizedStringResource, split: LocalizedStringResource) {
         switch self {
-        case .leading: (LocalizedStringResource("Leading", bundle: .module), LocalizedStringResource("Split Leading", bundle: .module))
-        case .trailing: (LocalizedStringResource("Trailing", bundle: .module), LocalizedStringResource("Split Trailing", bundle: .module))
-        case .top: (LocalizedStringResource("Above", bundle: .module), LocalizedStringResource("Split Above", bundle: .module))
-        case .bottom: (LocalizedStringResource("Below", bundle: .module), LocalizedStringResource("Split Below", bundle: .module))
+        case .leading: (LocalizedStringResource.leading, LocalizedStringResource.splitLeading)
+        case .trailing: (LocalizedStringResource.trailing, LocalizedStringResource.splitTrailing)
+        case .top: (LocalizedStringResource.above, LocalizedStringResource.splitAbove)
+        case .bottom: (LocalizedStringResource.below, LocalizedStringResource.splitBelow)
         }
     }
 }

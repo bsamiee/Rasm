@@ -323,7 +323,7 @@ public struct Drawer<Content: View>: View {
                     Button {
                         context.dismiss(.gesture)
                     } label: {
-                        Text("Dismiss", bundle: .module)
+                        Text(.dismiss)
                     }
                 }
                 let stops = controls.stops

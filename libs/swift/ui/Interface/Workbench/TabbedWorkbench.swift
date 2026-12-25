@@ -292,7 +292,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                         case (.some, nil), (nil, _): move(tab, to: .group(pane))
                         }
                     }))
-        }.panel(title(pane)).commands(LocalizedStringResource("Tabs", bundle: .module), placement: .after(.saveItem)) {
+        }.panel(title(pane)).commands(LocalizedStringResource.tabs, placement: .after(.saveItem)) {
             commands(in: pane, group: group, panel: group.selected.flatMap { tab in entries[tab.id]?.containerValues.workbenchPanel })
         }
     }
@@ -309,7 +309,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                     centers.values[tab.id] = center
                 }.reorderItem(tab.id)
             }.reorderable()
-            openTab.map { open in IconButton(LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus") { open(pane) } }
+            openTab.map { open in IconButton(LocalizedStringResource.newTab, systemImage: "plus") { open(pane) } }
         }
         let row = ZStack(alignment: .leading) {
             Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) { width, _ in max(0, width - 2 * padding) }
@@ -388,7 +388,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let (traits, fill): (AccessibilityTraits, SwiftUI::Color) = isSelected ? (.isSelected, selection) : ([], .clear)
         let label = HStack(spacing: metrics.tabLabelSpacing ?? theme.spacing.xs) {
             PanelLabel(panel: panel, spacing: metrics.tabLabelSpacing, isPreview: tab.kind == .preview)
-            pin.map { $0.accessibilityLabel(Text("Pinned", bundle: .module)) }
+            pin.map { $0.accessibilityLabel(Text(.pinned)) }
         }.padding(.leading, inset).padding(.trailing, trailing).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).contentShape(tabShape)
         let button = Button {
             select(tab.id, in: pane)
@@ -412,17 +412,15 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let following = group.closable(besides: tab.id, following: true)
         let panes = layout.window.tree.leaves.filter { $0 != pane }
         let placements = newPane == nil ? [] : Edge.sides.filter { permitsSplit(pane, $0) }
-        onClose.map { Button(LocalizedStringResource("Close Tab", bundle: .module), action: $0) }
-        others.isEmpty ? nil : Button(LocalizedStringResource("Close Other Tabs", bundle: .module)) { Task { await close(others[...]) } }
-        following.isEmpty ? nil : Button(LocalizedStringResource("Close Tabs to the Right", bundle: .module)) { Task { await close(following[...]) } }
+        onClose.map { Button(LocalizedStringResource.closeTab, action: $0) }
+        others.isEmpty ? nil : Button(LocalizedStringResource.closeOtherTabs) { Task { await close(others[...]) } }
+        following.isEmpty ? nil : Button(LocalizedStringResource.closeTabsToTheRight) { Task { await close(following[...]) } }
         Divider()
-        Button(tab.kind == .pinned ? LocalizedStringResource("Unpin Tab", bundle: .module) : LocalizedStringResource("Pin Tab", bundle: .module)) {
-            layout = layout.settingKind(tab.kind == .pinned ? .regular : .pinned, of: tab.id, in: pane)
-        }
-        tab.kind == .preview ? Button(LocalizedStringResource("Keep Tab", bundle: .module)) { layout = layout.settingKind(.regular, of: tab.id, in: pane) } : nil
+        Button(tab.kind == .pinned ? LocalizedStringResource.unpinTab : LocalizedStringResource.pinTab) { layout = layout.settingKind(tab.kind == .pinned ? .regular : .pinned, of: tab.id, in: pane) }
+        tab.kind == .preview ? Button(LocalizedStringResource.keepTab) { layout = layout.settingKind(.regular, of: tab.id, in: pane) } : nil
         panes.isEmpty && placements.isEmpty
             ? nil
-            : Menu(LocalizedStringResource("Move Tab", bundle: .module)) {
+            : Menu(LocalizedStringResource.moveTab) {
                 ForEach(panes, id: \.self) { target in Button(title(target)) { move(tab.id, to: .group(target)) } }
                 newPane.map { newPane in ForEach(placements, id: \.self) { placement in Button(placement.titles.split) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement)) } } }
             }
@@ -454,10 +452,10 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?) -> [Command] {
         let ids = group.tabs.map(\.id)
         let others = group.selected.map { group.closable(besides: $0.id) } ?? []
-        let opens = openTab.map { open in [Command("interface.workbench.tabs.new", LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus", shortcuts: [.key("t")]) { open(pane) }] }
+        let opens = openTab.map { open in [Command("interface.workbench.tabs.new", LocalizedStringResource.newTab, systemImage: "plus", shortcuts: [.key("t")]) { open(pane) }] }
         let tabs: [Command] = [
             Command(
-                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark", shortcuts: [.key("w")],
+                "interface.workbench.tabs.close", LocalizedStringResource.closeTab, systemImage: "xmark", shortcuts: [.key("w")],
                 isEnabled: group.selected.map { tab in tab.kind != .pinned && panel?.isPinned != true && !closing.contains(tab.id) } ?? false
             ) {
                 switch group.selected {
@@ -466,33 +464,30 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 }
             },
             Command(
-                "interface.workbench.tabs.close-others", LocalizedStringResource("Close Other Tabs", bundle: .module), shortcuts: [.key("w", modifiers: [.command, .option])],
+                "interface.workbench.tabs.close-others", LocalizedStringResource.closeOtherTabs, shortcuts: [.key("w", modifiers: [.command, .option])],
                 alternate: .init(of: "interface.workbench.tabs.close"), isEnabled: !others.isEmpty
             ) { await close(others[...]) },
-            Command(
-                "interface.workbench.tabs.reopen", LocalizedStringResource("Reopen Closed Tab", bundle: .module), shortcuts: [.key("t", modifiers: [.command, .shift])],
-                isEnabled: !layout.closed.isEmpty
-            ) {
+            Command("interface.workbench.tabs.reopen", LocalizedStringResource.reopenClosedTab, shortcuts: [.key("t", modifiers: [.command, .shift])], isEnabled: !layout.closed.isEmpty) {
                 switch layout.reopening() {
                 case let reopened?: show(reopened)
                 case nil: break
                 }
             },
-            Command("interface.workbench.tabs.move-backward", LocalizedStringResource("Move Tab Backward", bundle: .module), isEnabled: group.selected.map { $0.id != ids.first } ?? false) {
+            Command("interface.workbench.tabs.move-backward", LocalizedStringResource.moveTabBackward, isEnabled: group.selected.map { $0.id != ids.first } ?? false) {
                 switch ids.adjacentPairs().first(where: { $0.1 == group.selected?.id }) {
                 case (let previous, let id)?: move(id, to: .group(pane, before: previous))
                 case nil: break
                 }
             },
-            Command("interface.workbench.tabs.move-forward", LocalizedStringResource("Move Tab Forward", bundle: .module), isEnabled: group.selected.map { $0.id != ids.last } ?? false) {
+            Command("interface.workbench.tabs.move-forward", LocalizedStringResource.moveTabForward, isEnabled: group.selected.map { $0.id != ids.last } ?? false) {
                 switch group.selected?.id {
                 case let id?: move(id, to: .group(pane, before: ids.drop { $0 != id }.dropFirst(2).first))
                 case nil: break
                 }
-            }, Command("interface.workbench.tabs.back", LocalizedStringResource("Go Back in Tabs", bundle: .module), isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
-            Command("interface.workbench.tabs.forward", LocalizedStringResource("Go Forward in Tabs", bundle: .module), isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) },
+            }, Command("interface.workbench.tabs.back", LocalizedStringResource.goBackInTabs, isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
+            Command("interface.workbench.tabs.forward", LocalizedStringResource.goForwardInTabs, isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) },
             Command(
-                "interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module),
+                "interface.workbench.tabs.previous", LocalizedStringResource.previousTab,
                 shortcuts: [.key(.tab, modifiers: [.control, .shift]), .physical(PhysicalShortcut(SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.control, .shift])))],
                 isEnabled: group.tabs.count > 1
             ) {
@@ -501,7 +496,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 case nil: break
                 }
             },
-            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), shortcuts: [.key(.tab, modifiers: .control)], isEnabled: group.tabs.count > 1) {
+            Command("interface.workbench.tabs.next", LocalizedStringResource.nextTab, shortcuts: [.key(.tab, modifiers: .control)], isEnabled: group.tabs.count > 1) {
                 switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: false) {
                 case let id?: select(id, in: pane)
                 case nil: break

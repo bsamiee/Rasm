@@ -2057,6 +2057,7 @@
     },
     "Above": {
       "comment": "Menu item: move a panel above another",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3415,6 +3416,7 @@
     },
     "Below": {
       "comment": "Menu item: move a panel below another",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5028,6 +5030,7 @@
     },
     "Close": {
       "comment": "Button that closes a panel.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5146,6 +5149,7 @@
     },
     "Close Other Tabs": {
       "comment": "Menu item: close every tab but one",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5205,6 +5209,7 @@
     },
     "Close Panel": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5264,6 +5269,7 @@
     },
     "Close Tab": {
       "comment": "Menu and accessibility action to close a document tab.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5323,6 +5329,7 @@
     },
     "Close Tabs to the Right": {
       "comment": "Menu item: close the tabs that follow one",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5732,6 +5739,7 @@
       }
     },
     "Command Failed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5790,6 +5798,7 @@
       }
     },
     "Command Palette": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5848,6 +5857,7 @@
       }
     },
     "Commands": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6203,6 +6213,7 @@
     },
     "Confirm": {
       "comment": "Confirm the current overlay dialog.",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6735,6 +6746,7 @@
     },
     "Copy All": {
       "comment": "Button to copy the entire terminal output snapshot.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8321,6 +8333,7 @@
     },
     "Dismiss": {
       "comment": "Dismiss the notice.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8376,8 +8389,7 @@
             "value": "忽略"
           }
         }
-      },
-      "extractionState": "manual"
+      }
     },
     "Display P3": {
       "localizations": {
@@ -9514,6 +9526,7 @@
     },
     "Equalize Panels": {
       "comment": "Menu item: give all panels of a window the same space",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9633,6 +9646,7 @@
     },
     "Errors": {
       "comment": "VoiceOver rotor that steps through the error lines of a log.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9810,6 +9824,7 @@
     },
     "Extend Panel Down": {
       "comment": "Menu item: move the divider below a panel",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9869,6 +9884,7 @@
     },
     "Extend Panel Left": {
       "comment": "Menu item: move the divider left of a panel",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9928,6 +9944,7 @@
     },
     "Extend Panel Right": {
       "comment": "Menu item: move the divider right of a panel",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9987,6 +10004,7 @@
     },
     "Extend Panel Up": {
       "comment": "Menu item: move the divider above a panel",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10809,6 +10827,7 @@
     },
     "Go Back in Tabs": {
       "comment": "Menu item: select the tab that was selected before",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10868,6 +10887,7 @@
     },
     "Go Forward in Tabs": {
       "comment": "Menu item: undo going back to an earlier tab",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11102,6 +11122,7 @@
       }
     },
     "Help": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12289,6 +12310,7 @@
     },
     "Keep Tab": {
       "comment": "Menu item: keep a tab that shows a preview",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12405,6 +12427,7 @@
       }
     },
     "Keyboard Shortcuts": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12580,6 +12603,7 @@
     },
     "Leading": {
       "comment": "Menu item: move a panel to the leading side of another",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13877,6 +13901,7 @@
     },
     "Move Panel": {
       "comment": "Menu title: places a panel can move to",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13936,6 +13961,7 @@
     },
     "Move Tab": {
       "comment": "Menu title: places a tab can move to",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13995,6 +14021,7 @@
     },
     "Move Tab Backward": {
       "comment": "Menu item: move a tab one place toward the start of its bar",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14054,6 +14081,7 @@
     },
     "Move Tab Forward": {
       "comment": "Menu item: move a tab one place toward the end of its bar",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14712,6 +14740,7 @@
     },
     "New Tab": {
       "comment": "Menu item and button",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14830,6 +14859,7 @@
     },
     "Next Panel": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14948,6 +14978,7 @@
     },
     "Next Tab": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15186,6 +15217,7 @@
     },
     "No cards": {
       "comment": "Empty board column.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17068,6 +17100,7 @@
     },
     "Panels": {
       "comment": "Menu title: commands of a window’s panels",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17423,6 +17456,7 @@
     },
     "Pin Tab": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17482,6 +17516,7 @@
     },
     "Pinned": {
       "comment": "Accessibility status for a pinned document tab.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17718,6 +17753,7 @@
     },
     "Press Escape again to dismiss": {
       "comment": "Hint displayed when two-stage Escape dismissal is armed.",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -17960,6 +17996,7 @@
     },
     "Previous Panel": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18078,6 +18115,7 @@
     },
     "Previous Tab": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19144,6 +19182,7 @@
     },
     "Redo Layout Change": {
       "comment": "Menu item: repeat a change of the panels",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19923,6 +19962,7 @@
     },
     "Reopen Closed Tab": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20275,6 +20315,7 @@
     },
     "Reset Panel Layout": {
       "comment": "Menu item: go back to the standard panels",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20334,6 +20375,7 @@
     },
     "Reset split": {
       "comment": "Accessibility action to reset the split divider to its configured reset position.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20513,6 +20555,7 @@
     },
     "Restore Panel Layout": {
       "comment": "Menu item: show all panels again after one was shown alone",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20922,6 +20965,7 @@
     },
     "Save": {
       "comment": "Button that saves a panel before it closes.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22100,6 +22144,7 @@
     },
     "Split Above": {
       "comment": "Menu item: open a tab in a new panel above",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22159,6 +22204,7 @@
     },
     "Split Below": {
       "comment": "Menu item: open a tab in a new panel below",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22218,6 +22264,7 @@
     },
     "Split Leading": {
       "comment": "Menu item: open a tab in a new panel on the leading side",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22277,6 +22324,7 @@
     },
     "Split Trailing": {
       "comment": "Menu item: open a tab in a new panel on the trailing side",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22983,6 +23031,7 @@
     },
     "Swap": {
       "comment": "Menu item: exchange the places of two panels",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23100,6 +23149,7 @@
     },
     "Tabs": {
       "comment": "Menu title: commands of a tab bar",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24441,6 +24491,7 @@
     },
     "Trailing": {
       "comment": "Menu item: move a panel to the trailing side of another",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25031,6 +25082,7 @@
     },
     "Undo Layout Change": {
       "comment": "Menu item: take back a change of the panels",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25208,6 +25260,7 @@
     },
     "Unpin Tab": {
       "comment": "Menu item",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25267,6 +25320,7 @@
     },
     "Unsaved Changes": {
       "comment": "Accessibility status for a document tab with unsaved edits.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -26586,6 +26640,7 @@
     },
     "Zoom Panel": {
       "comment": "Menu item: show one panel alone",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {

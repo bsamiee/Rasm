@@ -74,11 +74,11 @@ private struct WindowCommandPalette: ViewModifier {
 
         center.onFailure =
             reportActionFailure ?? { [weak overlays] error in
-                overlays?.presentHUD(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
+                overlays?.presentHUD(LocalizedStringResource.commandFailed, subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
             }
 
-        return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
-            Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
+        return content.commands(LocalizedStringResource.commands) {
+            Command(.palette, LocalizedStringResource.commandPalette, systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak center, weak overlays, configuration] in
                 let chosen: CommandID? = await overlays?.present(palette) { choose in
                     center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
@@ -88,10 +88,10 @@ private struct WindowCommandPalette: ViewModifier {
                 case (nil, _), (_, nil): break
                 }
             }
-        }.commands(LocalizedStringResource("Help", bundle: .module), placement: .after(.help)) {
-            Command(
-                .shortcuts, LocalizedStringResource("Keyboard Shortcuts", bundle: .module), systemImage: "keyboard", shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false
-            ) { [weak overlays] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference() } }
+        }.commands(LocalizedStringResource.help, placement: .after(.help)) {
+            Command(.shortcuts, LocalizedStringResource.keyboardShortcuts, systemImage: "keyboard", shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false) {
+                [weak overlays] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference() }
+            }
         }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
             of: installation, initial: true
         ) { [overlays] in

@@ -68,8 +68,8 @@ extension OverlayController {
         _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, action: LocalizedStringResource? = nil, role: ButtonRole? = nil, cancel: LocalizedStringResource? = nil,
         on window: NSWindow? = nil
     ) async -> Bool {
-        let action = Overlay.Answer(action ?? LocalizedStringResource("Confirm", bundle: .module), role: role, value: true)
-        return await ask(title, message: message, answers: [action, .init(cancel ?? LocalizedStringResource("Cancel", bundle: .module), role: .cancel, value: false)], on: window) == true
+        let action = Overlay.Answer(action ?? LocalizedStringResource.confirm, role: role, value: true)
+        return await ask(title, message: message, answers: [action, .init(cancel ?? LocalizedStringResource.cancel, role: .cancel, value: false)], on: window) == true
     }
 
     public func prompt(
@@ -84,10 +84,8 @@ extension OverlayController {
         (alert.accessoryView, alert.window.initialFirstResponder) = (field, field)
         let submits = await run(
             alert,
-            answers: [
-                Overlay.Answer(action ?? LocalizedStringResource("OK", bundle: .module), value: true),
-                Overlay.Answer(cancel ?? LocalizedStringResource("Cancel", bundle: .module), role: .cancel, value: false)
-            ], on: window)
+            answers: [Overlay.Answer(action ?? LocalizedStringResource("OK", bundle: .module), value: true), Overlay.Answer(cancel ?? LocalizedStringResource.cancel, role: .cancel, value: false)],
+            on: window)
         return submits == true ? field.stringValue : nil
     }
 

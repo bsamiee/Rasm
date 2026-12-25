@@ -39,13 +39,12 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         let (copySelection, deselect): ((() -> Void)?, (() -> Void)?) = output.selection == nil ? (nil, nil) : ({ copy(output.selectedLines, time) }, { output.deselectAll() })
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             controls(time)
-            ScrollView(axes) { lines(time) }.accessibilityRotor(Text("Errors", bundle: .module)) {
+            ScrollView(axes) { lines(time) }.accessibilityRotor(Text(.errors)) {
                 ForEach(output.blocks) { block in ForEach(block.errors) { row in AccessibilityRotorEntry(Text(verbatim: row.line.text), id: row.id) { position.scrollTo(id: row.id, anchor: .center) } }
                 }
             }.overlay {
                 output.matchCount == 0
-                    ? Text(output.isEmpty ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource("No matches", bundle: .module)).foregroundStyle(
-                        theme.colors.secondary) : nil
+                    ? Text(output.isEmpty ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource.noMatches).foregroundStyle(theme.colors.secondary) : nil
             }.scrollEdgeEffectStyle(.soft, for: edges).concentricScrollIndicators(edges: edges).scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($position).defaultScrollAnchor(
                 .bottom, for: .initialOffset
             ).defaultScrollAnchor(follows ? .bottom : nil, for: .sizeChanges).background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).onScrollPhaseChange {
@@ -55,18 +54,17 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 case false: ()
                 }
             }
-        }.focusable().focused($isFocused).focusEffectDisabled().offersReload().onCommand(#selector(NSResponder.selectAll(_:)), perform: output.matchCount == 0 ? nil : { output.selectAll() }).onCommand(
-            #selector(NSText.copy(_:)), perform: copySelection
-        ).onExitCommand(perform: deselect).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat], action: step).onCommand(
-            #selector(NSResponder.performTextFinderAction(_:)), perform: openSearch
-        ).onKeyPress(keys: ["f"], phases: .down) { press in
-            switch press.heldModifiers {
-            case .command:
-                openSearch()
-                return .handled
-            default: return .ignored
+        }.focusable().focused($isFocused).focusEffectDisabled().offersReload().onCommand(#selector(NSResponder.selectAll(_:)), perform: output.matchCount == 0 ? nil : { output.selectAll() })
+            .onCommand(#selector(NSText.copy(_:)), perform: copySelection).onExitCommand(perform: deselect).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat], action: step).onCommand(
+                #selector(NSResponder.performTextFinderAction(_:)), perform: openSearch
+            ).onKeyPress(keys: ["f"], phases: .down) { press in
+                switch press.heldModifiers {
+                case .command:
+                    openSearch()
+                    return .handled
+                default: return .ignored
+                }
             }
-        }
     }
 
     // --- [LINES]
@@ -155,7 +153,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 Text("\(output.matchCount) lines", bundle: .module))
             Spacer(minLength: 0)
             let (copied, lines): (LocalizedStringResource, KeyPath<LogOutput<ID>, [LogLine<ID>]>) =
-                output.selection == nil ? (LocalizedStringResource("Copy All", bundle: .module), \.lines) : (LocalizedStringResource("Copy", bundle: .module), \.selectedLines)
+                output.selection == nil ? (LocalizedStringResource.copyAll, \.lines) : (LocalizedStringResource.copy, \.selectedLines)
             let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
             Group {
                 Button(title, systemImage: symbol, action: toggle).help(Text(title))
@@ -199,7 +197,7 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
             let (fill, selection): (PerceptualColor, AccessibilityTraits) = selected?.contains(row.number) == true ? (theme.colors[.selected], .isSelected) : (.clear, [])
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                 line.timestamp.map { date in Text(date, format: time).monospacedDigit().foregroundStyle(theme.colors.muted) }
-                traits.symbol.map { symbol in Image(systemName: symbol).accessibilityLabel(Text("Error", bundle: .module)) }
+                traits.symbol.map { symbol in Image(systemName: symbol).accessibilityLabel(Text(.error)) }
                 Text(verbatim: line.text).accessibilityTextContentType(.console).fixedSize(horizontal: !wrapsLines, vertical: true)
             }.foregroundStyle(theme.colors[traits.role]).padding(.vertical, theme.spacing.xxs / 2).frame(maxWidth: .infinity, alignment: .leading).background(fill).accessibilityAddTraits(selection)
                 .onGeometryChange(for: CGRect.self) { [column] proxy in
