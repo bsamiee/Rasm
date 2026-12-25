@@ -59,6 +59,7 @@ public import Tagged
         case depthStencilState
         case spatialScaler
         case temporalScaler
+        case frameInterpolator
         case denoiser
         case heap(bytes: Int)
         case buffer(bytes: Int)

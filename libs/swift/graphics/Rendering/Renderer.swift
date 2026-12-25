@@ -130,7 +130,7 @@ private enum PreparedPass: Sendable {
     case copyBuffer(source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int)
     case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
     case spatial(source: any MTLTexture, target: any MTLTexture, scaler: any MTL4FXSpatialScaler)
-    case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
+    case effect(label: String, encode: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
     case model(name: String, pipeline: any MTL4MachineLearningPipelineState, arguments: ReflectedArguments)
     case vector(pipeline: any MTLComputePipelineState, buffers: VectorSceneBuffers, target: any MTLTexture)
     case vectorRaster(VectorRasterPass)
@@ -144,7 +144,7 @@ private enum PreparedPass: Sendable {
         case .copyBuffer: "Buffer copy"
         case .fill: "Buffer fill"
         case .spatial: "MetalFX spatial"
-        case .temporal: "MetalFX temporal"
+        case .effect(let label, _): label
         case .model(let name, _, _): name
         case .vector: "Vector resolve"
         case .vectorRaster(let raster): raster.render.label
@@ -162,14 +162,14 @@ private enum PreparedPass: Sendable {
         case .fill(_, let range, _): CommandCosts.Work(.transfer, Double(range.count))
         case .spatial(_, let target, _), .vector(_, _, let target): CommandCosts.Work(.pass(label), area(target))
         case .vectorRaster(let raster): CommandCosts.Work(.pass(label), area(raster.attachments.usages.first?.resource as? any MTLTexture))
-        case .temporal, .model, .native: CommandCosts.Work(.pass(label))
+        case .effect, .model, .native: CommandCosts.Work(.pass(label))
         }
     }
 
     var acceptsComputeBatch: Bool {
         switch self {
         case .dispatch, .copy, .copyBuffer, .fill: true
-        case .render, .spatial, .temporal, .model, .vector, .vectorRaster, .native: false
+        case .render, .spatial, .effect, .model, .vector, .vectorRaster, .native: false
         }
     }
 
@@ -214,7 +214,7 @@ private enum PreparedPass: Sendable {
                 scaler.outputTexture = nil
             }
             try graph.encode(scaler)
-        case .temporal(let frame, let upscaler): try graph.encode(frame, using: upscaler)
+        case .effect(_, let encode): try encode(&graph)
         case .model(let name, let pipeline, let arguments):
             let table = try arguments.makeTable(in: &graph)
             let heap = try graph.scratch.intermediatesHeap(for: pipeline)
@@ -524,7 +524,7 @@ public final class Renderer: Sendable {
         case .fill(let buffer, let range, let value): return try prepareFill(buffer: buffer, range: range, value: value, device: device)
         case .spatial(let source, let target, let mode):
             return .spatial(source: source, target: target, scaler: try history.metalFX.spatial(source: source, target: target, mode: mode, device: device))
-        case .temporal(let frame, let upscaler): return .temporal(frame, upscaler)
+        case .effect(let label, let encode): return .effect(label: label, encode: encode)
         case .native(let label, let usages, let body): return .native(label: label, usages: usages, body: body)
         case .model, .vector, .fillTransient: return nil
         }

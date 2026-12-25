@@ -321,7 +321,7 @@ public struct Pass: Sendable {
         case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
         case fillTransient(Transient, value: UInt8)
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
-        case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
+        case effect(label: String, encode: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
         case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
         case vector(VectorScene, target: any MTLTexture)
         case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
@@ -363,7 +363,17 @@ public struct Pass: Sendable {
         Self(.spatial(source: source, target: target, mode: mode))
     }
 
-    public static func upscale(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) -> Self { Self(.temporal(frame, upscaler)) }
+    public static func upscale(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) -> Self {
+        Self(.effect(label: "MetalFX temporal") { graph throws(RenderingError) in try graph.encode(frame, using: upscaler) })
+    }
+
+    public static func denoise(_ frame: TemporalDenoiser.Frame, using denoiser: TemporalDenoiser) -> Self {
+        Self(.effect(label: "MetalFX denoiser") { graph throws(RenderingError) in try graph.encode(frame, using: denoiser) })
+    }
+
+    public static func interpolate(_ frame: FrameInterpolator.Frame, using interpolator: FrameInterpolator) -> Self {
+        Self(.effect(label: "MetalFX interpolation") { graph throws(RenderingError) in try graph.encode(frame, using: interpolator) })
+    }
 
     public static func model(_ tensors: [Binding: any MTLTensor], function: String = "main", library: Library? = nil, inputDimensions: [Int: [Int]] = [:]) -> Self {
         Self(.model(name: function, arguments: tensors.mapValues(Argument.tensor), dimensions: inputDimensions, library: library))
