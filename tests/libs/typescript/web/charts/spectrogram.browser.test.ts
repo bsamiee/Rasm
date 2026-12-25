@@ -45,10 +45,10 @@ const drawTone = Effect.fnUntraced(function* (hertz: number) {
     const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));
     const column = () => Array.chunksOf([...painter.getImageData(canvas.width - 2, 0, 1, canvas.height).data], 4);
     const distinct = () => Array.dedupeWith(column(), (one, other) => one.join(' ') === other.join(' ')).length;
-    const passUntil = (until: () => boolean) => Effect.repeat(Effect.andThen(TestClock.adjust('20 millis'), nextFrame), { until, times: 120 });
+    const passUntil = (until: () => boolean, times = 120) => Effect.repeat(Effect.andThen(TestClock.adjust('20 millis'), nextFrame), { until, times });
     yield* passUntil(() => distinct() > 2);
     assert.isAbove(distinct(), 2);
-    return { canvas, column, passUntil };
+    return { canvas, column, passUntil, shades: (x: number, width: number) => new Set(new Uint32Array(painter.getImageData(x, 0, width, canvas.height).data.buffer)) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -77,12 +77,12 @@ it.effect(
     'paints what it heard before in the colors of a new theme',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ colorScheme: 'light' });
-        const { column, passUntil } = yield* drawTone(1000);
-        const light = column();
+        const { canvas, passUntil, shades } = yield* drawTone(1000);
+        const light = shades(canvas.width - 2, 1);
         yield* emulateMedia({ colorScheme: 'dark' });
 
-        const repainted = () => Array.zipWith(column(), light, (one, other) => one.join(' ') !== other.join(' ')).filter(Boolean).length;
-        yield* passUntil(() => repainted() > light.length / 2);
-        assert.isAbove(repainted(), light.length / 2);
+        const kept = () => light.intersection(shades(0, canvas.width)).size;
+        yield* passUntil(() => kept() === 0, 25);
+        assert.strictEqual(kept(), 0);
     }),
 );

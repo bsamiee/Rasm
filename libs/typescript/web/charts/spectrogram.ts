@@ -99,7 +99,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
             return Message.Heard({ level: Number.Number.isFinite(level) ? level : null });
         });
 
-        const play = ({ look, paused, hasMotion }: Pick<typeof first, 'look' | 'paused' | 'hasMotion'>, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: { readonly rate: number; readonly scale: number }) => {
+        const play = ({ look, paused, hasMotion }: Pick<typeof first, 'look' | 'paused' | 'hasMotion'>, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> }) => {
             const { source, duration, decibels } = look;
             const bins = source.frequencyBinCount;
             const nyquist = source.context.sampleRate / 2;
@@ -160,9 +160,9 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
                             Effect.succeed(width > 0),
                         );
                         yield* Queue.offer(messages, yield* heard(look));
-                        return !paused;
+                        return { works: !paused, behind: false };
                     });
-                    return yield* Pacing.frames(tier.rate, Pacing.restyled(canvas), () => draw);
+                    return yield* Pacing.frames(tier, Pacing.restyled(canvas), () => draw);
                 }),
             ).pipe(Stream.changes);
         };
