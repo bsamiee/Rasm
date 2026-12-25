@@ -1,5 +1,4 @@
 public import AppKit
-private import Containers
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,34 +37,6 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 }
 
-@MainActor package final class MenuRowHeightCache<Layout: Hashable> {
-    private struct Key: Hashable {
-        let layout: Layout
-        let width: CGFloat?
-        let backingScale: CGFloat?
-        let font: NSFont
-        let appearance: NSAppearance.Name
-        let direction: NSUserInterfaceLayoutDirection
-    }
-
-    package static var maximumEntries: Int { 128 }
-
-    private var storage = BoundedCache<Key, CGFloat>(capacity: maximumEntries)
-
-    package init() {}
-
-    package func resolveHeight(for layout: Layout, in view: NSView, font: NSFont, width: CGFloat?, measure: () -> CGFloat) -> CGFloat {
-        let key = Key(
-            layout: layout, width: width, backingScale: unsafe view.window?.backingScaleFactor, font: font, appearance: view.effectiveAppearance.name, direction: view.userInterfaceLayoutDirection)
-        return storage[key]
-            ?? {
-                let measured = measure()
-                storage[key] = measured.isFinite && measured > 0 ? measured : nil
-                return measured
-            }()
-    }
-}
-
 final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
     private weak var item: NSMenuItem?
 
@@ -82,7 +53,7 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     // --- [MOUNTING]
 
-    func replant(into item: NSMenuItem, width: CGFloat? = nil, resolveHeight: (NSFont, CGFloat?, () -> CGFloat) -> CGFloat = { _, _, measure in measure() }) {
+    func replant(into item: NSMenuItem, width: CGFloat? = nil) {
         switch self.item {
         case let previous? where previous !== item && previous.view === self: previous.view = nil
         default: break
@@ -92,9 +63,7 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
         synchronize(with: item, highlighted: item.isHighlighted)
         let requestedWidth = width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         rootView.width = requestedWidth
-        let measuredHeight = resolveHeight(rootView.font, requestedWidth) { fittingSize.height }
-        let size = NSSize(width: requestedWidth ?? fittingSize.width, height: measuredHeight)
-        setFrameSize(size)
+        setFrameSize(NSSize(width: requestedWidth ?? fittingSize.width, height: fittingSize.height))
         switch item.view {
         case let view? where view === self: break
         default: item.view = self
@@ -248,7 +217,27 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
     }
 }
 
-@MainActor package final class HostedScenes<Content: Scene> {
+@MainActor public final class StatusMenuItem: NSMenuItem, nonisolated NSMenuItemValidation {
+    private var perform: (@MainActor () -> Void)?
+    private var isAvailable: @MainActor () -> Bool = { true }
+
+    public convenience init<Label: View, Accessory: View>(
+        _ title: LocalizedStringResource, width: CGFloat? = nil, keyEquivalent: String = "", isAvailable: @escaping @MainActor () -> Bool = { true }, perform: (@MainActor () -> Void)? = nil,
+        @ContentBuilder label: () -> Label, @ContentBuilder accessory: () -> Accessory = { EmptyView() }
+    ) {
+        self.init(title: String(localized: title), action: perform == nil ? nil : #selector(StatusMenuItem.run), keyEquivalent: keyEquivalent)
+        self.perform = perform
+        self.isAvailable = isAvailable
+        target = self
+        HostedMenuCardRow(rootView: HostedMenuCardContent(label: label(), accessory: accessory())).replant(into: self, width: width)
+    }
+
+    public func validateMenuItem(_: NSMenuItem) -> Bool { isAvailable() }
+
+    @objc private func run() { perform?() }
+}
+
+@MainActor public final class HostedScenes<Content: Scene> {
     public let representation: NSHostingSceneRepresentation<Content>
     public private(set) var isInstalled = false
 
@@ -289,14 +278,14 @@ extension NSMenu {
     }
 }
 
-extension NSMenuItem {
-    @MainActor public convenience init<Label: View, Accessory: View>(
-        statusCard title: LocalizedStringResource, width: CGFloat? = nil, action: Selector? = nil, target: AnyObject? = nil, keyEquivalent: String = "", @ViewBuilder label: () -> Label,
-        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
-    ) {
-        self.init(title: String(localized: title), action: action, keyEquivalent: keyEquivalent)
-        self.target = target
-        let row = HostedMenuCardRow(rootView: HostedMenuCardContent(label: label(), accessory: accessory()))
-        row.replant(into: self, width: width)
+extension NSApplication {
+    @MainActor func installEditMenu() {
+        switch mainMenu {
+        case let menu?: menu.installEditMenu()
+        case nil:
+            let menu = NSMenu()
+            menu.installEditMenu()
+            mainMenu = menu
+        }
     }
 }

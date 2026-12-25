@@ -459,6 +459,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     private func present(_ panel: SurfacePanelWindow?, explicitKeyboardRequest: Bool = false) {
         panel.map { window in
             configure(window)
+            (profile.allowsKeyWindow && profile.installsEditMenu ? NSApplication.shared : nil)?.installEditMenu()
             spaceBinder(window)
             contentBox.notchBehavior?.startMonitoring(pointer: .owner)
         }

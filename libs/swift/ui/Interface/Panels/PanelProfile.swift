@@ -104,6 +104,7 @@ public enum PanelSizing: Equatable, Sendable {
     public var activatesApplication: Bool = false
     public var allowsKeyWindow: Bool = true
     public var takesKeyOnPresentation: Bool = true
+    public var installsEditMenu: Bool = true
     public var allowsMainWindow: Bool = false
     public var usesFirstMouse: Bool = true
     public var ignoresMouseEvents: Bool = false

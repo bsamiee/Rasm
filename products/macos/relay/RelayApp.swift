@@ -41,10 +41,10 @@ internal import SwiftUI
             autosaveName: AppIdentity.current.identifier,
             presentation: { [self] in
                 let attention = requiresAttention
-                return StatusItemPresentation(artwork: .glyph(.init(artwork: .resource(.mark), hasStatusDot: attention)), accessibilityValue: attention ? "Attention required" : nil)
+                return StatusItemPresentation(artwork: .glyph(.init(artwork: .resource(.mark), hasStatusDot: attention)), label: "Relay", accessibilityValue: attention ? "Attention required" : nil)
             }, menu: { RelayMenuItems(menuBar: self) }, content: { MenuBarExtraContent(menuBar: self) })
         NSApplication.shared.unhideWithoutActivation()
-        session.install(accessibilityLabel: "Relay")
+        session.install()
         defer { session.tearDownSession() }
         await withDiscardingTaskGroup { group in
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)

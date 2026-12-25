@@ -210,7 +210,7 @@ extension Edge {
         }
     }
 
-    private static func statusBand(of screen: NSScreen) -> CGRect {
+    static func statusBand(of screen: NSScreen) -> CGRect {
         let frame = screen.frame
         let height = max(screen.safeAreaInsets.top, frame.maxY - screen.visibleFrame.maxY, NSStatusBar.system.thickness)
         return CGRect(x: frame.minX, y: frame.maxY - height - PanelPlacement.defaultAnchorMargin, width: frame.width, height: height + PanelPlacement.defaultAnchorMargin)

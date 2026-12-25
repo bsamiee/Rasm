@@ -2,20 +2,25 @@ public import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
-internal import Desktop
 internal import MemberwiseInit
 internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum StatusItemVisibility: Hashable, Sendable {
-    case visible
-    case displacedByManager
-    case blockedBySystem
-    case hiddenNoProxy
-    case obscured
-    case unknown
+public enum StatusItemPlacement: Hashable, Sendable {
+    case removed
+    case unplaced
+    case placed
+
+    init(isVisible: Bool?, frame: CGRect?, menuBars: [CGRect]) {
+        self =
+            switch (isVisible, frame) {
+            case (nil, _), (false?, _): .removed
+            case (true?, let frame?) where !frame.isEmpty && menuBars.contains { $0.intersects(frame) }: .placed
+            case (true?, _): .unplaced
+            }
+    }
 }
 
 @MemberwiseInit(.public) public struct StatusItemPresentation: Equatable, Sendable {
@@ -26,18 +31,9 @@ public enum StatusItemVisibility: Hashable, Sendable {
 
     public var artwork: Artwork? = nil
     public var title: LocalizedStringResource? = nil
+    public var label: LocalizedStringResource? = nil
+    public var help: LocalizedStringResource? = nil
     public var accessibilityValue: LocalizedStringResource? = nil
-}
-
-@MemberwiseInit(.public) package struct StatusLayerWindowSnapshot: Equatable, Sendable {
-    public let ownerPID: pid_t
-    public let bounds: CGRect
-    public let alpha: Double
-}
-
-@MemberwiseInit(.public) package struct DisplayMenuBarStrip: Equatable, Sendable {
-    public let displayID: CGDirectDisplayID
-    public let quartzRect: CGRect
 }
 
 @objc private protocol ExpandedInterfaceSessionBeginning { @objc(_beginExpandedInterfaceSession:) optional func beginExpandedInterfaceSession(eventTimestamp: TimeInterval) }
@@ -75,9 +71,21 @@ enum SessionAnswer: Equatable {
         }
     }
 
+    public var isVisible: Bool {
+        get { itemIsVisible ?? true }
+        set {
+            itemIsVisible = newValue
+            statusItem?.isVisible = newValue
+        }
+    }
+
+    public var behavior: NSStatusItem.Behavior = [] { didSet { statusItem?.behavior = behavior } }
+
     public var contextMenu: NSMenu? { didSet { statusItem?.button.map(updateAccessibilityActions) } }
 
     private var statusItem: NSStatusItem?
+    private var itemIsVisible: Bool?
+    @ObservationIgnored private var visibilityObservation: NSKeyValueObservation?
     private let autosaveName: String
     private let targetLength: CGFloat
     private let defaults: UserDefaults
@@ -131,7 +139,25 @@ enum SessionAnswer: Equatable {
 
     isolated deinit { tearDownSession() }
 
-    public var isPresented: Bool { panel?.isPresented == true }
+    public var isPresented: Bool {
+        get {
+            switch primaryAction {
+            case .panel(let panel): panel.isPresented
+            case .menu(let menu): trackingMenus.contains(menu)
+            case .action: false
+            }
+        }
+        set {
+            switch (primaryAction, newValue) {
+            case (_, isPresented): break
+            case (.panel, true): openSession(NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .reset)
+            case (.panel(let panel), false): panel.dismiss()
+            case (.menu, true): statusItem?.button?.performClick(nil)
+            case (.menu(let menu), false): menu.cancelTracking()
+            case (.action, _): break
+            }
+        }
+    }
     public var isPinned: Bool {
         get { panel?.isPinned == true }
         set { panel?.isPinned = newValue }
@@ -151,15 +177,18 @@ enum SessionAnswer: Equatable {
 
     // --- [LIFECYCLE]
 
-    public func install(_ initialPresentation: StatusItemPresentation = .init(), accessibilityLabel: LocalizedStringResource? = nil, installsEditMenu: Bool = true) {
+    public func install(_ initialPresentation: StatusItemPresentation = .init()) {
         switch statusItem {
         case .some: break
         case nil:
             let item = NSStatusBar.system.statusItem(withLength: targetLength)
             item.autosaveName = autosaveName
+            item.behavior = behavior
+            item.isVisible = itemIsVisible ?? item.isVisible
 
             statusItem = item
-            item.button?.setAccessibilityLabel(accessibilityLabel.map { String(localized: $0) })
+            itemIsVisible = item.isVisible
+            visibilityObservation = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followVisibility() } }
             applyEnabledState()
             updatePresentation(presentation?() ?? initialPresentation)
             installMonitors()
@@ -167,17 +196,6 @@ enum SessionAnswer: Equatable {
             switch primaryAction {
             case .panel, .action: item.button?.addTarget(self, action: #selector(handlePrimaryAction), for: .primaryActionTriggered)
             case .menu: break
-            }
-            switch panel {
-            case .some where installsEditMenu:
-                let application = NSApplication.shared
-                let menu = application.mainMenu ?? NSMenu()
-                menu.installEditMenu()
-                switch application.mainMenu {
-                case nil: application.mainMenu = menu
-                case .some: break
-                }
-            default: break
             }
             observeStatusWindow()
             panel?.prepare { [weak self] in self?.statusItem.flatMap { item in item.isVisible ? item.button : nil } }
@@ -215,6 +233,7 @@ enum SessionAnswer: Equatable {
     public func tearDownSession() {
         let item = statusItem.take()
         presentationTask.take()?.cancel()
+        visibilityObservation = nil
         statusWindowObservation = nil
         observedStatusWindow = nil
         clickMonitor.take()?.cancel()
@@ -237,7 +256,9 @@ enum SessionAnswer: Equatable {
 
     // --- [APPEARANCE]
 
-    public func setVisible(_ visible: Bool) { statusItem?.isVisible = visible }
+    public var placement: StatusItemPlacement { StatusItemPlacement(isVisible: statusItem?.isVisible, frame: itemFrame, menuBars: NSScreen.screens.map(PanelPlacementResolver.statusBand)) }
+
+    private func followVisibility() { itemIsVisible = statusItem?.isVisible ?? itemIsVisible }
 
     public func updatePresentation(_ presentation: StatusItemPresentation) {
         statusItem?.button.map { button in
@@ -252,6 +273,8 @@ enum SessionAnswer: Equatable {
             let previousValue = button.accessibilityValue() as? String
             button.image = image
             button.title = title
+            button.toolTip = presentation.help.map { String(localized: $0) }
+            button.setAccessibilityLabel(presentation.label.map { String(localized: $0) })
             button.imagePosition = title.isEmpty ? .imageOnly : (image == nil ? .noImage : .imageLeading)
             button.setAccessibilityValue(value)
             switch value {
@@ -264,15 +287,6 @@ enum SessionAnswer: Equatable {
     public func updateTheme(_ theme: Theme) { panel?.theme = theme }
 
     public func setHighlight(_ highlighted: Bool) { statusItem?.button?.highlight(highlighted) }
-
-    public func visibilityState() -> StatusItemVisibility {
-        statusItem.map { item in
-            let statusWindow = unsafe item.button?.window
-            let occluded = statusWindow.map { window in !window.occlusionState.contains(.visible) } ?? false
-            return StatusItemVisibilityProbe.probeObserved(
-                isItemVisible: item.isVisible, itemFrame: itemFrame, isWindowOccluded: occluded, barHeight: item.statusBar?.thickness ?? NSStatusBar.system.thickness)
-        } ?? .hiddenNoProxy
-    }
 
     private func observePresentation() {
         presentationTask = presentation.map { presentation in
@@ -290,18 +304,13 @@ enum SessionAnswer: Equatable {
 
     // --- [PANEL]
 
-    public func showPanel() { openSession(NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .reset) }
-
-    public func togglePanel() { isPresented ? dismissPanel() : showPanel() }
-
-    public func dismissPanel(animated: Bool = true) { panel?.dismiss(reason: .programmatic, animated: animated) }
-
     public func updateContent(_ content: Content) { panel?.updateContent(content) }
 
     private func openSession(_ input: FocusInputEvent) {
+        let item = panel != nil && isEnabled && !isPresented ? statusItem : nil
         requestedInput = input
         defer { requestedInput = nil }
-        (statusItem as AnyObject?)?.beginExpandedInterfaceSession?(eventTimestamp: .greatestFiniteMagnitude)
+        (item as AnyObject?)?.beginExpandedInterfaceSession?(eventTimestamp: .greatestFiniteMagnitude)
         present(input)
     }
 
@@ -316,7 +325,7 @@ enum SessionAnswer: Equatable {
 
     @objc private func handlePrimaryAction() {
         switch primaryAction {
-        case .panel where isPresented: dismissPanel()
+        case .panel where isPresented: panel?.dismiss()
         case .panel: openSession(.accessibilityFocus)
         case .action(let handler) where isEnabled: handler()
         case .action, .menu: break
@@ -332,7 +341,7 @@ enum SessionAnswer: Equatable {
         case .open:
             let point = requestedInput == nil && PanelPlacementResolver.statusScreen(at: NSEvent.mouseLocation) != nil ? NSEvent.mouseLocation : nil
             present(requestedInput ?? (point != nil ? .pointerDown : NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .keyDown), pressedAt: point)
-        case .close: dismissPanel()
+        case .close: panel?.dismiss()
         case .contextMenu:
             session.cancel()
             Task { [weak self] in _ = self?.showContextMenu() }
@@ -343,7 +352,7 @@ enum SessionAnswer: Equatable {
 
     public func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
         switch self.statusItem {
-        case let installed? where installed === statusItem && statusItem.expandedInterfaceSession == nil && isPresented && !isPinned: dismissPanel(animated: animated)
+        case let installed? where installed === statusItem && statusItem.expandedInterfaceSession == nil && isPresented && !isPinned: panel?.dismiss(animated: animated)
         default: break
         }
     }
@@ -368,7 +377,7 @@ enum SessionAnswer: Equatable {
 
     private func closePanel(for event: NSEvent) {
         switch statusItem?.expandedInterfaceSession {
-        case .some where Self.isPrimaryClick(event) && itemContains(event): dismissPanel()
+        case .some where Self.isPrimaryClick(event) && itemContains(event): panel?.dismiss()
         default: break
         }
     }
@@ -459,84 +468,4 @@ package enum StatusItemPreferenceKeys: Sendable {
     }
 
     static func restore(_ values: [String: Any], into defaults: UserDefaults = .standard) { values.forEach { key, value in defaults.set(value, forKey: key) } }
-}
-
-package enum StatusItemVisibilityProbe: Sendable {
-    public static let defaultMenuBarHeight: CGFloat = 24
-    private static let minimumStripHeight: CGFloat = 1
-    private static let controlCenterExtensionURLString = "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension"
-    private static let systemStatusOwnerBlacklist: Set<pid_t> = [0]
-
-    public static func activeMenuBarStrips(barHeight: CGFloat = defaultMenuBarHeight) -> [DisplayMenuBarStrip] {
-        var displayCount: UInt32 = 0
-        let countResult = unsafe CGGetActiveDisplayList(0, nil, &displayCount)
-        return switch (countResult, displayCount) {
-        case (.success, 1...):
-            {
-                var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
-                return switch unsafe CGGetActiveDisplayList(displayCount, &displays, &displayCount) {
-                case .success:
-                    displays.prefix(Int(displayCount)).map { displayID in
-                        let bounds = CGDisplayBounds(displayID)
-                        let strip = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(Self.minimumStripHeight, barHeight))
-                        return DisplayMenuBarStrip(displayID: displayID, quartzRect: strip)
-                    }
-                default: []
-                }
-            }()
-        default: []
-        }
-    }
-
-    public static func liveStatusWindows() -> [StatusLayerWindowSnapshot] {
-        let targetLayer = Int(CGWindowLevelForKey(.statusWindow))
-        let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        let layerKey = kCGWindowLayer as String
-        let pidKey = kCGWindowOwnerPID as String
-        let boundsKey = kCGWindowBounds as String
-        let alphaKey = kCGWindowAlpha as String
-        return windowList.compactMap { entry in
-            switch (entry[layerKey] as? Int, entry[pidKey] as? pid_t, entry[boundsKey] as? [String: Any]) {
-            case (let layer?, let ownerPID?, let boundsMap?) where layer == targetLayer:
-                CGRect(dictionaryRepresentation: boundsMap as CFDictionary).map { bounds in StatusLayerWindowSnapshot(ownerPID: ownerPID, bounds: bounds, alpha: entry[alphaKey] as? Double ?? 1) }
-            default: nil
-            }
-        }
-    }
-
-    @MainActor public static func probeObserved(isItemVisible: Bool, itemFrame: CGRect?, isWindowOccluded: Bool, barHeight: CGFloat = NSStatusBar.system.thickness) -> StatusItemVisibility {
-        let quartzBounds = itemFrame.flatMap { frame in frame.isEmpty ? nil : frame.flippedTopLeft(in: CGDisplayBounds(CGMainDisplayID())) }
-        return classifyObserved(isItemVisible: isItemVisible, itemBounds: quartzBounds, isWindowOccluded: isWindowOccluded, menuBarStrips: activeMenuBarStrips(barHeight: barHeight))
-    }
-
-    public static func classifyObserved(isItemVisible: Bool, itemBounds: CGRect?, isWindowOccluded: Bool, menuBarStrips: [DisplayMenuBarStrip]) -> StatusItemVisibility {
-        switch (isItemVisible, itemBounds) {
-        case (false, _): .hiddenNoProxy
-        case (true, nil): .unknown
-        case (true, let bounds?) where bounds.isEmpty: .unknown
-        case (true, let bounds?) where !menuBarStrips.contains { strip in strip.quartzRect.intersects(bounds) }: .displacedByManager
-        case (true, _) where isWindowOccluded: .obscured
-        case (true, _): .visible
-        }
-    }
-
-    @MainActor public static func probe(isItemVisible: Bool, isAllowedInMenuBar: Bool, itemFrame: CGRect, barHeight: CGFloat = NSStatusBar.system.thickness) -> StatusItemVisibility {
-        classify(
-            isItemVisible: isItemVisible, isAllowedInMenuBar: isAllowedInMenuBar, itemBounds: itemFrame.flippedTopLeft(in: CGDisplayBounds(CGMainDisplayID())),
-            ownerPID: ProcessInfo.processInfo.processIdentifier, statusWindows: liveStatusWindows(), menuBarStrips: activeMenuBarStrips(barHeight: barHeight))
-    }
-
-    public static func classify(
-        isItemVisible: Bool, isAllowedInMenuBar: Bool, itemBounds: CGRect, ownerPID: pid_t, statusWindows: [StatusLayerWindowSnapshot], menuBarStrips: [DisplayMenuBarStrip]
-    ) -> StatusItemVisibility {
-        let center = CGPoint(x: itemBounds.midX, y: itemBounds.midY)
-        let isCovered = statusWindows.contains { window in window.ownerPID != ownerPID && !systemStatusOwnerBlacklist.contains(window.ownerPID) && window.alpha > 0 && window.bounds.contains(center) }
-        return switch (isAllowedInMenuBar, isItemVisible) {
-        case (false, _): .blockedBySystem
-        case (true, false): .hiddenNoProxy
-        case (true, true): !itemBounds.isEmpty && !isCovered && menuBarStrips.contains { strip in strip.quartzRect.intersects(itemBounds) } ? .visible : .displacedByManager
-        }
-    }
-
-    @MainActor @discardableResult public static func openMenuBarSystemSettings() -> Bool { URL(string: controlCenterExtensionURLString).map { NSWorkspace.shared.open($0) } ?? false }
 }
