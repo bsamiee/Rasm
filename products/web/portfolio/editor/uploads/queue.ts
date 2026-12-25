@@ -16,6 +16,7 @@ import { Portfolio } from '#/model/portfolio';
 const uploadProgress = EditorState.UploadStatus.match({
     Queued: () => ({ value: 0, text: 'Queued' }),
     Waiting: () => ({ value: 0, text: 'Waiting for other uploads' }),
+    Converting: ({ progress }) => ({ value: progress * 100, text: `Converting ${Math.round(progress * 100)}%` }),
     Reading: () => ({ value: null, text: 'Reading file…' }),
     Uploading: ({ uploaded, total }) => {
         const value = ByteSize.isZero(total) ? null : Math.min(100, (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100);
@@ -84,10 +85,10 @@ const UploadQueue = <Msg>(
             .class('uploads')
             .attr('data-stack', 'xs')
             .children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.maxSize)} per file`])),
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.acceptedTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.maxSize)} per file`])),
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
-                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.maxSize },
+                    props: { accept: [...Asset.acceptedTypes], multiple: true, maxSize: Asset.maxSize },
                     onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected) },
                     view: (drop) =>
                         drop

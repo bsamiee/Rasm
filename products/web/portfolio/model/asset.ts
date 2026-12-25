@@ -30,6 +30,7 @@ class ImageAsset extends Schema.Opaque<ImageAsset>()(
 ) {}
 class VideoAsset extends Schema.Opaque<VideoAsset>()(Schema.Struct({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions, ...Struct.pick(MediaAsset.cases.video.fields, ['placeholder']) })) {}
 class PdfAsset extends Schema.Opaque<PdfAsset>()(Schema.Struct({ ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) })) {}
+const ConvertedType = Schema.Literals(['video/quicktime']);
 const kinds = Schema.Union([ImageAsset, VideoAsset, PdfAsset]).pipe(Schema.toTaggedUnion('kind'));
 
 class Library extends Context.Service<Library, Record.ReadonlyRecord<typeof Id.Type, typeof kinds.Type>>()('@rasm/portfolio/model/asset/Library') {
@@ -37,12 +38,13 @@ class Library extends Context.Service<Library, Record.ReadonlyRecord<typeof Id.T
 }
 
 const Asset = Object.assign(kinds, {
+    ConvertedType,
     Id,
     Library,
     Sheet,
     href: ({ id }: Pick<typeof kinds.Type, 'id'>, width?: number) => [path, id, ...Array.fromNullishOr(width)].join('/'),
     maxSize,
-    mediaTypes: kinds.members.flatMap((member) => member.fields.mime.literals),
+    acceptedTypes: [...kinds.members.flatMap((member) => member.fields.mime.literals), ...ConvertedType.literals],
     path,
     sheetLabel: ({ number, label }: Pick<typeof Sheet.Type, 'number' | 'label'>, { pages }: Pick<PdfAsset, 'pages'>) => Labels.joinDetails([`Sheet ${number} of ${pages.length}`, label]),
     sheets: ({ pages }: PdfAsset) => Array.map(pages, (sheet, index) => ({ ...sheet, number: index + 1 })),

@@ -1,5 +1,5 @@
-
 import { WebMediaError } from '@rasm/web-media/errors';
+import { MediaConversion } from '@rasm/web-media/ingest/media-conversion';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Array, ByteSize, Effect, Layer, Match, Schedule, Schema, Semaphore, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -18,15 +18,23 @@ import { Portfolio } from '#/model/portfolio';
 const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
 const compositionsCodec: Schema.Codec<readonly (typeof Portfolio.Composition)['Type'][]> = Portfolio.Composition.pipe(Schema.toType, Schema.Array);
 
-const Event = Schema.Union([EditorState.UploadStatus.cases.Reading, EditorState.UploadStatus.cases.Uploading, EditorState.UploadStatus.cases.Saving, Schema.TaggedStruct('Completed', { asset: assetCodec, compositions: compositionsCodec }), Schema.TaggedStruct('Failed', { message: Schema.String })]).pipe(
-    Schema.toTaggedUnion('_tag'),
-);
+const Event = Schema.Union([
+    EditorState.UploadStatus.cases.Converting,
+    EditorState.UploadStatus.cases.Reading,
+    EditorState.UploadStatus.cases.Uploading,
+    EditorState.UploadStatus.cases.Saving,
+    Schema.TaggedStruct('Completed', { asset: assetCodec, compositions: compositionsCodec }),
+    Schema.TaggedStruct('Failed', { message: Schema.String }),
+]).pipe(Schema.toTaggedUnion('_tag'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unreadableMessage = Match.type<string>().pipe(
-    Match.when(Match.is(...Asset.cases.pdf.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
-    Match.when(Match.is(...Asset.cases.video.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
+const isConvertible = Schema.is(Asset.ConvertedType);
+const toMp4 = MediaConversion.make({ target: MediaConversion.fields.target.cases.File.make({ mime: 'video/mp4' }) });
+
+const unreadableMessage = Match.type<Pick<File, 'name' | 'type'>>().pipe(
+    Match.when({ type: Match.is(...Asset.cases.pdf.fields.mime.literals) }, () => 'Browser cannot read PDF. Remove it and add new export'),
+    Match.when({ type: Match.is(...Asset.cases.video.fields.mime.literals, ...Asset.ConvertedType.literals) }, ({ name }) => `Browser cannot play ${name}. Remove it and add H.264 MP4 or VP9 WebM export`),
     Match.orElse(() => 'Browser cannot read or resize image. Remove it and add new export'),
 );
 
@@ -37,19 +45,19 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
 
     static readonly layer: Layer.Layer<UploadFile> = this.toLayer(
         Effect.map(
-            Effect.all([IngestWorker, Semaphore.make(2)]),
-            ([worker, slots]) =>
+            Effect.all([IngestWorker, Semaphore.make(2), Effect.sync(() => new WeakMap<File, File>())]),
+            ([worker, slots, convertedFiles]) =>
                 ({ id: assetId, file, destination }) =>
                     Stream.unwrap(
                         Effect.gen(function* () {
                             yield* slots.takeScoped(1);
                             const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, file.name);
-                            const upload = Effect.gen(function* () {
+                            const upload = Effect.fnUntraced(function* (storable: File) {
                                 const [{ inspectFile }, { uploadObject }] = yield* Effect.all([Effect.tryPromise({ try: () => import('#/editor/uploads/inspect-file'), catch: unavailable }), Effect.tryPromise({ try: () => import('@rasm/object-storage/upload-object'), catch: unavailable })], {
                                     concurrency: 'unbounded',
                                 });
                                 const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api, { transformClient: HttpClient.retryTransient({ schedule: Schedule.exponential('250 millis').pipe(Schedule.jittered, Schedule.upTo({ times: 3 })) }) })]);
-                                const { asset, files } = yield* inspectFile(file, assetId);
+                                const { asset, files } = yield* inspectFile(storable, assetId);
                                 const { attempt, objects } = yield* api.assets.begin({ payload: asset });
                                 const params = { id: asset.id, attempt };
                                 const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [], (placement) => Effect.map(random.uuidV7(), (id) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })));
@@ -66,14 +74,35 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                                     Stream.concat(Stream.fromEffect(api.assets.complete({ params }).pipe(Effect.as(Event.cases.Completed.make({ asset, compositions }))))),
                                 );
                             });
-                            return Stream.concat(Stream.make(Event.cases.Reading.make({})), Stream.unwrap(upload));
+                            const read = (storable: File) => Stream.concat(Stream.make(Event.cases.Reading.make({})), Stream.unwrap(upload(storable)));
+                            const storable = isConvertible(file.type) ? convertedFiles.get(file) : file;
+                            return storable === undefined
+                                ? Stream.flatMap(
+                                      Stream.takeUntil(worker.convert(file, toMp4), MediaConversion.Event.guards.Written),
+                                      MediaConversion.Event.match({
+                                          Progressed: ({ progress }) => Stream.make(Event.cases.Converting.make({ progress })),
+                                          Written: ({ file: converted }) => {
+                                              convertedFiles.set(file, converted);
+                                              return read(converted);
+                                          },
+                                      }),
+                                  )
+                                : read(storable);
                         }),
                     ).pipe(
                         Stream.catch((error) =>
                             Stream.make(
                                 Event.cases.Failed.make({
                                     message: Match.valueTags(error, {
-                                        WebMediaError: ({ reason }) => ({ Unsupported: 'Browser cannot encode image. Add it in another browser', Unreadable: unreadableMessage(file.type), Unavailable: 'Browser cannot read file. Retry or add it again', Missing: 'Browser cannot read file. Retry or add it again', PasswordRequired: 'PDF is password protected. Remove it and add unlocked export', PasswordRejected: 'PDF is password protected. Remove it and add unlocked export' })[reason._tag],
+                                        WebMediaError: ({ reason }) =>
+                                            ({
+                                                Unsupported: isConvertible(file.type) ? unreadableMessage(file) : 'Browser cannot encode image. Add it in another browser',
+                                                Unreadable: unreadableMessage(file),
+                                                Unavailable: 'Browser cannot read file. Retry or add it again',
+                                                Missing: 'Browser cannot read file. Retry or add it again',
+                                                PasswordRequired: 'PDF is password protected. Remove it and add unlocked export',
+                                                PasswordRejected: 'PDF is password protected. Remove it and add unlocked export',
+                                            })[reason._tag],
                                         SchemaError: ({ message }) => `${message}. Remove it and add new export`,
                                         UploadRefused: ({ reason }) => ({ Unknown: 'Upload was discarded in another tab. Retry', Missing: 'Storage did not receive whole file. Retry', Mismatch: 'Storage received another file. Retry' })[reason],
                                         HttpClientError: () => 'Upload could not reach storage. Retry',

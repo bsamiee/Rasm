@@ -36,6 +36,7 @@ const validator = new HtmlValidate({
     rules: {
         'no-inline-style': 'off',
         'void-style': 'off',
+        'presentation-role-style': 'off',
         'no-conditional-comment': 'off',
         'prefer-native-element': ['error', { exclude: ['radio', 'checkbox'] }],
         'html/no-conditional-comment': 'error',

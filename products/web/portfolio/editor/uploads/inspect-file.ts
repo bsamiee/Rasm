@@ -19,6 +19,10 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),
           )
         : IngestWorker.use(({ ingest }) => ingest(file, { ladder: Ladder.make({ widths: { _tag: 'Bytes', minimumWidth: 256, minimumStep: ByteSize.kilobytes(20), maximumCount: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 })).pipe(
+              Effect.filterOrFail(
+                  (ingested) => !MediaAsset.guards.video(ingested.asset) || document.createElement('video').canPlayType(ingested.asset.type) !== '',
+                  () => WebMediaError.of({ _tag: 'Unreadable' }, file.name),
+              ),
               Effect.flatMap((ingested) => Effect.map(encodeMedia(ingested.asset), (media) => ({ encoded: ingested.encoded, asset: media.kind === 'image' ? Struct.omit(media, ['renditions']) : media, original: ingested.file }))),
           );
     return {

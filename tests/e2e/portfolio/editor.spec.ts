@@ -20,6 +20,8 @@ const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 const decodeAsset = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }));
 const decodeUpload = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, renditions: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Finite })) }));
 
+const decodeFiles = Schema.decodeUnknownSync(Schema.Struct({ assets: Schema.Record(Schema.String, Schema.Struct({ name: Schema.String, mime: Schema.String })) }));
+
 const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/v });
 const entries = (owner: Page) => editing(owner).getByRole('grid', { name: 'Projects and studies' });
 const chapters = (page: Page) => page.getByRole('heading', { level: 3 });
@@ -483,6 +485,32 @@ it('uploads two files at a time, and says which ones wait', async ({ owner }) =>
     await expect.poll(() => Promise.all(names.map((name) => uploading(owner, name).getAttribute('aria-valuetext')))).toStrictEqual(['Uploading 0%', 'Uploading 0%', 'Waiting for other uploads', 'Waiting for other uploads']);
     opened.resolve();
     await Promise.all(names.map((name) => expect(uploading(owner, name)).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 })));
+});
+
+it('stores the film of a phone as MP4 under its name, and names the one this browser cannot play', async ({ owner, request, app: { headers } }) => {
+    await upload(owner, [
+        {
+            name: 'stair.mov',
+            mimeType: 'video/quicktime',
+            buffer: Buffer.from(
+                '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',
+                'base64',
+            ),
+        },
+        {
+            name: 'court.mov',
+            mimeType: 'video/quicktime',
+            buffer: Buffer.from(
+                'AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAAALttZGF0AAAAs2ljcGYAlAAATGF2YwAQABCAAAICAgAAAwQHCQsNDg8/BwcLDA4PPz8JCw0ODz8/PwsLDQ4/Pz8/Cw0OPz8/Pz8NDj8/Pz8/Pw0/Pz8/Pz8/Pz8/Pz8/Pz8EBwkLDQ4/PwcHCwwOPz8/CQsNDj8/Pz8LCw0OPz8/PwsNDj8/Pz8/DQ4/Pz8/Pz8NPz8/Pz8/Pz8/Pz8/Pz8/QAAAABcAATAADTAIAAMAAhN4wC4gHfgAAALBbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAi10cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAGlbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQAB//wAAAAAALWhkbHIAAAAAbWhscnZpZGUAAAAAAAAAAAAAAAAMVmlkZW9IYW5kbGVyAAABUG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACxoZGxyAAAAAGRobHJ1cmwgAAAAAAAAAAAAAAAAC0RhdGFIYW5kbGVyAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAA5HN0YmwAAACAc3RzZAAAAAAAAAABAAAAcGFwY28AAAAAAAAAAQAAAABGRk1QAAACAAAAAgAAEAAQAEgAAABIAAAAAAAAAAEWTGF2YzYzLjEuMTAyIHByb3Jlc19rcwAAAAAAAAAAAAAY//8AAAAKZmllbAEAAAAAEHBhc3AAAAABAAAAAQAAABhzdHRzAAAAAAAAAAEAAAABAABAAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAQAAAAEAAAAUc3RzegAAAAAAAACzAAAAAQAAABRzdGNvAAAAAAAAAAEAAAAkAAAAIHVkdGEAAAAYqXN3cgAMVcRMYXZmNjMuMS4xMDI=',
+                'base64',
+            ),
+        },
+    ]);
+
+    await expect(uploading(owner, 'stair.mov')).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 });
+    await expect(uploading(owner, 'court.mov')).toHaveAttribute('aria-valuetext', 'Browser cannot play court.mov. Remove it and add H.264 MP4 or VP9 WebM export');
+    const draft: unknown = await request.get('/api/draft', { headers: headers.owner }).then((response) => response.json());
+    expect(Object.values(decodeFiles(draft).assets).filter(({ mime }) => mime.startsWith('video/'))).toStrictEqual([{ name: 'stair.mp4', mime: 'video/mp4' }]);
 });
 
 it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {

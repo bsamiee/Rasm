@@ -14,7 +14,7 @@ const INDEX_ON_GLASS = { rule: 'color-contrast', outcome: 'incomplete', target: 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([
+it.live.each([
     { site: SitePageCases.visitor, undecided: [INDEX_ON_GLASS] },
     { site: SitePageCases.signedIn, undecided: [INDEX_ON_GLASS] },
     { site: SitePageCases.empty, undecided: [] },
@@ -29,7 +29,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'closes the contact sheet on Escape and returns focus to its Overview button',
     Effect.fnUntraced(function* () {
         yield* Effect.promise(() => page.viewport(1280, 900));
@@ -50,7 +50,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'shows the composition chosen in the contact sheet by arrow and Enter',
     Effect.fnUntraced(function* () {
         yield* Effect.promise(() => page.viewport(1280, 900));
@@ -72,7 +72,7 @@ it.effect(
     }),
 );
 
-it.effect.each([{ width: 390 }, { width: 1280 }])(
+it.live.each([{ width: 390 }, { width: 1280 }])(
     'keeps each word of the appearance choice on one line and whole, at $width pixels',
     Effect.fnUntraced(function* ({ width }) {
         yield* Effect.promise(() => page.viewport(width, 900));

@@ -15,7 +15,14 @@ const Upload = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objec
 const createBodySchema = <F extends Schema.Struct.Fields & { readonly id: Schema.Top }>({ fields }: { readonly fields: F }) => Schema.Struct({ ...Struct.omit(fields, ['id']), uploads: Schema.Array(Upload), objectKey: Schema.optionalKey(Schema.String), removing: Schema.optionalKey(Schema.Boolean) });
 const assets = Table.make(
     'assets',
-    { id: Asset.Id, body: Asset.mapMembers(([image, video, pdf]) => [createBodySchema(image), createBodySchema(video), createBodySchema(pdf)]).pipe(Schema.fromJsonString), revision: Schema.Natural, objectKey: Schema.NullOr(Schema.String), removing: Schema.NullOr(Schema.BooleanFromBit), available: Schema.BooleanFromBit },
+    {
+        id: Asset.Id,
+        body: Asset.mapMembers(([image, video, pdf]) => [createBodySchema(image), createBodySchema(video), createBodySchema(pdf)]).pipe(Schema.fromJsonString),
+        revision: Schema.Natural,
+        objectKey: Schema.NullOr(Schema.String),
+        removing: Schema.NullOr(Schema.BooleanFromBit),
+        available: Schema.BooleanFromBit,
+    },
     { defaults: { revision: 0 }, generated: { objectKey: { from: 'body', path: ['objectKey'] }, removing: { from: 'body', path: ['removing'] }, available: { where: { objectKey: { not: null }, removing: { not: 1 } } } }, retired: ['uploads'] },
 );
 

@@ -32,7 +32,16 @@ const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnu
 
 const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
 
-const UploadStatus = Schema.TaggedUnion({ Queued: {}, Waiting: {}, Reading: {}, Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize }, Saving: {}, Done: { assetId: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) }, Failed: { message: Schema.String } });
+const UploadStatus = Schema.TaggedUnion({
+    Queued: {},
+    Waiting: {},
+    Converting: { progress: Schema.Finite },
+    Reading: {},
+    Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize },
+    Saving: {},
+    Done: { assetId: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
+    Failed: { message: Schema.String },
+});
 
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
 
