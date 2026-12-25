@@ -11,11 +11,10 @@ import { Upstream } from '@rasm/mcp/client/upstream';
 import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { Specifier } from '@rasm/object-model/specifier';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { Peer } from '@rasm/rpc/transport/peer';
 import { lookup } from '@rasm/search/lookup';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
-import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
+import type { Rpc, RpcGroup } from 'effect/rpc';
 import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
@@ -44,10 +43,13 @@ Cli.run(
             Layer.unwrap(
                 Effect.gen(function* () {
                     const [path, applications] = yield* Effect.all([Path.Path, Applications]);
-                    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceRpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
+                    const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools.Rpcs] });
                     type Connected = Effect.Success<typeof links.peers>[number];
                     yield* Upstream.serve(
-                        [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), ApplicationMcpServers.upstreams],
+                        [
+                            Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }),
+                            ApplicationMcpServers.upstreams,
+                        ],
                         { route: applications.route },
                     );
                     yield* Declarations.resources;

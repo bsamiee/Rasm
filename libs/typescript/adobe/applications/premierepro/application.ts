@@ -4,6 +4,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { listen } from '@rasm/object-model/listen';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
 import { Array, Cause, Context, Effect, Layer, MutableRef, Option, Path, Predicate, Schema, Stream, Struct } from 'effect';
@@ -14,8 +15,6 @@ const Module = Schema.declare((module): module is premierepro => Array.every(['P
 const SequenceKey = Schema.Struct({ guid: Schema.Unknown });
 
 class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/application/PremierePro', { make: UxpHost.require('premierepro', Module) }) {
-    static readonly layer = Layer.effect(this, this.make);
-
     // --- [OBJECTS]
 
     static readonly project = PremierePro.use(({ Project: projects }) => Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') })).pipe(Effect.map((project: Project | null) => Option.fromNullOr(project)));
@@ -101,6 +100,10 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
         Stream.unwrap,
         Stream.map(({ name }) => ({ name: `${name}`, target: Option.none(), detail: Option.none() })),
     );
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ execute: PremierePro.execute, render: PremierePro.render, events: PremierePro.events }).pipe(Layer.provideMerge(Layer.effect(PremierePro, PremierePro.make)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 import { layer } from '@effect/vitest';
 import { Photoshop } from '@rasm/photoshop/application';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import { Context, Deferred, Effect, Function, Layer } from 'effect';
 import type { constants } from 'photoshop';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
@@ -83,8 +84,9 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         return { app, action, core, imaging, constants: CONSTANTS, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-    static readonly suite = layer(Photoshop.layer.pipe(Layer.provideMerge(this.layer)), { buildPerTest: true });
+    static readonly host: Layer.Layer<FakePhotoshop> = Layer.effect(this, this.make);
+    static readonly layer: Layer.Layer<Photoshop | FakePhotoshop, Layer.Error<typeof Photoshop.layer>> = Photoshop.layer.pipe(Layer.provideMerge(Layer.merge(this.host, fakeUxpHost)));
+    static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

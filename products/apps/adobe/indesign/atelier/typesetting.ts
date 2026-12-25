@@ -1,10 +1,10 @@
 import { InDesign } from '@rasm/indesign/application';
 import { InDesignText } from '@rasm/indesign/text';
 import { TextSettings } from '@rasm/indesign/text-settings';
-import type { ObjectModelError } from '@rasm/object-model/errors';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { UxpApplication } from '@rasm/uxp/application';
 import { Spectrum } from '@rasm/uxp/spectrum';
-import { Array, Cause, Effect, Match, Number, Option, Predicate, Record, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, Match, Number, Option, Predicate, Record, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const isElongated = ParagraphStyle.fields.kashida.schema.elongated;
 
 const typesetSelection = (settings: Requested) => Effect.flatMap(InDesignText.selected, (text) => Option.match(settings, { onNone: () => text.settings(), onSome: (requested) => text.change(requested) }));
 
-const typesetting = Effect.fnUntraced(function* (root: HTMLElement, exclusive: Effect.Effect<void, ObjectModelError, Scope.Scope>) {
+const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
     const mode = Spectrum.picker(
         'Mode',
         Record.toEntries({
@@ -39,7 +39,7 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement, exclusive: E
             Object.assign(input, { disabled: controls.includes(input) });
         });
     const applySettings = <E extends Error>(requested: Effect.Effect<Requested, E, InDesign>) =>
-        Effect.scoped(exclusive.pipe(Effect.andThen(requested), Effect.flatMap(typesetSelection))).pipe(
+        Effect.scoped(UxpApplication.use(({ exclusive }) => exclusive).pipe(Effect.andThen(requested), Effect.flatMap(typesetSelection))).pipe(
             Effect.flatMap(({ paragraph: { kashida }, character: { features } }) =>
                 Effect.sync(() => {
                     disableInputs(isElongated(kashida) ? [] : [width.element]);

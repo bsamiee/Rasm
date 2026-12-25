@@ -6,7 +6,7 @@ import { checks } from '@rasm/vite/checks';
 import { macros } from '@rasm/vite/macros';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
-import { Array, Cause, Effect, Record, String, Struct } from 'effect';
+import { Array, Cause, Effect, type FileSystem, type Path, Record, String } from 'effect';
 import { defaultClientConditions, defaultServerConditions, normalizePath, type Plugin, searchForWorkspaceRoot, type UserConfig } from 'vite';
 import { UxpManifest } from '#/manifest';
 
@@ -30,8 +30,8 @@ const NODE_BUILTIN = new RegExp(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpVite = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: { readonly config: URL; readonly server: string } | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
-    const linked = Array.fromNullishOr(link).map(({ config, server }) => ({ config, server, file: fileURLToPath(config) }));
+const uxpVite = ({ link, watch = [], mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: URL | Effect.Effect<URL, Error, FileSystem.FileSystem | Path.Path> | undefined; readonly watch?: readonly URL[] | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+    const watched = watch.map((file) => fileURLToPath(file));
     return {
         build: {
             ssr: 'main.ts',
@@ -44,12 +44,12 @@ const uxpVite = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'))
             checks(),
             workspace(),
             macros(),
-            nxTask({ inputs: linked.map(({ file }) => ({ fileset: `{workspaceRoot}/${normalizePath(relative(searchForWorkspaceRoot(dirname(file)), file))}` })) }),
+            nxTask({ inputs: watched.map((file) => ({ fileset: `{workspaceRoot}/${normalizePath(relative(searchForWorkspaceRoot(dirname(file)), file))}` })) }),
             {
                 name: 'uxp',
                 sharedDuringBuild: true,
                 buildStart() {
-                    [join(this.environment.config.root, UxpManifest.file), ...linked.map(Struct.get('file'))].forEach((file) => {
+                    [join(this.environment.config.root, UxpManifest.file), ...watched].forEach((file) => {
                         this.addWatchFile(file);
                     });
                 },
@@ -67,7 +67,7 @@ const uxpVite = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'))
                             () => new Cause.NoSuchElementError('UXP bundle emits no entry chunk'),
                         );
                         const { emitManifest } = yield* Effect.promise(() => import('#/emit-manifest.node'));
-                        yield* emitManifest(this, { root: this.environment.config.root, main: fileName, mark, link });
+                        yield* emitManifest(this, { root: this.environment.config.root, main: fileName, mark, link: link instanceof URL ? Effect.succeed(link) : link });
                     }).pipe(Effect.runPromise);
                 },
             } satisfies Plugin,

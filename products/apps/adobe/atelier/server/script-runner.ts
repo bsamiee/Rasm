@@ -4,6 +4,7 @@ import type { Target } from '@rasm/automation-tools/target';
 import { host } from '@rasm/extendscript/host-script';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { ScriptEngine } from '@rasm/extendscript/script-engine';
+import { UxpScript } from '@rasm/extendscript/uxp-script';
 import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
 import { InDesignScript } from '@rasm/indesign/script.node';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -15,13 +16,11 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
-import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LINKED = new ScriptEngine({ targets: UxpManifest.engine, offset: 0, awaits: true, wrap: (lowered, _, map) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}` });
 const INDESIGN = new ScriptEngine(InDesignScript.envelope({ host }));
 const SUITES: Record.ReadonlyRecord<string, ScriptEngine> = { CARO: AcrobatScript };
 const PRODUCTS: Record.ReadonlyRecord<string, ScriptEngine> = { [UxpManifest.hosts.AI.product]: new ExtendScript(AlertSuppression) };
@@ -72,7 +71,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
         });
-        const script = yield* (found._tag === 'Script' ? found.engine : LINKED).compile(code);
+        const script = yield* (found._tag === 'Script' ? found.engine : UxpScript).compile(code);
         yield* declarations.check(row, script.program);
         const evaluate = (peer: EvaluationPeer) => Effect.catchTag(peer.client.evaluate({ code: script.source.text, label: script.label }), 'ObjectModelError', (error) => script.locate(error));
         const exited = Effect.andThen(server.exit(live.instance), ObjectModelError.unavailable(`linked plugin of ${row.name}`)());

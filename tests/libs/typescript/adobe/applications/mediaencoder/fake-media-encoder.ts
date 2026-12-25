@@ -2,6 +2,7 @@ import { layer } from '@effect/vitest';
 import { MediaEncoder } from '@rasm/mediaencoder/application';
 import { FakeEventTarget } from '@rasm/testing-adobe/fake-event-target';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
@@ -45,8 +46,8 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         return { ...module, queue, folder, job, progressItems, presets };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-    static readonly suite = layer(MediaEncoder.layer.pipe(Layer.provideMerge(this.layer)), { buildPerTest: true });
+    static readonly layer: Layer.Layer<MediaEncoder | FakeMediaEncoder, Layer.Error<typeof MediaEncoder.layer>> = MediaEncoder.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

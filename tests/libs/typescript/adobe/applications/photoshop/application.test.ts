@@ -3,8 +3,9 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/application';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import type { File } from 'adobe:uxp';
-import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Stream } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
 import { vi } from 'vitest';
 import { FakePhotoshop } from '#/fake-photoshop';
 
@@ -214,7 +215,7 @@ FakePhotoshop.suite('Photoshop', (it) => {
     );
 });
 
-layer(FakePhotoshop.layer, { buildPerTest: true })('Photoshop notifications', (it) => {
+layer(Layer.merge(FakePhotoshop.host, fakeUxpHost), { buildPerTest: true })('Photoshop notifications', (it) => {
     it.effect(
         'forwards open, save and close with their document, drops select and unknown events, and stops listening when its scope closes',
         Effect.fnUntraced(function* () {

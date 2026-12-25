@@ -1,15 +1,18 @@
 {
     "name": "@rasm/test-uxp",
     "private": true,
-    "description": "@rasm/uxp suites over manifests, install plans and registries, plugin builds, developer tool sessions, host script bodies and files, logs, and dialog suppression",
+    "description": "@rasm/uxp suites over manifests, install plans and registries, plugin builds, developer tool sessions, host files and secure storage, the application contract, server links, and plugin entry points",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/macos-automation": "workspace:*",
+        "@rasm/mcp": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/rpc": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/testing-adobe": "workspace:*",
         "@rasm/uxp": "workspace:*",

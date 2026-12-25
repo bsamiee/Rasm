@@ -59,6 +59,7 @@
         "../../tests/libs/typescript/web/ui/form/field.test.ts",
         "../../tests/products/apps/chrome",
         "../../tests/support/typescript/adobe/contracts",
+        "../../tests/support/typescript/adobe/fake-uxp-host.ts",
         "../../tests/support/typescript/testing/playwright",
         "../../tests/support/typescript/testing/web",
         "../../tests/support/typescript/workbench/root-attributes.ts",

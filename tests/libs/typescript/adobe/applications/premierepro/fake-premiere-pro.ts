@@ -2,7 +2,8 @@ import { layer } from '@effect/vitest';
 import { PremierePro } from '@rasm/premierepro/application';
 import { FakeEventTarget } from '@rasm/testing-adobe/fake-event-target';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
-import { Context, Effect, Layer, Path, Record } from 'effect';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
+import { Context, Effect, Layer, type Path, Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -103,8 +104,8 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
         return { ...module, project, sequences, emitter, manager };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-    static readonly suite = layer(PremierePro.layer.pipe(Layer.merge(Path.layer), Layer.provideMerge(this.layer)), { buildPerTest: true });
+    static readonly layer: Layer.Layer<PremierePro | FakePremierePro | Path.Path, Layer.Error<typeof PremierePro.layer>> = PremierePro.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

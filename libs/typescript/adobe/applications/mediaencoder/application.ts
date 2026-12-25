@@ -1,6 +1,7 @@
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
+import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Context, Effect, Exit, Function, Layer, Option, Predicate, Schema, Stream, Struct } from 'effect';
 
@@ -41,8 +42,6 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-
     static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => containment.evaluate(code));
     static readonly presets = Effect.fnUntraced(function* (format?: string) {
         const { PresetManager } = yield* MediaEncoder;
@@ -83,6 +82,10 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
             })),
         ),
     ).pipe(Stream.unwrap);
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ execute: MediaEncoder.execute, events: MediaEncoder.events }).pipe(Layer.provideMerge(Layer.effect(MediaEncoder, MediaEncoder.make)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

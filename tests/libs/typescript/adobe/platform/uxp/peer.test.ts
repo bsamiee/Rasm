@@ -13,7 +13,7 @@ it.each([
 it('keys each peer apart by its application and plugin', () => {
     const photoshop = new URL('file:///Applications/Photoshop.app/');
     const keys = [UxpPeer.make({ application: photoshop, plugin: 'app.fixture' }), UxpPeer.make({ application: photoshop, plugin: 'app.other' }), UxpPeer.make({ application: new URL('file:///Applications/InDesign.app/'), plugin: 'app.fixture' }), UxpPeer.make({ application: 'Photoshop', plugin: 'app.fixture' })].map(
-        UxpPeer.listener().key,
+        ({ key }) => key,
     );
     assert.strictEqual(new Set(keys).size, keys.length);
 });

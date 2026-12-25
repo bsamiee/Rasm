@@ -756,9 +756,6 @@ catalogs:
     idb-keyval:
       specifier: 6.3.0
       version: 6.3.0
-    image-size:
-      specifier: 2.4.0
-      version: 2.4.0
     indesign-uxp-types:
       specifier: 2.0.0
       version: 2.0.0
@@ -1604,6 +1601,9 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../text/search
+      '@rasm/uxp':
+        specifier: workspace:*
+        version: link:../uxp
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../developer/vite
@@ -1709,21 +1709,12 @@ importers:
       '@exodus/bytes':
         specifier: 'catalog:'
         version: 1.16.0(@noble/hashes@2.5.0)
-      '@rasm/color':
-        specifier: workspace:*
-        version: link:../../../graphics/color
       '@rasm/http':
         specifier: workspace:*
         version: link:../../../network/http
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../graphics/iconography
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../macos/automation
-      '@rasm/mcp':
-        specifier: workspace:*
-        version: link:../../../ai/mcp
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../object-model
@@ -1733,21 +1724,12 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../text/search
-      '@rasm/telemetry':
-        specifier: workspace:*
-        version: link:../../../observability/telemetry
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../developer/vite
-      colorjs.io:
-        specifier: 'catalog:'
-        version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       core-js:
         specifier: 'catalog:'
         version: 3.52.0
-      image-size:
-        specifier: 'catalog:'
-        version: 2.4.0
       jsonc-parser:
         specifier: 'catalog:'
         version: 4.0.0-next.2
@@ -3155,6 +3137,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/mcp':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/ai/mcp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3262,6 +3247,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/mcp':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/ai/mcp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3277,9 +3265,6 @@ importers:
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/mcp
-      '@rasm/object-model':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/platform/object-model
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
@@ -3318,6 +3303,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/mcp':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/ai/mcp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3343,6 +3331,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/mcp':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/ai/mcp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3368,6 +3359,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/mcp':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/ai/mcp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -5126,12 +5120,12 @@ importers:
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/macos/automation
+      '@rasm/mcp':
+        specifier: workspace:*
+        version: link:../../../../../../libs/typescript/ai/mcp
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/platform/object-model
-      '@rasm/rpc':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/network/rpc
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
@@ -7160,6 +7154,9 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../../libs/typescript/text/search
+      '@rasm/uxp':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/adobe/platform/uxp
       acorn:
         specifier: 'catalog:'
         version: 8.19.2
@@ -14313,11 +14310,6 @@ packages:
   ignore@7.0.18:
     resolution: {integrity: sha512-bI/oTzsM5+A0ZoAToYlhqkGAsbmxf8P2umUxhZXW12h2OzBYmy5BqRITFzd7FIzbS7fK15X4t6JmyzXgzdel+g==}
     engines: {node: '>= 4'}
-
-  image-size@2.4.0:
-    resolution: {integrity: sha512-eGePLgMFrKqI7uDdbn961p+yrb1UbpU2pB/918H+FEhUc9Vtsh59x7hfBN+oa0rpxeTo3tiNOmR5O47AWbWwTw==}
-    engines: {node: '>=22'}
-    hasBin: true
 
   immediate@3.0.6:
     resolution: {integrity: sha512-XXOFtyqDjNDAQxVfYxuF7g9Il/IbWmmlQg2MYKOH8ExIT1qg6xc4zyS3HaEEATgs1btfzxq15ciUiY7gjSXRGQ==}
@@ -23385,8 +23377,6 @@ snapshots:
   ignore@7.0.12: {}
 
   ignore@7.0.18: {}
-
-  image-size@2.4.0: {}
 
   immediate@3.0.6: {}
 

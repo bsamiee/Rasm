@@ -1,7 +1,7 @@
 {
     "name": "@rasm/extendscript",
     "private": true,
-    "description": "ExtendScript engine compiling TypeScript bodies to ES3 and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
+    "description": "Script engines compiling TypeScript bodies for ExtendScript and UXP and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -20,12 +20,14 @@
         "./host.es5": "./host.es5.ts",
         "./script": "./script.ts",
         "./script-engine": "./script-engine.ts",
+        "./uxp-script": "./uxp-script.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
         "@vscode/debugadapter": "catalog:",

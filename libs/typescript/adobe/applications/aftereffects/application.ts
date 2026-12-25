@@ -4,6 +4,7 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { preserve } from '@rasm/object-model/preserve';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
 import { Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
@@ -44,17 +45,27 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-
     // --- [EXECUTION]
 
-    static readonly #bracket = (subject: string, { begin, end }: Record.ReadonlyRecord<'begin' | 'end', (app: typeof Application.Type) => unknown>) =>
-        AfterEffects.use(({ app }) => {
-            const refused = ObjectModelError.refused(subject);
-            return Effect.acquireRelease(Effect.try({ try: () => begin(app), catch: refused }), () => Effect.orDie(Effect.try({ try: () => end(app), catch: refused })));
-        });
-    static readonly suppressDialogs = AfterEffects.#bracket('dialog suppression', { begin: (app) => app.beginSuppressDialogs(), end: (app) => app.endSuppressDialogs(false) });
-    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>) => AfterEffects.#bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() }).pipe(Effect.andThen(body), Effect.scoped);
+    static readonly suppressDialogs = AfterEffects.use(({ app }) => {
+        const refused = ObjectModelError.refused('dialog suppression');
+        return Effect.acquireRelease(Effect.try({ try: () => app.beginSuppressDialogs(), catch: refused }), () => Effect.orDie(Effect.try({ try: () => app.endSuppressDialogs(false), catch: refused })));
+    });
+    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>) =>
+        AfterEffects.use(({ app }) =>
+            UxpApplication.commit(
+                label,
+                (run) => {
+                    app.beginUndoGroup(label);
+                    try {
+                        run();
+                    } finally {
+                        app.endUndoGroup();
+                    }
+                },
+                body,
+            ),
+        );
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => containment.evaluate(code, { step: (call) => AfterEffects.commit(label, call) }));
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
         const { containment, CompItem } = yield* AfterEffects;
@@ -81,6 +92,10 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
                 Effect.asVoid,
             ),
         );
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ execute: AfterEffects.execute, render: AfterEffects.render, suppressDialogs: AfterEffects.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(AfterEffects, AfterEffects.make)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

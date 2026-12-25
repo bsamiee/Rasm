@@ -19,6 +19,7 @@
         "./host-contract": "./host-contract.ts",
         "./fake-event-target": "./fake-event-target.ts",
         "./fake-require": "./fake-require.ts",
+        "./fake-uxp-host": "./fake-uxp-host.ts",
         "./fake-host-object": "./fake-host-object.ts",
         "./run-ecmascript": "./run-ecmascript.ts",
         "./watched-reads": "./watched-reads.ts",
@@ -29,6 +30,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/mcp": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "acorn": "catalog:"
     },
     "devDependencies": {

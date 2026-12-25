@@ -83,7 +83,7 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
-    static readonly endpoint = ({ requiredPermissions: { network } }: Pick<typeof UxpManifest.Identity.Type, 'requiredPermissions'>) => Array.findFirst(Array.ensure(network?.domains ?? []), (domain) => decodeWebSocketUrl(domain));
+    static readonly glyphColor = (app: keyof typeof hosts, theme: keyof typeof themes) => `rgba(${Array.replicate(themes[theme] === 'light' ? 0 : 255, 3).join(', ')}, ${hosts[app].opacity})`;
     static readonly Package = Schema.fromJsonString(
         Schema.Struct({
             ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version']),
@@ -92,10 +92,6 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         }),
     );
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeWebSocketUrl = Schema.decodeOption(Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

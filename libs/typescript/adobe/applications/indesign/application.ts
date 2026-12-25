@@ -4,6 +4,7 @@ import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
+import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPlugin } from '@rasm/uxp/plugin';
 import indesign, {
@@ -40,9 +41,14 @@ import indesign, {
     type XmlStory,
 } from 'adobe:indesign';
 import type { File } from 'adobe:uxp';
-import { Array, Cause, Context, Deferred, Effect, Equal, Fiber, flow, Layer, Match, MutableHashSet, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Context, Effect, Equal, FileSystem, flow, Layer, Match, MutableHashSet, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Url } from 'effect/http';
 import { objectModel } from '#/dist/object-model';
 import { runInUndoStep } from '#/undo-step';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^\/])$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -87,8 +93,6 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         });
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-
     // --- [KINDS]
 
     static readonly #owning =
@@ -214,22 +218,20 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
 
     // --- [EXECUTION]
 
-    static readonly application = InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(UxpHost.Application)), Effect.map(Struct.get('url')));
+    static readonly bundle = InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(
+        Effect.flatMap((entry) => decodeEntry(entry)),
+        Effect.map(({ url }) => Url.setPathname(url, url.pathname.replace(BUNDLE, '/'))),
+    );
     static readonly suppressDialogs = InDesign.use(({ app, MeasurementUnits, UserInteractionLevels }) => preserve(app.scriptPreferences, { enableRedraw: false, measurementUnit: MeasurementUnits.POINTS, userInteractionLevel: UserInteractionLevels.NEVER_INTERACT }));
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | ObjectModelError, R | InDesign> =>
         Effect.gen(function* () {
             const host = yield* InDesign;
             const { app, SaveOptions } = host;
             const opened = app.documents.everyItem().id;
-            const outcome = yield* Deferred.make<A, E | ObjectModelError>();
-            const sync = Effect.runSyncWith(yield* Effect.context<R>());
-            yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: ObjectModelError.refused(label) }).pipe(
-                Effect.catch((error) => Effect.andThen(Deferred.fail(outcome, error), Cause.isAsyncFiberError(error.cause) ? Fiber.interrupt(error.cause.fiber) : Effect.void)),
-            );
-            return yield* Deferred.await(outcome).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
+            return yield* UxpApplication.commit(label, (run) => runInUndoStep(host, run, label), body).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
         });
     static readonly render = Effect.fn('InDesign.render')(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, options: Partial<PNGExportPreference> = {}) {
-        const [{ app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum }, { fs }] = yield* Effect.all([InDesign, UxpHost]);
+        const [{ app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum }, files] = yield* Effect.all([InDesign, FileSystem.FileSystem]);
         const found = yield* Effect.filterOrFail(
             InDesign.resolve(target),
             (value): value is Document | Page | Spread | PageItem => InDesign.is.Document(value) || (InDesign.is.Page(value) && InDesign.is.Spread(value.parent)) || InDesign.is.Spread(value) || InDesign.is.PageItem(value),
@@ -257,8 +259,11 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             ...range,
         });
         yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, nativePath), catch: refused }).pipe(
-            Effect.andThen(Effect.try({ try: () => fs.readFileSync(nativePath).byteLength, catch: refused })),
-            Effect.filterOrFail(Number.isGreaterThan(0), () => refused()),
+            Effect.andThen(Effect.mapError(files.stat(nativePath), refused)),
+            Effect.filterOrFail(
+                ({ size }) => ByteSize.toBigInt(size) > 0n,
+                () => refused(),
+            ),
         );
     }, Effect.scoped);
 
@@ -272,10 +277,15 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         ),
     );
     static readonly selectTool = (id: string) => InDesign.use(({ app }) => Effect.flatMap(InDesign.enumerator('UITools', id), (currentTool) => Effect.try({ try: () => Object.assign(app.toolBoxTools, { currentTool }), catch: ObjectModelError.refused(`tool ${id}`) }))).pipe(Effect.asVoid);
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ bundle: InDesign.bundle, render: InDesign.render, events: InDesign.events, suppressDialogs: InDesign.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(InDesign, InDesign.make)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeEntry = Schema.decodeUnknownEffect(UxpHost.Entry.mapFields(Struct.assign({ url: Schema.Union([Schema.URLFromString, Schema.URL]) })));
 const decodeModel = Schema.decodeEffect(Declaration.ModelJson);
 const readIdKind = flow(Schema.decodeOption(Specifier.FromString), Option.flatMap(Struct.get('idKind')));
 

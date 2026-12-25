@@ -5,6 +5,7 @@ import { listen } from '@rasm/object-model/listen';
 import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
 import { Array, Context, Deferred, Effect, Exit, Layer, Option, Predicate, Record, Ref, Schema, Stream, Struct } from 'effect';
@@ -73,8 +74,6 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-
     // --- [DESCRIPTORS]
 
     static readonly play = (commands: readonly ActionDescriptor[], options: BatchPlayCommandOptions = {}) =>
@@ -88,7 +87,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
             Effect.flatMap(Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ list: Schema.Array(properties) })]))),
             Effect.map(([{ list }]) => list),
         );
-    static readonly application = Effect.map(Photoshop.readProperties(Schema.Struct({ hostName: Schema.NonEmptyString })), Struct.get('hostName'));
+    static readonly bundle = Effect.map(Photoshop.readProperties(Schema.Struct({ hostName: Schema.NonEmptyString })), Struct.get('hostName'));
 
     // --- [EXECUTION]
 
@@ -209,6 +208,10 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
             }),
         ),
     );
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ bundle: Photoshop.bundle, execute: Photoshop.execute, render: Photoshop.render, events: Photoshop.events, suppressDialogs: Photoshop.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(Photoshop, Photoshop.make)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

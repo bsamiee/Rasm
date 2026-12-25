@@ -1,19 +1,13 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
 import { Specifier } from '@rasm/object-model/specifier';
-import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { UxpHost } from '@rasm/uxp/host';
 import { Array, Deferred, Effect, Fiber, Option, Path, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const FILES = UxpHost.of({ uxp: fakeHostObject<UxpHost['Service']['uxp']>({}), fs: fakeHostObject<UxpHost['Service']['fs']>({ readFileSync }) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -148,7 +142,7 @@ FakeInDesign.suite('InDesign', (it) => {
             const exportFile = vi.fn<(format: unknown, destination: string) => void>();
             const page = FakeInDesign.domObject('Page', '/masterSpread[0]/page[0]', { documentOffset: 0, parent: FakeInDesign.domObject('MasterSpread', '/masterSpread[0]', { namePrefix: 'A', exportFile }), exportFile });
             Object.assign(app, { doScript: () => page });
-            const failed = yield* Effect.flip(InDesign.render(yield* Specifier.parse('/masterSpread[0]/page[0]'), { nativePath: '/proof/page.png' }).pipe(Effect.provideService(UxpHost, FILES)));
+            const failed = yield* Effect.flip(InDesign.render(yield* Specifier.parse('/masterSpread[0]/page[0]'), { nativePath: '/proof/page.png' }).pipe(Effect.provide(layer)));
             assert.strictEqual(failed._tag, 'SearchError');
             assert.isEmpty(exportFile.mock.calls);
         }),
@@ -184,7 +178,7 @@ FakeInDesign.suite('InDesign', (it) => {
             const document = FakeInDesign.domObject('Document', '/document[0]', { createTOC: () => undefined, exportFile });
             const page = FakeInDesign.domObject('Page', '/document[0]/page[4]', { documentOffset: 4, parent: FakeInDesign.domObject('Spread', '/document[0]/spread[2]', { spreadHidden: false, parent: document }) });
             Object.assign(app, { doScript: () => page, pngExportPreferences });
-            const exported = yield* InDesign.render(yield* Specifier.parse('/document[0]/page[4]'), { nativePath: destination }).pipe(Effect.provideService(UxpHost, FILES), Effect.match({ onSuccess: () => 'Exported', onFailure: (failed) => failed.reason._tag }));
+            const exported = yield* InDesign.render(yield* Specifier.parse('/document[0]/page[4]'), { nativePath: destination }).pipe(Effect.match({ onSuccess: () => 'Exported', onFailure: (failed) => failed.reason._tag }));
             assert.strictEqual(exported, outcome);
             assert.deepStrictEqual(exportFile.mock.calls, [[ExportFormat.PNG_FORMAT, destination]]);
             assert.deepStrictEqual(pngExportPreferences, prior);

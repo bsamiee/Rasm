@@ -4,6 +4,7 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
 import { Array, Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
@@ -35,9 +36,7 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         }),
     })),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
-
-    static readonly application = Illustrator.use(({ app }) => Path.Path.use((path) => path.toFileUrl(`${app.path}/${app.name}.app/`)));
+    static readonly bundle = Illustrator.use(({ app }) => Path.Path.use((path) => path.toFileUrl(`${app.path}/${app.name}.app/`)));
 
     // --- [EXECUTION]
 
@@ -57,6 +56,10 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         Effect.map((id) => ({ id, label: id })),
     );
     static readonly selectTool = (id: string) => Illustrator.use(({ app }) => Effect.asVoid(Effect.try({ try: (): unknown => app.selectTool(id), catch: ObjectModelError.refused(`tool ${id}`) })));
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ bundle: Illustrator.bundle, execute: Illustrator.execute, render: Illustrator.render, suppressDialogs: Illustrator.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(Illustrator, Illustrator.make)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

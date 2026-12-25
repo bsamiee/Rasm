@@ -6,19 +6,17 @@ import { IconGrid } from '@rasm/iconography/rendering/grid';
 import { Renderer } from '@rasm/iconography/rendering/renderer';
 import { Resvg } from '@rasm/iconography/rendering/resvg.node';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
-import { ServerConfig } from '@rasm/mcp/client/server-config.node';
-import { Array, Cause, Effect, FileSystem, Formatter, Layer, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Layer, Option, type Path, Record, Result, Schema, Struct } from 'effect';
 import { Url } from 'effect/http';
 import { applyEdits, type JSONPath, modify } from 'jsonc-parser';
 import type { Rolldown } from 'vite';
-import { glyphColor } from '#/glyph-color';
 import { UxpManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FORMAT = { formattingOptions: { insertSpaces: true, tabSize: 4 } };
 const SCALES = [1, 2];
-const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
+const SCHEMES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +25,7 @@ const decodeGrid = Schema.decodeEffect(IconGrid);
 const decodeTheme = Schema.decodeEffect(IconTheme);
 
 const emitManifest = Effect.fnUntraced(
-    function* (context: Pick<Rolldown.PluginContext, 'addWatchFile' | 'emitFile'>, { root, main, mark, link }: { readonly root: string; readonly main: string; readonly mark: string; readonly link: { readonly config: URL; readonly server: string } | undefined }) {
+    function* (context: Pick<Rolldown.PluginContext, 'addWatchFile' | 'emitFile'>, { root, main, mark, link }: { readonly root: string; readonly main: string; readonly mark: string; readonly link: Effect.Effect<URL, Error, FileSystem.FileSystem | Path.Path> | undefined }) {
         const source = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, UxpManifest.file)));
         const { host, entrypoints } = yield* decodeManifest(source);
         const icons: readonly { readonly at: JSONPath; readonly species: keyof typeof UxpManifest.iconSizes; readonly stem: string; readonly drawing: string }[] = [
@@ -39,13 +37,10 @@ const emitManifest = Effect.fnUntraced(
         });
         const [renderer, themes, grids, drawn, endpoint] = yield* Effect.all([
             Renderer,
-            Effect.forEach(Record.toEntries(TONES), ([tone, held]) => Effect.map(decodeTheme({ color: glyphColor(host.app, Array.headNonEmpty(held)) }), (theme) => ({ tone, theme }))),
+            Effect.forEach(Record.toEntries(SCHEMES), ([scheme, held]) => Effect.map(decodeTheme({ color: UxpManifest.glyphColor(host.app, Array.headNonEmpty(held)) }), (theme) => ({ scheme, theme }))),
             Effect.orDie(Effect.all(Record.map(UxpManifest.grid, (stated) => decodeGrid(stated)))),
             Effect.forEach(icons, (stated) => Effect.map(IconFamily.fromFiles(stated.drawing), (icon) => ({ ...stated, icon })), { concurrency: 'unbounded' }),
-            Option.fromUndefinedOr(link).pipe(
-                Option.map(({ config, server }) => ServerConfig.serverUrl(config, server)),
-                Effect.transposeOption,
-            ),
+            Effect.transposeOption(Option.fromUndefinedOr(link)),
         ]);
         const flagged = yield* Effect.filterMapEffect(
             drawn,
@@ -54,14 +49,14 @@ const emitManifest = Effect.fnUntraced(
         );
         yield* Array.isArrayNonEmpty(flagged) ? new Cause.IllegalArgumentError(flagged.join('\n')) : Effect.void;
         const files = yield* Effect.forEach(
-            drawn.flatMap(({ species, stem, icon }) => themes.flatMap(({ tone, theme }) => SCALES.map((scale) => ({ fileName: `icons/${stem}-${tone}@${scale}x.png`, icon, theme, width: UxpManifest.iconSizes[species] * scale })))),
+            drawn.flatMap(({ species, stem, icon }) => themes.flatMap(({ scheme, theme }) => SCALES.map((scale) => ({ fileName: `icons/${stem}-${scheme}@${scale}x.png`, icon, theme, width: UxpManifest.iconSizes[species] * scale })))),
             ({ fileName, icon, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: Frame.cases.PixelGrid.make({ width, snap: {} }) }), (png) => ({ fileName, source: png })),
             { concurrency: 'unbounded' },
         );
         const edits: readonly (readonly [JSONPath, unknown])[] = [
             [['main'], main],
             [['featureFlags', 'unhandledRejection'], true],
-            ...Array.map(icons, ({ at, species, stem }): readonly [JSONPath, unknown] => [at, Record.collect(TONES, (tone, theme) => ({ ...Struct.Record(['width', 'height'], UxpManifest.iconSizes[species]), path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] }))]),
+            ...Array.map(icons, ({ at, species, stem }): readonly [JSONPath, unknown] => [at, Record.collect(SCHEMES, (scheme, theme) => ({ ...Struct.Record(['width', 'height'], UxpManifest.iconSizes[species]), path: `icons/${stem}-${scheme}.png`, scale: SCALES, theme, species: [species] }))]),
             ...Option.match(endpoint, {
                 onNone: () => [],
                 onSome: (url): readonly (readonly [JSONPath, unknown])[] => [
