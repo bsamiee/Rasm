@@ -9,10 +9,11 @@ import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import type { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Handle } from '@rasm/mcp/handle';
-import { Array, Context, Data, Effect, Filter, Function, HashMap, Number, Option, Predicate, Result, Struct } from 'effect';
+import { Array, Context, Data, Effect, Filter, Function, HashMap, Number, Option, Predicate, Result, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { ShownImages } from '#/shown-images';
+import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,7 +47,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                         Effect.result,
                         Effect.map((read) => ({ ref, total, read })),
                     ),
-                { concurrency: 4 },
+                { concurrency: 'unbounded' },
             );
             const filled = reads.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref'));
             yield* Handle.use((handle) =>
@@ -60,7 +61,13 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     }
 
     #readRows(ref: Ref, total: number) {
-        return Effect.map(this.read({ _tag: 'rows', ref, from: 0, count: Number.min(total, 200) }), (page) => Option.match(page.get(ref), { onNone: () => 0, onSome: ({ element }) => InterfaceOutline.rows(element) }));
+        const readPage = Effect.fnUntraced({ self: this }, function* (from: number) {
+            const { rows } = yield* AutomationTools.Limits;
+            const page = yield* this.read({ _tag: 'rows', ref, from, count: Number.min(Number.max(from, rows), total - from) });
+            const read = from + Option.match(page.get(ref), { onNone: () => 0, onSome: ({ element }) => InterfaceOutline.rows(element) });
+            return [[read], Option.liftPredicate(read, (next) => next > from && next < total)] as const;
+        });
+        return Stream.paginate(0, readPage).pipe(Stream.runLast, Effect.map(Option.getOrElse(() => 0)));
     }
 
     #scan(scope: typeof InterfaceTree.Scope.Type) {
