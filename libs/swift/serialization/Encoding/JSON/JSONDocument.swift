@@ -8,11 +8,7 @@ public struct JSONDocument<Known: Codable>: Codable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         var read: Set<String> = []
-        known = try Known(
-            from: PayloadDecoder(base: decoder, position: "_0") { key in
-                read.insert(key)
-                return true
-            })
+        known = try Known(from: PayloadDecoder(base: decoder, position: "_0", didRead: { key in read.insert(key) }))
         let fields = try decoder.container(keyedBy: StringCodingKey.self)
         unknown = try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { !read.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
     }

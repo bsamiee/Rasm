@@ -78,13 +78,14 @@ private struct PayloadEncodingFields<Key: CodingKey>: KeyedEncodingContainerProt
 struct PayloadDecoder: Decoder {
     let base: any Decoder
     let position: StringCodingKey
-    let isVisible: (String) -> Bool
+    var reserved: Set<String> = []
+    var didRead: (String) -> Void = { _ in }
 
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) throws(any Error) -> KeyedDecodingContainer<Key> {
-        KeyedDecodingContainer(PayloadDecodingFields(base: try base.container(keyedBy: type), isVisible: isVisible))
+        KeyedDecodingContainer(PayloadDecodingFields(base: try base.container(keyedBy: type), reserved: reserved, didRead: didRead))
     }
 
     func unkeyedContainer() throws(any Error) -> any UnkeyedDecodingContainer { try base.container(keyedBy: StringCodingKey.self).nestedUnkeyedContainer(forKey: position) }
@@ -94,16 +95,21 @@ struct PayloadDecoder: Decoder {
 
 private struct PayloadDecodingFields<Key: CodingKey>: KeyedDecodingAdapter {
     let base: KeyedDecodingContainer<Key>
-    let isVisible: (String) -> Bool
+    let reserved: Set<String>
+    let didRead: (String) -> Void
 
-    var allKeys: [Key] { base.allKeys.filter { isVisible($0.stringValue) } }
+    var allKeys: [Key] { base.allKeys.filter { !reserved.contains($0.stringValue) } }
 
-    func contains(_ key: Key) -> Bool { isVisible(key.stringValue) && base.contains(key) }
+    func contains(_ key: Key) -> Bool {
+        didRead(key.stringValue)
+        return !reserved.contains(key.stringValue) && base.contains(key)
+    }
 
     func prepareKey(_ key: Key) throws(any Error) -> Key {
-        switch isVisible(key.stringValue) {
-        case true: key
-        case false: throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Key '\(key.stringValue)' belongs to the case around this payload"))
+        didRead(key.stringValue)
+        return switch reserved.contains(key.stringValue) {
+        case false: key
+        case true: throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Key '\(key.stringValue)' belongs to the case around this payload"))
         }
     }
 }
@@ -115,7 +121,5 @@ extension Encoder {
 }
 
 extension Decoder {
-    public func payload(at position: Int = 0, besides reserved: Set<String>) -> any Decoder {
-        PayloadDecoder(base: self, position: StringCodingKey(stringValue: "_\(position)")) { !reserved.contains($0) }
-    }
+    public func payload(at position: Int = 0, besides reserved: Set<String>) -> any Decoder { PayloadDecoder(base: self, position: StringCodingKey(stringValue: "_\(position)"), reserved: reserved) }
 }

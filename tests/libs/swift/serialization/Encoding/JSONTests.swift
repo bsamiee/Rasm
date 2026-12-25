@@ -23,6 +23,17 @@ private struct Item: Codable, Equatable {
     case account(id: Int)
 }
 
+private struct Extensions: Codable, Equatable {
+    var values: [String: Int]
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: StringCodingKey.self)
+        values = try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { key in key.stringValue.hasPrefix("x_") }.map { key in (key.stringValue, try fields.decode(Int.self, forKey: key)) })
+    }
+
+    func encode(to encoder: any Encoder) throws { try values.encode(to: encoder) }
+}
+
 private let objects: Generator<[String: JSONValue], some SendableSequenceType> = {
     let scalar = Gen.frequency(
         (1, Gen.always(JSONValue.null)), (2, Gen.bool.map { value in JSONValue.bool(value) }), (4, Gen<Int64>.value().map { value in JSONValue.integer(Int128(value)) }),
@@ -63,6 +74,12 @@ struct JSONDocumentTests {
         expectNoDifference(try json(document), #"{"accessToken":"a","access_token":"other"}"#)
         expectNoDifference(try json(JSONDocument(Token(accessToken: "b", expiresAt: 2), keeping: document)), #"{"accessToken":"b","access_token":"other","expiresAt":2}"#)
         expectNoDifference(try json(JSONDocument(Token(accessToken: "a"))), #"{"accessToken":"a"}"#)
+    }
+
+    @Test func keepsAFieldItsModelListsAndNeverDecodes() throws {
+        let document = try decoded(JSONDocument<Extensions>.self, #"{"theme":"dark","x_a":1}"#)
+        expectNoDifference(document.unknown, ["theme": .string("dark")])
+        expectNoDifference(try json(document), #"{"theme":"dark","x_a":1}"#)
     }
 
     @Test func dropsTheFieldsOfTheCaseItReplaces() throws {
