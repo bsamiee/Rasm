@@ -1,6 +1,9 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
 internal import Foundation
+internal import Observation
 internal import Synchronization
 internal import Testing
 
@@ -49,6 +52,38 @@ struct EditorsTests {
         let (whole, _) = await MarkdownSourceRendering.render(source.replacing("paragraph 50", with: "paragraph 50x"), configuration: configuration, reusing: blocks)
         expectNoDifference(styled.withLock { count in count }, 1)
         expectNoDifference(whole.runs.count, 100)
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func streamedMarkdownShowsWhileTextKeepsArriving() async {
+        let rendering = MarkdownRendering()
+        let stream = Task {
+            await (1...).async.prefix { _ in !Task.isCancelled }.forEach { pieces in
+                rendering.show(.init(source: String(repeating: "word ", count: pieces % 2_000), baseURL: nil))
+                await Task.yield()
+            }
+        }
+        let isShown = await Observations { rendering.sections != nil }.contains(true)
+        stream.cancel()
+        #expect(isShown)
+    }
+
+    @Test(arguments: ["# a\n\nb [c]\n\n- d\n\n- e\n\n[c]: https://c.example\n\nf", "```\na\n\nb\n```\n\nc\n\n> d\n\n| a | b |\n| - | -: |\n| 1 | 2 |\n"])
+    func markdownReadInPiecesGivesTheSectionsOfTheWhole(_ source: String) async {
+        let known = await source.indices.async.reduce(into: [MarkdownBlock: [MarkdownNode]]()) { known, end in
+            known = await MarkdownSection.sections(of: String(source[..<end]), baseURL: nil, reusing: known).blocks
+        }
+        let (streamed, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: known)
+        let (whole, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: [:])
+        expectNoDifference(streamed.map(\.offset), whole.map(\.offset))
+        expectNoDifference(streamed.flatMap(\.nodes).map(\.text), whole.flatMap(\.nodes).map(\.text))
+        expectNoDifference(streamed.flatMap(\.nodes).flatMap(\.children).map(\.kind), whole.flatMap(\.nodes).flatMap(\.children).map(\.kind))
+    }
+
+    @Test func aTaskNamesTheCharacterBetweenItsBrackets() async {
+        let source = "🚀\n\n- [ ] open\n- [x] done\n"
+        let (sections, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: [:])
+        let boxes = sections.flatMap { section in section.nodes.flatMap(\.children).compactMap { item in item.task?.box.map { box in NSRange(location: section.offset + box, length: 1) } } }
+        expectNoDifference(boxes.map { box in (source as NSString).substring(with: box) }, [" ", "x"])
     }
 
     @Test func emphasisOnAWrappedLineIsStyledWhereItStands() {
