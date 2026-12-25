@@ -523,6 +523,7 @@
     ],
     "failures": [
         { "_tag": "AutomationError", "reason": "unresponsive", "values": ["2.0 seconds"], "message": "application unresponsive 2.0 seconds" },
+        { "_tag": "AutomationError", "reason": "dropRefused", "values": [], "message": "drag drop refused" },
         { "_tag": "AutomationError", "reason": "circuitOpen", "values": ["1.5 seconds"], "message": "application circuit open 1.5 seconds" },
         { "_tag": "AutomationError", "reason": "alreadyRunning", "values": [], "message": "app already running" },
         { "_tag": "SearchError", "reason": { "_tag": "Missing" }, "subject": "window", "query": "Prefs", "candidates": ["Document", "Inspector"], "message": "No window matching Prefs, candidates: Document and Inspector" },
