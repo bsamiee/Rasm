@@ -188,7 +188,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     internal static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
 
-    private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHash & short.MaxValue);
+    private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHashExclude(CrcRenderHashFlags.ExcludeLinearWorkflow, "") & short.MaxValue);
 
     private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & short.MaxValue);
 
