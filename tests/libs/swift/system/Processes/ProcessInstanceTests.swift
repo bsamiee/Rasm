@@ -188,7 +188,7 @@ private struct HeldChild: ~Copyable {
     @Test func readsAKernelListWholeThoughItGrew() throws {
         let entries = (0..<200).map(Int32.init)
         let listed = try unsafe listKernel(of: Int32.self) { buffer, size in
-            let count = buffer == nil ? 3 : min(Int(size) / MemoryLayout<Int32>.stride, entries.count)
+            let count = unsafe buffer == nil ? 3 : min(Int(size) / MemoryLayout<Int32>.stride, entries.count)
             unsafe buffer?.initializeMemory(as: Int32.self, from: entries, count: count)
             return Int32(count * MemoryLayout<Int32>.stride)
         }

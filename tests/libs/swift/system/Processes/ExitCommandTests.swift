@@ -17,7 +17,7 @@ internal import Testing
 
     @Test func runsItsCommandWhenItsWholeProcessGroupIsKilled() async throws {
         _ = try fileCall { unsafe FilePath(path).withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
-        let reading = OwnedFileDescriptor(try FileDescriptor.open(path, .readWrite))
+        let reading = OwnedFileDescriptor(try FileDescriptor.open(FilePath(path), .readWrite))
         await #expect(processExitsWith: .signal(SIGKILL)) { [path = path as String] in
             setpgid(0, 0)
             let command = try ExitCommand("/bin/sh", arguments: ["-c", #"echo ran > "$0""#, path])

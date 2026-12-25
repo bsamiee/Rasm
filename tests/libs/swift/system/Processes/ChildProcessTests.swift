@@ -87,7 +87,7 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
         {}, { () async throws(ProcessError) in throw .timedOut(.zero) },
         { () async throws(ProcessError) in
             unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
-            _ = await AsyncStream<Never>.makeStream().stream.first { _ in true }
+            _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
         }
     ]
 
