@@ -129,7 +129,7 @@ final class ImageResources: Sendable {
         self.textureCache = resources.cache
     }
 
-    func observeSystemPressure() { _ = pressure.observe(MemoryPressure.changes(from: .warning)) { [weak self] level in await self?.applyMemoryPressure(level) } }
+    func observeSystemPressure() { _ = pressure.observe(MemoryPressure.levels().filter { level in level > .normal }) { [weak self] level in await self?.applyMemoryPressure(level) } }
 
     func applyMemoryPressure(_ level: MemoryPressure) async {
         await textureCache.flush()
@@ -380,7 +380,7 @@ public final class ImagingQueue: Sendable {
 
     // --- [MEMORY_PRESSURE]
 
-    public func observeSystemPressure() { observePressure(MemoryPressure.changes(from: .warning)) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.observe(levels) { [weak self] level in await self?.applyMemoryPressure(level) }

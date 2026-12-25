@@ -201,13 +201,13 @@ enum Telemetry {
         let milliseconds = stated["OTEL_METRIC_EXPORT_INTERVAL"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
         configuration.metrics.exportInterval = milliseconds.map { .milliseconds($0) } ?? configuration.metrics.exportInterval
         let exporting = configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled
-        let resource = (exporting ? HostInfo() : nil).map { host in
+        let resource = (exporting ? process : nil).map { process in
             let attributes: [String: String?] = [
                 OTelAttribute.service.version: serviceVersion, OTelAttribute.service.instance.id: UUID().uuidString, OTelAttribute.process.pid: String(process.processIdentifier),
                 OTelAttribute.process.executable.name: process.processName, OTelAttribute.process.runtime.name: "swift", OTelAttribute.host.name: process.hostName,
-                OTelAttribute.host.id: host.platformUUID[case: \.success]?.uuidString, OTelAttribute.host.type: host.product[case: \.success], OTelAttribute.host.arch: host.machine[case: \.success],
-                OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: host.buildVersion[case: \.success],
-                OTelAttribute.os.version: host.productVersion[case: \.success]
+                OTelAttribute.host.id: try? process.hardwareUUID.uuidString, OTelAttribute.host.type: try? process.modelIdentifier, OTelAttribute.host.arch: try? process.architecture,
+                OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: try? process.operatingSystemBuild,
+                OTelAttribute.os.version: try? process.operatingSystemProductVersion
             ]
             let named = Set((environment["OTEL_RESOURCE_ATTRIBUTES"] ?? "").split(separator: ",").compactMap { pair in pair.split(separator: "=").first?.trimmingCharacters(in: .whitespaces) })
             return attributes.compactMapValues(\.self).filter { attribute in !named.contains(attribute.key) }

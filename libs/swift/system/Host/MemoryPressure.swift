@@ -22,12 +22,14 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MemoryPressure {
-    public static func changes(from least: Self = .normal, bufferingPolicy: AsyncStream<Self>.Continuation.BufferingPolicy = .bufferingNewest(1)) -> some AsyncSequence<Self, Never> & Sendable {
-        let (levels, continuation) = AsyncStream<Self>.makeStream(bufferingPolicy: bufferingPolicy)
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: .init(allCases.filter { level in level >= least }.map(\.event)))
+    public static var current: Self { get throws(HostError) { try Self(DispatchSource.MemoryPressureEvent(rawValue: UInt(Sysctl("kern.memorystatus_vm_pressure_level").value(as: UInt32.self)))) } }
+
+    public static func levels() -> some AsyncSequence<Self, Never> & Sendable {
+        let (reports, continuation) = AsyncStream<Self>.makeStream()
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: .init(allCases.map(\.event)))
         source.setEventHandler { continuation.yield(Self(source.data)) }
         continuation.onTermination = { _ in source.cancel() }
         source.activate()
-        return levels.removeDuplicates()
+        return chain([try? current].compactMap(\.self).async, reports)
     }
 }

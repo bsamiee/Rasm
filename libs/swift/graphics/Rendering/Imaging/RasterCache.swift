@@ -646,7 +646,7 @@ public final class RasterCache: Sendable {
 
     // --- [MEMORY_PRESSURE]
 
-    public func observeSystemPressure() { observePressure(MemoryPressure.changes(from: .warning)) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.observe(levels) { [weak self] level in self?.applyMemoryPressure(level) }
