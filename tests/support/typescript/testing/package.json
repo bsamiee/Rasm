@@ -16,6 +16,7 @@
         "./playwright/layout-shift": "./playwright/layout-shift.ts",
         "./playwright/store-media": "./playwright/store-media.ts",
         "./provide-scoped": "./provide-scoped.ts",
+        "./ssh/fake-control-master": "./ssh/fake-control-master.ts",
         "./synthetic-font": "./synthetic-font.ts",
         "./temporary-folder": "./temporary-folder.ts",
         "./vitest": "./vitest.ts",
@@ -31,6 +32,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@peculiar/ssh": "catalog:",
         "opentype.js": "catalog:"
     },
     "devDependencies": {

@@ -1,0 +1,135 @@
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
+import { SshConnection } from '@rasm/ssh/connection';
+import { SshError } from '@rasm/ssh/errors';
+import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
+import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Queue, Schema, Stream } from 'effect';
+import { ChildProcess } from 'effect/process';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const served = Effect.fnUntraced(function* (handlers: Parameters<typeof fakeControlMaster>[1]) {
+    const control = `${yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())}/control`;
+    yield* fakeControlMaster(control, handlers);
+    return SshConnection.attach(control, { name: 'master' });
+});
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const sent = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
+const command = ChildProcess.make('any');
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection over a scripted control master', (master) => {
+    master.effect(
+        'reads the output, errors, and signal exit of a command from frames split across writes',
+        Effect.fnUntraced(function* () {
+            const connection = yield* served({
+                step: 3,
+                request: (_, send) => {
+                    send('success');
+                    send('data', 'printed');
+                    send('extendedData', 1, 'refused');
+                    send('request', 'exit-signal', false, 'INT', false, '', '');
+                    send('eof');
+                },
+            });
+            const session = yield* connection.session(command);
+            assert.deepStrictEqual(yield* Effect.all({ stdout: session.stdout.pipe(Stream.decodeText, Stream.mkString), stderr: session.stderr.pipe(Stream.decodeText, Stream.mkString), exit: session.exitStatus }, { concurrency: 'unbounded' }), {
+                stdout: 'printed',
+                stderr: 'refused',
+                exit: { _tag: 'Signaled', signal: 'SIGINT' },
+            });
+        }),
+    );
+
+    master.effect(
+        'refuses a command whose channel request the master fails',
+        Effect.fnUntraced(function* () {
+            const connection = yield* served({ request: (_, send) => send('failure') });
+            const refused = yield* Effect.flip(connection.session(command));
+            assert.strictEqual(refused._tag === 'SshError' && refused.reason._tag, 'Refused');
+        }),
+    );
+
+    master.effect(
+        'reports a command whose channel closes without an exit status as disconnected',
+        Effect.fnUntraced(function* () {
+            const connection = yield* served({
+                request: (_, send) => {
+                    send('success');
+                    send('close');
+                },
+            });
+            const { cause } = yield* Effect.flatMap(connection.session(command), ({ exitStatus }) => Effect.flip(exitStatus));
+            assert.strictEqual(Schema.is(SshError)(cause) && cause.reason._tag, 'Disconnected');
+        }),
+    );
+
+    master.effect(
+        'holds the input past the window of the peer until the peer adjusts it, in packets no longer than the peer takes',
+        Effect.fnUntraced(function* () {
+            const received = yield* Queue.unbounded<Uint8Array>();
+            const adjusting = yield* Deferred.make<() => void>();
+            const connection = yield* served({
+                open: (_, send) => {
+                    send('confirm', 7, 16, 8);
+                    Deferred.doneUnsafe(
+                        adjusting,
+                        Exit.succeed(() => send('windowAdjust', 16)),
+                    );
+                },
+                data: (message) => {
+                    Queue.offerUnsafe(received, message.readMpInt());
+                },
+            });
+            yield* connection.session(ChildProcess.make('any', [], { stdin: Stream.make(sent) }));
+            const before = yield* Queue.takeN(received, 2);
+            const early = yield* Queue.size(received);
+            (yield* Deferred.await(adjusting))();
+            const after = yield* Queue.takeN(received, 2);
+            assert.deepStrictEqual([early, [...before, ...after].map(({ length }) => length), Bytes.concat([...before, ...after])], [0, [8, 8, 8, 8], sent]);
+        }),
+    );
+
+    master.effect(
+        'fails a session whose peer grows its window past 2^32 - 1 bytes',
+        Effect.fnUntraced(function* () {
+            const connection = yield* served({
+                request: (_, send) => {
+                    send('success');
+                    send('windowAdjust', 0xff_ff_ff_ff);
+                },
+            });
+            const { cause } = yield* Effect.flatMap(connection.session(command), ({ exitStatus }) => Effect.flip(exitStatus));
+            assert.deepStrictEqual(Schema.is(SshError)(cause) && cause.reason, { _tag: 'Protocol', detail: 'window overflow' });
+        }),
+    );
+
+    master.effect(
+        'returns window to the peer as it reads output past half the window it granted',
+        Effect.fnUntraced(function* () {
+            const part = new Uint8Array(64 * 1024).fill(0x61);
+            const adjusted = yield* Deferred.make<number>();
+            const connection = yield* served({
+                request: (_, send) => {
+                    send('success');
+                    Array.makeBy(17, () => send('data', part));
+                },
+                windowAdjust: (message, send) => {
+                    Deferred.doneUnsafe(adjusted, Exit.succeed(message.readUint32()));
+                    send('request', 'exit-status', false, 0);
+                    send('eof');
+                },
+            });
+            const { stdout } = yield* connection.session(command);
+            const read = yield* Stream.runFold(
+                stdout,
+                () => 0,
+                (total, { length }) => total + length,
+            );
+            assert.deepStrictEqual([yield* Deferred.await(adjusted), read], [16 * part.length, 17 * part.length]);
+        }),
+    );
+});

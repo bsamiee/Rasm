@@ -1,77 +1,111 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
+import { run } from '@rasm/process/child/run';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { Array, Cause, Duration, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
-import { Host } from 'effect/net';
+import { SshKey } from '@rasm/ssh/key';
+import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
+import { Array, Effect, FileSystem, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
-import { controlMaster } from '#/protocol/control-master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Expanded = Schema.Literals(['%', '$', '"', "'", '\\', '\n', '\r', '\0']);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const resolveConfig = Effect.fnUntraced(function* (words: readonly string[]) {
-    const handle = yield* ChildProcess.make('ssh', ['-G', ...words], { stdin: 'ignore' });
-    const [lines, code] = yield* Effect.all([handle.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runCollect), handle.exitCode], { concurrency: 'unbounded' });
-    return code === 0
-        ? Record.map(
-              Array.groupBy(lines, (line) => line.slice(0, line.indexOf(' '))),
-              Array.map((line) => line.slice(line.indexOf(' ') + 1)),
-          )
-        : yield* new Cause.UnknownError(code, `ssh -G ${words.join(' ')} exited ${code}`);
-}, Effect.scoped);
+const Token = Destination.ConfigToken;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
-const baseHost = { name: 'somehost', host: '192.0.2.7', port: 2222, user: 'remuser', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: [key] }, route: { _tag: 'Direct', preferred: [] }, persist: 90_000 } as const;
+const base = { name: 'somehost', host: '192.0.2.7', port: 2222, user: 'remuser', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: [key] }, persist: 90_000 } as const;
 
-const setupHost = Effect.fnUntraced(function* (fields: Readonly<Record<string, unknown>>) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folder = yield* fs.makeTempDirectoryScoped();
-    const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, ...fields })]);
-    yield* ssh.configure(host);
-    return { folder, host, config: host.configPath(path, folder) };
+const connected = Effect.fnUntraced(function* (fields: Partial<typeof Destination.Encoded>) {
+    const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ directory: '/tmp' }));
+    const ssh = yield* SshClient.make(folder);
+    const connection = yield* ssh.connect({ ...base, ...fields });
+    return { folder, connection, resolved: yield* connection.configuration };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
     methods.effect(
-        'writes a config the OpenSSH client resolves to the dial, user, key, certificate, shared connection, and timings of its host',
+        'writes a configuration the OpenSSH client resolves to the dial, user, key, certificate, shared connection, and timings of its host',
         Effect.fnUntraced(function* () {
-            const [path, { folder, host, config }] = yield* Effect.all([Path.Path, setupHost({ identity: { _tag: 'Key', file: '/keys/id', certificate: '/keys/id-cert.pub' }, timeout: 7000, keepalive: { interval: 4000, count: 5 } })]);
-            const [shared, own] = yield* Effect.all([resolveConfig(['-F', config, host.name]), resolveConfig(['-F', config, '-S', 'none', host.name])]);
-            assert.deepStrictEqual(Struct.pick(shared, ['hostname', 'port', 'user', 'hostkeyalias', 'identityfile', 'certificatefile', 'controlmaster', 'controlpath', 'controlpersist', 'connecttimeout', 'serveraliveinterval', 'serveralivecountmax', 'stricthostkeychecking', 'batchmode']), {
+            const { connection, resolved } = yield* connected({ identity: { _tag: 'File', path: '/keys/id', certificate: '/keys/id-cert.pub' }, timeout: 7000, keepalive: { interval: 4000, count: 5 } });
+            const expected = {
                 hostname: ['192.0.2.7'],
                 port: ['2222'],
                 user: ['remuser'],
-                hostkeyalias: [baseHost.name],
+                hostkeyalias: [base.name],
                 identityfile: ['/keys/id'],
                 certificatefile: ['/keys/id-cert.pub'],
                 controlmaster: ['auto'],
-                controlpath: [path.join(folder, baseHost.name, 'control')],
+                controlpath: [connection.control],
                 controlpersist: ['90'],
                 connecttimeout: ['7'],
                 serveraliveinterval: ['4'],
                 serveralivecountmax: ['5'],
                 stricthostkeychecking: ['true'],
                 batchmode: ['yes'],
-            });
-            const destinationFields = ['hostname', 'port', 'user', 'hostkeyalias', 'identityfile'] as const;
-            assert.deepStrictEqual([Struct.pick(own, destinationFields), Record.has(own, 'controlpath')], [Struct.pick(shared, destinationFields), false]);
+            };
+            assert.deepStrictEqual<unknown>(
+                Record.map(expected, (_, name) => resolved[name]),
+                expected,
+            );
         }),
     );
 
     methods.effect(
-        'writes the agent socket of an agent identity, and leaves the timings a host omits at the OpenSSH defaults',
+        'leaves what a host omits to the OpenSSH defaults, and what a named configuration states to that file',
         Effect.fnUntraced(function* () {
-            const { host, config } = yield* setupHost({});
-            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', config, host.name]), ['identityagent', 'connecttimeout', 'serveraliveinterval', 'serveralivecountmax']), { identityagent: ['/run/agent.sock'], connecttimeout: ['none'], serveraliveinterval: ['0'], serveralivecountmax: ['3'] });
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const config = path.join(yield* fs.makeTempDirectoryScoped(), 'config');
+            yield* fs.writeFileString(config, 'Host prod\n  HostName 192.0.2.9\n  User deploy\n  Port 2200\n  ConnectTimeout 15s\n  KexAlgorithms curve25519-sha256\n  BatchMode no\n', { mode: 0o600 });
+            const ssh = yield* SshClient.make(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }));
+            const read = (fields: typeof Destination.Encoded) => Effect.flatMap(ssh.connect(fields), ({ configuration }) => configuration);
+            const [plain, named] = yield* Effect.all([read({ name: 'prod' }), read({ name: 'prod', user: 'root', config: [config] })]);
+            const fields = ['hostname', 'user', 'port', 'connecttimeout', 'kexalgorithms', 'batchmode'] as const;
+            assert.deepStrictEqual(
+                [Struct.pick(plain, ['hostname', 'port', 'connecttimeout', 'batchmode']), Struct.pick(named, fields)],
+                [
+                    { hostname: ['prod'], port: ['22'], connecttimeout: ['none'], batchmode: ['yes'] },
+                    { hostname: ['192.0.2.9'], user: ['root'], port: ['2200'], connecttimeout: ['15'], kexalgorithms: ['curve25519-sha256'], batchmode: ['yes'] },
+                ],
+            );
+        }),
+    );
+
+    methods.effect.each(['build-box', 'deploy@build-box', 'ssh://build-box', 'ssh://deploy@build-box:2222', 'deploy@192.0.2.7', 'deploy@::1'])(
+        'resolves %s to the host, user, and port the OpenSSH client resolves it to',
+        Effect.fnUntraced(function* (target) {
+            const ssh = yield* SshClient.make(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ directory: '/tmp' })));
+            const { stdout } = yield* run(['ssh', '-G', target]);
+            const resolved = yield* Effect.flatMap(ssh.connect(target), ({ configuration }) => configuration);
+            const stated = Array.filter(stdout.split('\n'), (line) => /^(?:hostname|port|user) /v.test(line));
+            assert.deepStrictEqual(
+                Array.sort(
+                    ['hostname', 'user', 'port'].map((name) => `${name} ${resolved[name]?.[0]}`),
+                    Order.String,
+                ),
+                Array.sort(stated, Order.String),
+            );
+        }),
+    );
+
+    methods.effect(
+        'resolves an SSH URI naming an IPv6 address in brackets, which the OpenSSH client refuses',
+        Effect.fnUntraced(function* () {
+            const ssh = yield* SshClient.make(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ directory: '/tmp' })));
+            const { configuration } = yield* ssh.connect('ssh://deploy@[2001:db8::1]:2222');
+            assert.deepStrictEqual(Struct.pick(yield* configuration, ['hostname', 'user', 'port']), { hostname: ['2001:db8::1'], user: ['deploy'], port: ['2222'] });
+        }),
+    );
+
+    methods.effect.each(['', '@build-box', 'deploy@', '-oProxyCommand=id', 'deploy@-oProxyCommand=id', 'a b', 'ssh://build-box:0', 'ssh://build-box/folder'])(
+        'refuses %j, which names no host',
+        Effect.fnUntraced(function* (target) {
+            const ssh = yield* SshClient.make();
+            assert.strictEqual((yield* Effect.flip(ssh.connect(target)))._tag, 'SchemaError');
         }),
     );
 
@@ -79,27 +113,29 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         'routes a host through its hops in order, each hop resolving to its own dial and user',
         Effect.fnUntraced(function* () {
             const hops = [
-                { name: 'first.hop', host: '198.51.100.4', port: 2201, user: 'hopper', identity: { _tag: 'Key', file: '/keys/first' }, trust: { _tag: 'HostKeys', keys: [key] } },
-                { name: 'second.hop', host: '203.0.113.9', user: 'skipper', identity: { _tag: 'Agent', socket: '/run/second.sock' }, trust: { _tag: 'HostKeys', keys: [key] } },
+                { name: 'first.hop', host: '198.51.100.4', port: 2201, user: 'hopper', identity: { _tag: 'File', path: '/keys/first' }, trust: base.trust },
+                { name: 'second.hop', host: '203.0.113.9', user: 'skipper', identity: { _tag: 'Agent', socket: '/run/second.sock' }, trust: base.trust },
             ] as const;
-            const { host, config } = yield* setupHost({ route: { _tag: 'Jump', hops } });
-            const read = (name: string) => resolveConfig(['-F', config, name]);
-            const [routed, first, second] = yield* Effect.all([read(host.name), read(hops[0].name), read(hops[1].name)]);
-            assert.deepStrictEqual(
-                [Struct.pick(routed, ['proxyjump']), Struct.pick(first, ['hostname', 'port', 'user', 'identityfile']), Struct.pick(second, ['hostname', 'port', 'user', 'identityagent'])],
-                [{ proxyjump: ['first.hop,second.hop'] }, { hostname: ['198.51.100.4'], port: ['2201'], user: ['hopper'], identityfile: ['/keys/first'] }, { hostname: ['203.0.113.9'], port: ['22'], user: ['skipper'], identityagent: ['/run/second.sock'] }],
-            );
+            const { connection, resolved } = yield* connected({ route: { _tag: 'Jump', hops } });
+            const read = (name: string) => Effect.map(run(['ssh', ...connection.args, '-G', name]), ({ stdout }) => stdout.split('\n'));
+            const missing = [Array.difference(['hostname 198.51.100.4', 'port 2201', 'user hopper', 'identityfile /keys/first'], yield* read(hops[0].name)), Array.difference(['hostname 203.0.113.9', 'port 22', 'user skipper', 'identityagent /run/second.sock'], yield* read(hops[1].name))];
+            assert.deepStrictEqual([resolved['proxyjump'], missing], [['first.hop,second.hop'], [[], []]]);
         }),
     );
 
     methods.effect(
-        'writes its files and the public key its agent identity offers, readable only by their owner',
+        'writes its files, a key it holds and the public key its agent offers among them, readable only by their owner',
         Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { folder, config } = yield* setupHost({ identity: { ...baseHost.identity, key } });
-            const home = path.join(folder, baseHost.name);
-            const [stats, texts, read] = yield* Effect.all([Effect.forEach([home, ...['config', 'known_hosts', 'agent.pub'].map((file) => path.join(home, file))], fs.stat), Effect.forEach(['agent.pub', 'known_hosts'], (file) => fs.readFileString(path.join(home, file))), resolveConfig(['-F', config, baseHost.name])]);
-            assert.deepStrictEqual([stats.map(({ mode }) => (mode & 0o777).toString(8)), texts, Struct.pick(read, ['identityfile', 'identitiesonly'])], [['700', '600', '600', '600'], [`${key}\n`, `${baseHost.name} ${key}\n`], { identityfile: [path.join(home, 'agent.pub')], identitiesonly: ['yes'] }]);
+            const [fs, path, { privateKey }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, SshKey.generate()]);
+            const hop = { name: 'hop', identity: { _tag: 'PrivateKey', key: privateKey } } as const;
+            const { connection, resolved } = yield* connected({ identity: { ...base.identity, key }, route: { _tag: 'Jump', hops: [hop] } });
+            const state = path.dirname(connection.control);
+            const files = Array.sort(yield* fs.readDirectory(state), Order.String);
+            const modes = yield* Effect.forEach(['.', ...files], (file) => Effect.map(fs.stat(path.join(state, file)), ({ mode }) => (mode & 0o777).toString(8)));
+            assert.deepStrictEqual(
+                [files, modes, yield* fs.readFileString(path.join(state, 'somehost.known')), Struct.pick(resolved, ['identityfile', 'identitiesonly'])],
+                [['config', 'hop.key', 'somehost.known', 'somehost.pub'], ['700', '600', '600', '600', '600'], `${base.name} ${key}\n`, { identityfile: [path.join(state, 'somehost.pub')], identitiesonly: ['yes'] }],
+            );
         }),
     );
 
@@ -108,153 +144,69 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         { before: Schema.String, expanded: Expanded, after: Schema.String },
         Effect.fnUntraced(function* ({ before, expanded, after }) {
             const text = `${before}${expanded}${after}`;
-            const refused = yield* Effect.all({
-                user: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, user: text })),
-                file: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, identity: { _tag: 'Key', file: text } })),
-                socket: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })),
-                folder: Effect.isFailure(SshClient.make(text)),
-            });
+            const decode = (fields: Readonly<Record<string, unknown>>) => Effect.isFailure(Schema.decodeEffect(Destination)({ ...base, ...fields }));
+            const refused = yield* Effect.all({ user: decode({ user: text }), file: decode({ identity: { _tag: 'File', path: text } }), socket: decode({ identity: { _tag: 'Agent', socket: text } }), folder: Effect.isFailure(SshClient.make(text)) });
             assert.deepStrictEqual(refused, { user: true, file: true, socket: true, folder: true });
         }),
         { arbitrary: { runs: 15, concurrency: 8 } },
     );
 
-    methods.effect(
-        'resolves a config alias with token expansion, durations, and its jump host',
-        Effect.fnUntraced(function* () {
-            const text = [
-                'Host bastion',
-                '  HostName 10.0.0.10',
-                '  User ops',
-                '  Port 2222',
-                '  IdentityFile ~/.ssh/id_bastion',
-                '  StrictHostKeyChecking accept-new',
-                'Host app',
-                '  HostName %n.internal',
-                '  User deploy',
-                '  ProxyJump bastion',
-                '  ControlPersist 2m30s',
-                '  ConnectTimeout 15s',
-                '  ServerAliveInterval 30s',
-                '  ServerAliveCountMax 4',
-                '  Compression yes',
-                '  IdentityFile ~/.ssh/%r_%p',
-                '  UserKnownHostsFile ~/.ssh/known_%n',
-                '  CanonicalizeHostname yes',
-            ].join('\n');
-            const parsed = yield* Destination.fromConfigText('app', { text, home: '/home/tester', defaultUser: 'tester' });
-            assert.deepStrictEqual<unknown>(
-                {
-                    name: parsed.name,
-                    host: Host.formatHost(parsed.host),
-                    user: parsed.user,
-                    persist: Duration.toSeconds(parsed.persist),
-                    timeout: Option.map(parsed.timeout, Duration.toSeconds),
-                    keepalive: Option.map(parsed.keepalive, ({ interval, count }) => ({ interval: Duration.toSeconds(interval), count })),
-                    compression: parsed.compression,
-                    identity: parsed.identity,
-                    trust: parsed.trust,
-                },
-                {
-                    name: 'app',
-                    host: 'app.internal',
-                    user: 'deploy',
-                    persist: 150,
-                    timeout: Option.some(15),
-                    keepalive: Option.some({ interval: 30, count: 4 }),
-                    compression: true,
-                    identity: { _tag: 'Key', file: '/home/tester/.ssh/deploy_22', certificate: Option.none() },
-                    trust: { _tag: 'KnownHosts', files: ['/home/tester/.ssh/known_app'] },
-                },
-            );
-            assertTrue(parsed.route._tag === 'Jump');
-            assert.deepStrictEqual<unknown>(
-                parsed.route.hops.map(({ name, host, port, user, identity, trust }) => ({ name, host: Host.formatHost(host), port, user, identity, trust })),
-                [{ name: 'bastion', host: '10.0.0.10', port: Option.some(2222), user: 'ops', identity: { _tag: 'Key', file: '/home/tester/.ssh/id_bastion', certificate: Option.none() }, trust: { _tag: 'AcceptNew', knownHosts: Option.none() } }],
-            );
-        }),
-    );
-
-    methods.effect(
-        'does not apply Match exec directives when resolving a config alias',
-        Effect.fnUntraced(function* () {
-            const text = ['Match exec "true"', '  HostName ignored.invalid', '  User ignored', 'Host app', '  HostName app.internal', '  User deploy'].join('\n');
-            const parsed = yield* Destination.fromConfigText('app', { text, home: '/home/tester', defaultUser: 'tester' });
-            assert.deepStrictEqual([Host.formatHost(parsed.host), parsed.user], ['app.internal', 'deploy']);
-        }),
-    );
-
-    methods.effect(
-        'resolves a ProxyCommand from a config file with the specified destination tokens',
-        Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const config = path.join(yield* fs.makeTempDirectoryScoped(), 'ssh_config');
-            yield* fs.writeFileString(config, ['Host proxied', '  HostName 10.0.0.5', '  User admin', '  ProxyCommand nc %h %p'].join('\n'));
-            const host = yield* Destination.fromConfig('proxied', { path: config, home: '/home/tester', defaultUser: 'tester' });
-            assert.deepStrictEqual(host.route, { _tag: 'ProxyCommand', command: ['nc', '10.0.0.5', '22'] });
-        }),
-    );
-
-    methods.effect(
-        'refuses a cycle in ProxyJump resolution',
-        Effect.fnUntraced(function* () {
-            const text = ['Host looped-a', '  ProxyJump looped-b', 'Host looped-b', '  ProxyJump looped-a'].join('\n');
-            const error = yield* Effect.flip(Destination.fromConfigText('looped-a', { text, home: '/home/tester', defaultUser: 'tester' }));
-            assertTrue(error._tag === 'SshError');
-            assert.deepStrictEqual(error.reason, { _tag: 'Protocol', detail: 'ProxyJump cycle at looped-a' });
-        }),
-    );
-
     methods.for(['#remuser', '=remuser', '~remuser', 'rem\uD800user'])('refuses %j, which the OpenSSH client reads as a comment, a separator, or a home folder, or no UTF-8 file can hold', (text) => {
-        assert.deepStrictEqual([Schema.decodeResult(Destination)({ ...baseHost, user: text }), Schema.decodeResult(Destination)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })].map(Result.isFailure), [true, true]);
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Token)(text)));
+    });
+
+    methods.for(['../up', '-oProxyCommand=id', 'a b', 'a/b', '*'])('refuses %j as the name of a host, which would name another folder, an option, or a pattern', (name) => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Destination)({ name })));
     });
 
     methods.effect.each([' padded ', '\tindented', 'rem user #1'])(
         'writes %j so the OpenSSH client reads it back unchanged as a user name and an agent socket',
         Effect.fnUntraced(function* (text) {
-            const { host, config } = yield* setupHost({ user: text, identity: { _tag: 'Agent', socket: text } });
-            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', config, host.name]), ['user', 'identityagent']), { user: [text], identityagent: [text] });
+            const { resolved } = yield* connected({ user: text, identity: { _tag: 'Agent', socket: text } });
+            assert.deepStrictEqual(Struct.pick(resolved, ['user', 'identityagent']), { user: [text], identityagent: [text] });
         }),
     );
 
     methods.effect.prop(
         'writes every user name, identity file, certificate file, and folder name it accepts so the OpenSSH client reads it back unchanged',
-        { user: Destination.fields.user, file: Destination.fields.user, certificate: Destination.fields.user, inside: Destination.fields.user.check(Schema.isMaxLength(8)) },
+        { user: Token, file: Token, certificate: Token, inside: Token.check(Schema.isMaxLength(8)) },
         Effect.fnUntraced(function* ({ user, file, certificate, inside }) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const folder = path.join(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }), inside);
-            const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
-            yield* ssh.configure(host);
-            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', host.configPath(path, folder), baseHost.name]), ['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile']), {
+            const ssh = yield* SshClient.make(path.join(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }), inside));
+            const connection = yield* Effect.flatMap(Schema.decodeEffect(Destination)({ ...base, user, identity: { _tag: 'File', path: file, certificate } }), ssh.connect);
+            assert.deepStrictEqual(Struct.pick(yield* connection.configuration, ['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile']), {
                 user: [user],
                 identityfile: [file],
                 certificatefile: [certificate],
-                controlpath: [host.controlPath(path, folder)],
-                userknownhostsfile: [path.join(folder, baseHost.name, 'known_hosts')],
+                controlpath: [connection.control],
+                userknownhostsfile: [path.join(path.dirname(connection.control), 'somehost.known')],
             });
         }),
         { arbitrary: { runs: 15, concurrency: 8 } },
     );
 
     methods.effect(
-        'configures a folder exactly when OpenSSH reaches a master answering at its control path with the suffix a master appends, on both sides of the socket path limit',
+        'takes a folder exactly when OpenSSH reaches a master answering at its control path with the suffix a master appends, on both sides of the socket path limit',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const base = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
-            const host = yield* Schema.decodeEffect(Destination)(baseHost);
-            const outcomes = yield* Effect.forEach(Array.range(80, 112), (length) =>
-                Effect.gen(function* () {
-                    const folder = path.join(base, 'f'.repeat(length - base.length - path.join('', host.name, 'control').length - 2));
-                    const control = host.controlPath(path, folder);
-                    const listening = `${control}.${'x'.repeat(16)}`;
-                    yield* fs.makeDirectory(path.dirname(control), { recursive: true });
-                    yield* controlMaster({}, listening).pipe(Effect.catchTag('SocketServerError', () => Effect.void));
-                    const answered = yield* Effect.flatMap(ChildProcess.make('ssh', ['-F', 'none', '-o', 'ProxyCommand=false', '-S', listening, '-O', 'check', host.name], { stdin: 'ignore' }), Struct.get('exitCode'));
-                    const configured = yield* Effect.flatMap(SshClient.make(folder), (ssh) => ssh.configure(host)).pipe(Effect.isSuccess);
-                    return { length: new TextEncoder().encode(control).length, reached: answered === 0, configured };
-                }).pipe(Effect.scoped),
+            const parent = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
+            const host = yield* Schema.decodeEffect(Destination)(base);
+            const inside = (folder: string) => Effect.flatMap(SshClient.make(path.join(parent, folder)), ({ connect }) => connect(host));
+            const shortest = (yield* inside('f')).control;
+            const outcomes = yield* Effect.forEach(
+                Array.range(80, 112),
+                (length) =>
+                    Effect.gen(function* () {
+                        const folder = 'f'.repeat(length - shortest.length + 1);
+                        const listening = `${path.join(parent, folder, base.name, 'control')}${'x'.repeat(26)}`;
+                        yield* fs.makeDirectory(path.dirname(listening), { recursive: true });
+                        yield* Effect.ignore(fakeControlMaster(listening));
+                        const answered = yield* Effect.flatMap(ChildProcess.make('ssh', ['-F', 'none', '-o', 'ProxyCommand=false', '-S', listening, '-O', 'check', base.name], { stdin: 'ignore' }), Struct.get('exitCode'));
+                        return { reached: answered === 0, taken: yield* Effect.isSuccess(inside(folder)) };
+                    }).pipe(Effect.scoped),
+                { concurrency: 4 },
             );
-            assert.deepStrictEqual([Array.sort(Array.dedupe(outcomes.map(Struct.get('reached'))), Order.Boolean), outcomes.filter(({ reached, configured }) => reached !== configured)], [[false, true], []]);
+            assert.deepStrictEqual([Array.sort(Array.dedupe(outcomes.map(Struct.get('reached'))), Order.Boolean), outcomes.filter(({ reached, taken }) => reached !== taken)], [[false, true], []]);
         }),
     );
 
@@ -269,7 +221,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
     ])('decides $millis ms in every timing field by the whole seconds from 1 to 2^31 - 1 that OpenSSH reads', ({ millis, accepted }) => {
         const fields = { persist: { persist: millis }, timeout: { timeout: millis }, interval: { keepalive: { interval: millis, count: 1 } }, preferred: { route: { _tag: 'Direct', preferred: [{ host: '192.0.2.8', timeout: millis }] } } } as const;
         assert.deepStrictEqual(
-            Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Destination)({ ...baseHost, ...field }))),
+            Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Destination)({ ...base, ...field }))),
             Record.map(fields, () => accepted),
         );
     });

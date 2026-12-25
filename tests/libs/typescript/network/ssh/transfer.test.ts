@@ -1,0 +1,105 @@
+import { hash } from 'node:crypto';
+import { assert } from '@effect/vitest';
+import { transfer } from '@rasm/ssh/transfer';
+import { Array, Effect, FileSystem, Option, Order, Path, PathFilter, Record, Ref } from 'effect';
+import { Sshd } from '#/sshd';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const texts = { top: new TextEncoder().encode('top file\n'.repeat(4096)), nested: new TextEncoder().encode('nested file\n'.repeat(4096)) };
+const digest = (bytes: Uint8Array) => hash('sha256', bytes);
+
+const places = Effect.gen(function* () {
+    const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
+    const [{ connection, run }, folder, local] = yield* Effect.all([sshd.client('transfer'), sshd.scratch, fs.makeTempDirectoryScoped()]);
+    return { fs, path, run, folder, local, sftp: yield* connection.sftp };
+});
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+Sshd.describe('transfer', (it) => {
+    it.effect(
+        'moves a tree to a remote host and back, keeping a symbolic link as a link, a read-only folder read-only, and file times',
+        Effect.fnUntraced(function* () {
+            const { fs, path, folder, local, sftp } = yield* places;
+            const source = path.join(local, 'source');
+            const copied = path.join(local, 'copied');
+            yield* fs.makeDirectory(path.join(source, 'locked'), { recursive: true });
+            yield* Effect.all([fs.writeFileString(path.join(source, 'root.txt'), 'root'), fs.writeFileString(path.join(source, 'locked', 'child.txt'), 'child'), fs.symlink('root.txt', path.join(source, 'link.txt'))]);
+            yield* fs.utimes(path.join(source, 'root.txt'), 1_700_000_000, 1_700_000_000);
+            const lock = (at: string) => Effect.acquireRelease(fs.chmod(at, 0o555), () => Effect.ignore(fs.chmod(at, 0o755)));
+            yield* lock(path.join(source, 'locked'));
+            const options = { followSymlinks: false, preserveTimestamps: true };
+            yield* Effect.acquireRelease(transfer({ fs, path: source }, { fs: sftp, path: `${folder}/tree` }, options), () => Effect.ignore(sftp.chmod(`${folder}/tree/locked`, 0o755)));
+            yield* transfer({ fs: sftp, path: `${folder}/tree` }, { fs, path: copied }, options);
+            yield* lock(path.join(copied, 'locked'));
+            assert.deepStrictEqual(
+                yield* Effect.all([
+                    sftp.readLink(`${folder}/tree/link.txt`),
+                    Effect.map(sftp.stat(`${folder}/tree/locked`), ({ mode }) => mode & 0o777),
+                    fs.readLink(path.join(copied, 'link.txt')),
+                    fs.readFileString(path.join(copied, 'locked', 'child.txt')),
+                    Effect.map(fs.stat(path.join(copied, 'locked')), ({ mode }) => mode & 0o777),
+                    Effect.map(fs.stat(path.join(copied, 'root.txt')), ({ mtime }) => Option.map(mtime, (at) => at.getTime())),
+                ]),
+                ['root.txt', 0o555, 'root.txt', 'child', 0o555, Option.some(1_700_000_000_000)],
+            );
+        }),
+    );
+
+    it.effect(
+        'refuses a folder holding a symbolic link back to itself when following links',
+        Effect.fnUntraced(function* () {
+            const { fs, path, folder, local, sftp } = yield* places;
+            yield* fs.symlink(local, path.join(local, 'loop'));
+            assert.strictEqual((yield* Effect.flip(transfer({ fs, path: local }, { fs: sftp, path: `${folder}/cycle` }))).reason._tag, 'BadArgument');
+        }),
+    );
+
+    it.effect(
+        'moves a folder following symbolic links to their target files and folders, replacing a file that stands there',
+        Effect.fnUntraced(function* () {
+            const { fs, path, folder, local, sftp, run } = yield* places;
+            yield* fs.makeDirectory(path.join(local, 'subdir'));
+            yield* Effect.all([fs.writeFile(path.join(local, 'copy'), texts.top), fs.writeFile(path.join(local, 'subdir', 'copy'), texts.nested)]);
+            yield* Effect.all([fs.symlink(path.join(local, 'copy'), path.join(local, 'copy-sym')), fs.symlink(path.join(local, 'subdir'), path.join(local, 'subdir-sym'))]);
+            yield* Effect.andThen(sftp.makeDirectory(`${folder}/up`), sftp.writeFile(`${folder}/up/copy`, new Uint8Array(texts.top.length * 2)));
+            yield* transfer({ fs, path: local }, { fs: sftp, path: `${folder}/up` });
+            const listed = yield* run(['sh', '-c', `cd ${folder}/up && find . -type f | sort | xargs sha256sum`]);
+            assert.deepStrictEqual(listed.trim().split('\n'), [`${digest(texts.top)}  ./copy`, `${digest(texts.top)}  ./copy-sym`, `${digest(texts.nested)}  ./subdir-sym/copy`, `${digest(texts.nested)}  ./subdir/copy`]);
+        }),
+    );
+
+    it.effect(
+        'moves the entries its filter keeps, leaving out a refused folder with all in it, and reports each file it wrote',
+        Effect.fnUntraced(function* () {
+            const { fs, path, folder, local, sftp } = yield* places;
+            yield* Effect.all([fs.makeDirectory(path.join(local, 'out', 'cache'), { recursive: true }), fs.makeDirectory(path.join(local, 'cache'))]);
+            const files = { 'app.js': 'app', 'app.js.map': 'map', 'cache/kept.js': 'cached', 'out/page.js': 'page', 'out/cache/deep.js': 'deep' };
+            yield* Effect.forEach(Record.toEntries(files), ([file, text]) => fs.writeFileString(path.join(local, file), text));
+            const written = yield* Ref.make<readonly (readonly [string, bigint])[]>([]);
+            const ignored = PathFilter.fromInput([PathFilter.exclude('*.map'), PathFilter.exclude('cache')]);
+            yield* transfer({ fs, path: local }, { fs: sftp, path: `${folder}/kept` }, { filter: (entry, { type }) => !PathFilter.excludes(ignored, entry, { directory: type === 'Directory' }), onFile: (entry, { size }) => Ref.update(written, Array.append([entry, size] as const)) });
+            const listed = yield* sftp.list(`${folder}/kept`);
+            assert.deepStrictEqual(
+                [
+                    Array.sort(yield* sftp.readDirectory(`${folder}/kept`, { recursive: true }), Order.String),
+                    Array.sortWith(yield* Ref.get(written), ([entry]) => entry, Order.String),
+                    Array.sort(
+                        listed.map(({ name, longname, info }) => `${info.type} ${longname.startsWith('d')} ${longname.endsWith(` ${name}`)} ${name}`),
+                        Order.String,
+                    ),
+                ],
+                [
+                    ['app.js', 'out', 'out/cache', 'out/cache/deep.js', 'out/page.js'],
+                    [
+                        ['app.js', 3n],
+                        ['out/cache/deep.js', 4n],
+                        ['out/page.js', 4n],
+                    ],
+                    ['Directory true true out', 'File false true app.js'],
+                ],
+            );
+        }),
+    );
+});

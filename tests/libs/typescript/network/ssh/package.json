@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-ssh",
     "private": true,
-    "description": "@rasm/ssh suites against the OpenSSH client, an sshd container, and an in-process control master",
+    "description": "@rasm/ssh suites against the OpenSSH client, an sshd container, and a fake control master",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

@@ -1,92 +1,49 @@
-import { lookup } from 'node:dns/promises';
 import { once } from 'node:events';
 import { connect } from 'node:net';
-import { posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { it } from '@effect/vitest';
+import { run } from '@rasm/process/child/run';
 import { SshClient } from '@rasm/ssh/client';
-import { Destination } from '@rasm/ssh/destination';
-import { containerImages } from '@rasm/testing/container-images';
+import type { SshConnection } from '@rasm/ssh/connection';
+import type { Destination } from '@rasm/ssh/destination';
+import { SshError } from '@rasm/ssh/errors';
 import { Array, Cause, Context, Effect, FileSystem, Layer, Path, Queue, Record, Schema, String, Struct } from 'effect';
-import { NetAddress } from 'effect/net';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { GenericContainer, Wait } from 'testcontainers';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const served = 22;
-const spare = Array.range(2201, 2216);
+import { inject } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
     make: Effect.gen(function* () {
-        const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-        const keys = yield* fs.makeTempDirectoryScoped();
-        const keygen = (...args: readonly string[]) =>
-            Effect.filterOrFail(
-                spawner.exitCode(ChildProcess.make('ssh-keygen', ['-q', ...args], { stdin: 'ignore' })),
-                (code) => code === 0,
-                (code) => new Cause.UnknownError(code, `ssh-keygen ${args.join(' ')} exited ${code}`),
-            );
-        const privateKeys = Record.map(Struct.Record(['client', 'server', 'authority', 'certified'], keys), (folder, name) => path.join(folder, name));
-        const files = { ...privateKeys, certificate: path.join(keys, 'certificate.pub') };
-        const principal = path.basename(files.certified);
-        yield* Effect.forEach(Record.values(privateKeys), (file) => keygen('-t', 'ed25519', '-N', '', '-C', '', '-f', file), { concurrency: 'unbounded' });
-        yield* Effect.all([keygen('-s', files.authority, '-I', 'client', '-n', 'root', `${files.certified}.pub`), keygen('-s', files.authority, '-I', 'server', '-h', '-n', principal, `${files.server}.pub`)], { concurrency: 'unbounded' });
-        yield* fs.rename(`${files.certified}-cert.pub`, files.certificate);
+        const { keys, host, name, policy, ports } = inject('sshd');
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const files = Record.map(Struct.Record(['client', 'server', 'authority', 'certified', 'certificate.pub'], keys), (folder, file) => path.join(folder, file));
         const publicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
-        const [trusted, signer, authorized] = yield* Effect.all([publicKey(files.server), publicKey(files.authority), publicKey(files.client)]);
-        const hostKeys = Record.map({ HostKey: files.server, HostCertificate: `${files.server}-cert.pub`, TrustedUserCAKeys: `${files.authority}.pub` }, (source) => ({ source, target: posix.join('/keys', path.basename(source)) }));
-        const authorizedKeys = { content: `${authorized}\n`, target: '/keys/authorized' };
-        const policy = [
-            '-f',
-            '/dev/null',
-            ...Object.entries({ ...Record.map({ ...hostKeys, AuthorizedKeysFile: authorizedKeys }, (entry) => entry.target), Subsystem: 'sftp internal-sftp', StrictModes: 'no', AcceptEnv: '*', MaxStartups: '100:30:100', PerSourcePenalties: 'no', PidFile: 'none' }).flatMap(([option, value]) => [
-                '-o',
-                `${option}=${value}`,
-            ]),
-        ];
-        const container = yield* Effect.acquireDisposable(
-            Effect.tryPromise({
-                try: () =>
-                    new GenericContainer(containerImages.sshd)
-                        .withExposedPorts(served, ...spare)
-                        .withTmpFs({ '/tmp': 'rw' })
-                        .withCopyFilesToContainer(Record.values({ ...hostKeys, HostKey: { ...hostKeys.HostKey, mode: 0o600 } }))
-                        .withCopyContentToContainer([authorizedKeys])
-                        .withEntrypoint(['/usr/sbin/sshd'])
-                        .withCommand(['-D', '-e', '-p', `${served}`, ...policy])
-                        .withWaitStrategy(Wait.forLogMessage(`Server listening on ${NetAddress.formatIp(NetAddress.ipv4Unspecified)} port ${served}.`))
-                        .start(),
-                catch: (cause) => new Cause.UnknownError(cause, 'sshd container failed to start'),
-            }),
-        );
-        const exec = (...words: readonly string[]) =>
-            Effect.tryPromise({ try: () => container.exec([...words]), catch: (cause) => new Cause.UnknownError(cause, `${words.join(' ')} failed to start in the container`) }).pipe(
-                Effect.filterOrFail(
-                    ({ exitCode }) => exitCode === 0,
-                    ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
-                ),
-                Effect.map(({ stdout }) => stdout),
-            );
-        const listener = yield* Effect.tryPromise({ try: () => lookup(container.getHost(), { order: 'ipv4first' }), catch: (cause) => new Cause.UnknownError(cause, 'sshd container host did not resolve') });
-        const endpoint = (inside: number) => ({ inside, dial: { host: listener.address, port: container.getMappedPort(inside) } });
-        const destination = (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
-            Schema.decodeEffect(Destination)({ name, user: 'root', ...endpoint(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields });
-        const free = yield* Queue.bounded<number>(spare.length);
-        yield* Queue.offerAll(free, spare);
+        const [trusted, signer] = yield* Effect.all([publicKey(files.server), publicKey(files.authority)]);
+        const endpoint = (inside: number) => ({ inside, dial: { host, port: ports[inside] ?? inside } });
+        const served = endpoint(22);
+        const exec = (...words: readonly [string, ...string[]]) =>
+            Effect.map(run(['ssh', '-F', 'none', '-o', 'BatchMode=yes', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', '-i', files.client, '-p', `${served.dial.port}`, `root@${host}`, ...words]), ({ stdout }) => stdout.trim());
+        const destination = (alias: string, fields: Partial<typeof Destination.Encoded> = {}): typeof Destination.Encoded => ({ name: alias, user: 'root', ...served.dial, identity: { _tag: 'File', path: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, persist: 30_000, ...fields });
+        const free = yield* Queue.bounded<number>(16);
+        yield* Queue.offerAll(free, Array.range(2201, 2216));
+        const over =
+            (connection: SshConnection) =>
+            (...input: Parameters<SshConnection['run']>) =>
+                Effect.map(connection.run(...input), Struct.get('stdout'));
         return {
             files,
             trusted,
             signer,
-            principal,
-            name: container.getHostname(),
-            served: endpoint(served),
+            principal: 'certified',
+            name,
+            served,
+            destination,
+            over,
+            reasonOf: (error: unknown) => (Schema.is(SshError)(error) ? error.reason._tag : undefined),
             vacant: Effect.acquireDisposable(
                 Effect.tryPromise({
                     try: async () => {
-                        const held = connect({ ...endpoint(served).dial, localAddress: NetAddress.formatIp(NetAddress.ipv4Loopback) });
+                        const held = connect({ ...served.dial, localAddress: '127.0.0.1' });
                         await once(held, 'connect');
                         return held;
                     },
@@ -94,21 +51,14 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                 }),
             ).pipe(Effect.flatMap(({ localPort }) => Effect.fromNullishOr(localPort))),
             port: Effect.acquireRelease(Queue.take(free), (inside) => Queue.offer(free, inside)).pipe(Effect.map(endpoint)),
-            startSshd: (inside: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => Effect.ignore(exec('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `))),
-            scratch: Effect.acquireRelease(exec('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => Effect.ignore(exec('rm', '-rf', made))),
-            destination,
+            startSshd: (inside: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${inside}`, ...policy.map((word) => `'${word}'`)), () => Effect.ignore(exec('pkill', '-KILL', '-f', `'^sshd: /usr/sbin/sshd -p ${inside} '`))),
+            scratch: Effect.acquireRelease(exec('mktemp', '-d'), (made) => Effect.ignore(exec('rm', '-rf', made))),
             client: Effect.fnUntraced(function* (...address: Parameters<typeof destination>) {
-                const host = yield* destination(...address);
-                const folder = yield* fs.makeTempDirectoryScoped();
-                yield* Effect.addFinalizer(() =>
-                    fs
-                        .readDirectory(folder)
-                        .pipe(
-                            Effect.flatMap(Effect.forEach((name) => Effect.ignore(spawner.exitCode(ChildProcess.make('ssh', ['-F', 'none', '-O', 'exit', '-S', path.join(folder, name, 'control'), '--', name], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }))), { concurrency: 'unbounded', discard: true })),
-                            Effect.ignore,
-                        ),
-                );
-                return { host, ssh: yield* SshClient.make(folder), folder };
+                const folder = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
+                const ssh = yield* SshClient.make(folder);
+                const connection = yield* ssh.connect(destination(...address));
+                yield* Effect.addFinalizer(() => Effect.ignore(connection.terminate));
+                return { ssh, connection, folder, run: over(connection) };
             }),
         };
     }),
