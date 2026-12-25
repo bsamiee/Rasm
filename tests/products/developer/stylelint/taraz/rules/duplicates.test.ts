@@ -48,6 +48,7 @@ testRule('no-duplicate-rule-bodies', {
             messages: /repeat "\.card"/v,
             fixed: '.card, .banner { padding-inline: var(--gap); }',
         },
+        'identical values whose brackets never close': { code: '.card { inline-size: calc(1px {2px); }\n«.banner» { inline-size: calc(1px {2px); }', messages: /repeat "\.card"/v, fixed: '.card, .banner { inline-size: calc(1px {2px); }' },
         'rule starting with the exact prefix of the preceding rule': {
             code: `@layer cards {
 .card { display: block; display: grid; padding: var(--gap); }

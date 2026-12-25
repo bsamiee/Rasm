@@ -1,22 +1,20 @@
 import { mathFunctionNames } from '@csstools/css-calc';
 import { type ComponentValue, isSimpleBlockNode } from '@csstools/css-parser-algorithms';
 import { isTokenOpenParen } from '@csstools/css-tokenizer';
-import { Array } from 'effect';
+import { Option } from 'effect';
 import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
 
-// --- [VALUES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const GROUP = { message: 'rejected', find: 'calc(@declaration-value)', replace: '(@declaration-value)' } as const;
-
-// --- [OPERATIONS] --------------------------------------------------------------------
+const row = (find: string, replace: string) => ({ message: 'rejected', find, replace }) as const;
 
 // --- [NO_NESTED_CALC]
 
-const operand = Template.table([GROUP]);
-const argument = Template.table([{ message: 'rejected', find: 'calc(@calc-sum)', replace: '@calc-sum' }, GROUP]);
-const grouped = Template.table([{ message: 'rejected', find: 'calc(@declaration-value)', replace: '@declaration-value' }]);
+const operand = Template.table([row('calc(@declaration-value)', '(@declaration-value)')]);
+const argument = Template.table([row('calc(@calc-sum)', '@calc-sum'), row('calc(@declaration-value)', '(@declaration-value)')]);
+const grouped = Template.table([row('calc(@declaration-value)', '@declaration-value')]);
 
 const operands = (nodes: readonly ComponentValue[], sole = argument): readonly { readonly part: ComponentValue; readonly rewrite: typeof operand }[] => {
     const parts = Value.significant(nodes);
@@ -25,7 +23,6 @@ const operands = (nodes: readonly ComponentValue[], sole = argument): readonly {
 
 // --- [PREFER_SHORT_FUNCTIONS]
 
-const row = (find: string, replace: string) => ({ message: 'rejected', find, replace }) as const;
 const short = Template.table([
     ...['linear-gradient', 'repeating-linear-gradient'].flatMap((name) => ['to bottom', '180deg', '0.5turn'].flatMap((direction) => [row(`${name}(${direction}, @declaration-value)`, `${name}(@declaration-value)`), row(`${name}(${direction} in @declaration-value)`, `${name}(in @declaration-value)`)])),
     row('max(@calc-sum1, min(@calc-sum2, @calc-sum3))', 'clamp(@calc-sum1, @calc-sum2, @calc-sum3)'),
@@ -41,7 +38,7 @@ const short = Template.table([
     ...['0', '0px'].map((zero) => row(`translate(@length-percentage, ${zero})`, 'translate(@length-percentage)')),
 ]);
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const functions = [
     defineRule('no-nested-calc', {
@@ -49,21 +46,20 @@ const functions = [
         messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly` },
         options: {},
         check: ({ sheet, lexer, found }) =>
-            sheet.calls(...mathFunctionNames, 'calc-size').flatMap(({ value, call }) =>
-                Value.args(call)
-                    .flatMap((nodes) => operands(nodes))
-                    .flatMap(({ part, rewrite }) => Array.fromOption(rewrite(value, part, lexer)).map(({ message, edits }) => found(message, value.on(part, edits), call.getName()))),
-            ),
+            sheet
+                .calls(...mathFunctionNames, 'calc-size')
+                .flatMap(({ value, call }) => Value.args(call).flatMap((nodes) => operands(nodes).map((entry) => ({ ...entry, value, call }))))
+                .flatMap(({ value, call, part, rewrite }) => Option.toArray(rewrite(value, part, lexer)).map(({ message, edits }) => found(message, value.on(part, edits), call.getName()))),
     }),
 
     defineRule('prefer-short-functions', {
         fixable: true,
         messages: { rejected: (name: string, equal: string) => `This ${name}() equals "${equal}"` },
         options: {},
-        check: ({ sheet, lexer, found }) => sheet.calls(...short.callees).flatMap(({ value, call }) => Array.fromOption(short(value, call, lexer)).map(({ message, edits, text }) => found(message, value.on(call, edits), call.getName(), text))),
+        check: ({ sheet, lexer, found }) => sheet.calls(...short.callees).flatMap(({ value, call }) => Option.toArray(short(value, call, lexer)).map(({ message, edits, text }) => found(message, value.on(call, edits), call.getName(), text))),
     }),
 ];
 
-// --- [EXPORTS] -----------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 export { functions };

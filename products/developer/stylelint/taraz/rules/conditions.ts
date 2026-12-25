@@ -1,27 +1,29 @@
 import { isTokenComment, tokenize } from '@csstools/css-tokenizer';
-import { Array, HashSet, Option } from 'effect';
+import { Array } from 'effect';
 import selectorParser from 'postcss-selector-parser';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
 
-// --- [VALUES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STATES = new Map([
     ['open', { pseudo: ':open', elements: new Set(['details', 'dialog']) }],
     ['required', { pseudo: ':required', elements: new Set(['select', 'textarea']) }],
 ]);
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const conditions = [
     defineRule('no-unmatched-scroll-state', {
         messages: { rejected: 'No element declares "container-type: scroll-state", so this scroll-state() query never matches' },
         options: {},
-        check: ({ sheet, registry, found }) => {
-            const queries = HashSet.has(registry.containerTypes, 'scroll-state') ? [] : sheet.calls('scroll-state').map(({ value }) => value);
-            return [...new Set(queries)].filter(({ node, parts: [first] }) => Nodes.isAt('container')(node) && (Option.isNone(Value.ident(first)) || Value.isIdent('and', 'not', 'or')(first))).map(({ node }) => found('rejected', node));
+        check: ({ sheet, sheets, found }) => {
+            const queries = new Set(sheet.calls('scroll-state').map(({ value }) => value));
+            const unnamed = [...queries].filter(({ node, parts: [first] }) => Nodes.isAt('container')(node) && (Value.ident(first) === undefined || Value.isIdent('and', 'not', 'or')(first)));
+            const isDeclared = unnamed.length > 0 && sheets.some((entry) => entry.declared('container', 'container-type').some((decl) => Value.of(decl).idents.has('scroll-state')));
+            return isDeclared ? [] : unnamed.map(({ node }) => found('rejected', node));
         },
     }),
 
@@ -34,7 +36,7 @@ const conditions = [
                 .at('namespace')
                 .filter(({ params }) => !params.includes('http://www.w3.org/1999/xhtml'))
                 .map((atRule) => Value.of(atRule).parts.slice(0, 1))
-                .map((first) => (Option.isSome(Value.ident(first[0])) ? Value.canonical(first) : undefined));
+                .map((first) => (Value.ident(first[0]) === undefined ? undefined : Value.canonical(first)));
             const foreign = new Set<string | true | undefined>(['*', true, ...prefixes]);
             return sheet.rules
                 .filter((rule) => rule.selector.includes('[') && !Nodes.guards(rule).some((guard) => Nodes.isAt('supports')(guard) && Value.of(guard).calls.some(Value.isCall('selector'))))
@@ -42,26 +44,25 @@ const conditions = [
                     const selector = Selector.of(rule);
                     const parent = Nodes.ancestors(rule).find((node) => node.type === 'rule' || Nodes.isAt('scope')(node));
                     const scope = parent?.type === 'rule' ? Selector.of(parent).subjects : undefined;
-                    const authored = Option.getOrUndefined(selector.ast)?.nodes ?? [];
-                    const resolved = Option.getOrUndefined(selector.resolved)?.nodes ?? authored;
-                    return Array.zip(authored, resolved)
-                        .flatMap(([original, branch]) => (Selector.nodes(branch).some((node) => selectorParser.isTag(node) && foreign.has(node.namespace)) ? [] : Selector.nodes(original)))
+                    const authored = selector.ast?.nodes ?? [];
+                    return Array.zip(authored, selector.resolved?.nodes ?? authored)
+                        .filter(([, branch]) => !Selector.nodes(branch).some((node) => selectorParser.isTag(node) && foreign.has(node.namespace)))
+                        .flatMap(([original]) => Selector.nodes(original))
+                        .filter((node) => selectorParser.isAttribute(node))
                         .flatMap((node) => {
-                            const attribute = selectorParser.isAttribute(node) && node.operator === undefined && typeof node.namespace !== 'string' ? node.attribute.toLowerCase() : '';
-                            const raw = node.toString().trim();
+                            const attribute = node.attribute.toLowerCase();
+                            const state = node.operator === undefined && typeof node.namespace !== 'string' ? STATES.get(attribute) : undefined;
+                            const raw = String(node).trim();
                             const span = { start: node.sourceIndex, end: node.sourceIndex + raw.length };
-                            const comments = tokenize({ css: raw })
-                                .filter(isTokenComment)
-                                .map((token) => token[1]);
-                            return Array.fromNullishOr(STATES.get(attribute))
-                                .filter(({ elements }) => Selector.elements(node, scope)?.isSubsetOf(elements) === true && selector.text.slice(span.start, span.end) === raw)
-                                .map(({ pseudo }) => found('rejected', selector.at(span, [{ ...span, text: [pseudo, ...comments].join('') }]), attribute, pseudo));
+                            const comments = tokenize({ css: raw }).flatMap((token) => (isTokenComment(token) ? [token[1]] : []));
+                            const isEqual = state !== undefined && Selector.elements(node, scope)?.isSubsetOf(state.elements) === true && selector.text.slice(span.start, span.end) === raw;
+                            return isEqual ? [found('rejected', selector.at(span, [{ ...span, text: [state.pseudo, ...comments].join('') }]), attribute, state.pseudo)] : [];
                         });
                 });
         },
     }),
 ];
 
-// --- [EXPORTS] -----------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 export { conditions };
