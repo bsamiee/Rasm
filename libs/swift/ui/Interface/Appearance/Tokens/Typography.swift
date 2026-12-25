@@ -102,6 +102,8 @@ private enum TypographyCodingKey: String, CodingKey {
     public var faces: [Role: Face] = [:]
     public var scale: Scale?
     public var stackingScale: Double = 1.4
+    public var largeControlScale: Double = 1.2
+    public var minimumPointSize: CGFloat = 10
 
     public init(from decoder: any Decoder) throws(any Error) {
         try decoder.rejectUnknownKeys(TypographyCodingKey.self)
@@ -145,8 +147,12 @@ private enum TypographyCodingKey: String, CodingKey {
             case .custom, .system: system
             case nil: inherited ?? system
             }
-        return scale.map { selected.scaled(by: $0.rawValue) } ?? selected
+        return scale.map { selected.scaled(by: factor(of: role, at: $0)) } ?? selected
     }
+
+    func factor(of role: Role, at scale: Scale) -> Double { max(scale.rawValue, min(1, minimumPointSize / role.defaultPointSize)) }
+
+    func controlSize(for size: ControlSize) -> ControlSize { size == .regular && (scale?.rawValue ?? 1) >= largeControlScale ? .large : size }
 
     // --- [METRICS]
 

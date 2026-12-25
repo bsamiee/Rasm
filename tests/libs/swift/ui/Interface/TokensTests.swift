@@ -61,6 +61,17 @@ struct TokensTests {
         #expect(!theme.surface.isConcentric)
     }
 
+    @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
+        scale: Double, role: Typography.Role, size: CGFloat
+    ) throws {
+        let typography = try Typography(scale: #require(Typography.Scale(rawValue: scale)))
+        #expect(abs(typography.font(for: role).resolve(in: EnvironmentValues().fontResolutionContext).pointSize - size) < 0.5)
+    }
+
+    @Test(arguments: [(1.1, .regular, .regular), (1.2, .regular, .large), (2, .small, .small)] as [(Double, ControlSize, ControlSize)]) func controlsGrowWithLargeTextUnlessTheirSizeWasChosen(
+        scale: Double, size: ControlSize, expected: ControlSize
+    ) throws { expectNoDifference(try Typography(scale: #require(Typography.Scale(rawValue: scale))).controlSize(for: size), expected) }
+
     // --- [PALETTE]
 
     @Test(arguments: [ColorScheme.light, .dark], [SolvedColorScheme.Role.hover, .pressed]) func aFillUnderThePointerIsSeenOnEverySurface(scheme: ColorScheme, role: SolvedColorScheme.Role) {

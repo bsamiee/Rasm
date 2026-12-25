@@ -101,7 +101,10 @@ private struct ThemeChange: ViewModifier {
 
     let change: (inout Theme) -> Void
 
-    func body(content: Content) -> some View { content.environment(\.configuredTheme, theme.applying(change, to: inherited)) }
+    func body(content: Content) -> some View {
+        let theme = theme.applying(change, to: inherited)
+        content.environment(\.configuredTheme, theme).transformEnvironment(\.controlSize) { size in size = theme.typography.controlSize(for: size) }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
