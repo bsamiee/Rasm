@@ -36,6 +36,8 @@
         "./view/audio-player.css": "./view/audio-player.css",
         "./view/bitmap-canvas": "./view/bitmap-canvas.ts",
         "./view/bitmap-canvas.css": "./view/bitmap-canvas.css",
+        "./view/comparison": "./view/comparison.ts",
+        "./view/comparison.css": "./view/comparison.css",
         "./view/gallery": "./view/gallery.ts",
         "./view/gallery.css": "./view/gallery.css",
         "./view/lightbox": "./view/lightbox.ts",
