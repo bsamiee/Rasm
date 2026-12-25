@@ -1,9 +1,10 @@
 import { platform } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
+import { runProcess } from '@rasm/process/run';
 import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
-import { DateTime, Duration, Effect, FileSystem, Layer, Option, Stream, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, FileSystem, Layer, Option, Stream, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -25,11 +26,16 @@ const ready = Effect.fnUntraced(function* (command: ChildProcess.Command) {
 const ended = Effect.fnUntraced(function* () {
     const { pid, exitStatus } = yield* start('exit 0');
     yield* exitStatus;
-    return { pid, parent: process.pid, started: yield* DateTime.now, command: 'sh' };
+    return { pid, instance: 'ended', parent: process.pid, started: yield* DateTime.now, command: 'sh' };
 });
-const read = ProcessTable.use(({ processes }) => Effect.map(processes, (listed) => new ProcessTree({ processes: listed })));
-const treeOf = (pid: number) => Effect.flatMap(read, (tree) => Effect.map(Effect.fromOption(tree.subtree(pid)), Struct.get('processes')));
-const processOf = (pid: number) => Effect.flatMap(read, (tree) => Effect.fromOption(tree.get(pid)));
+const list = ProcessTable.use(Struct.get('processes'));
+const read = Effect.map(list, (processes) => new ProcessTree({ processes }));
+const treeOf = Effect.fnUntraced(function* (pid: number) {
+    const processes = yield* list;
+    const tree = yield* Effect.fromOption(new ProcessTree({ processes }).subtree(pid));
+    return processes.filter((listed) => Option.isSome(tree.get(listed.pid)));
+});
+const processOf = (pid: number) => Effect.flatMap(list, (processes) => Effect.fromOption(Array.findFirst(processes, (listed) => listed.pid === pid)));
 const withEnded = (pid: number) => Effect.map(Effect.all([treeOf(pid), ended()]), ([processes, gone]) => [...processes, gone]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -52,6 +58,27 @@ const conformance = <E>(table: Layer.Layer<ProcessTable, E, Layer.Success<typeof
         );
 
         it.effect(
+            'names a process by the text a shell reads for it, so that a script and a program can store it for each other',
+            Effect.fnUntraced(function* () {
+                const child = yield* ready(start('echo; read -r line'));
+                const { text } = yield* runProcess([
+                    '/bin/sh',
+                    '-c',
+                    `if [ -r "/proc/$1/stat" ]; then
+  stat=$(cat "/proc/$1/stat")
+  set -- \${stat##*) }
+  echo "$(cat /proc/sys/kernel/random/boot_id):\${20}"
+else
+  date -j -u -f '%a %b %e %T %Y' "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$1")" +%s
+fi`,
+                    'sh',
+                    `${child.pid}`,
+                ]);
+                assert.strictEqual((yield* processOf(child.pid)).instance, text);
+            }),
+        );
+
+        it.effect(
             'adds the CPU time of a tree younger than a second, counting an ended process as nothing',
             Effect.fnUntraced(function* () {
                 const child = yield* ready(start('count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line'));
@@ -66,7 +93,7 @@ const conformance = <E>(table: Layer.Layer<ProcessTable, E, Layer.Success<typeof
         );
 
         it.effect(
-            'lists each file a tree holds open for writing once for each process, newest change first, under whatever name it is asked for, and no file it reads',
+            'lists each file a tree holds open for writing once for each process, newest change first, under whatever name it is asked for, and no file it reads or that was removed',
             Effect.fnUntraced(function* () {
                 const fs = yield* FileSystem.FileSystem;
                 const folder = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
@@ -74,16 +101,18 @@ const conformance = <E>(table: Layer.Layer<ProcessTable, E, Layer.Success<typeof
                 const newer = `${folder}/newer`;
                 const readOnly = `${folder}/read`;
                 const idle = `${folder}/idle`;
-                yield* Effect.forEach([older, newer, readOnly, idle], (path) => fs.writeFileString(path, path));
+                const removed = `${folder}/removed`;
+                yield* Effect.forEach([older, newer, readOnly, idle, removed], (path) => fs.writeFileString(path, path));
                 yield* Effect.all([fs.utimes(older, 1, 1), fs.symlink(older, `${folder}/link`)]);
-                const child = yield* ready(start('exec 3>>"$1" 4<>"$2" 5<"$3" 6>>"$1"; echo; read -r line', older, newer, readOnly));
+                const child = yield* ready(start('exec 3>>"$1" 4<>"$2" 5<"$3" 6>>"$1" 7>>"$4"; echo; read -r line', older, newer, readOnly, removed));
+                yield* fs.remove(removed);
                 const tree = yield* withEnded(child.pid);
                 const { filesOpenForWrite } = yield* ProcessTable;
                 const listed = [
                     { pid: Number(child.pid), path: newer },
                     { pid: Number(child.pid), path: older },
                 ];
-                const [all, named] = yield* Effect.all([filesOpenForWrite(tree, Option.none()), filesOpenForWrite(tree, Option.some([older, `${folder}/link`, readOnly, idle, `${folder}/missing`]))]);
+                const [all, named] = yield* Effect.all([filesOpenForWrite(tree), filesOpenForWrite(tree, [older, `${folder}/link`, readOnly, idle, removed, `${folder}/missing`])]);
                 assert.deepStrictEqual(all.filter(({ path }) => path.startsWith(folder)).map(Struct.pick(['pid', 'path'])), listed);
                 assert.deepStrictEqual(named, [{ pid: child.pid, path: older, modified: DateTime.makeUnsafe(1000) }]);
             }),
@@ -111,10 +140,10 @@ const conformance = <E>(table: Layer.Layer<ProcessTable, E, Layer.Success<typeof
                 const file = yield* fs.makeTempFileScoped();
                 const child = yield* ready(start('exec 3>>"$1"; count=0; while [ $count -lt 40000 ]; do count=$((count + 1)); done; echo; read -r line', file));
                 const current = yield* processOf(child.pid);
-                const former = { ...current, started: DateTime.subtract(current.started, { minutes: 1 }) };
+                const former = { ...current, instance: `${current.instance}0` };
                 const { cpuTime, filesOpenForWrite, signal } = yield* ProcessTable;
                 yield* signal([former], 'SIGKILL');
-                assert.deepStrictEqual([yield* cpuTime([former]), yield* filesOpenForWrite([former], Option.none()), yield* child.isRunning], [Duration.zero, [], true]);
+                assert.deepStrictEqual([yield* cpuTime([former]), yield* filesOpenForWrite([former]), yield* child.isRunning], [Duration.zero, [], true]);
             }),
         );
 

@@ -102,7 +102,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Verse', (methods) => {
                 verse.hemistichs.map(({ row, baseline }) => ({ row, baseline })),
                 [0, 0, 1, 1].map((row) => ({ row, baseline: ascent + row * (ascent + descent) })),
             );
-            const ink = Option.getOrThrow(verse.outline().bounds());
+            const ink = Option.getOrThrow(verse.drawing.outline().bounds());
             assert.deepStrictEqual([ink.minY, ink.maxY], [ascent - 0.7 * 8, 2 * ascent + descent]);
         }),
     );

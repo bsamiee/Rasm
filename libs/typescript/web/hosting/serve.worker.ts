@@ -121,7 +121,7 @@ const serveApp = Function.flow(
             ...options.worker,
             fetchMiddleware: HttpMiddleware.decompression(),
             fetch: appLayer,
-            ...(!Record.isEmptyRecord(app.schedules) && { scheduled: ({ cron }: ScheduledController) => WebHost.trigger(Record.keys(Record.filter(app.schedules, (expression) => expression === cron))) }),
+            ...(!Record.isEmptyRecord(app.schedules) && { scheduled: ({ cron }: ScheduledController) => WebHost.trigger(app.cronTriggers[cron] ?? []) }),
         }),
 );
 

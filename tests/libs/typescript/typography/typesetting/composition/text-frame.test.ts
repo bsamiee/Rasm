@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { TextFrame } from '@rasm/typography/composition/text-frame';
+import { Drawing } from '@rasm/typography/drawing';
 import { Fonts } from '@rasm/typography/fonts';
 import { Paragraph } from '@rasm/typography/paragraph';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
@@ -175,7 +176,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('TextFrame', (methods) => {
                 frame.selection(0, first.line.span).map(({ y, width }) => ({ y, width })),
                 [{ y: first.baseline - first.line.ascent, width: first.line.advance() }],
             );
-            const ink = Option.getOrThrow(frame.outline().bounds());
+            const ink = Option.getOrThrow(frame.drawing.outline().bounds());
             assert.deepStrictEqual([ink.minY, ink.maxY], [first.baseline - 0.7 * 10, frame.columns[0].lines.at(-1)?.baseline]);
         }),
     );
@@ -190,6 +191,26 @@ it.layer(Fonts.layer, { excludeTestServices: true })('TextFrame', (methods) => {
             const drawn = Option.getOrThrow(face.at(character).height(0x78)) * 144;
             assert.closeTo(frame.columns[0].lines[0]?.baseline ?? 0, drawn, 0.5);
             assert.isAbove(Math.abs(drawn - face.aspect('ex-height') * 144), 1);
+        }),
+    );
+
+    methods.effect(
+        'draws the same page from its JSON on the side that receives it',
+        Effect.fnUntraced(function* () {
+            const face = yield* Fonts.use((fonts) => fonts.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')))));
+            const paragraph = yield* Paragraph.of(
+                ['Set at ', { _tag: 'Text', text: 'weight 700', character: { weight: 700 } }, ' beside ', { _tag: 'Inline', text: 'a square', width: 8, ascent: 8, descent: 0, drawing: new Drawing({ items: [Drawing.Item.Shape({ path: Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 8, height: 8 }) })] }) }],
+                { families: [[face]], character: { size: 12 } },
+            );
+            const [{ drawing }] = TextFrame.of([paragraph], [setting({ width: 90, height: 100 })]);
+            const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.toEncoded(Drawing.Json)))(drawing.toJSON());
+            const received = yield* Schema.decodeEffect(Schema.fromJsonString(Drawing.Json))(written);
+            const [sent, drawn] = [drawing, Drawing.fromJson(received, () => face)].map((page) => Option.getOrThrow(page.outline().bounds()));
+            assert.deepStrictEqual(drawn, sent);
+            assert.deepStrictEqual(received.flatMap((item) => (item._tag === 'Glyphs' ? [[item.text, item.font.coordinates['wght']]] : [])).slice(0, 2), [
+                ['Set at ', 400],
+                ['weight', 700],
+            ]);
         }),
     );
 });

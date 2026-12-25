@@ -67,7 +67,7 @@ it('names a repeated scope once, drops empty quotes, and reads unknown keys and 
 });
 
 it('reads prefixes and keys as terms when the grammar declares none', () => {
-    const { scopes, filters, terms, negated } = Grammar.empty.parse('/p host:x -site:y');
+    const { scopes, filters, terms, negated } = new Grammar({}).parse('/p host:x -site:y');
     assert.deepStrictEqual({ scopes, filters, terms, negated }, { scopes: [], filters: [], terms: ['/p', 'host:x'], negated: ['site:y'] });
 });
 
@@ -85,6 +85,9 @@ it.prop(
         const between = Array.chunksOf(edges, 2).map(([from, to]) => input.slice(from, to));
         assert.deepStrictEqual(edges, Array.sort(edges, Order.Number));
         assert.match(between.join(''), /^[\s"\-]*$/v);
-        assert.isTrue(spans.every(([start, end]) => /^\S/v.test(input.slice(start, end))));
+        assert.deepStrictEqual(
+            spans.map(([start, end]) => input.slice(start, end)).filter((token) => /^\s/v.test(token)),
+            [],
+        );
     },
 );

@@ -1,77 +1,76 @@
 import { Length } from '@rasm/vector/primitives/length';
-import { Effect, Number, Option, Schema, Struct } from 'effect';
+import { Effect, Predicate, Schema, Struct } from 'effect';
 import { Transferable } from 'effect/workers';
-import type { ColorSpace, ColorSpaceType, DisplayList, PageBox, PDFDocument, Pixmap } from 'mupdf';
-import { Document } from '#/document';
+import type { ColorSpace, ColorSpaceType, Pixmap } from 'mupdf';
+import type { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { Page } from '#/page';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SPACES = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, BGR: ({ DeviceBGR }) => DeviceBGR, CMYK: ({ DeviceCMYK }) => DeviceCMYK, Lab: ({ Lab }) => Lab } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
-const RGBA = ['red', 'green', 'blue', 'alpha'] as const;
-const OPAQUE = 2 ** (8 * Uint8ClampedArray.BYTES_PER_ELEMENT) - 1;
-const STRAIGHT_ALPHA = Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0)));
+const CHANNELS = 4;
 const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Page = { readonly document: PDFDocument; readonly index: number; readonly box?: PageBox; readonly usage?: 'View' | 'Print' | 'Export'; readonly annotations?: boolean };
+type Library = Parameters<Parameters<Page['use']>[0]>[2];
+type Own = Parameters<Parameters<Page['use']>[0]>[3];
 
 const Resolution = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const Options = Schema.Struct({ resolution: Resolution, colorSpace: Schema.Literals(Struct.keys(SPACES)), alpha: Schema.optionalKey(Schema.Boolean) });
+const Options = Schema.Struct({ resolution: Resolution, transparent: Schema.optionalKey(Schema.Boolean), box: Schema.optionalKey(Page.Boundary), usage: Schema.optionalKey(Schema.Literals(['View', 'Print', 'Export'])), annotations: Schema.optionalKey(Schema.Boolean) });
 
-const Bitmap = Schema.Struct({ data: Schema.instanceOf<abstract new () => Uint8ClampedArray<ArrayBuffer>>(Uint8ClampedArray).pipe(Transferable.schema((data) => [data.buffer])), width: Schema.Natural, height: Schema.Natural, resolution: Schema.Struct({ x: Resolution, y: Resolution }) }).check(
-    Schema.makeFilter(({ data, width, height }) => data.length === width * height * RGBA.length || `expected ${width * height * RGBA.length} samples (${width}x${height}x${RGBA.length}), got ${data.length}`),
-);
+const Format = Schema.TaggedUnion({
+    Png: { colorSpace: Schema.optionalKey(Schema.Literals(['Gray', 'RGB'])) },
+    Jpeg: { colorSpace: Schema.optionalKey(Schema.Union([Schema.Literals(['Gray', 'RGB', 'CMYK']), Schema.Uint8Array])), quality: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 100 })) },
+    Pam: { colorSpace: Schema.optionalKey(Schema.Union([Schema.Literals(Struct.keys(SPACES)), Schema.Uint8Array])) },
+});
 
-const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, Pam: {} });
+class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Raster')(
+    Schema.Struct({ data: Schema.instanceOf<abstract new () => Uint8ClampedArray<ArrayBuffer>>(Uint8ClampedArray).pipe(Transferable.schema((data) => [data.buffer])), width: Schema.Natural, height: Schema.Natural, x: Schema.Int, y: Schema.Int, resolution: Schema.Struct({ x: Resolution, y: Resolution }) }).check(
+        Schema.makeFilter(({ data, width, height }) => data.length === width * height * CHANNELS || `expected ${width * height * CHANNELS} samples of ${width}x${height} pixels, got ${data.length}`),
+    ),
+) {
+    static readonly Options = Options;
+    static readonly Format = Format;
+
+    static readonly render = Effect.fn('Raster.render')((page: Page, options: typeof Options.Type) => drawn(page, options, 'RGB', raster));
+
+    static readonly encode = Effect.fn('Raster.encode')((page: Page, options: typeof Options.Type, format: typeof Format.Type) =>
+        drawn(page, options, format.colorSpace ?? 'RGB', (pixmap) => Format.match(format, { Png: () => pixmap.asPNG(), Jpeg: ({ quality }) => pixmap.asJPEG(quality, true), Pam: () => pixmap.asPAM() })),
+    );
+
+    static readonly image = Effect.fn('Raster.image')((document: Document, object: number) => document.use(`image ${object}`, (pdf, library, own) => raster(own(own(pdf.loadImage(pdf.newIndirect(object))).toPixmap()), library, own), { _tag: 'Missing' }));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeOptions = Schema.decodeEffect(Options);
+const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 
-const Raster = {
-    Options,
-    Bitmap,
-    Format,
-    list: (document: PDFDocument, index: number, { annotations }: Pick<Page, 'annotations'> = {}) => Effect.flatMap(Document.page(document, index), (page) => Document.acquire(() => page.toDisplayList(annotations), `page ${index + 1} display list`)),
-    render: Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: typeof Options.Type) {
-        const { resolution, colorSpace, alpha } = yield* decodeOptions(options);
-        const mupdf = yield* Document.mupdf;
-        const scale = mupdf.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);
-        const space = SPACES[colorSpace](mupdf.ColorSpace);
-        return yield* (
-            'document' in source
-                ? Effect.flatMap(Document.page(source.document, source.index), (page) => Document.acquire(() => page.toPixmap(scale, space, alpha, source.annotations, source.usage, source.box), `page ${source.index + 1} raster`))
-                : Document.acquire(() => source.toPixmap(scale, space, alpha), 'display list raster')
-        ).pipe(Effect.tap((pixmap) => Effect.sync(() => pixmap.setResolution(resolution, resolution))));
-    }),
-    bitmap: Effect.fn('Raster.bitmap')(function* (pixmap: Pixmap) {
-        const mupdf = yield* Document.mupdf;
-        const rgb = yield* Document.acquire(() => pixmap.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, true), 'RGB bitmap');
-        const width = rgb.getWidth();
-        const height = rgb.getHeight();
-        const components = rgb.getNumberOfComponents();
-        const alpha = rgb.getAlpha() !== 0;
-        const samples = rgb.getPixels();
-        const padding = rgb.getStride() - width * components;
-        const data = new Uint8ClampedArray(width * height * RGBA.length);
-        new Uint32Array(data.buffer).forEach((_, pixel) => {
-            const from = pixel * components + Math.floor(pixel / width) * padding;
-            const to = pixel * RGBA.length;
-            const opacity = alpha ? (samples[from + components - 1] ?? 0) : OPAQUE;
-            const scale = STRAIGHT_ALPHA[opacity] ?? 0;
-            data[to] = (samples[from] ?? 0) * scale;
-            data[to + 1] = (samples[from + 1] ?? 0) * scale;
-            data[to + 2] = (samples[from + 2] ?? 0) * scale;
-            data[to + 3] = opacity;
-        });
-        return Bitmap.make({ data, width, height, resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() } });
-    }, Effect.scoped),
-    encode: (pixmap: Pixmap, format: typeof Format.Type): Effect.Effect<Uint8Array, PdfError> =>
-        Effect.try({ try: () => Format.match(format, { Png: () => pixmap.asPNG(), Jpeg: ({ quality }) => pixmap.asJPEG(quality, true), Pam: () => pixmap.asPAM() }), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${format._tag} encoding`) }),
-} as const;
+const drawn = <A>(page: Page, options: typeof Options.Type, colorSpace: keyof typeof SPACES | Uint8Array, read: (pixmap: Pixmap, library: Library, own: Own) => A): Effect.Effect<A, PdfError> =>
+    decodeOptions(options).pipe(
+        Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'raster options')),
+        Effect.flatMap(({ resolution, transparent = false, box, usage, annotations }) =>
+            page.use((loaded, _, library, own, content) => {
+                const scale = library.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);
+                const space = Predicate.isUint8Array(colorSpace) ? own(new library.ColorSpace(colorSpace, 'output profile')) : SPACES[colorSpace](library.ColorSpace);
+                const pixmap = own(box === undefined && usage === undefined && annotations === undefined ? content.toPixmap(scale, space, transparent) : loaded.toPixmap(scale, space, transparent, annotations, usage, box));
+                pixmap.setResolution(resolution, resolution);
+                return read(pixmap, library, own);
+            }),
+        ),
+    );
+
+const raster = (pixmap: Pixmap, { ColorSpace: spaces, DrawDevice, Image, Matrix, Pixmap: Canvas }: Library, own: Own): Raster => {
+    const placed = { width: pixmap.getWidth(), height: pixmap.getHeight(), x: pixmap.getX(), y: pixmap.getY() };
+    const canvas = own(new Canvas(spaces.DeviceRGB, [placed.x, placed.y, placed.x + placed.width, placed.y + placed.height], true));
+    canvas.clear();
+    const device = own(new DrawDevice(Matrix.identity, canvas));
+    device.fillImage(own(new Image(pixmap)), [placed.width, 0, 0, placed.height, placed.x, placed.y], 1);
+    device.close();
+    return Raster.make({ ...placed, data: new Uint8ClampedArray(canvas.asPAM().subarray(-placed.width * placed.height * CHANNELS)), resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() } });
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -37,7 +37,7 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
         const { id } = this;
         return this.#held().pipe(
             Effect.flatMap((held) => Effect.fromResult(replaceOption(held, path, value))),
-            Effect.flatMap((replaced) => Photoshop.modal(`option ${path.join(' ')} of tool ${id}`, () => Photoshop.play([{ _obj: 'set', _target: [{ _ref: id }], to: Struct.pick(replaced, ['_obj', Array.headNonEmpty(path)]) }]))),
+            Effect.flatMap((replaced) => Photoshop.executeAsModal(`option ${path.join(' ')} of tool ${id}`, () => Photoshop.batchPlay([{ _obj: 'set', _target: [{ _ref: id }], to: Struct.pick(replaced, ['_obj', Array.headNonEmpty(path)]) }]))),
             Effect.asVoid,
         );
     }

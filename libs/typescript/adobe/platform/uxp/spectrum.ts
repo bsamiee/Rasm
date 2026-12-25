@@ -33,18 +33,20 @@ const Spectrum = {
             return child;
         });
         const control = element('sp-picker', { selectedIndex: options.length > 0 ? 0 : -1 }, ...children);
-        const selection = MutableRef.make(control.selectedIndex);
+        const stated = MutableRef.make({ index: control.selectedIndex });
         return {
             element: control,
             read: () => Option.map(Array.get(options, control.selectedIndex), ([, value]) => value),
-            select: (value: A) =>
-                Object.assign(control, {
-                    selectedIndex: MutableRef.setAndGet(
-                        selection,
-                        options.findIndex(([, held]) => Equal.equals(held, value)),
-                    ),
-                }),
-            changes: Stream.fromEventListener(control, 'change').pipe(Stream.filter(() => MutableRef.getAndSet(selection, control.selectedIndex) !== control.selectedIndex)),
+            select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(stated, { index: options.findIndex(([, held]) => Equal.equals(held, value)) }).index }),
+            changes: Stream.fromEventListener(control, 'change').pipe(
+                Stream.mapAccum(
+                    () => ({ stated: MutableRef.get(stated), index: control.selectedIndex }),
+                    (seen, event) => {
+                        const latest = { stated: MutableRef.get(stated), index: control.selectedIndex };
+                        return [latest, latest.index === (latest.stated === seen.stated ? seen.index : latest.stated.index) ? [] : [event]];
+                    },
+                ),
+            ),
         };
     },
 } as const;

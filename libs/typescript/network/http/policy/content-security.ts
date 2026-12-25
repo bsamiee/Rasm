@@ -9,7 +9,7 @@ const emptied: Record.ReadonlyRecord<string, string | readonly string[]> = { san
 
 const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[,;]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
 
-class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
+class ContentSecurityPolicy extends Schema.Opaque<ContentSecurityPolicy>()(
     Schema.Struct({
         ...Struct.Record(
             [
@@ -44,12 +44,12 @@ class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
 ) {
     static readonly Nonce = Schema.String.check(Schema.isPattern(/^[\w+\-\/]+={0,2}$/v)).pipe(Schema.brand('Nonce'));
 
-    static readonly merge = (base: ContentSecurity, overrides: ContentSecurity): ContentSecurity => ({
+    static readonly merge = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy): ContentSecurityPolicy => ({
         ...base,
         ...Record.fromIterableWith(Struct.keys(overrides), (directive) => [directive, Predicate.isObjectKeyword(base[directive]) && Predicate.isObjectKeyword(overrides[directive]) ? unite(base[directive], overrides[directive]) : overrides[directive]]),
     });
 
-    static readonly format = (policy: ContentSecurity, nonces: { readonly [K in keyof typeof nonceTargets]?: typeof ContentSecurity.Nonce.Type | undefined } = {}): string => {
+    static readonly format = (policy: ContentSecurityPolicy, nonces: { readonly [K in keyof typeof nonceTargets]?: typeof ContentSecurityPolicy.Nonce.Type | undefined } = {}): string => {
         const issued = {
             ...policy,
             ...Record.fromEntries(
@@ -84,4 +84,4 @@ const unite = (base: readonly string[], extra: readonly string[]): readonly stri
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ContentSecurity };
+export { ContentSecurityPolicy };

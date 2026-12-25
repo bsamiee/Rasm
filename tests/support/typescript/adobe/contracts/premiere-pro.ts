@@ -36,24 +36,25 @@ const premiereProContract = new HostContract({
             expected: () => ['number', true, true],
         },
         {
-            name: 'declines an action made under an earlier lock, and takes one made under its own',
+            name: 'declines an action made under an earlier lock, takes one made under its own, and answers that it ran the transaction',
             run: async ({ Project }) => {
                 const project = await Project.getActiveProject();
                 const root = await project.getRootItem();
                 const made: { readonly earlier?: Action } = {};
-                const answers: { readonly earlier?: boolean; readonly current?: boolean } = {};
+                const answers: { readonly earlier?: boolean; readonly current?: boolean; readonly executed?: boolean } = {};
                 project.lockedAccess(() => {
                     Object.assign(made, { earlier: root.createBinAction('Earlier', true) });
                 });
                 project.lockedAccess(() => {
                     const current = root.createBinAction('Current', true);
-                    project.executeTransaction((compound) => {
+                    const executed = project.executeTransaction((compound) => {
                         Object.assign(answers, { earlier: compound.addAction(made.earlier ?? current), current: compound.addAction(current) });
                     }, 'Contract');
+                    Object.assign(answers, { executed });
                 });
                 return answers;
             },
-            expected: () => ({ earlier: false, current: true }),
+            expected: () => ({ earlier: false, current: true, executed: true }),
         },
         {
             name: 'holds each project and sequence event as text, which the typings declare as numbers',

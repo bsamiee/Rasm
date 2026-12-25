@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join, posix, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Effect, Formatter, Option, Predicate, Record } from 'effect';
@@ -60,12 +60,6 @@ const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly
                 moduleType: 'js' as const,
             }));
         },
-    },
-    outputOptions(options) {
-        const { name, config } = this.environment;
-        const isServer = name === App.bundle.environment;
-        const isMinified = options.minify === undefined || options.minify === true || options.minify === 'dce-only';
-        return { ...options, ...(isServer && isMinified && { minify: { mangle: false } }), ...(!isServer && config.consumer === 'server' && { chunkFileNames: posix.join(config.build.assetsDir, '[name].js') }) };
     },
     closeBundle: {
         order: 'post',

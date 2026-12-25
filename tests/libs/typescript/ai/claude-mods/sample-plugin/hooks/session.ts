@@ -3,7 +3,7 @@ import { EngineLanguageModel } from '@rasm/claude-mods/session/language-model';
 import { Store } from '@rasm/claude-mods/session/store';
 import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
 import { Ui } from '@rasm/claude-mods/session/ui';
-import { Cause, Config, Effect, Exit, Option, Record, Schedule, Schema, Scope, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Config, Effect, Exit, Option, Record, Schedule, Schema, Scope, Stream, Struct, SubscriptionRef } from 'effect';
 import { LanguageModel } from 'effect/ai';
 import { HttpClient } from 'effect/http';
 import { Label } from '#/sample-plugin/hooks/label';
@@ -45,7 +45,7 @@ const session = {
     }),
     Lease: Store.useSync((store) => ({
         take: (owner: string, isAlive: boolean) => store.lock('lease', { owner, ttl: '5 seconds', isAlive: () => Effect.succeed(isAlive) }).pipe(Effect.tap(Engine.use((engine) => engine.session.version))),
-        hold: (owner: string, url: string) => store.lock('lease', { owner, ttl: '1 minute' }).pipe(Effect.tap((isTaken) => (isTaken ? HttpClient.get(url) : Effect.void))),
+        hold: (owner: string, url: string) => store.lock('lease', { owner, ttl: '1 second' }).pipe(Effect.tap((isTaken) => (isTaken ? HttpClient.get(url) : Effect.void))),
         read: store.get('lease', Schema.Json),
         write: (value: Schema.Json) => store.set('lease', Schema.Json, value),
     })),
@@ -72,7 +72,7 @@ const session = {
                 Option.map((total) => total + amount),
                 Schedule.recurs(tries),
             ),
-        count: (times: number) => store.update('total', Schema.Int, (held) => Option.some(Option.getOrElse(held, () => 0) + 1)).pipe(Effect.repeat({ times: times - 1 })),
+        count: (writers: number) => Effect.forEach(Array.range(1, writers), () => store.update('total', Schema.Int, (held) => Option.some(Option.getOrElse(held, () => 0) + 1)), { concurrency: 'unbounded', discard: true }),
         keep: store.update('total', Schema.Int, () => Option.none()),
         read: store.get('total', Schema.Int),
         set: (value: Schema.Json) => store.set('total', Schema.Json, value),

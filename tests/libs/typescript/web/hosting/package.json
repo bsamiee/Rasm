@@ -17,6 +17,7 @@
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "miniflare": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

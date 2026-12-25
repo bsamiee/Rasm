@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
-import { Release } from '@rasm/nx/release';
+import { tagAtHead } from '@rasm/nx/release/tag-at-head';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { WebStoreClient } from '@rasm/web-extension/web-store/client';
@@ -14,7 +14,7 @@ const publish = executor(
     Schema.Struct({ dryRun: executor.dryRun, ...WebStoreClient.Variables.fields }).annotate({ description: 'Uploads the packed Chrome extension archive to the Chrome Web Store API after gating on HEAD tag and credentials, then submits it for review' }),
     function* ({ dryRun, credential, publisher }, context) {
         const { files, project, root } = context;
-        yield* dryRun ? Effect.void : Release.tag(context, { dryRun });
+        yield* tagAtHead(context, { dryRun });
         const store = yield* WebStoreClient.connect({ credential, publisher });
         yield* !dryRun && Option.isNone(store) ? new Cause.NoSuchElementError(`${project.name}: ${credential} or ${publisher} not set`) : Effect.void;
         const packed = yield* Effect.flatMap(

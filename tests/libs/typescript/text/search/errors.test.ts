@@ -18,6 +18,15 @@ it('lists a hundred candidates and counts the others when there was no query', (
     assert.strictEqual(SearchError.of({ _tag: 'Ambiguous' }, 'entry', undefined, { candidates: names }).message, `Multiple entry, candidates: ${names.slice(0, 100).join(', ')}, and 2 more`);
 });
 
+it.each([
+    { limits: { candidates: 2 }, query: undefined, listed: 'candidates: entry-0, entry-1, and 7 more' },
+    { limits: { nearest: 1 }, query: 'entry', listed: 'nearest: entry-0 and 8 more' },
+    { limits: { nearest: 9 }, query: 'zzz', listed: 'candidates: entry-0, entry-1, entry-2, entry-3, entry-4, entry-5, entry-6, entry-7, and entry-8' },
+])('lists as many names as $limits allows, for a query of $query', ({ limits, query, listed }) => {
+    const error = SearchError.of({ _tag: 'Missing' }, 'entry', undefined, { query, candidates: Array.makeBy(9, (index) => `entry-${index}`), limits });
+    assert.isTrue(error.message.endsWith(`, ${listed}`), error.message);
+});
+
 it('words an error stated without a message as it decodes', () => {
     const error = Schema.decodeSync(SearchError.Json)({ _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'layer', query: 'back', candidates: ['background', 'foreground'] });
     assert.instanceOf(error, SearchError);

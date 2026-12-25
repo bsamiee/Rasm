@@ -15,6 +15,7 @@ import { EmphasisCases } from '#/emphasis.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
 import { MarqueeCases } from '#/marquee.cases';
 import { PresenceCases } from '#/presence.cases';
+import { TextTransitionCases } from '#/text/transition.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,6 +29,8 @@ const cases: readonly { readonly move: string; readonly state: Case.Case<Case.An
     { move: 'an endless band', state: MarqueeCases.held, press: 'Start' },
     { move: 'a badge that swells', state: EmphasisCases.pulse, press: 'Count up' },
     { move: 'a tile that grows by its scale', state: LayoutTransitionCases.scale, press: 'Grow the plan' },
+    { move: 'text that changes', state: TextTransitionCases.wrapped, press: 'Next' },
+    { move: 'a number that rolls', state: TextTransitionCases.price, press: 'Next' },
 ];
 
 // --- [TESTS] ---------------------------------------------------------------------------

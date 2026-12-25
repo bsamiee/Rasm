@@ -11,7 +11,7 @@ class Finding extends Schema.Class<Finding, { readonly brand: unique symbol }>('
     pages: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: Number.decrement, encode: Number.increment })))),
     fixed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     clause: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-    source: Schema.Literals(['kura', 'page-validation']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('kura'))),
+    source: Schema.Literals(['kura', 'page-validation', 'pdfnative']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('kura'))),
 }) {
     static readonly Severity = Severity;
 }

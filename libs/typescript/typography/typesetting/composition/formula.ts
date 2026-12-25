@@ -1,12 +1,11 @@
-import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Data, Effect, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
+import { Array, Effect, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { OperatorDictionary } from '#/composition/operator-dictionary';
+import { Drawing } from '#/drawing';
 import { TypographyError } from '#/errors';
 import type { FontFace } from '#/font/face';
-import type { FontInstance } from '#/font/instance';
 import type { MathTable } from '#/font/math-table';
 import { CharacterStyle } from '#/style/character';
 import { TextDirection } from '#/text/direction';
@@ -21,6 +20,8 @@ const TRUTHS = new Map([
     ['true', true],
     ['false', false],
 ]);
+const LENGTHS = new Set(['width', 'height', 'depth', 'lspace', 'rspace', 'voffset', 'minsize', 'maxsize', 'linethickness']);
+const PARTS = new Set(['mtr', 'mtd', 'mprescripts', 'none']);
 const GROUPS = new Set(['mrow', 'mstyle', 'mphantom', 'mpadded', 'merror', 'math']);
 const STYLES = {
     normal: {
@@ -78,29 +79,8 @@ type Scripts<A> = Record<'sub' | 'sup', Option.Option<A>>;
 type Operator = typeof OperatorDictionary.fallback & { readonly axis: Axis };
 type Stretch = { readonly axis: 'vertical'; readonly ascent: number; readonly descent: number } | { readonly axis: 'horizontal'; readonly size: number };
 type Scope = { readonly table: MathTable; readonly style: CharacterStyle; readonly direction: TextDirection; readonly size: number; readonly depth: number; readonly mathStyle: keyof typeof STYLES; readonly mathShift: keyof typeof STYLES; readonly form: Form; readonly stretch: Option.Option<Stretch> };
-type MathBox = Record<'width' | 'ascent' | 'descent' | 'italic' | 'accent', number> & { readonly operator: Option.Option<Operator>; readonly glyphs: readonly (Point & { readonly glyph: number; readonly size: number })[]; readonly rules: readonly Box[]; readonly missing: readonly string[] };
-
-class Formula extends Data.Class<Pick<MathBox, 'width' | 'ascent' | 'descent' | 'glyphs' | 'rules'> & { readonly font: FontInstance }> {
-    static readonly of = Effect.fn('Formula.of')(function* (mathml: string | Xml.Element, face: FontFace, { character, display }: { readonly character?: Parameters<typeof CharacterStyle.of>[0]; readonly display?: 'block' | 'inline' } = {}) {
-        const element = Predicate.isString(mathml) ? yield* Effect.mapError(Effect.fromResult(Xml.parse(mathml)), TypographyError.from({ _tag: 'Unreadable' }, 'MathML')) : mathml;
-        const style = CharacterStyle.of(character);
-        const font = face.at(style);
-        const table = yield* Effect.fromOption(font.math(), () => TypographyError.of({ _tag: 'Unsupported' }, `mathematics in ${face.name()}`));
-        const block = (display ?? element.attributes['display']) === 'block';
-        const scope: Scope = { table, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: block ? 'normal' : 'compact', mathShift: 'normal', form: 'infix', stretch: Option.none() };
-        const inner = row(scope, [element]);
-        const { missing, width, ascent, descent, glyphs, rules } = Option.match(inner.operator, { onNone: () => inner, onSome: ({ lspace, rspace }) => assemble(scope, [{ box: inner, x: lspace, y: 0 }], { width: lspace + inner.width + rspace }) });
-        return yield* Array.match(Array.dedupe(missing), { onEmpty: () => Effect.succeed(new Formula({ font, width, ascent, descent, glyphs, rules })), onNonEmpty: (characters) => TypographyError.of({ _tag: 'Unmapped', characters }, `formula in ${face.name()}`) });
-    });
-
-    inline() {
-        const { width, ascent, descent } = this;
-        return { _tag: 'Inline' as const, width, ascent, descent, outline: this.outline() };
-    }
-    outline(origin: Point = Point.zero) {
-        return Path.concat(...this.glyphs.map(({ glyph, x, y, size }) => this.font.outline(glyph).map((point) => Point.of(origin.x + x + point.x * size, origin.y + y + point.y * size))), ...this.rules.map(({ x, y, width, height }) => Path.fromShape({ _tag: 'Rect', x: origin.x + x, y: origin.y + y, width, height })));
-    }
-}
+type Symbol = Extract<Drawing['items'][number], { readonly _tag: 'Glyphs' }>;
+type MathBox = Record<'width' | 'ascent' | 'descent' | 'italic' | 'accent', number> & { readonly operator: Option.Option<Operator>; readonly drawing: Drawing; readonly missing: readonly string[] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -125,41 +105,29 @@ const deeper = (scope: Scope, by: number, changes: Partial<Scope> = {}): Scope =
     const depth = scope.depth + by;
     return { ...scope, form: 'infix', stretch: Option.none(), depth, size: scope.size * (scale(depth) / scale(scope.depth)), mathStyle: 'compact', ...changes };
 };
-const blank = (fields: Pick<MathBox, 'width'> & Partial<MathBox>): MathBox => ({ ascent: 0, descent: 0, italic: 0, accent: fields.width / 2, operator: Option.none(), glyphs: [], rules: [], missing: [], ...fields });
-const bar = (width: number, thickness: number) => blank({ width, ascent: thickness, rules: [Box.make({ x: 0, y: 0, width, height: thickness })] });
+const blank = (fields: Pick<MathBox, 'width'> & Partial<MathBox>): MathBox => ({ ascent: 0, descent: 0, italic: 0, accent: fields.width / 2, operator: Option.none(), drawing: Drawing.empty, missing: [], ...fields });
+const bar = (width: number, thickness: number) => blank({ width, ascent: thickness, drawing: new Drawing({ items: [Drawing.Item.Rule({ box: Box.make({ x: 0, y: 0, width, height: thickness }) })] }) });
 const stretchable = (box: MathBox, axis: Axis) => Option.exists(box.operator, (operator) => operator.stretchy && operator.axis === axis);
 const centered = (box: MathBox, middle: number): MathBox => {
     const by = (box.ascent - box.descent) / 2 - middle;
-    return Struct.evolve(box, { ascent: Number.subtract(by), descent: Number.sum(by), glyphs: Array.map((glyph) => ({ ...glyph, y: glyph.y - by })) });
+    return Struct.evolve(box, { ascent: Number.subtract(by), descent: Number.sum(by), drawing: (drawing) => drawing.place(Point.of(0, -by)) });
 };
 const assemble = (scope: Scope, parts: readonly { readonly box: MathBox; readonly x: number; readonly y: number }[], fields: Parameters<typeof blank>[0]) => {
     const placed = parts.map((part) => ({ ...part, x: TextDirection.toVisual(scope.direction, part.x, fields.width - part.x - part.box.width)[0] }));
-    return blank({
-        ascent: largest(placed.map(({ box, y }) => y + box.ascent)),
-        descent: largest(placed.map(({ box, y }) => box.descent - y)),
-        glyphs: placed.flatMap(({ box, x, y }) => box.glyphs.map((glyph) => ({ ...glyph, x: glyph.x + x, y: glyph.y + y }))),
-        rules: placed.flatMap(({ box, x, y }) => box.rules.map((rule) => Box.make({ ...rule, x: rule.x + x, y: rule.y + y }))),
-        missing: placed.flatMap(({ box }) => box.missing),
-        ...fields,
-    });
+    return blank({ ascent: largest(placed.map(({ box, y }) => y + box.ascent)), descent: largest(placed.map(({ box, y }) => box.descent - y)), drawing: Drawing.concat(...placed.map(({ box, x, y }) => box.drawing.place(Point.of(x, y)))), missing: placed.flatMap(({ box }) => box.missing), ...fields });
 };
 const token = (scope: Scope, text: string, transform = scope.style.transform) => {
     const font = scope.table.font.restyle(CharacterStyle.make({ ...scope.style, transform, size: scope.size, direction: Option.none() }));
     const shaped = font.shape(text, [...text].length === 1 ? { direction: scope.direction } : {});
-    const glyphs = shaped.placed().map(({ glyph, pen, xOffset, yOffset }) => ({ glyph, x: pen.x + xOffset, y: pen.y + yOffset, size: scope.size }));
     const ink = Option.getOrElse(shaped.extents(), () => Box.zero);
-    const attached = glyphs.length === 1 ? glyphs.map(({ glyph }) => ({ italic: scope.table.italicCorrection(glyph) * scope.size, accent: scope.table.topAccent(glyph) * scope.size }))[0] : undefined;
-    return blank({ width: shaped.advance(), ascent: ink.maxY, descent: -ink.minY, ...attached, glyphs, missing: shaped.missing() });
+    const attached = Option.map(Option.liftPredicate(shaped.glyphs, Predicate.isTupleOf(1)), ([{ glyph }]) => ({ italic: scope.table.italicCorrection(glyph) * scope.size, accent: scope.table.topAccent(glyph) * scope.size }));
+    return blank({ width: shaped.advance(), ascent: ink.maxY, descent: -ink.minY, ...Option.getOrUndefined(attached), drawing: shaped.drawing, missing: shaped.missing() });
 };
-const stretched = (scope: Scope, glyph: number, { axis, size }: { readonly axis: Axis; readonly size: number }) => {
-    const { glyphs, advance, ascent, descent, italicCorrection } = scope.table.stretch(glyph, axis, size / scope.size);
-    return blank({
-        width: advance * scope.size,
-        ascent: ascent * scope.size,
-        descent: descent * scope.size,
-        italic: italicCorrection * scope.size,
-        glyphs: glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, ...{ horizontal: Point.of(part.offset * scope.size, 0), vertical: Point.of(0, part.offset * scope.size) }[axis] })),
-    });
+const symbolOf = ({ drawing: { items } }: MathBox) => Option.flatMap(Option.liftPredicate(items.filter(Drawing.Item.$is('Glyphs')), Predicate.isTupleOf(1)), ([symbol]) => (symbol.glyphs.length === 1 ? Option.some(symbol) : Option.none()));
+const stretched = (scope: Scope, symbol: Symbol, { axis, size }: { readonly axis: Axis; readonly size: number }) => {
+    const { glyphs, advance, ascent, descent, italicCorrection } = scope.table.stretch(symbol.glyphs[0]?.glyph ?? 0, axis, size / scope.size);
+    const parts = glyphs.map((part) => ({ glyph: part.glyph, cluster: 0, scale: Point.of(scope.size, scope.size), ...{ horizontal: Point.of(part.offset * scope.size, 0), vertical: Point.of(0, part.offset * scope.size) }[axis] }));
+    return blank({ width: advance * scope.size, ascent: ascent * scope.size, descent: descent * scope.size, italic: italicCorrection * scope.size, drawing: new Drawing({ items: [{ ...symbol, glyphs: parts }] }) });
 };
 const row = (scope: Scope, elements: readonly Xml.Element[]): MathBox => {
     const solid = elements.flatMap((element, index) => (spaceLike(element) ? [] : [index]));
@@ -267,8 +235,7 @@ const radical = (scope: Scope, base: readonly Xml.Element[], index?: Xml.Element
     const rule = read(scope, 'RADICAL_RULE_THICKNESS');
     const extra = read(scope, 'RADICAL_EXTRA_ASCENDER');
     const sign = token(scope, '√');
-    const [glyph] = sign.glyphs;
-    const surd = glyph === undefined ? sign : stretched(scope, glyph.glyph, { axis: 'vertical', size: rule + gap + body.ascent + body.descent });
+    const surd = Option.match(symbolOf(sign), { onNone: () => sign, onSome: (symbol) => stretched(scope, symbol, { axis: 'vertical', size: rule + gap + body.ascent + body.descent }) });
     const ascent = body.ascent + gap + rule + extra;
     const root = assemble(
         scope,
@@ -296,7 +263,7 @@ const radical = (scope: Scope, base: readonly Xml.Element[], index?: Xml.Element
     };
     return index === undefined ? root : indexed(index);
 };
-const operate = (scope: Scope, glyph: number, operator: Operator, plain: MathBox, bounds: { readonly minimum: number; readonly maximum: number }): MathBox => {
+const operate = (scope: Scope, symbol: Symbol, operator: Operator, plain: MathBox, bounds: { readonly minimum: number; readonly maximum: number }): MathBox => {
     const axisHeight = read(scope, 'AXIS_HEIGHT');
     const constraint = scope.stretch.pipe(
         Option.filter(({ axis }) => operator.stretchy && axis === operator.axis),
@@ -309,15 +276,15 @@ const operate = (scope: Scope, glyph: number, operator: Operator, plain: MathBox
         const size = Number.clamp(total, bounds);
         const upper = total > 0 ? Math.max(0, ((ascent - axisHeight) * size) / total + axisHeight) : bounds.minimum / 2 + axisHeight;
         const top = total > 0 && size === total ? ascent : upper;
-        return centered(stretched(scope, glyph, { axis: 'vertical', size }), (2 * top - size) / 2);
+        return centered(stretched(scope, symbol, { axis: 'vertical', size }), (2 * top - size) / 2);
     };
     const displayed = () => {
-        const large = stretched(scope, glyph, { axis: 'vertical', size: read(scope, 'DISPLAY_OPERATOR_MIN_HEIGHT') });
+        const large = stretched(scope, symbol, { axis: 'vertical', size: read(scope, 'DISPLAY_OPERATOR_MIN_HEIGHT') });
         return operator.symmetric ? centered(large, axisHeight) : large;
     };
     const unstretched = !operator.stretchy && operator.largeop && scope.mathStyle === 'normal' ? displayed() : plain;
     return Match.value(constraint).pipe(
-        Match.when({ axis: 'horizontal' }, (held) => stretched(scope, glyph, held)),
+        Match.when({ axis: 'horizontal' }, (held) => stretched(scope, symbol, held)),
         Match.when({ axis: 'vertical' }, sized),
         Match.orElse(() => unstretched),
     );
@@ -418,11 +385,10 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
         const natural = plain.ascent + plain.descent;
         const minimum = Math.max(0, measured(scope, attributes['minsize'], natural) ?? natural);
         const bounds = { minimum, maximum: Math.max(minimum, measured(scope, attributes['maxsize'], natural) ?? Infinity) };
-        const [glyph, ...rest] = plain.glyphs;
-        const box = characters.length === 1 && glyph !== undefined && rest.length === 0 ? operate(scope, glyph.glyph, operator, plain, bounds) : plain;
+        const box = Option.match(characters.length === 1 ? symbolOf(plain) : Option.none(), { onNone: () => plain, onSome: (symbol) => operate(scope, symbol, operator, plain, bounds) });
         return { ...box, operator: Option.some(operator) };
     },
-    mphantom: (scope, _, children) => ({ ...row(scope, children), glyphs: [], rules: [] }),
+    mphantom: (scope, _, children) => ({ ...row(scope, children), drawing: Drawing.empty }),
     mpadded: (scope, { attributes: { width, height, depth, lspace, voffset } }, children) => {
         const inner = row(scope, children);
         const size = (value: string | undefined, natural: number) => Math.max(0, measured(scope, value, natural) ?? natural);
@@ -480,6 +446,29 @@ const layout = (element: Xml.Element | undefined, scope: Scope): MathBox => {
     return element === undefined || algorithm === undefined ? row(held, children) : algorithm(held, element, children);
 };
 
+const unknownIn = (element: Xml.Element): readonly string[] => {
+    const name = nameOf(element);
+    const children = elementsOf(element);
+    const stated = Struct.keys(element.attributes).filter((attribute) => LENGTHS.has(attribute) && !LENGTH.test(element.attributes[attribute]?.trim() ?? ''));
+    const known = (LAYOUTS[name] !== undefined || GROUPS.has(name) || PARTS.has(name)) && children.length === (ARITIES.get(name) ?? children.length);
+    return [...(known ? [] : [`<${name}> of ${children.length} children`]), ...stated.map((attribute) => `${attribute}="${element.attributes[attribute]}" of <${name}>`), ...(name === 'semantics' ? children.slice(0, 1) : children).flatMap(unknownIn)];
+};
+const formula = Effect.fn('formula')(function* (mathml: string | Xml.Element, face: FontFace, { character, display }: { readonly character?: Parameters<typeof CharacterStyle.of>[0]; readonly display?: 'block' | 'inline' } = {}) {
+    const element = Predicate.isString(mathml) ? yield* Effect.mapError(Effect.fromResult(Xml.parse(mathml)), TypographyError.from({ _tag: 'Unreadable' }, 'MathML')) : mathml;
+    const unknown = unknownIn(element);
+    yield* unknown.length === 0 ? Effect.void : TypographyError.of({ _tag: 'Unsupported' }, unknown.join(', '));
+    const style = CharacterStyle.of(character);
+    const constants = yield* Effect.fromOption(face.at(style).math(), () => TypographyError.of({ _tag: 'Unsupported' }, `mathematics in ${face.name()}`));
+    const block = (display ?? element.attributes['display']) === 'block';
+    const scope: Scope = { table: constants, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: block ? 'normal' : 'compact', mathShift: 'normal', form: 'infix', stretch: Option.none() };
+    const inner = row(scope, [element]);
+    const box = Option.match(inner.operator, { onNone: () => inner, onSome: ({ lspace, rspace }) => assemble(scope, [{ box: inner, x: lspace, y: 0 }], { width: lspace + inner.width + rspace }) });
+    return yield* Array.match(Array.dedupe(box.missing), {
+        onEmpty: () => Effect.succeed({ _tag: 'Inline' as const, text: contentOf(element), ...Struct.pick(box, ['width', 'ascent', 'descent', 'drawing']) }),
+        onNonEmpty: (characters) => TypographyError.of({ _tag: 'Unmapped', characters }, `formula in ${face.name()}`),
+    });
+});
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Formula };
+export { formula };

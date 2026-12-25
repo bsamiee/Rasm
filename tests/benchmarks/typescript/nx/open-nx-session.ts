@@ -12,7 +12,7 @@ import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FALLBACK_NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const INHERITED = /^NODE_(?:DISABLE_)?COMPILE_CACHE$|^NX_(?:PERF_LOGGING$|PROFILE$|SELF_HOSTED_REMOTE_CACHE_)/v;
+const INHERITED = /^NODE_(?:DISABLE_)?COMPILE_CACHE$|^NX_(?:PERF_LOGGING$|PROFILE$|SELF_HOSTED_REMOTE_CACHE_)|^OTEL_/v;
 const PERF_REPORT_FILE = /^(?:\d+_main|nx-perf-.+)\.json$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------

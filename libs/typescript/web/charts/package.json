@@ -42,7 +42,13 @@
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/web-ui": "workspace:^",
         "@tanstack/charts": "catalog:peers",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/web-ui": {
+            "optional": true
+        }
     }
 }

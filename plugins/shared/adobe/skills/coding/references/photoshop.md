@@ -23,24 +23,32 @@ const playCommands = Effect.fnUntraced(function* (commands: ActionDescriptor[]) 
     return replies;
 });
 
-const awaitCancel = (context: ExecutionContext) =>
-    Effect.callback<never>((resume) => {
-        Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
+const awaitCancel = (context: ExecutionContext, commandName: string) =>
+    Effect.callback<never, HostError>((resume) => {
+        Object.assign(context, { onCancel: () => resume(Effect.fail(HostError.of({ _tag: 'Cancelled' }, commandName)())) });
         return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
     });
 
 const runAsModal = Effect.fnUntraced(function* <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) {
     const services = yield* Effect.context<R>();
-    const outcome = yield* Deferred.make<A, E>();
+    const outcome = yield* Deferred.make<A, E | HostError>();
     const work = (context: ExecutionContext) =>
-        Effect.raceFirst(body(context), awaitCancel(context)).pipe(Deferred.into(outcome), Effect.asVoid);
-    yield* Effect.tryPromise({
-        try: (signal) => core.executeAsModal((context) => Effect.runPromiseWith(services)(work(context), { signal }), { commandName }),
-        catch: (cause) => {
-            const reason = Option.getOrElse(Schema.decodeUnknownOption(Rejected)(cause), () => ({ _tag: 'Refused' }) as const);
-            return HostError.of(reason, commandName)(cause);
-        },
-    });
+        Effect.raceFirst(body(context), awaitCancel(context, commandName)).pipe(
+            Deferred.into(outcome),
+            Effect.andThen(Deferred.await(outcome)),
+            Effect.provideContext(services),
+        );
+    const rejected = (cause: unknown) => {
+        const reason = Option.getOrElse(Schema.decodeUnknownOption(Rejected)(cause), () => ({ _tag: 'Refused' }) as const);
+        return HostError.of(reason, commandName)(cause);
+    };
+    yield* FiberHandle.makeRuntimePromise().pipe(
+        Effect.flatMap((run) =>
+            Effect.tryPromise({ try: () => core.executeAsModal((context) => run(work(context)), { commandName }), catch: rejected }),
+        ),
+        Effect.catch((error) => Deferred.fail(outcome, error)),
+        Effect.scoped,
+    );
     return yield* Deferred.await(outcome);
 });
 
@@ -63,7 +71,10 @@ const runWithHistory = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
     );
 ```
 
-`Deferred` keeps typed failures past Photoshop's error stringification. Each history suspension commits on success and rolls back on failure or interruption, and `action.validateReference` skips a document `body` closed.
+`Deferred` keeps typed failures past Photoshop's error stringification. Each history suspension commits on success and rolls back on failure or interruption, and `action.validateReference` skips a document `body` closed:
+- `Effect.andThen(Deferred.await(outcome))` rejects the target of a failed body, as Photoshop commits history left suspended by a target that returns
+- Cancelled scopes refuse every change, `resumeHistory` included, so a rejecting target is what rolls them back
+- `FiberHandle` returns an interrupted caller after the finalizers of `body` have run
 
 | [INDEX] | [CALL]                                                 | [REPLY]                                                         |
 | :-----: | :----------------------------------------------------- | :-------------------------------------------------------------- |

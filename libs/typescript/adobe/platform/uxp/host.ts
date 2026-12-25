@@ -1,8 +1,13 @@
+import 'core-js/es/iterator/index.js';
+import 'core-js/es/set/index.js';
+import 'core-js/modules/es.promise.try.js';
+import 'core-js/modules/es.promise.with-resolvers.js';
 import 'core-js/modules/web.url.can-parse.js';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import type uxp from 'adobe:uxp';
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Logger, Path, Predicate, Schema } from 'effect';
+import { FetchHttpClient } from 'effect/http';
 import { Socket } from 'effect/socket';
 import { UxpFileSystem } from '#/file-system';
 
@@ -32,6 +37,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp }>()('
         Layer.effect(FileSystem.FileSystem, Effect.zipWith(UxpHost.require('fs', UxpFileSystem.Module), Path.Path, UxpFileSystem.make)),
         Layer.succeed(Logger.LogToStderr, true),
         Socket.layerWebSocketConstructorGlobal,
+        FetchHttpClient.layer,
     ).pipe(Layer.provideMerge(Path.layer));
 }
 

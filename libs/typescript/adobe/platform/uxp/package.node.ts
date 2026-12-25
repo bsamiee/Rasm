@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { platform } from 'node:process';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Array, Cause, Config, Context, Effect, FileSystem, Option, Path, Record, Result, Schema, SemVer, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Option, Path, Predicate, Record, Result, Schema, SemVer, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpManifest } from '#/manifest';
@@ -86,7 +86,7 @@ const UxpPackage = {
                             return applyEdits(source, plugins.length - index === removed.length - position ? edits.map(({ offset, length, content }) => ({ offset, length: source.slice(offset, offset + length).trimEnd().length, content })) : edits);
                         }, text);
                         const updated = declared.pipe(
-                            Option.map(({ minVersion }) => ({ ...first?.plugin, hostMinVersion: SemVer.format(minVersion), name, path: `${registryPrefix}${folderName}`, pluginId: id, status: first?.plugin.status ?? 'enabled', type: 'uxp', versionString })),
+                            Option.map(({ minVersion }) => ({ ...first?.plugin, hostMinVersion: SemVer.format(minVersion), name: Predicate.isString(name) ? name : name.default, path: `${registryPrefix}${folderName}`, pluginId: id, status: first?.plugin.status ?? 'enabled', type: 'uxp', versionString })),
                             Option.filter((row) => !Record.toEntries(row).every(([key, value]) => Object.is(first?.plugin[key], value))),
                             Option.match({ onNone: () => remaining, onSome: (row) => applyEdits(remaining, modify(remaining, ['plugins', first?.index ?? plugins.length], row, {})) }),
                         );

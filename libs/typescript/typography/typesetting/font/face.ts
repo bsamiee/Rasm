@@ -92,15 +92,16 @@ class FontFace extends Data.Class<
     get metrics() {
         return this.#opened.metrics;
     }
-    #instance(character: CharacterStyle, coordinates: Coordinates, synthesis: FontInstance['synthesis']) {
+    #instance(character: CharacterStyle, stated: Coordinates, synthesis: FontInstance['synthesis']) {
         const { bold, slant } = synthesis;
+        const coordinates = Record.fromIterableWith(this.axes, ({ tag, value }) => [tag, stated[tag] ?? value]);
         const font = new Font(this.handle);
         const strength = bold ? 1 / 24 : 0;
         font.setScale(this.scale, this.scale);
-        font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, coordinates[tag] ?? value)));
+        font.setVariations(Record.collect(coordinates, (tag, value) => new Variation(tag, value)));
         font.setSyntheticBold(strength, strength, true);
         font.setSyntheticSlant(Math.tan((slant * Math.PI) / 180));
-        return new FontInstance({ face: this, character, synthesis, font, metrics: FontMetrics.of(font, (position) => position / this.scale, this.tables) });
+        return new FontInstance({ face: this, character, synthesis, coordinates, font, metrics: FontMetrics.of(font, (position) => position / this.scale, this.tables) });
     }
     #style(field: 'weight' | 'width', tag: string) {
         const value = this.font.style(tag);

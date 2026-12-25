@@ -1,4 +1,4 @@
-import type { Egress } from '@rasm/http/policy/egress';
+import type { EgressPolicy } from '@rasm/http/policy/egress';
 import { Array, Cause, Data, Function, Option, Order, Result, String } from 'effect';
 import { Headers, HttpMethod, Url } from 'effect/http';
 import { Host } from 'effect/net';
@@ -6,7 +6,7 @@ import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class AbuseProtection extends Data.Class<{ readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>; readonly allowedRate?: '*' | number | undefined; readonly requireOriginHeader?: boolean | undefined; readonly callbacks?: Egress | undefined }> {
+class AbuseProtection extends Data.Class<{ readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>; readonly allowedRate?: '*' | number | undefined; readonly requireOriginHeader?: boolean | undefined; readonly callbacks?: EgressPolicy | undefined }> {
     static readonly parseOrigin = (text: string): Result.Result<string, Cause.IllegalArgumentError> =>
         Host.domainNameFromString(text.trim()).pipe(
             Result.map(Host.toRelative),

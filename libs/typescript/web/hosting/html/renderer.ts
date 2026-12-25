@@ -4,6 +4,7 @@ import { Array, Cache, Context, Duration, Effect, Exit, Layer, Option, Record, S
 import { type Cookies, Headers, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
+import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,8 +23,8 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
         return {
             document,
             page,
-            template: (path: string, noncePlaceholder = page.noncePlaceholder) =>
-                Effect.map(cache ? Cache.get(cached, path) : read(path), (shell) => (rendered: HtmlServer.Rendered<unknown>, nonce: string) => HtmlServer.document(noncePlaceholder === undefined ? shell : shell.replaceAll(noncePlaceholder, nonce), rendered, { nonce })),
+            template: (path: string, noncePlaceholder = page.noncePlaceholder ?? Reserved.noncePlaceholder) =>
+                Effect.map(cache ? Cache.get(cached, path) : read(path), (shell) => (rendered: HtmlServer.Rendered<unknown>, nonce: string) => HtmlServer.document(shell.replaceAll(noncePlaceholder, nonce), rendered, { nonce })),
         };
     }),
 }) {

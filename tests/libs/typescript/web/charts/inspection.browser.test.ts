@@ -1,5 +1,6 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import { assert, it } from '@effect/vitest';
+import { assert, it, vi } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
 import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
 import { CandlesCases } from '#/candles.cases';
@@ -49,6 +50,31 @@ it.effect.each([
         );
 
         assert.isAtMost(Number.ReducerMax.combineAll(gaps), 24);
+    }),
+);
+
+it.effect(
+    'keeps its tooltip inside the plot of a narrow chart, at every month and height',
+    Effect.fnUntraced(function* () {
+        const { act, container, marks, point, surface, ticks } = yield* drawChart(StackedBarCases.sales);
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[data-chart-tooltip]'));
+        yield* act(() => {
+            container.style.inlineSize = '300px';
+            return vi.waitFor(() => assert.isBelow(ticks('x').at(-1)?.x ?? 0, 300));
+        });
+        const spots = [marks()[0]?.x ?? 0, marks().at(-1)?.x ?? 0].flatMap((x) => [8, surface.clientHeight - 8].map((y) => ({ x, y })));
+        const outside = yield* Effect.forEach(spots, ({ x, y }) =>
+            point(x, y).pipe(
+                Effect.andThen(animationsOf(container).finish),
+                Effect.map(() => {
+                    const plot = surface.getBoundingClientRect();
+                    const { left, right, top, bottom } = tooltip.getBoundingClientRect();
+                    return Math.max(plot.left - left, right - plot.right, plot.top - top, bottom - plot.bottom);
+                }),
+            ),
+        );
+
+        assert.isAtMost(Number.ReducerMax.combineAll(outside), 1);
     }),
 );
 

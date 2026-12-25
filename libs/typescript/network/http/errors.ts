@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Array, DateTime, Duration, Effect, Option, Schema } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
-import { problem } from '#/message/problem';
+import { problemResponse } from '#/message/problem-response';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ class HttpError extends ReasonError.tagged<HttpError>()(
         Credentials: {},
         Port: { port: Schema.Int },
         Host: { host: Schema.String },
-        Address: { address: Schema.String },
+        Address: { address: Schema.String, range: Schema.String },
         Redirect: { location: Schema.String },
         Unsigned: {},
         Mismatch: {},
@@ -46,7 +46,7 @@ class HttpError extends ReasonError.tagged<HttpError>()(
         );
 
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(problem(HttpError.#statuses[this.reason._tag]));
+        return Effect.succeed(problemResponse(HttpError.#statuses[this.reason._tag]));
     }
 }
 

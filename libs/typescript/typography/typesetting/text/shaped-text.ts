@@ -1,4 +1,3 @@
-import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Data, Function, Number, Option, Predicate, Record, Struct, Tuple, UndefinedOr } from 'effect';
@@ -7,6 +6,7 @@ import { BufferFlag, ClusterLevel, Direction } from 'harfbuzzjs/engine/buffer';
 import type { GlyphClass } from 'harfbuzzjs/engine/face';
 import { GlyphFlag } from 'harfbuzzjs/engine/types';
 import { CodePointSetData, GeneralCategory } from 'icu';
+import { Drawing } from '#/drawing';
 import { TypographyError } from '#/errors';
 import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';
@@ -108,8 +108,9 @@ class ShapedText extends Data.Class<Setting & { readonly font: FontInstance; rea
             ),
         );
     }
-    outline(origin: Point = Point.zero) {
-        return Path.concat(...this.placed(origin).map(({ glyph, pen, xOffset, yOffset, scale }) => this.font.outline(glyph).map(({ x, y }) => Point.of(pen.x + xOffset + x * this.size * scale.x, pen.y + yOffset + y * this.size * scale.y))));
+    get drawing() {
+        const { font, size, span, text } = this;
+        return new Drawing({ items: [Drawing.Item.Glyphs({ font, text: span.slice(text), glyphs: this.placed().map(({ glyph, cluster, pen, xOffset, yOffset, scale }) => ({ glyph, cluster: cluster - span.start, x: pen.x + xOffset, y: pen.y + yOffset, scale: Point.scale(scale, size) })) })] });
     }
     space(rows: readonly (readonly [offset: number, amount: number])[]): ShapedText {
         const trailing = new Map((rows.length === 0 ? [] : this.clusters()).map(({ span, indices }) => [span.end, Array.lastNonEmpty(indices)] as const));

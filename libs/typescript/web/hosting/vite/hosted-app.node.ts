@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { cloudflare, type PluginConfig } from '@cloudflare/vite-plugin';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Formatter, Record } from 'effect';
-import type { PluginOption } from 'vite';
-import type { App } from '#/app';
+import type { Plugin, PluginOption } from 'vite';
+import { App } from '#/app';
 import { Reserved } from '#/app/reserved';
 import { cloudflareConfig } from '#/cloudflare/config.node';
 import { assetHeaders } from '#/vite/asset-headers.node';
@@ -58,7 +58,21 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
     ];
 };
 
+const builtApp: Plugin = {
+    name: '@rasm/web-hosting/vite/hosted-app.node:build',
+    apply: 'build',
+    sharedDuringBuild: true,
+    config: () => ({ html: { cspNonce: Reserved.noncePlaceholder } }),
+    configEnvironment: (name) => (name === 'client' ? undefined : { build: { chunkImportMap: false } }),
+    outputOptions(options) {
+        const { name, config } = this.environment;
+        const isMinified = options.minify === undefined || options.minify === true || options.minify === 'dce-only';
+        return config.consumer === 'server' ? { ...options, ...(isMinified && { minify: { mangle: false } }), ...(name !== App.bundle.environment && { chunkFileNames: posix.join(config.build.assetsDir, '[name].js') }) } : options;
+    },
+};
+
 const hostedApp = <const E extends App['env'], const A extends App['access'], const S extends App['schedules']>(app: App<E, A, S>, { server, worker, node = {} }: { readonly server: string; readonly worker?: WorkerOptions<E>; readonly node?: Omit<Parameters<typeof nodeServer>[0], 'entry'> | false }): PluginOption => [
+    builtApp,
     worker !== undefined && workerServer(app, server, worker),
     node !== false && nodeServer({ ...node, entry: server }),
 ];

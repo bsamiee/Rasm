@@ -1,7 +1,7 @@
 {
     "name": "@rasm/color",
     "version": "0.1.0",
-    "description": "Wide-gamut color spaces, gamut mapping, WCAG and APCA contrast, CVD simulation, Kubelka-Munk pigment mixing, tonal scales, ICC color management and soft proofing, ANSI terminal color quantization, and ASE, ACO, and DTCG palette codecs",
+    "description": "Wide-gamut color spaces, gamut mapping, WCAG and APCA contrast, CVD simulation, Kubelka-Munk pigment mixing, tonal scales, ICC color management and soft proofing, ANSI terminal color quantization, color grades, matching one picture to another, planes for color editors, and ASE, ACO, and DTCG palette codecs",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -15,17 +15,19 @@
         "./chromaticity": "./chromaticity.ts",
         "./color": "./color.ts",
         "./errors": "./errors.ts",
-        "./formats/aco": "./formats/aco.ts",
-        "./formats/ase": "./formats/ase.ts",
+        "./formats/adobe-swatches": "./formats/adobe-swatches.ts",
         "./formats/dtcg": "./formats/dtcg.ts",
         "./gradient": "./gradient.ts",
         "./icc/gamut-boundary": "./icc/gamut-boundary.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
         "./image/dominant-colors": "./image/dominant-colors.ts",
+        "./image/grade": "./image/grade.ts",
         "./image/lut": "./image/lut.ts",
+        "./image/match-colors": "./image/match-colors.ts",
         "./image/ocio": "./image/ocio.ts",
         "./image/raster": "./image/raster.ts",
+        "./plane": "./plane.ts",
         "./spectral/pigment": "./spectral/pigment.ts",
         "./spectral/spectrum": "./spectral/spectrum.ts",
         "./theme/adaptive": "./theme/adaptive.ts",
@@ -51,6 +53,7 @@
         "jscolorengine": "catalog:",
         "ml-fcnnls": "catalog:",
         "ml-levenberg-marquardt": "catalog:",
+        "ml-matrix": "catalog:",
         "spectral.js": "catalog:",
         "yaml": "catalog:"
     },

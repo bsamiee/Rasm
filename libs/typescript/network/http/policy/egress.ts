@@ -1,73 +1,79 @@
-import { Array, type Config, Effect, Function, Layer, Match, Option, Record, Result, Schema, String, Struct } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, Url } from 'effect/http';
-import { Host, IpNetwork, NetAddress } from 'effect/net';
+import { Array, type Config, Effect, Function, Layer, Option, Ref, Result, Schema, String, Struct } from 'effect';
+import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, Url } from 'effect/http';
+import { IpNetwork, NetAddress } from 'effect/net';
 import ipaddr from 'ipaddr.js';
-import { defaultField } from '#/default-field';
 import { HttpError } from '#/errors';
+import { HostPattern } from '#/policy/host-pattern';
+import { withDefault } from '#/with-default';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const defaultPorts = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 } as const;
 const globalUnicast = IpNetwork.fromStringUnsafe('2000::/3');
-const reservedNames = /(?:^|\.)(?:internal|local|localhost)$/v;
-const bracketed = /^\[(?<address>.+)\]$/v;
+const reservedNames = /(?:^|\.)(?:internal|local|localhost|home\.arpa)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const HostPattern = Schema.String.check(Schema.makeFilter((pattern) => Result.isSuccess(parsePattern(pattern)), { expected: 'host, or domain with leading dot matching subdomains only' }));
+const Networks = withDefault(Schema.Array(Schema.IpNetworkFromString), []);
 
-class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Egress')({
-    protocols: defaultField(Schema.NonEmptyArray(Schema.Literals(Record.keys(defaultPorts))), ['https:']),
-    ports: Schema.Port.pipe(Schema.NonEmptyArray, Schema.optionalKey),
-    hosts: HostPattern.pipe(Schema.Array, Schema.optionalKey),
-    allowPrivate: defaultField(Schema.Boolean, false),
-    blockedNetworks: defaultField(Schema.Array(Schema.IpNetworkFromString), []),
-    redirects: defaultField(Schema.Natural, 0),
-}) {
-    static readonly publicOnly = Egress.make({});
+class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique symbol }>('EgressPolicy')(
+    Schema.Struct({
+        protocols: withDefault(Schema.NonEmptyArray(Schema.Literals(['https:', 'http:', 'wss:', 'ws:'])), ['https:']),
+        ports: Schema.Port.pipe(Schema.NonEmptyArray, Schema.optionalKey),
+        hosts: HostPattern.Text.pipe(Schema.Array, Schema.optionalKey),
+        allowPrivate: withDefault(Schema.Boolean, false),
+        allowedNetworks: Networks,
+        blockedNetworks: Networks,
+        redirects: withDefault(Schema.Natural, 0),
+        crossOriginHeaders: withDefault(Schema.Array(Schema.String), ['accept', 'accept-language', 'content-encoding', 'content-language', 'content-type', 'range', 'user-agent']),
+    }).check(
+        Schema.makeFilter(({ allowedNetworks, blockedNetworks }) =>
+            Array.cartesian(blockedNetworks, allowedNetworks)
+                .filter(([blocked, allowed]) => IpNetwork.containsNetwork(blocked, allowed))
+                .map(([blocked, allowed]) => `blocked network ${IpNetwork.format(blocked)} holds all of the allowed ${IpNetwork.format(allowed)}`)
+                .at(0),
+        ),
+    ),
+) {
+    static readonly publicOnly = EgressPolicy.make({});
 
-    static readonly permissive = Egress.make({ protocols: ['https:', 'http:'], allowPrivate: true });
+    static readonly permissive = EgressPolicy.make({ protocols: ['https:', 'http:'], allowPrivate: true });
 
-    static readonly layer = (policy: ConstructorParameters<typeof Egress>[0]): Layer.Layer<HttpClient.HttpClient, never, HttpClient.HttpClient> =>
+    static readonly layer = (policy: ConstructorParameters<typeof EgressPolicy>[0]): Layer.Layer<HttpClient.HttpClient, never, HttpClient.HttpClient> =>
         Layer.effect(
             HttpClient.HttpClient,
-            HttpClient.HttpClient.useSync((http) => Egress.make(policy).client(http)),
+            HttpClient.HttpClient.useSync((http) => EgressPolicy.make(policy).client(http)),
         );
 
-    static readonly layerConfig = (policy: Config.Config<Egress>): Layer.Layer<HttpClient.HttpClient, Config.ConfigError, HttpClient.HttpClient> => policy.pipe(Effect.map(Egress.layer), Layer.unwrap);
+    static readonly layerConfig = (policy: Config.Config<EgressPolicy>): Layer.Layer<HttpClient.HttpClient, Config.ConfigError, HttpClient.HttpClient> => policy.pipe(Effect.map(EgressPolicy.layer), Layer.unwrap);
 
-    readonly #hosts = this.hosts && Array.filterMap(this.hosts, parsePattern);
+    readonly #protocols: ReadonlySet<string> = new Set(this.protocols);
 
-    allows(address: NetAddress.IpAddress): boolean {
+    readonly #hosts = this.hosts && Array.filterMap(this.hosts, HostPattern.parse);
+
+    readonly #travelling: readonly string[] = this.crossOriginHeaders.map(String.toLowerCase);
+
+    checkAddress(address: NetAddress.IpAddress, subject: string = NetAddress.formatIp(address)): Result.Result<NetAddress.IpAddress, HttpError> {
         const held = NetAddress.toCanonical(address);
-        return (
-            !this.blockedNetworks.some((network) => IpNetwork.contains(network, held) || IpNetwork.contains(network, address)) &&
-            (this.allowPrivate || (ipaddr.parse(NetAddress.formatIp(held)).range() === 'unicast' && NetAddress.match(held, { onIpv4: Function.constTrue, onIpv6: (v6) => IpNetwork.contains(globalUnicast, v6) })))
+        const holder = (networks: EgressPolicy['blockedNetworks']) => Array.findFirst(networks, (network) => IpNetwork.contains(network, held) || IpNetwork.contains(network, address));
+        return holder(this.blockedNetworks).pipe(
+            Option.map(IpNetwork.format),
+            Option.orElse(() => Option.liftPredicate(rangeOf(held), (range) => range !== 'unicast' && !this.allowPrivate && Option.isNone(holder(this.allowedNetworks)))),
+            Option.match({ onNone: () => Result.succeed(address), onSome: (range) => Result.fail(HttpError.of({ _tag: 'Address', address: NetAddress.formatIp(held), range }, subject)) }),
         );
     }
 
     check(url: URL): Result.Result<URL, HttpError> {
+        const refused = (reason: HttpError['reason']) => () => HttpError.of(reason, url.host);
         return Result.gen(this, function* () {
-            const protocol = yield* Result.fromNullishOr(
-                this.protocols.find((allowed) => allowed === url.protocol),
-                () => HttpError.of({ _tag: 'Protocol', protocol: url.protocol }, url.host),
+            yield* Result.liftPredicate(url.protocol, (protocol) => this.#protocols.has(protocol), refused({ _tag: 'Protocol', protocol: url.protocol }));
+            const target = yield* HostPattern.locate(url).pipe(
+                Result.filterOrFail(({ host }) => host !== '.', Function.constVoid),
+                Result.mapError(refused({ _tag: 'Host', host: url.hostname })),
             );
-            const { host, port } = yield* Host.hostPortFromString(`${url.hostname}:${String.isNonEmpty(url.port) ? url.port : defaultPorts[protocol]}`).pipe(
-                Result.filterOrFail((parsed) => parsed.host !== '.', Function.constVoid),
-                Result.mapError(() => HttpError.of({ _tag: 'Host', host: url.hostname }, url.host)),
-            );
-            const name = canonical(host);
-            const refusals: readonly (readonly [boolean, HttpError['reason']])[] = [
-                [String.isNonEmpty(url.username) || String.isNonEmpty(url.password), { _tag: 'Credentials' }],
-                [!(this.ports?.includes(port) ?? port !== 0), { _tag: 'Port', port }],
-                [this.#hosts?.some((allowed) => (allowed.startsWith('.') ? name.endsWith(allowed) : name === allowed)) === false, { _tag: 'Host', host: name }],
-                [Host.isDomainName(host) && !this.allowPrivate && reservedNames.test(name), { _tag: 'Host', host: name }],
-                [NetAddress.isIpAddress(host) && !this.allows(host), { _tag: 'Address', address: name }],
-            ];
-            return yield* Option.match(
-                Array.findFirst(refusals, ([refused]) => refused),
-                { onNone: () => Result.succeed(url), onSome: ([, reason]) => Result.fail(HttpError.of(reason, url.host)) },
-            );
+            yield* Result.liftPredicate(`${url.username}${url.password}`, String.isEmpty, refused({ _tag: 'Credentials' }));
+            yield* Result.liftPredicate(target.port, (port) => this.ports?.includes(port) ?? port !== 0, refused({ _tag: 'Port', port: target.port }));
+            yield* Result.liftPredicate(HostPattern.canonical(target.host), (name) => this.#hosts?.some((pattern) => pattern.matches(target)) ?? (this.allowPrivate || !reservedNames.test(name)), (host) => HttpError.of({ _tag: 'Host', host }, url.host));
+            return yield* NetAddress.isIpAddress(target.host) ? Result.map(this.checkAddress(target.host, url.host), () => url) : Result.succeed(url);
         });
     }
 
@@ -95,7 +101,18 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
                 );
             }),
         );
-        return this.redirects > 0 ? HttpClient.followRedirects(hop, this.redirects) : hop;
+        return HttpClient.makeWith(
+            Effect.fnUntraced({ self: this }, function* (sending: Effect.Effect<HttpClientRequest.HttpClientRequest, E | HttpClientError.HttpClientError, R>) {
+                const [first, hasLeft] = yield* Effect.all([sending, Ref.make(false)]);
+                const strip = Effect.fnUntraced({ self: this }, function* (request: HttpClientRequest.HttpClientRequest) {
+                    const abroad = yield* Ref.updateAndGet(hasLeft, (left) => left || originOf(request) !== originOf(first));
+                    return abroad ? HttpClientRequest.updateHeaders(request, (headers) => Headers.fromInput(Struct.pick(headers, this.#travelling))) : request;
+                });
+                const stripped = HttpClient.makeWith((next: Effect.Effect<HttpClientRequest.HttpClientRequest, E | HttpClientError.HttpClientError, R>) => hop.postprocess(Effect.flatMap(next, strip)), Effect.succeed);
+                return yield* HttpClient.followRedirects(stripped, this.redirects).execute(first);
+            }),
+            hop.preprocess,
+        );
     }
 }
 
@@ -103,23 +120,13 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
 
 const isHttpError = Schema.is(HttpError);
 
-const parsePattern = (pattern: string): Result.Result<string, unknown> => {
-    const dot = pattern.startsWith('.') ? '.' : '';
-    return Host.hostFromString(pattern.slice(dot.length).replace(bracketed, '$<address>')).pipe(
-        Result.filterOrFail((host) => host !== '.' && (Host.isDomainName(host) || dot === ''), Function.constVoid),
-        Result.map((host) => `${dot}${canonical(host)}`),
-    );
-};
+const originOf = (request: HttpClientRequest.HttpClientRequest) => request.pipe(HttpClientRequest.toUrl, Option.map(Struct.get('origin')), Option.getOrUndefined);
 
-const canonical = (host: Host.Host) =>
-    Host.formatHost(
-        Match.value(host).pipe(
-            Match.when(Host.isDomainName, Host.toRelative),
-            Match.when(NetAddress.isIpAddress, (address) => NetAddress.toCanonical(address)),
-            Match.orElse(Function.identity<Host.Host>),
-        ),
-    );
+const rangeOf = (address: NetAddress.IpAddress): string => {
+    const range = ipaddr.parse(NetAddress.formatIp(address)).range();
+    return range === 'unicast' && NetAddress.isIpv6Address(address) && !IpNetwork.contains(globalUnicast, address) ? 'reserved' : range;
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Egress };
+export { EgressPolicy };

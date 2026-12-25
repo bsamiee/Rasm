@@ -7,6 +7,8 @@
     "background": { "service_worker": "service-worker.js", "type": "module" },
     "options_page": "options.html",
     "action": {},
-    "permissions": ["contextMenus", "scripting", "sidePanel", "storage", "tabs"],
+    "content_scripts": [{ "matches": ["https://drawings.test/*"], "js": ["content-script.js"], "css": ["content-script.css"] }],
+    "declarative_net_request": { "rule_resources": [{ "id": "drawings", "enabled": true, "path": "rules.json" }] },
+    "permissions": ["contextMenus", "declarativeNetRequest", "scripting", "sidePanel", "storage", "tabs"],
     "host_permissions": ["https://drawings.test/*"]
 }

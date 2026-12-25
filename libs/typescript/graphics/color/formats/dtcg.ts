@@ -1,5 +1,5 @@
-import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String, Struct } from 'effect';
+import { ColorSpace, spaces } from 'colorjs.io/fn';
+import { Array, Effect, JsonPointer, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { Color } from '#/color';
 import { Palette } from '#/theme/palette';
 
@@ -7,101 +7,193 @@ import { Palette } from '#/theme/palette';
 
 const SPACES = Record.fromIterableBy([spaces.sRGB, spaces.sRGB_Linear, spaces.HSL, spaces.HWB, spaces.Lab, spaces.LCH, spaces.OKLab, spaces.OKLCH, spaces.P3, spaces.A98RGB, spaces.ProPhoto, spaces.REC_2020, spaces.XYZ_D65, spaces.XYZ_D50], ({ cssId }) => cssId);
 
-const { kind: Kind, value: Value } = Palette.Swatch.fields;
+const { kind: Kind, value: Ink } = Palette.Swatch.fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Node = Record.ReadonlyRecord<string, unknown>;
+type Definition = { readonly held: unknown; readonly type: string | undefined; readonly followed: readonly string[] };
 
-type Token = { readonly name: string; readonly node: Node; readonly type: string | undefined };
+type Resolution<A> = Result.Result<A, SchemaIssue.Issue>;
 
-const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), { decode: SchemaGetter.transform((value) => (value === 'none' ? null : value)), encode: SchemaGetter.transform((value) => value ?? 'none') }));
+type Node = { readonly document: unknown; readonly definitions: Array.NonEmptyReadonlyArray<Definition>; readonly inValue: boolean };
 
-const Body = Schema.Struct({ $value: Schema.Struct({ colorSpace: Schema.String, components: Schema.Tuple([Component, Component, Component]), alpha: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }), $extensions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
+const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), SchemaTransformation.transform({ decode: (stated) => (stated === 'none' ? null : stated), encode: (coord) => coord ?? 'none' })));
 
-const Extension = Schema.Struct({ kind: Schema.optionalKey(Kind.schema), device: Schema.optionalKey(Schema.Union([Value.cases.Cmyk, Value.cases.Gray])) });
+const Space = Schema.String.pipe(
+    Schema.decodeTo(Schema.instanceOf(ColorSpace), { decode: SchemaGetter.transformEffect((id) => Effect.fromOption(Record.get(SPACES, id)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: Record.keys(SPACES).join(', ') })))), encode: SchemaGetter.transform((space) => space.cssId) }),
+);
+
+const Value = Schema.Struct({ colorSpace: Space, components: Schema.Tuple([Component, Component, Component]), alpha: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), hex: Schema.optionalKey(Schema.Unknown) }).pipe(
+    Schema.decodeTo(
+        Schema.toType(Color),
+        SchemaTransformation.transform({
+            decode: ({ colorSpace, components, alpha }) => Color.of(colorSpace, components, alpha),
+            encode: (color) => {
+                const held = Array.findFirst([color.space, spaces.sRGB], (space) => Record.has(SPACES, space.cssId) && color.inGamut(space)).pipe(Option.getOrElse(() => spaces.OKLCH));
+                const { space, coords, alpha } = color.to(held);
+                return { colorSpace: space, components: coords, ...(alpha !== 1 && { alpha: alpha ?? 0 }), hex: color.withAlpha(1).toHex() };
+            },
+        }),
+    ),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeBody = Schema.decodeUnknownOption(Body);
-
-const decodeExtension = Schema.decodeUnknownOption(Extension);
+// --- [REFERENCES]
 
 const decodeAlias = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['{', Schema.String, '}']));
 
-const typed = (node: unknown, inherited: string | undefined) => (Predicate.isReadonlyObject(node) && Predicate.isString(node['$type']) ? node['$type'] : inherited);
+const refused = (expected: string) => new SchemaIssue.InvalidValue({ expected });
 
-const tokensOf = (node: Node, type: string | undefined, prefix = ''): readonly Token[] =>
-    Record.has(node, '$value')
-        ? [{ name: prefix, node, type }]
-        : Record.toEntries(node)
-              .filter(([key]) => key === '$root' || !key.startsWith('$'))
-              .flatMap(([key, child]) => tokensOf(Predicate.isReadonlyObject(child) ? child : { $value: child }, typed(child, type), key === '$root' ? prefix : [prefix, key].filter(String.isNonEmpty).join('.')));
+const has = (held: unknown, key: string): held is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(held) && Object.hasOwn(held, key);
 
-const resolve = (token: Token, index: ReadonlyMap<string, Token>, seen: readonly string[] = []): Option.Option<Token> =>
-    Option.match(decodeAlias(token.node['$value']), {
-        onNone: () => Option.some(token),
-        onSome: ([, path]) =>
-            Option.fromUndefinedOr(seen.includes(path) ? undefined : index.get(path)).pipe(
-                Option.flatMap((target) => resolve(target, index, [...seen, path])),
-                Option.map((target) => ({ ...token, node: { ...token.node, $value: target.node['$value'] }, type: token.type ?? target.type })),
-            ),
+const rooted = (document: unknown, followed: readonly string[] = []): Resolution<Node> => Result.map(open(document, { held: document, type: undefined, followed }, false), (definitions) => ({ document, definitions, inValue: false }));
+
+const step = ({ document, definitions, inValue: isInside }: Node, key: string): Resolution<Node> => {
+    const inValue = isInside || key === '$value';
+    const isGroup = ({ held }: Definition) => !inValue && Predicate.isReadonlyObject(held) && !has(held, '$value');
+    const stated = definitions.flatMap(({ held, type, followed }) => (has(held, key) ? [{ held: held[key], type, followed }] : []));
+    return Array.match(stated.slice(0, 1).some(isGroup) ? Array.takeWhile(stated, isGroup) : stated.slice(0, 1), {
+        onEmpty: () => Result.fail(refused(`${key}, which a reference names`)),
+        onNonEmpty: (kept) => Result.map(Result.all(Array.map(kept, (definition) => open(document, definition, inValue))), (opened) => ({ document, definitions: Array.flatten(opened), inValue })),
     });
+};
 
-const toSwatch = ({ name, node }: Token, extension: string | undefined) =>
-    Option.gen(function* () {
-        const { $value, $extensions } = yield* decodeBody(node);
-        const space = yield* Record.get(SPACES, $value.colorSpace);
-        const { kind = 'process', device = Value.cases.Color.make({ color: Color.of(space, $value.components, $value.alpha) }) } = yield* decodeExtension(extension === undefined ? {} : ($extensions?.[extension] ?? {}));
-        return Palette.Swatch.make({ name, value: device, kind });
-    });
+const open = (document: unknown, { held, type: inherited, followed }: Definition, inValue: boolean): Resolution<Node['definitions']> => {
+    const { $extends, $ref = $extends, ...own } = Predicate.isReadonlyObject(held) ? held : { $ref: inValue ? Option.map(decodeAlias(held), ([, path]) => `{${path}.$value}`).pipe(Option.getOrUndefined) : undefined };
+    const type = Predicate.isString(own['$type']) ? own['$type'] : undefined;
+    return $ref === undefined
+        ? Result.succeed([{ held, type: type ?? inherited, followed }])
+        : Result.gen(function* () {
+              const reference = yield* Result.liftPredicate($ref, Predicate.isString, () => refused('reference in braces or as a JSON pointer'));
+              yield* Result.liftPredicate(
+                  followed,
+                  (earlier) => !earlier.includes(reference),
+                  () => refused('reference that does not lead back to itself'),
+              );
+              const path = yield* Option.match(decodeAlias(reference), {
+                  onNone: () => Result.fromNullishOr(JsonPointer.parseUriFragment(reference) ?? JsonPointer.parseUriFragment(encodeURI(reference.toWellFormed())), () => refused('reference in braces or as a JSON pointer')),
+                  onSome: ([, dotted]) => Result.succeed(dotted.split('.')),
+              });
+              const target = yield* Array.reduce(path, rooted(document, [...followed, reference]), (node, key) => Result.flatMap(node, (found) => step(found, key)));
+              const isToken = target.inValue && !inValue;
+              const local = isToken ? { ...own, $value: { $ref: reference } } : own;
+              return Record.isEmptyRecord(local) ? target.definitions : [{ held: local, type: type ?? target.definitions[0].type ?? inherited, followed }, ...(isToken ? [] : target.definitions)];
+          });
+};
 
-const toPalette = (document: Node, extension: string | undefined): Option.Option<Palette> => {
-    const type = typed(document, undefined);
-    const index = new Map(tokensOf(document, type).map((token) => [token.name, token] as const));
-    const swatches = (tokens: readonly Token[]) =>
-        Option.all(tokens.map((token) => Option.filter(resolve(token, index), ({ type: concrete }) => concrete !== undefined))).pipe(Option.flatMap((resolved) => Option.all(resolved.filter(({ type: concrete }) => concrete === 'color').map((token) => toSwatch(token, extension)))));
-    const [groups, tokens] = Array.partition(
-        Record.toEntries(document).filter(([key]) => !key.startsWith('$')),
-        ([name, node]) => (Predicate.isReadonlyObject(node) && !Record.has(node, '$value') ? Result.succeed({ name, node }) : Result.fail([name, node] as const)),
+// --- [TOKENS]
+
+const tokenOf = (extension: string | undefined) =>
+    Schema.Struct({
+        $type: Schema.Literal('color'),
+        $value: Value,
+        $extensions: Schema.optionalKey(Schema.Struct(Record.fromIterableWith(Array.fromNullishOr(extension), (vendor) => [vendor, Schema.optionalKey(Schema.Struct({ kind: Schema.optionalKey(Kind.schema), device: Schema.optionalKey(Schema.Union([Ink.cases.Cmyk, Ink.cases.Gray])) }))]))),
+    }).pipe(
+        Schema.decodeTo(
+            Schema.toType(Schema.Struct({ value: Ink, kind: Kind.schema })),
+            SchemaTransformation.transform({
+                decode: ({ $value: color, $extensions = {} }) => {
+                    const { kind = 'process', device = Ink.cases.Color.make({ color }) } = $extensions[extension ?? ''] ?? {};
+                    return { value: device, kind };
+                },
+                encode: ({ value, kind }) => ({
+                    $type: 'color' as const,
+                    $value: Ink.match(value, { Color: ({ color }) => color, Cmyk: ({ c, m, y, k }) => Color.of(spaces.sRGB, [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)]), Gray: ({ gray }) => Color.of(spaces.sRGB, [gray, gray, gray]) }),
+                    ...(extension !== undefined && { $extensions: { [extension]: { kind, ...(!Ink.guards.Color(value) && { device: value }) } } }),
+                }),
+            }),
+        ),
     );
-    return Option.gen(function* () {
-        const held = yield* Option.all(groups.map(({ name, node }) => Option.map(swatches(tokensOf(node, typed(node, type))), (found) => ({ name, swatches: found, type: typed(node, type) }))));
-        return Palette.make({
-            ...Option.match(Option.liftPredicate(document['$description'], Predicate.isString), { onNone: () => ({}), onSome: (name) => ({ name }) }),
-            swatches: yield* swatches(tokensOf(Record.fromEntries(tokens), type)),
-            groups: held.filter((group) => group.type === 'color' || Array.isArrayNonEmpty(group.swatches)).map(Struct.omit(['type'])),
-        });
-    });
+
+const members = ({ definitions }: Node) => Array.dedupe(definitions.flatMap(({ held }) => (Predicate.isReadonlyObject(held) ? Record.keys(held) : [])));
+
+const isToken = ({ definitions }: Node) => definitions.some(({ held }) => has(held, '$value'));
+
+const isList = Schema.is(Schema.Array(Schema.Unknown));
+
+const plain = (node: Node): Resolution<unknown> => {
+    const member = (key: string) => Result.flatMap(step(node, key), plain);
+    return Match.value(node.definitions[0].held).pipe(
+        Match.when(isList, (items) => Result.all(items.map((_, index) => member(`${index}`)))),
+        Match.when(Predicate.isReadonlyObject, () => Result.all(Record.fromIterableWith(members(node), (key) => [key, member(key)]))),
+        Match.orElse(Result.succeed),
+    );
 };
 
-const toToken = ({ value, kind }: Palette['swatches'][number], extension: string | undefined) => {
-    const { color, device } = Value.match(value, {
-        Color: ({ color: shown }) => ({ color: shown, device: undefined }),
-        Cmyk: (cmyk) => ({ color: Color.of(spaces.sRGB, [(1 - cmyk.c) * (1 - cmyk.k), (1 - cmyk.m) * (1 - cmyk.k), (1 - cmyk.y) * (1 - cmyk.k)]), device: cmyk }),
-        Gray: (gray) => ({ color: Color.of(spaces.sRGB, [gray.gray, gray.gray, gray.gray]), device: gray }),
+const colorsOf = (node: Node, token: ReturnType<typeof tokenOf>) =>
+    Result.gen(function* () {
+        const [{ held }] = node.definitions;
+        const value = yield* step(node, '$value');
+        const type = yield* Result.liftPredicate(has(held, '$type') ? held['$type'] : value.definitions[0].type, Predicate.isString, () => refused('type, of its own, its reference or its group'));
+        const $value = type === 'color' ? [yield* plain(value)] : [];
+        return yield* Result.all($value.map((stated) => Result.mapError(Schema.decodeUnknownResult(token)({ $type: type, $value: stated, ...(has(held, '$extensions') && { $extensions: held['$extensions'] }) }), ({ issue }) => issue)));
     });
-    const { space, coords, alpha } = Record.has(SPACES, color.space.cssId) ? color : color.to(spaces.sRGB);
-    return { $type: 'color', $value: { colorSpace: space.cssId, components: coords.map((coord) => coord ?? 'none'), ...(alpha !== null && alpha !== 1 && { alpha }), hex: color.withAlpha(1).toHex() }, ...(extension !== undefined && { $extensions: { [extension]: { kind, ...(device !== undefined && { device }) } } }) };
-};
 
-const isNamed = (names: readonly string[]) => new Set(names.filter((name) => String.isNonEmpty(name) && !name.startsWith('$'))).size === names.length;
+const read = (parent: Node, key: string, path: readonly string[], token: ReturnType<typeof tokenOf>): Resolution<{ readonly key: string; readonly node: Node; readonly isEmpty: boolean; readonly swatches: Palette['swatches'] }> =>
+    Result.gen(function* () {
+        const node = yield* step(parent, key);
+        const children = members(node).filter((member) => member === '$root' || !member.startsWith('$'));
+        yield* Result.liftPredicate(
+            node,
+            ({ definitions }) => definitions.every(({ held }) => Predicate.isReadonlyObject(held)) && !(isToken(node) && Array.isArrayNonEmpty(children)),
+            () => refused('token or a group, not both'),
+        );
+        const own = isToken(node) ? yield* colorsOf(node, token) : [];
+        const nested = yield* Result.all(children.map((child) => read(node, child, [...path, child], token)));
+        return { key, node, isEmpty: Array.isArrayEmpty(children), swatches: [...own.map((swatch) => ({ ...swatch, name: (key === '$root' ? path.slice(0, -1) : path).join('.') })), ...nested.flatMap(({ swatches }) => swatches)] };
+    }).pipe(Result.mapError((issue) => new SchemaIssue.Pointer([key], issue)));
 
-const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; readonly indent?: number | undefined } = {}) =>
-    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown), { space: indent }).pipe(
+const nest = (entries: readonly (readonly [path: readonly string[], token: unknown])[]): Record.ReadonlyRecord<string, unknown> =>
+    Record.map(
+        Array.groupBy(entries, ([[head = '$root']]) => head),
+        ([[path, token], ...others]) => (path.length < 2 && Array.isArrayEmpty(others) ? token : nest([[path.slice(1), token], ...others.map(([[, ...rest], held]) => [rest, held] as const)])),
+    );
+
+const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; readonly indent?: number | undefined } = {}) => {
+    const token = tokenOf(extension);
+    return Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown), { space: indent }).pipe(
         Schema.decodeTo(
             Schema.toType(Palette),
             SchemaTransformation.transformEffect({
-                decode: (document, options) => Effect.fromOption(toPalette(document, extension)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'DTCG color tokens whose aliases resolve' }, document, options))),
-                encode: ({ name, swatches, groups }, options) => {
-                    const tokens = (held: Palette['swatches']) => Record.fromIterableWith(held, (swatch) => [swatch.name, toToken(swatch, extension)]);
-                    return [[...swatches, ...groups], ...groups.map((group) => group.swatches)].every((scope) => isNamed(scope.map(Struct.get('name'))))
-                        ? Effect.succeed({ ...(name !== undefined && { $description: name }), ...tokens(swatches), ...Record.fromIterableWith(groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }]) })
-                        : Effect.fail(new SchemaIssue.InvalidValue({ expected: 'swatches of distinct names without a leading $' }, swatches, options));
+                decode: (document) =>
+                    rooted(document).pipe(
+                        Result.flatMap((root) =>
+                            Result.all(
+                                members(root)
+                                    .filter((key) => !key.startsWith('$'))
+                                    .map((key) => read(root, key, [], token)),
+                            ),
+                        ),
+                        Result.map((entries) => {
+                            const [tokens, groups] = Array.partition(entries, (entry) => (isToken(entry.node) ? Result.succeed(entry) : Result.fail(entry)));
+                            return Palette.make({
+                                ...(Predicate.isString(document['$description']) && { name: document['$description'] }),
+                                swatches: tokens.flatMap(({ key, swatches }) => swatches.map((swatch) => ({ ...swatch, name: key }))),
+                                groups: groups.filter(({ node, isEmpty, swatches }) => node.definitions[0].type === 'color' || (isEmpty && node.definitions[0].type === undefined) || Array.isReadonlyArrayNonEmpty(swatches)).map(({ key, swatches }) => ({ name: key, swatches })),
+                            });
+                        }),
+                        Effect.fromResult,
+                    ),
+                encode: ({ name, swatches, groups }) => {
+                    const outer = [...swatches, ...groups].map((entry) => [entry.name]);
+                    const inner = groups.map((group) => group.swatches.map((swatch) => (String.isEmpty(swatch.name) ? [] : swatch.name.split('.'))));
+                    const tokens = (paths: readonly (readonly string[])[], held: Palette['swatches']) => nest(Array.zipWith(paths, held, (path, swatch) => [path, Schema.encodeSync(token)(swatch)] as const));
+                    const refusedNames = [outer, ...inner].flatMap((paths) => [
+                        ...paths.flat().filter((segment) => !/^(?!\$)[^.\{\}]+$/v.test(segment)),
+                        ...Map.groupBy(paths, (path) => path.join('.'))
+                            .entries()
+                            .flatMap(([held, { length }]) => (length > 1 ? [held] : [])),
+                    ]);
+                    return Array.match(refusedNames, {
+                        onEmpty: () => Effect.succeed({ ...(name !== undefined && { $description: name }), ...tokens(outer, swatches), ...Record.fromEntries(Array.zipWith(groups, inner, (group, paths) => [group.name, { $type: 'color', ...tokens(paths, group.swatches) }] as const)) }),
+                        onNonEmpty: ([first]) => Effect.fail(new SchemaIssue.Pointer([first], refused('name of its own without braces, a leading $ or, outside a group, a dot'))),
+                    });
                 },
             }),
         ),
     );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

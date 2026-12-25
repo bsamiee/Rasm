@@ -11,7 +11,6 @@ import { InterfaceTree } from '#/interface/tree';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ContainerKind = InterfaceElement.cases.container.fields.kind;
-const WORD = /[\p{L}\p{Nd}]/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -194,7 +193,7 @@ class InterfaceOutline extends Data.Class<{
         const ranked = rankNodes(kept, last);
         const folded = last.toLocaleLowerCase();
         const holding = [SearchMatcher.default.containsWords(last), (text: string) => text.toLocaleLowerCase().includes(folded)].map((test) => ranked.filter(({ item }) => texts(item).some(test)));
-        const chosen = Option.getOrElse(Array.findFirst(holding, Array.isReadonlyArrayNonEmpty), () => ranked.filter(({ item, ranges }) => texts(item).some((text, at) => ranges('text', at).some(([start]) => !WORD.test(text[start - 1] ?? ''))))).map(Struct.get('item'));
+        const chosen = Option.getOrElse(Array.findFirst(holding, Array.isReadonlyArrayNonEmpty), () => rankStarts(kept, last)).map(Struct.get('item'));
         return Array.sortWith(chosen, ({ live }) => live, Order.flip(Order.Boolean));
     }
 
@@ -432,6 +431,7 @@ const texts = (each: Node) => [
     ),
 ];
 const rankNodes = SearchMatcher.default.rank({ fields: { text: { value: texts, initials: false } } });
+const rankStarts = SearchMatcher.default.rank({ fields: { text: { value: texts, bound: 'start', initials: false } } });
 const rankNames = SearchMatcher.default.rank({ fields: { name: { value: ({ name }: Node) => Option.toArray(name), initials: false } } });
 
 // --- [NODES]

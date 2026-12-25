@@ -1,10 +1,11 @@
-import { Path } from '@rasm/vector/path';
+import type { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Array, Data, Function, Number, Option, Order, type Record, Struct } from 'effect';
 import type { Justification } from '#/composition/justification';
+import { Drawing } from '#/drawing';
 import type { FontMetrics } from '#/font/metrics';
 import { CharacterStyle } from '#/style/character';
 import type { ParagraphStyle } from '#/style/paragraph';
@@ -24,10 +25,7 @@ const MARKS = { over: (metrics: FontMetrics) => metrics.content().ascender - met
 
 type Sides = Record.ReadonlyRecord<'start' | 'end', number>;
 type Place = { readonly level: number; readonly source: number; readonly span: Span };
-type Run = Data.TaggedEnum<{
-    Shaped: Place & { readonly shaped: ShapedText; readonly ratios: Record.ReadonlyRecord<keyof ParagraphStyle['spacing'], number> };
-    Inline: Place & { readonly box: Record.ReadonlyRecord<'width' | 'ascent' | 'descent', number> & { readonly overhang?: Sides; readonly outline?: Path; readonly runs?: readonly { readonly run: Run; readonly x: number; readonly y: number }[] } };
-}>;
+type Run = Data.TaggedEnum<{ Shaped: Place & { readonly shaped: ShapedText; readonly ratios: Record.ReadonlyRecord<keyof ParagraphStyle['spacing'], number> }; Inline: Place & { readonly box: Record.ReadonlyRecord<'width' | 'ascent' | 'descent', number> & { readonly overhang?: Sides; readonly drawing?: Drawing } } }>;
 type Caret = Record.ReadonlyRecord<'offset' | 'x' | 'level', number>;
 
 const Run = Data.taggedEnum<Run>();
@@ -47,7 +45,6 @@ class Line extends Data.Class<
     static readonly Run = Run;
     static readonly tallest = Struct.makeReducer({ ascent: Number.ReducerMax, descent: Number.ReducerMax });
     static readonly advance = Run.$match({ Shaped: ({ shaped }) => Math.max(0, shaped.advance()), Inline: ({ box }) => box.width });
-    static readonly outline = (run: Run, origin: Point) => Run.$match(run, { Shaped: ({ shaped }) => shaped.outline(origin), Inline: ({ box }) => box.outline?.map((point) => Point.add(point, origin)) ?? Path.empty });
 
     get span() {
         return Span.hull(Array.map(this.runs, Struct.get('span')));
@@ -70,8 +67,8 @@ class Line extends Data.Class<
                 .filter((box) => !box.isEmpty),
         );
     }
-    outline(origin: Point = Point.zero) {
-        return Path.concat(...this.placed().map(({ run, left }) => Line.outline(run, Point.of(origin.x + left, origin.y))));
+    get drawing() {
+        return Drawing.concat(...this.placed().map(({ run, left }) => Run.$match(run, { Shaped: ({ shaped }) => shaped.drawing, Inline: ({ box }) => box.drawing ?? Drawing.empty }).place(Point.of(left, 0))));
     }
 
     carets(): Array.NonEmptyReadonlyArray<Caret> {

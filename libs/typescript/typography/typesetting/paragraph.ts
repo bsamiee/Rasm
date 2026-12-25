@@ -4,7 +4,7 @@ import { Justification } from '#/composition/justification';
 import { Line } from '#/composition/line';
 import { Ruby } from '#/composition/ruby';
 import { Spacing } from '#/composition/spacing';
-import type { TypographyError } from '#/errors';
+import { TypographyError } from '#/errors';
 import type { FontInstance } from '#/font/instance';
 import { FontLayout } from '#/font/layout';
 import { FontStack } from '#/font/stack';
@@ -22,6 +22,8 @@ import { TextTransform } from '#/text/transform';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ROUNDING = 2 ** -32;
+const HUNG = 1000;
+const VERTICAL = new Set<ParagraphStyle['writingMode']>(['vertical-rl', 'vertical-lr']);
 const TABS = /\t/gv;
 const DASH = /^\p{Pd}$/v;
 const OBJECT = '\u{FFFC}';
@@ -76,6 +78,7 @@ class Paragraph extends Data.Class<{
 
     static readonly of: (content: Content, settings: Settings) => Effect.Effect<Paragraph, TypographyError | Schema.SchemaError> = Effect.fn('Paragraph.of')(function* (content: Content, { families, character: base, paragraph }: Settings) {
         const style = yield* ParagraphStyle.decode(paragraph);
+        yield* VERTICAL.has(style.writingMode) ? TypographyError.of({ _tag: 'Unsupported' }, `writing mode ${style.writingMode}`) : Effect.void;
         const outer = yield* CharacterStyle.decode(base);
         const stack = new FontStack({ families });
         const annotate = (character: CharacterStyle) => (held: Content) => Paragraph.of(held, { families, character });
@@ -317,14 +320,18 @@ const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Parag
     const measured = (item: Extract<Item, { readonly _tag: 'Text' }>) => Justification.measure({ ...item, words: segmentation }, used, spacing);
     const table = ParagraphStyle.MarginAlignment.match(style.marginAlignment, { Flush: () => undefined, Optical: ({ hangingPunctuation }) => composeProtrusion(latinProtrusion, null, hangingPunctuation) });
     const protrusions = (shaped: ShapedText) => {
-        const protrusion = (code: 'l' | 'r', edge: 'start' | 'end', codes: Parameters<typeof protrusionCodes>[0]) => {
-            const cluster = shaped.clusters().at(code === 'l' ? 0 : -1);
+        const past = (code: 'l' | 'r', codes: Parameters<typeof protrusionCodes>[0], at: number) => {
+            const cluster = shaped.clusters().at(at);
             const glyph = cluster?.glyphs.find((held) => held.class !== 'MARK') ?? cluster?.glyphs[0];
-            const stated = Option.flatMap(Option.fromUndefinedOr(glyph), (held) => shaped.font.opticalBound(held.glyph, TextDirection.toPhysical(direction, edge)));
+            const stated = Option.flatMap(Option.fromUndefinedOr(glyph), (held) => shaped.font.opticalBound(held.glyph, TextDirection.toPhysical(direction, code === 'l' ? 'start' : 'end')));
             const listed = protrusionCodes(codes, String.fromCodePoint(shaped.text.codePointAt(glyph?.cluster ?? 0) ?? 0))?.[code] ?? 0;
-            return Option.match(stated, { onSome: (bound) => -bound * shaped.size, onNone: () => (listed / 1000) * (glyph?.xAdvance ?? 0) });
+            return Option.match(stated, { onSome: (bound) => ({ hung: false, distance: -bound * shaped.size }), onNone: () => ({ hung: listed === HUNG, distance: (listed / HUNG) * (glyph?.xAdvance ?? 0) }) });
         };
-        return table === undefined || shaped.glyphs.length === 0 ? { lp: 0, lpFirst: 0, rp: 0 } : { lp: protrusion('l', 'start', table.rest), lpFirst: protrusion('l', 'start', table.first), rp: protrusion('r', 'end', table.rest) };
+        const opening = (codes: Parameters<typeof protrusionCodes>[0]) => {
+            const { hung, distance } = past('l', codes, 0);
+            return distance + (hung ? past('l', table?.credit ?? {}, 1).distance : 0);
+        };
+        return table === undefined || shaped.glyphs.length === 0 ? { lp: 0, lpFirst: 0, rp: 0 } : { lp: opening(table.rest), lpFirst: opening(table.first), rp: past('r', table.rest, -1).distance };
     };
     const filled = (item: Extract<Item, { readonly _tag: 'Text' }>) => {
         const { width, capacity, edges } = measured(item);

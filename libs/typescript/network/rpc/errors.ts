@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { problem } from '@rasm/http/message/problem';
+import { problemResponse } from '@rasm/http/message/problem-response';
 import { Duration, Effect, type Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Headers, HttpServerRespondable, HttpServerResponse, type HttpStatus } from 'effect/http';
 
@@ -42,7 +42,7 @@ class RpcError extends ReasonError.tagged<RpcError>()(
 
     [HttpServerRespondable.symbol]() {
         const { detail, retryAfter } = { detail: undefined, retryAfter: undefined, ...this.reason };
-        const response = problem(RpcError.#byReason[this.reason._tag].status, detail === undefined ? {} : { detail });
+        const response = problemResponse(RpcError.#byReason[this.reason._tag].status, detail === undefined ? {} : { detail });
         return Effect.succeed(retryAfter !== undefined && Duration.isFinite(retryAfter) ? HttpServerResponse.setHeader(response, 'retry-after', retryAfter.pipe(Headers.retryAfterDuration, Headers.formatRetryAfter)) : response);
     }
 }

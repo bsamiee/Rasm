@@ -79,6 +79,7 @@ catalog:
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
     ml-fcnnls: 3.2.0 # Non-negative least squares seeding pigment recipe concentrations
+    ml-matrix: 6.15.1 # Eigenvalues of the covariance of two color distributions
     ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
     spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
 
@@ -115,8 +116,8 @@ catalog:
     # --- [DOCUMENTS]
 
     '@libpdf/core': 0.5.4 # PDF encryption, PAdES signing, and page embedding for imposition
+    '@mssio/qpdf-wasm': 1.1.0 # qpdf linearization, encryption and structural check on Node and in browsers
     '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
-    '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
     '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1

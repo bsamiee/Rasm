@@ -134,6 +134,7 @@ const rowsOf = (sql: Statement.Constructor): Omit<SqlDialect['Service']['rows'],
     field: (column) => rowsOf(sql).element(column, sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(column.name)}`))}`),
     valueSource: (body) => sql`json_each(${body}) e`,
     rowSource: (body) => sql`json_each(${body}) e`,
+    ranked: ({ kind }, operand) => (kind === 'decimal' ? sql`CAST(${operand} AS REAL)` : operand),
 });
 const writes: Omit<NonNullable<SqlDialect['Service']['writes']>, 'batched'> = {
     upsert: ({ sql, prefix, aliases, returnedKey, onConflict, insertInto }, body, updated) => {

@@ -8,8 +8,8 @@ Use `docs/Infrastructure.md` for service account `chrome-web-store` and its acce
 
 Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of the extension or its store item:
 - `manifest.json` — Manifest V3, with name and description read from `_locales/<locale>/messages.json`
-- `vite.config.ts` — `extensionVite()` of `@rasm/web-extension/vite.node`, bundling the manifest's entries, imports ending in `?script` or `?function`, and icons
-- `icons/mark.svg` — master of every icon, painted in `config.brand` of `package.json`
+- `vite.config.ts` — plugins `extensionVite()` of `@rasm/web-extension/vite.node`, building each file the manifest names and imports ending in `?script` or `?function`
+- `icons/mark.svg` — master of every icon, painted in `config.brand` of `package.json`, unless `icon` of `extensionVite` names another `file`, `theme` or `frame`
 - `store.json` — listing and privacy answers of the store item, and its ID once the item exists
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub
 - `README.md` — behavior a user receives
@@ -21,7 +21,8 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionOverlay` sits inside the modal dialog or full-screen element that leaves the rest of the page inert, and moves as either opens, closes or leaves
 - `ExtensionOverlay.open` answers `None` where nothing can be drawn, as over a full-screen video
 - `ExtensionOverlay` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
-- `forwardPageZoom` in the service worker sends each zoom change to that overlay, which holds Chrome's own size under page zoom
+- `ExtensionOverlay.forwardPageZoom` in the service worker sends each zoom change to that overlay, which holds Chrome's own size under page zoom
+- Content scripts cannot read their page's zoom, so an overlay opened without `zoom` asks that worker and stays unseen until it answers
 - `localize` sets `lang` and `dir` from the extension's UI language, fills `data-message` elements, and writes `data-message-<attribute>` attributes
 - `ExtensionAction` shows a badge, colors, title and icon for one tab or every tab, and says whether a press opens a popup, a side panel or nothing
 - A badge's count stops at `limit`, 999 unless stated, as Chrome shows about four characters, and a count of 0 shows no badge
@@ -29,9 +30,13 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionAction.isPinned` follows whether the icon sits on the toolbar
 - `openMenu` replaces the extension's menu, runs the `pick` of the row a person chose, and moves rows past the six Chrome shows for an icon under one more
 - `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
-- `openPort` decodes and encodes the messages of a port, and `openStorage` the items of a storage area by the fields of a schema
-- `layerKeyValueStore` serves a storage area as Effect's `KeyValueStore`
+- `ExtensionPort.open` decodes and encodes the messages of a port, and its type names an open port in a program's state
+- `ExtensionStorage` reads and writes the items of a storage area by the fields of a schema, a refused item falling back to its own default
+- `values` of `ExtensionStorage` starts with the stored items and follows each change, and `changes` follows alone
+- `ExtensionKeyValueStore.layer` serves a storage area as Effect's `KeyValueStore`
 - `ExtensionError` wraps browser extension API failures as Effect tagged errors
+- Scripts of `content_scripts` build to one classic file each at the path the manifest states, and files under `public/` are copied as they are
+- Style sheets, rule files, the managed storage schema and web resources stated by name are copied, while a pattern (`images/*`) names what the build or `public/` writes
 - `import { path } from './ruler?script'` builds a classic script for `files` of `executeScript`, and `?function` each export of a module for `func`
 - `UnpackedExtension` of `unpacked.node` loads a built folder into Chromium through Playwright, and starts, reads and stops it
 - `WebStoreClient` calls the Chrome Web Store API: upload, publish, staged rollout, rollback, ratings, reviews, and metrics

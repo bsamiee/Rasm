@@ -5,6 +5,7 @@ import { portfolio } from '#/portfolio';
 
 const projects = { harbour: '7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', timber: '0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d', quay: '3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04', tide: '9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15', removed: 'b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e' } as const;
 const compositions = { second: '4c0d1e2f-5a6b-4c7d-8e9f-000000000001', fourth: '4c0d1e2f-5a6b-4c7d-8e9f-000000000010', fifth: '4c0d1e2f-5a6b-4c7d-8e9f-000000000011' } as const;
+const ENGINES = { tag: '@engines' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,22 +18,13 @@ const place = (page: Page) =>
 const index = (page: Page) => page.getByRole('navigation', { name: 'Work index' });
 const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/v });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const work = portfolio.extend<object, { readonly published: void }>({
-    published: [
-        ({ site: { reset, publish, content } }, use) =>
-            reset()
-                .then(() => publish(content))
-                .then(use),
-        { scope: 'worker', auto: true },
-    ],
-});
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
-work('tells a reader without scripts what each address holds, in its status, title, description and picture', async ({ browser, site }) => {
-    await using context = await browser.newContext({ baseURL: site.origin, javaScriptEnabled: false });
+portfolio('tells a reader without scripts what each address holds, in its status, title, description and picture', async ({ browser, app, problems }) => {
+    problems.expect(/^GET .*\.js csp$/v);
+    problems.expect(/^GET .*\/works\/harbour 404$/v);
+    problems.expect(new RegExp(`^GET .*project=${projects.removed} 404$`, 'v'));
+    await using context = await browser.newContext({ baseURL: app.origin, javaScriptEnabled: false });
     const reader = await context.newPage();
     const says = async (address: string) => {
         const response = await reader.goto(address);
@@ -48,7 +40,7 @@ work('tells a reader without scripts what each address holds, in its status, tit
             };
         }, response?.status() ?? null);
     };
-    const [section, room, panorama] = site.content.files.map(({ asset }) => `/api/assets/${asset.id}`);
+    const [section, room, panorama] = app.content.files.map(({ asset }) => `/api/assets/${asset.id}`);
     const introduction = 'Housing, civic buildings, and studies of timber construction.';
 
     expect({
@@ -76,7 +68,7 @@ work('tells a reader without scripts what each address holds, in its status, tit
         { link: 'an address with a composition nobody can read', from: `/?project=${projects.quay}&composition=not-an-id` },
     ] as const
 ).forEach(({ link, from }) =>
-    work(`lands on the project of ${link}, under its own address`, { tag: '@gecko' }, async ({ page }) => {
+    portfolio(`lands on the project of ${link}, under its own address`, ENGINES, async ({ page }) => {
         await page.goto(from);
         await expect.poll(() => place(page)).toStrictEqual({ address: `/?project=${projects.quay}`, arrived: true, top: false });
     }),
@@ -88,14 +80,14 @@ work('tells a reader without scripts what each address holds, in its status, tit
         { link: 'a link from before', from: `/#project=${projects.harbour}&composition=${compositions.fifth}` },
     ] as const
 ).forEach(({ link, from }) =>
-    work(`shows the composition of ${link}`, async ({ page }) => {
+    portfolio(`shows the composition of ${link}`, async ({ page }) => {
         await page.goto(from);
         await expect(page.getByRole('region', { name: 'Harbour Library compositions' }).locator('[data-carousel-slide]:not([inert])')).toHaveAttribute('aria-label', '5 of 10');
         await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.fifth}`);
     }),
 );
 
-work('goes back, forward and over a reload to the place and composition of each address', { tag: '@gecko' }, async ({ page }) => {
+portfolio('goes back, forward and over a reload to the place and composition of each address', ENGINES, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const carousel = page.getByRole('region', { name: 'Harbour Library compositions' });
     const shown = carousel.locator('[data-carousel-slide]:not([inert])');
@@ -123,7 +115,7 @@ work('goes back, forward and over a reload to the place and composition of each 
     await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
-work('names in a link of the index the project it leads to, and the composition last shown there', async ({ page }) => {
+portfolio('names in a link of the index the project it leads to, and the composition last shown there', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Next slide' }).click();
     await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
@@ -132,7 +124,8 @@ work('names in a link of the index the project it leads to, and the composition 
     expect({ harbour, timber }).toStrictEqual({ harbour: `/?project=${projects.harbour}&composition=${compositions.second}#entry-${projects.harbour}`, timber: `/?project=${projects.timber}#entry-${projects.timber}` });
 });
 
-work('says that a project of an old link is not published, and leads to the work', async ({ page }) => {
+portfolio('says that a project of an old link is not published, and leads to the work', async ({ page, problems }) => {
+    problems.expect(/^GET .* 404$/v);
     await page.goto(`/?project=${projects.removed}`);
     const notice = page.getByText('This project is not published');
     await expect(notice).toBeVisible();
@@ -141,7 +134,8 @@ work('says that a project of an old link is not published, and leads to the work
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-work('leads from an unknown address to the work without loading the site again', async ({ page }) => {
+portfolio('leads from an unknown address to the work without loading the site again', async ({ page, problems }) => {
+    problems.expect(/^GET .* 404$/v);
     await page.goto('/works/harbour');
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
     await page.evaluate(() => Object.assign(globalThis, { kept: true }));
@@ -150,7 +144,7 @@ work('leads from an unknown address to the work without loading the site again',
     expect(await page.evaluate(() => 'kept' in globalThis)).toBe(true);
 });
 
-work('moves focus past the header by the skip link', { tag: '@gecko' }, async ({ page }) => {
+portfolio('moves focus past the header by the skip link', ENGINES, async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
     await page.keyboard.press('Tab');
@@ -158,7 +152,7 @@ work('moves focus past the header by the skip link', { tag: '@gecko' }, async ({
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-work('keeps the page whole in a browser without the Navigation API', { tag: ['@gecko', '@webkit'] }, async ({ page }) => {
+portfolio('keeps the page whole in a browser without the Navigation API', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
     await page.addInitScript(() => Object.defineProperty(globalThis, 'navigation', { value: undefined }));
     await page.goto(`/?project=${projects.quay}`);
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
@@ -166,7 +160,7 @@ work('keeps the page whole in a browser without the Navigation API', { tag: ['@g
     await expect(page.getByRole('heading', { name: 'Quay Pavilion' })).toBeInViewport();
 });
 
-work('says which chapter failed in its own place, keeps the others, and still leads to it from the index', { tag: ['@gecko', '@webkit'] }, async ({ page }) => {
+portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
     await page.addInitScript((failing) => {
         IntersectionObserver.prototype.observe = new Proxy(IntersectionObserver.prototype.observe, { apply: (observe, observer, [target]: [Element]) => observe.call(target.id === failing ? null : observer, target) });
     }, `entry-${projects.timber}`);
@@ -178,7 +172,7 @@ work('says which chapter failed in its own place, keeps the others, and still le
     await expect(page.getByRole('heading', { name: 'Timber Joints' })).toBeFocused();
 });
 
-work('closes the editor on Back, and takes it out of the address when it closes', async ({ owner }) => {
+portfolio('closes the editor on Back, and takes it out of the address when it closes', async ({ owner }) => {
     await owner.goto('/');
     const opener = owner.getByRole('button', { name: 'Edit portfolio' });
     await opener.click();

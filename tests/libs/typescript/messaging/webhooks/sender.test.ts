@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Egress } from '@rasm/http/policy/egress';
+import { EgressPolicy } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { GitHub } from '@rasm/webhooks/providers/github';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
@@ -57,7 +57,7 @@ it.effect.each([
     'reports a delivery answered $status as $answer and follows no redirect',
     Effect.fnUntraced(function* ({ status, answer }) {
         const base = yield* serve(Layer.merge(answering(status, { location: '/elsewhere' }), HttpRouter.add('*', '/elsewhere', Effect.die('redirect was followed'))));
-        const sender = yield* orders.sender({ secrets: [first], egress: Egress.permissive });
+        const sender = yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive });
         assert.strictEqual(yield* outcome(sender.deliver({ url: new URL('/in', base) }, order)), answer);
     }, Effect.provide(services)),
 );
@@ -77,7 +77,7 @@ it.effect(
                     ),
             }),
         );
-        const sender = (yield* orders.sender({ secrets: [first], egress: Egress.permissive, timeout: '1 hour' })).transformClient(HttpClient.retryTransient({ times: 2 }));
+        const sender = (yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive, timeout: '1 hour' })).transformClient(HttpClient.retryTransient({ times: 2 }));
         const { status } = yield* sender.deliver({ url: new URL('/in', base) }, { ...order, id: 'msg_retry' });
         assert.deepStrictEqual([status, yield* Ref.get(accepted)], [204, ['msg_retry', 'msg_retry']]);
     }, Effect.provide(services)),
@@ -90,7 +90,7 @@ it.effect(
             const calls = yield* Ref.make(0);
             const base = yield* serve(HttpRouter.add('POST', '/in', calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty({ status: 503 })))));
             const breaker = yield* CircuitBreaker.make({ tripPolicy: CircuitBreaker.consecutive(1), openDuration: '30 seconds' });
-            const sender = (yield* orders.sender({ secrets: [first], egress: Egress.permissive })).transformClient(HttpClient.withCircuitBreaker({ breaker }));
+            const sender = (yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive })).transformClient(HttpClient.withCircuitBreaker({ breaker }));
             const url = new URL('/in', base);
             const outcomes = [yield* outcome(sender.deliver({ url }, order)), yield* outcome(sender.deliver({ url }, order)), ...(yield* sender.fanOut([{ url, secrets: [second] }], order)).map(({ outcome: held }) => Result.match(held, { onFailure: (failure) => failure._tag, onSuccess: () => 'accepted' }))];
             assert.deepStrictEqual([outcomes, yield* Ref.get(calls)], [['StatusCodeError', 'CircuitOpen', 'CircuitBreakerError'], 1]);
@@ -103,7 +103,7 @@ it.effect(
     'ends an attempt no one answers at its timeout',
     Effect.fnUntraced(function* () {
         const base = yield* serve(HttpRouter.add('POST', '/in', Effect.interruptible(Effect.never)));
-        const sender = yield* orders.sender({ secrets: [first], egress: Egress.permissive, timeout: '5 seconds' });
+        const sender = yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive, timeout: '5 seconds' });
         const pending = yield* Effect.forkChild(outcome(sender.deliver({ url: new URL('/in', base) }, order)));
         yield* TestClock.adjust('5 seconds');
         assert.strictEqual(yield* Fiber.join(pending), 'TransportError');
@@ -116,10 +116,10 @@ it.effect(
         const tenants = yield* Ref.make<readonly (string | undefined)[]>([]);
         const handle = () => HttpServerRequest.HttpServerRequest.use(({ headers }) => Ref.update(tenants, Array.append(headers['x-tenant']))).pipe(Effect.andThen(TestClock.adjust('1 minute')));
         const base = yield* serve(orders.layerReceiver({ path: '/in', secrets: [second], handle }));
-        const sender = yield* orders.sender({ secrets: [first], egress: Egress.permissive, timeout: '5 seconds' });
+        const sender = yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive, timeout: '5 seconds' });
         const own = { url: new URL('/in', base), secrets: [second] as const, headers: { 'x-tenant': 't1' }, timeout: '2 minutes' } as const;
         const closed = yield* orders.sender({ secrets: [first] });
-        const outcomes = yield* Effect.forEach([sender.deliver(own, order), sender.deliver({ ...own, secrets: undefined }, order), sender.deliver({ ...own, timeout: undefined }, order), closed.deliver(own, order), closed.deliver({ ...own, egress: Egress.permissive }, order)], (delivery) => outcome(delivery));
+        const outcomes = yield* Effect.forEach([sender.deliver(own, order), sender.deliver({ ...own, secrets: undefined }, order), sender.deliver({ ...own, timeout: undefined }, order), closed.deliver(own, order), closed.deliver({ ...own, egress: EgressPolicy.permissive }, order)], (delivery) => outcome(delivery));
         assert.deepStrictEqual(
             [outcomes, yield* Ref.get(tenants)],
             [
@@ -136,7 +136,7 @@ it.effect(
         function* () {
             const traces = yield* Ref.make<readonly string[]>([]);
             const base = yield* serve(orders.layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.flatMap(Effect.orDie(Effect.currentSpan), ({ traceId }) => Ref.update(traces, Array.append(traceId))) }));
-            const sender = yield* orders.sender({ secrets: [first], egress: Egress.permissive });
+            const sender = yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive });
             const place = Effect.andThen(sender.deliver({ url: new URL('/in', base) }, order), Effect.orDie(Effect.currentSpan));
             const { traceId } = yield* Effect.withSpan(place, 'place order');
             assert.deepStrictEqual(yield* Ref.get(traces), [traceId]);
@@ -152,7 +152,7 @@ it.effect(
         const seen = yield* Ref.make<readonly (readonly [path: string, id: string])[]>([]);
         const receives = (path: HttpRouter.PathInput, secret: typeof first, status = 204) => orders.layerReceiver({ path, secrets: [secret], handle: ({ id }) => Ref.update(seen, Array.append([path, id] as const)).pipe(Effect.as(HttpServerResponse.empty({ status }))) });
         const base = yield* serve(Layer.mergeAll(receives('/shared', first), receives('/own', second), receives('/broken', first, 500), receives('/other', first)));
-        const sender = yield* orders.sender({ secrets: [first], egress: Egress.permissive });
+        const sender = yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive });
         const subscribers = [
             { name: 'shared', url: new URL('/shared', base), eventTypes: ['order.created'] },
             { name: 'own', url: new URL('/own', base), eventTypes: ['order.created'], secrets: [second] as const },
@@ -198,7 +198,7 @@ it.effect(
         const secrets = [{ keyid: 'k1', key: keys.publicKey }] as const;
         const moved = (location: string) => () => Effect.succeed(HttpServerResponse.empty({ status: 307, headers: { location } }));
         const base = yield* serve(Layer.mergeAll(partner.layerReceiver({ path: '/first', secrets, handle: moved('/last') }), partner.layerReceiver({ path: '/last', secrets, handle: () => Effect.void }), partner.layerReceiver({ path: '/away', secrets, handle: moved('http://unlisted.example/') })));
-        const sender = yield* partner.sender({ secrets: [{ keyid: 'k1', key: keys.privateKey }], egress: Egress.make({ protocols: ['http:'], allowPrivate: true, hosts: [base.hostname], redirects: 1 }) });
+        const sender = yield* partner.sender({ secrets: [{ keyid: 'k1', key: keys.privateKey }], egress: EgressPolicy.make({ protocols: ['http:'], allowPrivate: true, hosts: [base.hostname], redirects: 1 }) });
         assert.deepStrictEqual(yield* Effect.forEach(['/first', '/away'], (path) => outcome(sender.deliver({ url: new URL(path, base) }, { event: 1 }))), ['accepted', 'InvalidUrlError']);
     }, Effect.provide(services)),
 );
@@ -213,7 +213,7 @@ it.effect.each([
     'has an endpoint prove its $version secret and hands no delivery on',
     Effect.fnUntraced(function* ({ endpoint, signing, own, verifying }) {
         const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [verifying], handle: () => Effect.die('challenge reached the handler') }));
-        yield* (yield* endpoint.sender({ secrets: [signing], egress: Egress.permissive })).verifyEndpoint({ url: new URL('/in', base), secrets: own && [own] });
+        yield* (yield* endpoint.sender({ secrets: [signing], egress: EgressPolicy.permissive })).verifyEndpoint({ url: new URL('/in', base), secrets: own && [own] });
     }, Effect.provide(services)),
 );
 
@@ -224,7 +224,7 @@ it.effect.each([
     'refuses an endpoint giving $label',
     Effect.fnUntraced(function* ({ headers, refusal }) {
         const base = yield* serve(answering(204, headers));
-        const sender = yield* orders.sender({ secrets: [first], egress: Egress.permissive });
+        const sender = yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive });
         assert.strictEqual(yield* outcome(sender.verifyEndpoint({ url: new URL('/in', base) })), refusal);
     }, Effect.provide(services)),
 );
@@ -232,7 +232,7 @@ it.effect.each([
 it.effect(
     'challenges no endpoint under a scheme that defines no challenge',
     Effect.fnUntraced(function* () {
-        const sender = yield* GitHub.sender({ secrets: [first], egress: Egress.permissive });
+        const sender = yield* GitHub.sender({ secrets: [first], egress: EgressPolicy.permissive });
         assert.strictEqual(yield* outcome(sender.verifyEndpoint({ url: 'https://hooks.test/in' })), 'IllegalArgumentError');
     }, Effect.provide(services)),
 );

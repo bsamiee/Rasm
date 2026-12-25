@@ -1,32 +1,39 @@
 import { assert, it } from '@effect/vitest';
-import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
+import { assertInstanceOf, assertNone, assertSome } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Target } from '@rasm/automation-tools/target';
-import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Handle } from '@rasm/mcp/handle';
-import { Deferred, Effect, Fiber, HashSet, Option, Record, Ref, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import type { Handle } from '@rasm/mcp/handle';
+import { Array, Deferred, Effect, Fiber, Layer, Option, Record, Ref, Result, Stream, Struct, SubscriptionRef } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const state = Handle.use((handle) => handle.get(Target));
-const decodeUnwatched = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Struct({ application: Schema.String, instance: Instance.fields.instance, change: Schema.TaggedStruct('unwatched', { failure: Schema.String }) })) }));
+const current = Effect.scoped(Target.use(Struct.get('current')));
+const held = Target.use(Struct.get('held'));
+const using = (id: Instance['instance']) => Target.use(({ lease }) => lease([Target.InstanceLease.cases.using.make({ instance: id })]));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { installation, instance, open, targetedBefore, window } = FakeApplication;
+const { installation, instance, open, supervised, window } = FakeApplication;
+const target = Target.use(({ set }) => set(installation, instance.instance));
 const unwatched = Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: instance.state, listeningPorts: Result.succeed([]) });
+const reopened = Effect.gen(function* () {
+    const store = Layer.succeedContext(yield* Layer.build(KeyValueStore.layerMemory));
+    const { handle } = yield* open({ store }).pipe(
+        Effect.flatMap(({ call }) => call('applications', { action: 'open', application: instance.instance })),
+        Effect.scoped,
+    );
+    return (options: Parameters<typeof open>[0] = {}) => open({ ...options, store, handle });
+});
 const application = (name: string, stated: Partial<typeof installation> = {}) =>
     ApplicationCatalog.Application.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, product: name, channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular', ...stated });
 const runs = ({ identifier, name, url }: typeof installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
     Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make(id), identifier, name, url, state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, ...shown }) }));
-const conditioned = ({ session, pressure }: { readonly session: typeof AutomationRpcs.LoginSession.Type; readonly pressure: Host['Service']['pressure'] }, troubled = false) =>
-    Effect.flatMap(Effect.all([AutomationClient, Host]), ([client, host]) => Target.condition([instance.instance], troubled).pipe(Effect.provideService(AutomationClient, { ...client, session: Effect.succeedSome(session) }), Effect.provideService(Host, { ...host, pressure })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -37,174 +44,169 @@ it.effect('names, while no target is held, the running applications that show a 
         const listed = { shown: installation, driven: application('Companion', { drivenBy: Option.some({ prefixes: ['sketchbook_'], server: 'sketchbook', scope: 'Sketchbook' }) }), statusItem: application('StatusBar', { activationPolicy: 'accessory' }), unpresented: application('Hidden') };
         const { run, list } = yield* open({ catalog: { byBundle: Effect.succeed(Record.fromIterableBy(Record.values(listed), ({ url }) => url.href)) } });
         yield* list([instance, runs(listed.driven, '200@1', { windows: [window] }), runs(listed.statusItem, '201@1', { windows: [], statusItems: Result.succeed(1) }), runs(listed.unpresented, '202@1', { windows: [{ ...window, presented: false }] })]);
-        const { value } = yield* run(Target.current.pipe(Effect.flip, Effect.scoped));
+        const { value } = yield* run(Effect.flip(current));
         assertInstanceOf(value, AutomationToolsError);
         assert.deepStrictEqual([value.subject, value.reason], ['handle', { _tag: 'NoTarget', next: 'applications open', showing: ['Sketchbook', 'StatusBar'] }]);
     }),
 );
 
 it.effect.each([
-    { state: 'is not running', listed: [], status: 'not running' },
-    {
-        state: 'failed',
-        listed: [Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: Instance.State.cases.failed.make({ failure: AutomationError.of({ _tag: 'undelivered' }, 'launch') }), listeningPorts: Result.succeed([]) })],
-        status: 'launch undelivered',
-    },
-])('refuses a target that $state, stating $status', ({ listed, status }) =>
+    { state: 'is gone', first: target, listed: [], status: 'not running' },
+    { state: 'exited', first: target, listed: [Instance.make(Struct.assign(unwatched, { state: Instance.State.cases.exited.make({ termination: { _tag: 'status', status: 0 } }) }))], status: 'not running' },
+    { state: 'failed', first: Target.use(({ find }) => find('Sketchbook')), listed: [Instance.make(Struct.assign(unwatched, { state: Instance.State.cases.failed.make({ failure: AutomationError.of({ _tag: 'undelivered' }, 'launch') }) }))], status: 'launch undelivered' },
+])('refuses a target that $state, stating $status', ({ first, listed, status }) =>
     Effect.gen(function* () {
         const { run, list } = yield* open();
-        yield* run(Target.find('Sketchbook'));
+        yield* run(Effect.asVoid<unknown, Error, Handle | Target>(first));
         yield* list(listed);
-        const { value } = yield* run(Target.current.pipe(Effect.flip, Effect.scoped));
+        const { value } = yield* run(Effect.flip(current));
         assertInstanceOf(value, AutomationToolsError);
         assert.deepStrictEqual([value.subject, value.reason], ['Sketchbook', { _tag: 'NoTarget', next: 'applications open', status }]);
     }),
 );
 
-it.effect('keeps the earlier target where watching its replacement fails', () =>
+it.effect('keeps the earlier target where watching its replacement fails, and closes that one alone', () =>
     Effect.gen(function* () {
-        const replacement = Instance.fields.instance.make('321@654');
+        const replacement = runs(installation, '321@654', { windows: [] });
         const refused = AutomationError.of({ _tag: 'notOpen' }, 'replacement');
-        const { run } = yield* open({ client: { watch: ({ instance: given }) => (given === replacement ? refused : Effect.succeed(instance)) } });
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Effect.flip(Target.set({ row: installation, instance: replacement })));
-        assert.deepStrictEqual(value, refused);
-        const current = yield* run(Effect.scoped(Target.current));
-        assert.deepStrictEqual([current.value.row.name, current.value.live.instance], ['Sketchbook', instance.instance]);
-        const after = yield* run(state);
-        assert.deepStrictEqual(after.value.target, Option.some({ bundle: installation.url.href, instance: instance.instance }));
-        assert.deepStrictEqual(after.value.opened, HashSet.make(instance.instance));
-    }),
-);
-
-it.effect('releases a scoped Using hold without discarding the attached target', () =>
-    Effect.gen(function* () {
-        const { run } = yield* open();
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Target.lease([Target.InstanceLease.cases.using.make({ instance: instance.instance })]).pipe(Effect.andThen(state), Effect.scoped));
-        assert.deepStrictEqual(value.leases, [Target.InstanceLease.cases.using.make({ instance: instance.instance })]);
-        const after = yield* run(state);
-        assert.deepStrictEqual(after.value.leases, []);
-        assert.deepStrictEqual(after.value.leased, HashSet.make(instance.instance));
-    }),
-);
-
-it.effect.each([
-    { left: 'still runs', listed: [instance], kept: false },
-    { left: 'is gone', listed: [], kept: true },
-])('keeps the hold of a quit after its call only where the process $left: $kept', ({ listed, kept }) =>
-    Effect.gen(function* () {
-        const { run, list } = yield* open();
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Target.lease([Target.InstanceLease.cases.quitting.make({ instance: instance.instance })]).pipe(Effect.andThen(list(listed)), Effect.scoped, Effect.andThen(state)));
-        assert.strictEqual(value.isQuitting(instance.instance), kept);
-    }),
-);
-
-it.effect('watches an attached but untargeted application passively before promoting it to active', () =>
-    Effect.gen(function* () {
-        const { run, watches } = yield* open();
-        yield* run(Target.find('Sketchbook'));
-        const passive = yield* SubscriptionRef.changes(watches).pipe(
-            Stream.filter((seen) => seen.some(({ mode }) => mode === 'passive')),
-            Stream.runHead,
-        );
-        assertSome(passive, [{ instance: instance.instance, mode: 'passive' }]);
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const active = yield* SubscriptionRef.changes(watches).pipe(
-            Stream.filter((seen) => seen.some(({ mode }) => mode === 'active')),
-            Stream.runHead,
-        );
-        assertSome(
-            Option.map(active, (seen) => seen.map(({ mode }) => mode)),
-            ['passive', 'active'],
-        );
-    }),
-);
-
-it.effect('gives a target the state its application pushed last beside the facts of its watch', () =>
-    Effect.gen(function* () {
-        const { run, list } = yield* open();
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const pushed = Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [{ ...window, number: 8 }] });
-        yield* list([Instance.make({ ...unwatched, state: pushed })]);
-        const { value } = yield* run(Effect.scoped(Target.current));
-        assert.deepStrictEqual([value.live.state, value.live.language], [pushed, instance.language]);
-    }),
-);
-
-it.effect('watches a target again on the call after one whose watch failed, and reports that failure', () =>
-    Effect.gen(function* () {
-        const refused = AutomationError.of({ _tag: 'unanswered' }, 'watch');
-        const replies = yield* Ref.make([Effect.fail(refused)]);
-        const { run, list } = yield* open({
-            restored: yield* targetedBefore(instance.instance),
-            client: {
-                watch: () =>
-                    replies.pipe(
-                        Ref.modify(([reply = Effect.succeed(instance), ...rest]) => [reply, rest]),
-                        Effect.flatten,
-                    ),
-            },
-        });
-        yield* list([unwatched]);
-        const failed = yield* run(Target.current.pipe(Effect.flip, Effect.scoped));
-        assert.deepStrictEqual(failed.value, refused);
-        const { value, result } = yield* run(Effect.scoped(Target.current));
-        assert.strictEqual(value.live.instance, instance.instance);
-        const { notices } = yield* decodeUnwatched(result.structuredContent);
-        assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refused.message } }]);
-    }),
-);
-
-it.effect('waits for the first watch of a restored target, and fails where the process exits before it', () =>
-    Effect.gen(function* () {
-        const watched = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const { run, list } = yield* open({ restored: yield* targetedBefore(instance.instance), client: { watch: () => Deferred.succeed(watched, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(instance)) } });
-        yield* list([unwatched]);
-        const waiting = yield* Effect.forkChild(run(Target.current.pipe(Effect.flip, Effect.scoped)));
-        yield* Deferred.await(watched);
-        yield* list([]);
-        const ended = yield* Fiber.join(waiting);
-        assertInstanceOf(ended.value, AutomationToolsError);
-        assert.deepStrictEqual(ended.value.reason, { _tag: 'WatchEnded' });
-        assert.strictEqual(ended.value.subject, unwatched.instance);
-        yield* Deferred.succeed(release, undefined);
+        const closed = yield* Ref.make<readonly string[]>([]);
+        const { call, run, list } = yield* open({ client: { watch: ({ instance: given }) => (given === replacement.instance ? refused : Effect.succeed(instance)), quit: ({ instance: given }) => Ref.update(closed, Array.append(given)).pipe(Effect.andThen(AutomationError.of({ _tag: 'cancelled' }, 'quit'))) } });
+        yield* list([instance, replacement]);
+        yield* run(target);
+        assert.deepStrictEqual((yield* run(Effect.flip(Target.use(({ set }) => set(installation, replacement.instance))))).value, refused);
+        assertSome((yield* run(held)).value, { application: installation, instance: instance.instance });
+        yield* call('applications', { action: 'close' });
+        assert.deepStrictEqual(yield* Ref.get(closed), [instance.instance]);
     }),
 );
 
 it.effect('clears a restored target whose process is gone, and reports it gone', () =>
+    supervised((settle) =>
+        Effect.gen(function* () {
+            const { run } = yield* (yield* reopened)({ running: [] });
+            yield* settle;
+            const { value, notices } = yield* run(held);
+            assertNone(value);
+            assert.deepStrictEqual(notices, [[{ application: 'Sketchbook', instance: instance.instance, change: { _tag: 'gone' } }]]);
+        }),
+    ),
+);
+
+// --- [WATCHES]
+
+it.effect('watches an attached but untargeted application passively before promoting it to active', () =>
     Effect.gen(function* () {
-        const gone = Instance.fields.instance.make('321@654');
-        const { run, states } = yield* open({ restored: yield* targetedBefore(gone) });
-        yield* states(Target).pipe(
-            Stream.filter((targets) => targets.some(({ target, opened }) => Option.isNone(target) && !HashSet.has(opened, gone))),
-            Stream.runHead,
-        );
-        const { value, result } = yield* run(state);
-        assert.deepStrictEqual([value.target, value.named, value.opened], [Option.none(), Option.some(installation.url.href), HashSet.empty()]);
-        const decoded = yield* Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Struct({ application: Schema.String, instance: Instance.fields.instance, change: Schema.TaggedStruct('gone', {}) }).pipe(Schema.Array, Schema.Array) }))(result.structuredContent);
-        assert.deepStrictEqual(decoded.notices, [[{ application: 'Sketchbook', instance: gone, change: { _tag: 'gone' } }]]);
+        const { run, watches } = yield* open();
+        const asked = (mode: typeof Instance.ObservationMode.Type) =>
+            SubscriptionRef.changes(watches).pipe(
+                Stream.filter((seen) => seen.some((each) => each.mode === mode)),
+                Stream.runHead,
+            );
+        yield* run(Target.use(({ find }) => find('Sketchbook')));
+        assertSome(yield* asked('passive'), [{ instance: instance.instance, mode: 'passive' }]);
+        yield* run(target);
+        assertSome(Option.map(yield* asked('active'), Array.map(Struct.get('mode'))), ['passive', 'active']);
+    }),
+);
+
+it.effect.each([
+    { earlier: 'passive', begin: () => Target.use(({ find }) => find('Sketchbook')) },
+    { earlier: 'released', begin: (watched: Effect.Effect<unknown>) => using(instance.instance).pipe(Effect.andThen(watched), Effect.scoped) },
+] as const)('leaves a target watched actively where the server applies an earlier request late ($earlier), beside a process that never answers', ({ earlier, begin }) =>
+    supervised((settle) =>
+        Effect.gen(function* () {
+            const [applied, begun, late] = yield* Effect.all([SubscriptionRef.make<readonly string[]>([]), Deferred.make<void>(), Deferred.make<void>()]);
+            const apply = (given: Instance['instance'], mode: string) =>
+                given === instance.instance
+                    ? Effect.andThen(mode === earlier ? Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(late)) : Effect.void, SubscriptionRef.update(applied, Array.append(mode))).pipe(Effect.uninterruptible)
+                    : Effect.never;
+            const { run, list } = yield* open({ client: { watch: ({ instance: given, mode }) => Effect.as(apply(given, mode), instance), release: ({ instance: given }) => apply(given, 'released') } });
+            yield* list([instance, runs(installation, '321@654', { windows: [] })]);
+            yield* run(Effect.asVoid<unknown, Error, Handle | Target>(begin(SubscriptionRef.changes(applied).pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead))));
+            yield* Deferred.await(begun);
+            const targeting = yield* Effect.forkChild(run(target));
+            yield* settle;
+            yield* Deferred.succeed(late, undefined);
+            yield* Fiber.join(targeting);
+            yield* settle;
+            assertSome(Array.last(yield* SubscriptionRef.get(applied)), 'active');
+        }),
+    ),
+);
+
+it.effect('asks for no further watch as a watched application changes', () =>
+    supervised((settle) =>
+        Effect.gen(function* () {
+            const { run, list, watches } = yield* open();
+            yield* run(target);
+            yield* settle;
+            const asked = yield* SubscriptionRef.get(watches);
+            yield* list([Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [] }) }))]);
+            yield* settle;
+            assert.deepStrictEqual(yield* SubscriptionRef.get(watches), asked);
+        }),
+    ),
+);
+
+it.effect('watches an instance a call holds, and releases it once that call ends', () =>
+    Effect.gen(function* () {
+        const released = yield* Deferred.make<typeof instance.instance>();
+        const { run, watches } = yield* open({ client: { release: ({ instance: ended }) => Effect.asVoid(Deferred.succeed(released, ended)) } });
+        const watched = SubscriptionRef.changes(watches).pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead);
+        const { value } = yield* run(using(instance.instance).pipe(Effect.andThen(watched), Effect.scoped));
+        assertSome(value, [{ instance: instance.instance, mode: 'active' }]);
+        assert.strictEqual(yield* Deferred.await(released), instance.instance);
+    }),
+);
+
+it.effect('watches a target itself after the watch of its attachment failed, and reports that failure', () =>
+    supervised((settle) =>
+        Effect.gen(function* () {
+            const refused = AutomationError.of({ _tag: 'unanswered' }, 'watch');
+            const replies = yield* Ref.make([Effect.fail(refused)]);
+            const { run } = yield* (yield* reopened)({
+                running: [unwatched],
+                client: {
+                    watch: () =>
+                        replies.pipe(
+                            Ref.modify(([reply = Effect.succeed(instance), ...rest]) => [reply, rest]),
+                            Effect.flatten,
+                        ),
+                },
+            });
+            yield* settle;
+            const { value, notices } = yield* run(current);
+            assert.deepStrictEqual(value.live, instance);
+            assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refused.message } }]);
+        }),
+    ),
+);
+
+it.effect('waits for the first watch of a restored target, and fails where the process exits before it', () =>
+    Effect.gen(function* () {
+        const [watched, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+        const { run, list } = yield* (yield* reopened)({ running: [unwatched], client: { watch: () => Deferred.succeed(watched, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(instance)) } });
+        const waiting = yield* Effect.forkChild(run(Effect.flip(current)));
+        yield* Deferred.await(watched);
+        yield* list([]);
+        const { value } = yield* Fiber.join(waiting);
+        assertInstanceOf(value, AutomationToolsError);
+        assert.deepStrictEqual([value.subject, value.reason], [instance.instance, { _tag: 'WatchEnded' }]);
+        yield* Deferred.succeed(release, undefined);
     }),
 );
 
 // --- [CONDITIONS]
 
-it.effect('states no condition while the target responds and the session is ordinary', () =>
-    Effect.gen(function* () {
-        const { run } = yield* open();
-        const { value } = yield* run(conditioned({ session: AutomationRpcs.LoginSession.make({}), pressure: Effect.die(new Error('unexpected pressure read')) }));
-        assert.deepStrictEqual(value, {});
-    }),
-);
+const condition = (isTroubled = false) => Target.use((service) => service.condition([instance.instance], isTroubled));
 
-it.effect('states what departs from an ordinary session', () =>
+it.effect.each([
+    { session: 'is ordinary', stated: AutomationRpcs.LoginSession.make({}), expected: {} },
+    { session: 'is locked', stated: AutomationRpcs.LoginSession.make({ locked: true }), expected: { session: { ...AutomationRpcs.LoginSession.make({}), locked: true } } },
+])('states what departs from an ordinary session where it $session', ({ stated, expected }) =>
     Effect.gen(function* () {
-        const session = AutomationRpcs.LoginSession.make({ locked: true });
-        const { run } = yield* open();
-        const { value } = yield* run(conditioned({ session, pressure: Effect.die(new Error('unexpected pressure read')) }));
-        assert.deepStrictEqual(value, { session });
+        const { run } = yield* open({ session: stated });
+        assert.deepStrictEqual<unknown>((yield* run(condition())).value, expected);
     }),
 );
 
@@ -214,9 +216,8 @@ it.effect.each([
 ] as const)('states the pressure on the machine where $trouble', ({ status, troubled }) =>
     Effect.gen(function* () {
         const pressure = { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 18 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { user: 'kIOSystemLoadAdvisoryLevelBad' }, lowPowerMode: true } as const;
-        const { run, list } = yield* open();
+        const { run, list } = yield* open({ pressure: Effect.succeed(pressure) });
         yield* list([Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status, windows: [window] }) }))]);
-        const { value } = yield* run(conditioned({ session: AutomationRpcs.LoginSession.make({}), pressure: Effect.succeed(pressure) }, troubled));
-        assert.deepStrictEqual(value, { pressure: Result.succeed(pressure) });
+        assert.deepStrictEqual((yield* run(condition(troubled))).value, { pressure: Result.succeed(pressure) });
     }),
 );

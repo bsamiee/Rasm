@@ -1,41 +1,53 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
-import { view } from '@rasm/automation-tools/handlers/view';
-import { ShownImages } from '@rasm/automation-tools/shown-images';
-import { Target } from '@rasm/automation-tools/target';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
-import { AutomationError } from '@rasm/macos-automation/errors';
-import { Array, Duration, Effect, Number, Option, Ref, Result, Struct } from 'effect';
+import { Array, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { FakeApplication } from '#/fake-application';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeCaptures = Schema.decodeUnknownEffect(Schema.Struct({ captures: Schema.NonEmptyArray(Schema.Struct({ instance: Schema.optionalKey(Schema.String), frames: Schema.NonEmptyArray(Schema.Struct({ image: Schema.optionalKey(Schema.String), width: Schema.Int, height: Schema.Int })) })) }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, frame, installation, instance, open, target, window } = FakeApplication;
-const source = Capture.fields.source.cases.windows.make({ numbers: [window.number] });
+const { container, control, frame, instance, open, target, window } = FakeApplication;
 const panel = { ...window, number: 5, kind: 'panel' as const };
 const prompt = { ...window, number: 9, prompting: true, kind: 'dialog' as const };
-const sendFrame = ShownImages.show(source, [frame], { ...instance, before: instance.state });
-const sendCrop = (placed: (typeof Capture.Image.Type)['frame']) =>
-    ShownImages.show(Capture.fields.source.cases.region.make({ frame: placed }), [Capture.Image.make({ ...frame, frame: placed, width: 60, height: 40 })], { ...instance, before: instance.state }).pipe(
-        Effect.map((images) => Array.fromIterable(images.values())),
-        Effect.flatMap(([shown]) => Effect.fromNullishOr(shown?.image)),
-    );
 const shows = (...windows: readonly (typeof window)[]) => Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows });
 const showing = (...windows: readonly (typeof window)[]) => Instance.Watched.make(Struct.assign(instance, { state: shows(...windows) }));
-const capturing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
-    const sources = yield* Ref.make<readonly Capture['source'][]>([]);
-    return { ...(yield* open({ client: { capture: ({ source: asked }) => Ref.update(sources, Array.append(asked)).pipe(Effect.as({ frames: [Result.succeed(frame)] })), ...client } })), sources };
+const viewing = Effect.fnUntraced(function* ({ client, ...options }: NonNullable<Parameters<typeof open>[0]> = {}) {
+    const requests = yield* Ref.make<readonly Pick<Capture, 'source' | 'mode'>[]>([]);
+    const application = yield* open({
+        ...options,
+        client: {
+            capture: ({ source, mode }) =>
+                Ref.update(requests, Array.append({ source, mode })).pipe(
+                    Effect.as({ frames: [Result.succeed(Capture.Image.make({ ...frame, ...(source._tag === 'region' && { frame: source.frame, width: 60, height: 40, windows: [source.window ?? window.number] }), ...(source._tag === 'windows' && { windows: [...source.numbers] }) }))] }),
+                ),
+            ...client,
+        },
+    });
+    return {
+        ...application,
+        target: application.call('applications', { action: 'open', application: instance.instance }),
+        view: (given: Parameters<typeof application.call>[1] = {}) => Effect.flatMap(application.call('view', given), ({ value }) => decodeCaptures(value)),
+        sources: Effect.map(Ref.get(requests), Array.map(Struct.get('source'))),
+        modes: Effect.map(Ref.get(requests), Array.map(Struct.get('mode'))),
+    };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [PIXELS]
+
 it.effect('places a pixel of a shown window on the screen, its far corner only where the caller includes edges', () =>
     Effect.gen(function* () {
-        const { run } = yield* open();
-        yield* run(sendFrame);
+        const { run, target: choose, view } = yield* viewing();
+        yield* choose;
+        yield* view();
         const { value } = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
         assert.deepStrictEqual(value([25, 60]), Result.succeed({ at: [150, 320], windows: [7], window: Option.some(7) }));
         assert.deepStrictEqual(value([120, 80], Number.isLessThanOrEqualTo), Result.succeed({ at: [340, 360], windows: [7], window: Option.some(7) }));
@@ -51,53 +63,53 @@ it.effect('places a pixel of a shown window on the screen, its far corner only w
     }),
 );
 
-it.effect('asks which of several shown windows a pixel counts in, and takes the one named', () =>
+it.effect.each([
+    { shown: 'a second window', second: { of: 8 }, at: [150, 260] },
+    { shown: 'a rectangle of a second window', second: { of: [160, 240, 120, 80], in: 8, space: 'screen' }, at: [210, 300] },
+] as const)('asks whether a pixel counts in the window shown or in $shown, and takes the one named', ({ second, at }) =>
     Effect.gen(function* () {
-        const second = { ...window, number: 8, container: 2 };
-        const state = shows(window, second);
-        const { run } = yield* open();
-        yield* Effect.forEach([window, second], ({ number, frame: placed }) => run(ShownImages.show(Capture.fields.source.cases.windows.make({ numbers: [number] }), [Capture.Image.make({ ...frame, frame: placed, windows: [number] })], { instance: instance.instance, state, before: state })));
-        const unnamed = yield* run(target.screenPointOf({ state, within: undefined }));
+        const shown = showing(window, { ...window, number: 8, container: 2 });
+        const { run, list, target: choose, view } = yield* viewing({ client: { watch: () => Effect.succeed(shown) } });
+        yield* list([shown]);
+        yield* choose;
+        yield* view({ of: 7 });
+        yield* view(second);
+        const unnamed = yield* run(target.screenPointOf({ state: shown.state, within: undefined }));
         const refused = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refused, McpSchema.InvalidParams);
-        assert.include(refused.message, 'in required among images of windows 7 and 8');
-        const named = yield* run(target.screenPointOf({ state, within: 8 }));
-        assert.deepStrictEqual(named.value([25, 60]), Result.succeed({ at: [150, 320], windows: [8], window: Option.some(8) }));
+        assert.strictEqual(refused.message, 'in required among images of windows 7 and 8');
+        const named = yield* run(target.screenPointOf({ state: shown.state, within: 8 }));
+        assert.deepStrictEqual(named.value([25, 30]), Result.succeed({ at: [...at], windows: [8], window: Option.some(8) }));
     }),
 );
 
 it.effect('counts a pixel in the last whole window after a rectangle of it was shown, and in the rectangle where its image is named', () =>
     Effect.gen(function* () {
-        const { run } = yield* open();
-        yield* run(sendFrame);
-        const crop = yield* run(
-            sendCrop([
+        const { run, sources, target: choose, view } = yield* viewing();
+        yield* choose;
+        yield* view();
+        const [{ frames }] = (yield* view({ of: [60, 40, 60, 40] })).captures;
+        assert.deepStrictEqual((yield* sources)[1], {
+            _tag: 'region',
+            window: window.number,
+            frame: [
                 [220, 280],
                 [120, 80],
-            ]),
-        );
+            ],
+        });
         const whole = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
         assert.deepStrictEqual(Result.getOrThrow(whole.value([25, 60])).at, [150, 320]);
-        const named = yield* run(target.screenPointOf({ state: instance.state, within: undefined, space: crop.value }));
+        const named = yield* run(target.screenPointOf({ state: instance.state, within: undefined, space: frames[0].image }));
         assert.deepStrictEqual(Result.getOrThrow(named.value([25, 10])).at, [270, 300]);
     }),
 );
 
 it.effect('counts a pixel in the newest of the rectangles shown of a window no image shows whole', () =>
     Effect.gen(function* () {
-        const { run } = yield* open();
-        yield* run(
-            sendCrop([
-                [100, 200],
-                [60, 40],
-            ]),
-        );
-        yield* run(
-            sendCrop([
-                [220, 280],
-                [120, 80],
-            ]),
-        );
+        const { run, target: choose, view } = yield* viewing();
+        yield* choose;
+        yield* view({ of: [100, 200, 60, 40], space: 'screen' });
+        yield* view({ of: [220, 280, 120, 80], space: 'screen' });
         const { value } = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
         assert.deepStrictEqual(Result.getOrThrow(value([25, 10])).at, [270, 300]);
     }),
@@ -108,8 +120,9 @@ it.effect.each([
     { change: 'closed', state: shows() },
 ])('refuses a pixel of a window $change since its image was shown', ({ state }) =>
     Effect.gen(function* () {
-        const { run } = yield* open();
-        yield* run(sendFrame);
+        const { run, target: choose, view } = yield* viewing();
+        yield* choose;
+        yield* view();
         const { value } = yield* run(target.screenPointOf({ state, within: undefined }));
         const error = yield* value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(error, AutomationToolsError);
@@ -117,84 +130,60 @@ it.effect.each([
     }),
 );
 
+// --- [CAPTURES]
+
 it.effect.each([
-    { annotations: false, text: false },
-    { annotations: false, text: true },
-    { annotations: true, text: false },
-])('passes annotations and text capture flags only when requested (annotations=$annotations, text=$text)', ({ annotations, text }) =>
+    { given: {}, annotations: [], text: false },
+    { given: { text: true }, annotations: [], text: true },
+    { given: { annotations: true }, annotations: [{ frame: window.frame, label: '2' }], text: false },
+])('captures annotations and text only where $given asks for them', ({ given, annotations, text }) =>
     Effect.gen(function* () {
-        const captures = yield* Ref.make<readonly Capture['mode'][]>([]);
-        const brush = control(2, 'brush', {
-            text: 'Brush',
-            frame: [
-                [110, 210],
-                [40, 20],
-            ],
-        });
-        const { run } = yield* open({
-            read: (scope) => Effect.succeed({ sequence: 11, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [brush], window: 7 })] : [] }),
-            client: { capture: ({ mode }) => Ref.update(captures, (held) => [...held, mode]).pipe(Effect.as({ frames: [Result.succeed(frame)] })) },
-        });
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(target.read());
-        const { value } = yield* run(view({ frames: 6, annotations, text }));
-        assert.deepStrictEqual(yield* Ref.get(captures), [
-            {
-                _tag: 'still',
-                annotations: annotations
-                    ? [
-                          {
-                              frame: [
-                                  [110, 210],
-                                  [40, 20],
-                              ],
-                              label: '2',
-                          },
-                      ]
-                    : [],
-                text,
-            },
-        ]);
+        const brush = control(2, 'brush', { text: 'Brush', frame: window.frame });
+        const { target: choose, view, modes } = yield* viewing({ read: (scope) => Effect.succeed({ sequence: 11, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [brush], window: 7 })] : [] }) });
+        yield* choose;
+        const { captures } = yield* view(given);
+        assert.deepStrictEqual(yield* modes, [{ _tag: 'still', annotations, text }]);
         assert.deepStrictEqual(
-            value.captures.map(({ instance: id, frames }) => [id, frames.map(Result.map(({ width, height }) => [width, height]))]),
-            [[instance.instance, [Result.succeed([120, 80])]]],
+            captures.map(({ instance: id, frames }) => [id, frames.map(({ width, height }) => [width, height])]),
+            [[instance.instance, [[120, 80]]]],
         );
     }),
 );
 
-it.effect('views a window number or cached container without triggering a full interface read', () =>
+it.effect('views a window number or a container it read without reading the interface again', () =>
     Effect.gen(function* () {
         const reads = yield* Ref.make(0);
         const main = container(1, 'main', { title: 'Canvas', window: window.number, children: [] });
-        const { run } = yield* open({ read: (scope) => Ref.update(reads, Number.increment).pipe(Effect.as({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] })), client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) } });
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(view({ of: window.number, frames: 6 }));
-        assert.strictEqual(yield* Ref.get(reads), 0);
-        yield* run(target.read());
+        const { target: choose, view, sources } = yield* viewing({ read: (scope) => Ref.update(reads, Number.increment).pipe(Effect.as({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] })) });
+        yield* choose;
         yield* Ref.set(reads, 0);
-        yield* run(view({ of: 1, frames: 6 }));
+        yield* view({ of: window.number });
+        yield* view({ of: 1 });
         assert.strictEqual(yield* Ref.get(reads), 0);
+        assert.deepStrictEqual(yield* sources, [
+            { _tag: 'windows', numbers: [7] },
+            { _tag: 'windows', numbers: [7] },
+        ]);
     }),
 );
 
-it.effect.each([{ duration: Duration.millis(200) }, { text: true }])('refuses %j of the whole screen, which no target is held for', (given) =>
+it.effect.each([{ duration: 200 }, { text: true }])('refuses %j of the whole screen, which no target is held for', (given) =>
     Effect.gen(function* () {
-        const { run } = yield* open();
-        const { value } = yield* run(Effect.flip(view({ of: 'all', frames: 6, ...given })));
-        assertInstanceOf(value, McpSchema.InvalidParams);
-        assert.include(value.message, 'without a target takes no duration or text');
+        const { call } = yield* open();
+        const { message } = yield* Effect.flip(call('view', { of: 'all', ...given }));
+        assert.strictEqual(message, 'of:"all" without a target takes no duration or text');
     }),
 );
 
 it.effect('shows the whole screen for all without a target, and only the presented windows of a target held', () =>
     Effect.gen(function* () {
-        const { run, list, sources } = yield* capturing({ screen: () => Effect.succeed({ frames: [Result.succeed(frame)] }) });
-        const { value } = yield* run(view({ of: 'all', frames: 6 }));
-        assert.deepStrictEqual([value.captures.map(({ instance: owner }) => owner), yield* Ref.get(sources)], [[undefined], []]);
+        const { list, sources, target: choose, view } = yield* viewing({ client: { screen: () => Effect.succeed({ frames: [Result.succeed(frame)] }) } });
+        const { captures } = yield* view({ of: 'all' });
+        assert.deepStrictEqual([captures.map(({ instance: owner }) => owner), yield* sources], [[undefined], []]);
         yield* list([showing(window, { ...window, number: 8, presented: false }, { ...window, number: 9 })]);
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(view({ of: 'all', frames: 6 }));
-        assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers: [7, 9] }]);
+        yield* choose;
+        yield* view({ of: 'all' });
+        assert.deepStrictEqual(yield* sources, [{ _tag: 'windows', numbers: [7, 9] }]);
     }),
 );
 
@@ -204,66 +193,55 @@ it.effect.each([
     { case: 'panels alone', stack: [panel], numbers: [5, 12] },
 ] as const)('shows as front the frontmost window or prompt past the panels above it, with the open menus, for $case', ({ stack, numbers }) =>
     Effect.gen(function* () {
-        const { run, list, sources } = yield* capturing();
+        const { list, sources, target: choose, view } = yield* viewing();
         yield* list([showing(...stack, { ...window, number: 12, kind: 'menu' })]);
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(view({ of: 'front', frames: 6 }));
-        assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers }]);
+        yield* choose;
+        yield* view({ of: 'front' });
+        assert.deepStrictEqual(yield* sources, [{ _tag: 'windows', numbers }]);
     }),
 );
 
 it.effect.each([
-    { shown: 'windows out of sight', state: shows({ ...window, presented: false, minimized: true }, { ...window, number: 8, presented: false }), values: ['window 7 minimized', 'window 8 not presented'] },
-    { shown: 'a status item alone', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [], statusItems: Result.succeed(1) }), values: ['no window', 'a status item inspect lists'] },
-])('refuses front of a target that has $shown, naming what it has', ({ state, values }) =>
+    { shown: 'windows out of sight', state: shows({ ...window, presented: false, minimized: true }, { ...window, number: 8, presented: false }), refusal: 'Sketchbook not open window 7 minimized, window 8 not presented' },
+    { shown: 'a status item alone', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [], statusItems: Result.succeed(1) }), refusal: 'Sketchbook not open no window, a status item inspect lists' },
+])('refuses front of a target that has $shown, naming what it has', ({ state, refusal }) =>
     Effect.gen(function* () {
-        const { run, list } = yield* open();
+        const { call, list, target: choose } = yield* viewing();
         yield* list([Instance.Watched.make(Struct.assign(instance, { state }))]);
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Effect.flip(view({ of: 'front', frames: 6 })));
-        assertInstanceOf(value, AutomationError);
-        assert.strictEqual(value.reason._tag, 'notOpen');
-        assert.deepStrictEqual(value.values, values);
+        yield* choose;
+        assert.strictEqual((yield* Effect.flip(call('view', { of: 'front' }))).message, refusal);
     }),
 );
 
 it.effect('shows the windows of a document in whatever application has it open, and refuses a document none has', () =>
     Effect.gen(function* () {
-        const { run, list, sources } = yield* capturing();
+        const { call, list, sources, view } = yield* viewing();
         yield* list([showing({ ...window, document: 'file:///synthetic/board.sketch' }, { ...window, number: 8, document: 'file:///synthetic/other.sketch' })]);
-        yield* run(view({ of: 'document', id: 'file:///synthetic/board.sketch', frames: 6 }));
-        assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers: [7] }]);
-        const { value } = yield* run(Effect.flip(view({ of: 'document', id: 'file:///synthetic/none.sketch', frames: 6 })));
-        assertInstanceOf(value, AutomationError);
-        assert.strictEqual(value.reason._tag, 'notOpen');
+        yield* view({ of: 'document', id: 'file:///synthetic/board.sketch' });
+        assert.deepStrictEqual(yield* sources, [{ _tag: 'windows', numbers: [7] }]);
+        assert.strictEqual((yield* Effect.flip(call('view', { of: 'document', id: 'file:///synthetic/none.sketch' }))).message, 'file:///synthetic/none.sketch not open');
     }),
 );
+
+// --- [OBJECTS]
 
 it.effect('refuses an object where no renderer draws it', () =>
     Effect.gen(function* () {
-        const { run } = yield* open();
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Effect.flip(view({ of: 'object', id: 'layer-1', frames: 6 })));
-        assertInstanceOf(value, AutomationToolsError);
-        assert.deepStrictEqual(value.reason, { _tag: 'Unsupported', capability: 'renderer' });
+        const { call, target: choose } = yield* viewing();
+        yield* choose;
+        assert.strictEqual((yield* Effect.flip(call('view', { of: 'object', id: 'layer-1' }))).message, 'Sketchbook object layer-1: unsupported (renderer)');
     }),
 );
 
-it.effect('captures a rectangle of the last image at its place on the screen', () =>
+it.effect('shows the object a renderer draws under its title and scaled size', () =>
     Effect.gen(function* () {
-        const { run, sources } = yield* capturing();
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(sendFrame);
-        yield* run(view({ of: [60, 40, 60, 40], frames: 6 }));
-        assert.deepStrictEqual(yield* Ref.get(sources), [
-            {
-                _tag: 'region',
-                window: window.number,
-                frame: [
-                    [220, 280],
-                    [120, 80],
-                ],
-            },
-        ]);
+        const { call, target: choose } = yield* viewing({ toolkit: { render: ({ name }, id) => Effect.succeed({ image: Uint8Array.of(137, 80, 78, 71), title: `${name} · ${id}` }) }, client: { scale: ({ image }) => Effect.succeed({ png: image.toReversed(), width: 117, height: 43 }) } });
+        yield* choose;
+        const { value, content } = yield* call('view', { of: 'object', id: 'rectangle' });
+        assert.deepStrictEqual(value, { object: { title: 'Sketchbook · rectangle', width: 117, height: 43 } });
+        assert.deepStrictEqual(
+            content.flatMap((block) => (block.type === 'image' ? [[block.data, block.mimeType]] : [])),
+            [[Uint8Array.of(71, 78, 80, 137), 'image/png']],
+        );
     }),
 );

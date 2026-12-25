@@ -1,7 +1,9 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { assertDefined } from '@effect/vitest/utils';
+import { UxpHost } from '@rasm/uxp/host';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Cause, Context, Deferred, Effect, Fiber, Formatter, Layer, Logger, Option, Queue, type Record, Schema } from 'effect';
+import { Cause, Context, Deferred, Effect, Fiber, Formatter, Layer, Logger, Option, Queue, type Record, Schema, Stream, Struct } from 'effect';
 import { vi } from 'vitest';
 import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
@@ -9,7 +11,7 @@ import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
 type Entrypoints = {
     readonly plugin: { readonly create: () => Promise<void> };
-    readonly commands: Record.ReadonlyRecord<string, { readonly run: () => Promise<void>; readonly cancel: () => Promise<void> }>;
+    readonly commands: Record.ReadonlyRecord<string, { readonly run: (...given: readonly unknown[]) => Promise<void>; readonly cancel: () => Promise<void> }>;
     readonly panels: Record.ReadonlyRecord<string, { readonly show: (root: unknown) => Promise<void>; readonly hide: () => Promise<void>; readonly menuItems: readonly unknown[]; readonly invokeMenu: (id: string) => Promise<void> }>;
 };
 
@@ -21,21 +23,23 @@ class Root {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const served = Effect.fnUntraced(function* <E>(services: Layer.Layer<Greeting, E>, options: Parameters<typeof UxpPlugin.serve<Greeting, E, string>>[1]) {
-    const { setup } = yield* fakeUxpRuntime({ plugin: { 'manifest.json': Formatter.formatJson({ id: 'app.rasm.suite', host: { app: 'PS' }, requiredPermissions: {} }) } });
+    const { setup } = yield* fakeUxpRuntime({ plugin: { 'manifest.json': MANIFEST } });
     const [registered, logged] = yield* Effect.all([Deferred.make<Entrypoints>(), Queue.unbounded<string>()]);
     const callbacks = new EventTarget();
+    const page = new EventTarget();
     const themes = new Set<(theme: string) => void>();
     vi.stubGlobal('addEventListener', callbacks.addEventListener.bind(callbacks));
     vi.stubGlobal('removeEventListener', callbacks.removeEventListener.bind(callbacks));
     vi.stubGlobal('HTMLElement', Root);
-    vi.stubGlobal('document', { theme: { getCurrent: () => 'dark', onUpdated: { addListener: (listener: (theme: string) => void) => themes.add(listener), removeListener: (listener: (theme: string) => void) => themes.delete(listener) } } });
+    vi.stubGlobal('document', Object.assign(page, { theme: { getCurrent: () => 'dark', onUpdated: { addListener: (listener: (theme: string) => void) => themes.add(listener), removeListener: (listener: (theme: string) => void) => themes.delete(listener) } } }));
     setup.mockImplementation((entrypoints) => {
         Deferred.doneUnsafe(registered, Schema.decodeUnknownEffect(Schema.declare((held): held is Entrypoints => typeof held === 'object'))(entrypoints).pipe(Effect.orDie));
     });
     yield* UxpPlugin.serve(services, options).pipe(Effect.provide(Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))])), Effect.forkScoped);
-    return { entrypoints: yield* Deferred.await(registered), logged, themes, events: callbacks };
+    return { entrypoints: yield* Deferred.await(registered), logged, themes, events: callbacks, page };
 });
 const greeted = Layer.succeed(Greeting, 'salaam');
+const MANIFEST = Formatter.formatJson({ id: 'app.rasm.suite', host: { app: 'PS' } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -59,6 +63,26 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
             const failure = yield* Effect.flip(Effect.tryPromise({ try: () => entrypoints.commands['fail']?.run() ?? Promise.resolve(), catch: String }));
             assert.include(failure, 'no selection');
             assert.include(yield* Queue.take(logged), 'no selection');
+        }),
+    );
+
+    suite.effect(
+        'hands a command what the host and another plug-in pass to it',
+        Effect.fnUntraced(function* () {
+            const received = yield* Deferred.make<readonly unknown[]>();
+            const { entrypoints } = yield* served(greeted, { commands: { place: (...given) => Effect.asVoid(Deferred.succeed(received, given)) } });
+            const context = { data: ['logo.svg'] };
+            yield* Effect.promise(() => entrypoints.commands['place']?.run(context, 'logo.svg', 2) ?? Promise.resolve());
+            assert.deepStrictEqual(yield* Deferred.await(received), [context, 'logo.svg', 2]);
+        }),
+    );
+
+    suite.effect(
+        'registers its entry points before the main script returns, as a host waits no longer for them',
+        Effect.fnUntraced(function* () {
+            const { setup } = yield* fakeUxpRuntime({ plugin: { 'manifest.json': MANIFEST } });
+            yield* Effect.forkScoped(UxpPlugin.serve(greeted, { commands: { reset: Effect.void } }), { startImmediately: true });
+            assert.lengthOf(setup.mock.calls, 1);
         }),
     );
 
@@ -87,6 +111,32 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
             assert.deepStrictEqual([yield* Queue.take(seen), yield* Queue.take(seen)], ['released', 'acquired']);
             yield* Effect.promise(() => panel.hide());
             assert.strictEqual(yield* Queue.take(seen), 'released');
+        }),
+    );
+
+    suite.effect(
+        'rests the work of a panel the host hides with no call of hide, and starts it again when shown',
+        Effect.fnUntraced(function* () {
+            const seen = yield* Queue.unbounded<string>();
+            const work = Stream.scoped(Stream.fromEffect(Effect.acquireRelease(Queue.offer(seen, 'working'), () => Queue.offer(seen, 'resting')))).pipe(Stream.concat(Stream.never));
+            const { entrypoints, page } = yield* served(greeted, {
+                panels: {
+                    layers: () =>
+                        UxpPlugin.visible.pipe(
+                            Stream.switchMap((shown) => (shown ? work : Stream.empty)),
+                            Stream.runDrain,
+                        ),
+                },
+            });
+            const send = (commandId: string) => {
+                page.dispatchEvent(Object.assign(new Event('uxpcommand'), { commandId }));
+            };
+            yield* Effect.promise(() => entrypoints.panels['layers']?.show(new Root()) ?? Promise.resolve());
+            assert.strictEqual(yield* Queue.take(seen), 'working');
+            ['uxpshowpanel', 'selectAll', 'uxphidepanel'].forEach(send);
+            assert.strictEqual(yield* Queue.take(seen), 'resting');
+            send('uxpshowpanel');
+            assert.deepStrictEqual([yield* Queue.take(seen), yield* Queue.poll(seen)], ['working', Option.none()]);
         }),
     );
 
@@ -152,13 +202,65 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
         }),
     );
 
-    suite.effect(
-        'logs a promise a plug-in left rejected, which the host reports as an event alone',
-        Effect.fnUntraced(function* () {
+    suite.effect.each([
+        { left: 'a promise rejected', event: Object.assign(new Event('unhandledrejection'), { reason: new Error('late') }) },
+        { left: 'an exception uncaught', event: Object.assign(new Event('error'), { error: new Error('late') }) },
+    ])(
+        'logs $left by a plug-in, which the host reports as an event alone',
+        Effect.fnUntraced(function* ({ event }) {
             const { entrypoints, events, logged } = yield* served(greeted, {});
             yield* Effect.promise(() => entrypoints.plugin.create());
-            events.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: new Error('late') }));
+            events.dispatchEvent(event);
             assert.include(yield* Queue.take(logged), 'late');
+        }),
+    );
+
+    suite.effect(
+        'lists the plug-ins of the host, shows a panel of one and runs its command with arguments, and refuses what the host turns down',
+        Effect.fnUntraced(function* () {
+            const called = vi.fn<(...given: readonly unknown[]) => void>();
+            class Installed {
+                readonly name = 'Responder';
+                readonly version = '1.2.0';
+                readonly manifest = {};
+                readonly id: string;
+                readonly enabled: boolean;
+                constructor(id: string, enabled: boolean) {
+                    this.id = id;
+                    this.enabled = enabled;
+                }
+                showPanel(panel: string) {
+                    called(this.id, panel);
+                    return Promise.resolve(panel === 'tones' ? undefined : `no panel ${panel}`);
+                }
+                invokeCommand(command: string, ...given: readonly unknown[]) {
+                    called(this.id, command, ...given);
+                    return command === 'place' ? Promise.resolve() : Promise.reject(new Error(`no command ${command}`));
+                }
+            }
+            yield* fakeUxpRuntime({ members: { pluginManager: { plugins: new Set([new Installed('com.other.tones', true), new Installed('com.other.idle', false)]) } } });
+            const plugins = yield* UxpPlugin.installed.pipe(Effect.provide(UxpHost.layer));
+            assert.deepStrictEqual(plugins.map(Struct.pick(['id', 'name', 'version', 'enabled'])), [
+                { id: 'com.other.tones', name: 'Responder', version: '1.2.0', enabled: true },
+                { id: 'com.other.idle', name: 'Responder', version: '1.2.0', enabled: false },
+            ]);
+            const [tones] = plugins;
+            assertDefined(tones);
+            yield* Effect.all([tones.showPanel('tones'), tones.invokeCommand('place', 'logo.svg', 2)]);
+            const refused = yield* Effect.all([Effect.flip(tones.showPanel('absent')), Effect.flip(tones.invokeCommand('absent'))]);
+            assert.deepStrictEqual(
+                refused.map(({ reason, subject, cause }) => [reason._tag, subject, Formatter.format(cause).includes('absent')]),
+                [
+                    ['Refused', 'absent of com.other.tones', true],
+                    ['Refused', 'absent of com.other.tones', true],
+                ],
+            );
+            assert.deepStrictEqual(called.mock.calls, [
+                ['com.other.tones', 'tones'],
+                ['com.other.tones', 'place', 'logo.svg', 2],
+                ['com.other.tones', 'absent'],
+                ['com.other.tones', 'absent'],
+            ]);
         }),
     );
 

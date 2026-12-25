@@ -86,6 +86,15 @@ it.for([
     expect(tree.read(MANIFEST, 'utf-8')).toBe(BOUNDED);
 });
 
+it('refuses a bounded dependency at a version SemVer cannot state, naming it, and still lists it for a release beside them', async () => {
+    const { tree, actions } = await versioned(BOUNDED);
+    tree.write(posix.join(GRAPH.nodes.dependency.data.root, 'pyproject.toml'), '[project]\nname = "dependency"\nversion = "2.0.dev1"\n');
+    const edges = { ...GRAPH, dependencies: { 'my-lib': [{ source: 'my-lib', target: 'dependency', type: 'static' }] } };
+
+    await expect(actions.readCurrentVersionOfDependency(tree, edges, 'dependency')).rejects.toMatchObject({ reason: { _tag: 'Unsupported', actual: '2.0.dev1' } });
+    await expect(actions.readDependencies(tree, edges)).resolves.toStrictEqual(edges.dependencies['my-lib']);
+});
+
 test('reads as dependencies the members uv export lists, and none project.json alone declares', async ({ workspace, lock, member }) => {
     lock({
         'pyproject.toml': { tool: { uv: { workspace: { members: ['packages/*'] } } } },

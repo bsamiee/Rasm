@@ -12,22 +12,53 @@ const numbered = (cause: unknown): never => {
     throw Predicate.hasProperty(cause, 'errno') ? { code: cause.errno } : cause;
 };
 
-const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {} }: { readonly plugin?: Record.ReadonlyRecord<string, string>; readonly modules?: Record.ReadonlyRecord<string, unknown> } = {}) {
+const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {}, members = {} }: { readonly plugin?: Record.ReadonlyRecord<string, string>; readonly modules?: Record.ReadonlyRecord<string, unknown>; readonly members?: Record.ReadonlyRecord<string, unknown> } = {}) {
     const folder = yield* temporaryFolder({ 'temp/.keep': '', ...Record.mapKeys(plugin, (name) => `plugin/${name}`) });
     const at = (path: string) => path.replace(/^plugin-temp:/v, `${folder}/temp`).replace(/^plugin:/v, `${folder}/plugin`);
     const secrets = new Map<string, Uint8Array>();
     const fs = {
-        copyFile: (from: string, to: string, flags?: number) => files.copyFile(at(from), at(to), flags).then(() => 0).catch(numbered),
+        copyFile: (from: string, to: string, flags?: number) =>
+            files
+                .copyFile(at(from), at(to), flags)
+                .then(() => 0)
+                .catch(numbered),
         lstat: (path: string) => files.lstat(at(path)).catch(numbered),
-        mkdir: (path: string, options?: { readonly recursive?: boolean }) => files.mkdir(at(path), options).then(() => 0).catch(numbered),
-        readFile: (path: string) => files.readFile(at(path)).then((bytes) => new Uint8Array(bytes).buffer).catch(numbered),
+        mkdir: (path: string, options?: { readonly recursive?: boolean }) =>
+            files
+                .mkdir(at(path), options)
+                .then(() => 0)
+                .catch(numbered),
+        readFile: (path: string) =>
+            files
+                .readFile(at(path))
+                .then((bytes) => new Uint8Array(bytes).buffer)
+                .catch(numbered),
         readdir: (path: string) => files.readdir(at(path)).catch(numbered),
-        rename: (from: string, to: string) => files.rename(at(from), at(to)).then(() => 0).catch(numbered),
-        rmdir: (path: string) => files.rmdir(at(path)).then(() => 0).catch(numbered),
-        unlink: (path: string) => files.unlink(at(path)).then(() => 0).catch(numbered),
-        writeFile: (path: string, data: Uint8Array, options?: { readonly flag?: string }) => files.writeFile(at(path), data, options).then(() => data.length).catch(numbered),
+        rename: (from: string, to: string) =>
+            files
+                .rename(at(from), at(to))
+                .then(() => 0)
+                .catch(numbered),
+        rmdir: (path: string) =>
+            files
+                .rmdir(at(path))
+                .then(() => 0)
+                .catch(numbered),
+        unlink: (path: string) =>
+            files
+                .unlink(at(path))
+                .then(() => 0)
+                .catch(numbered),
+        writeFile: (path: string, data: Uint8Array, options?: { readonly flag?: string }) =>
+            files
+                .writeFile(at(path), data, options)
+                .then(() => data.length)
+                .catch(numbered),
         open: (path: string, flag: string, mode?: number) => promisify(open)(at(path), flag, mode).catch(numbered),
-        close: (descriptor: number) => promisify(close)(descriptor).then(() => 0).catch(numbered),
+        close: (descriptor: number) =>
+            promisify(close)(descriptor)
+                .then(() => 0)
+                .catch(numbered),
         read: (descriptor: number, buffer: ArrayBuffer, offset: number, length: number, position: number) => promisify(read)(descriptor, new Uint8Array(buffer), offset, length, position).catch(numbered),
         write: (descriptor: number, buffer: ArrayBuffer, offset: number, length: number, position: number) => promisify(write)(descriptor, new Uint8Array(buffer), offset, length, position < 0 ? null : position).catch(numbered),
     };
@@ -35,6 +66,7 @@ const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {} 
     const uxp = {
         host: { applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app' },
         entrypoints: { setup },
+        ...members,
         storage: {
             localFileSystem: { getTemporaryFolder: () => Promise.resolve({ createFile: (name: string) => files.writeFile(`${folder}/temp/${name}`, '').then(() => ({ name, nativePath: `${folder}/temp/${name}` })) }) },
             secureStorage: {

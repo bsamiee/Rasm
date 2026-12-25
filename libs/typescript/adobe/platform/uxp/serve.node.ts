@@ -1,5 +1,5 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Deferred, Effect, FiberMap, FileSystem, Function, HashMap, Latch, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Deferred, Effect, FiberMap, FileSystem, Function, HashMap, Latch, type LogLevel, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
 import { UxpManifest } from '#/manifest';
@@ -8,6 +8,11 @@ import { UxpPackage } from '#/package.node';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/cli', prefs: ['Adobe UXP Developer Tool', 'app_prefs.json'] } as const;
+const LEVELS = new Map<string, LogLevel.Severity>([
+    ['error', 'Error'],
+    ['warn', 'Warn'],
+    ['verbose', 'Debug'],
+]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +25,7 @@ const Frame = Schema.fromJsonString(
         Schema.Struct({ command: Schema.Literal('didRemoveRuntimeClient'), id: Schema.Int, app: App }),
         Schema.Struct({ command: Schema.Literal('didCompleteConnection') }),
         Schema.Struct({ command: Schema.Literal('didPluginUnloaded'), plugin: Schema.Struct({ pluginId: Schema.String, hostPlugInSessionId: Schema.String, appInfo: App }) }),
-        Schema.Struct({ command: Schema.Literal('hostAppLog'), details: Schema.Struct({ message: Schema.String, appInfo: App }) }),
+        Schema.Struct({ command: Schema.Literal('hostAppLog'), details: Schema.Struct({ level: Schema.optionalKey(Schema.String), message: Schema.String, appInfo: App }) }),
         Reply,
     ]).pipe(Schema.toTaggedUnion('command')),
 );
@@ -75,11 +80,6 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
         const reply = yield* Ref.update(pending, HashMap.set(requestId, { client, answer })).pipe(Effect.andThen(sendPluginAction(client, message)(requestId)), Effect.andThen(Deferred.await(answer)), Effect.ensuring(Ref.update(pending, HashMap.remove(requestId))));
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: ObjectModelError.refused(`Plugin/${message.action}`) });
     });
-    const attach = (client: number, app: typeof App.Type, message: Parameters<typeof sendPluginAction>[1]) =>
-        request(client, message).pipe(
-            Effect.flatMap(decodeLoadReply),
-            Effect.tap(({ pluginSessionId }) => Ref.update(sessions, HashMap.set(client, { app, id: pluginSessionId }))),
-        );
     const handleFrame = Frame.to.match({
         reply: Effect.fnUntraced(function* (frame) {
             const waiting = HashMap.get(yield* Ref.get(pending), frame.requestId);
@@ -89,13 +89,14 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
         didAddRuntimeClient: ({ id, app }) =>
             Effect.gen(function* () {
                 yield* ready.await;
-                const { pluginSessionId } = yield* attach(id, app, { action: 'load', params: { provider: { type: 'disk', path: folder } }, breakOnStart: false });
+                const { pluginSessionId } = yield* Effect.flatMap(request(id, { action: 'load', params: { provider: { type: 'disk', path: folder } }, breakOnStart: false }), decodeLoadReply);
+                yield* Ref.update(sessions, HashMap.set(id, { app, id: pluginSessionId }));
                 const { wsdebugUrl } = yield* Effect.flatMap(request(id, { action: 'debug', pluginSessionId }), decodeDebugReply);
                 yield* Effect.logInfo(`${manifest.id} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
             }).pipe(Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to load in ${app.appName}` }), FiberMap.run(loaders, id), forHost(app)),
         didRemoveRuntimeClient: ({ id, app }) => fail(({ client }) => client === id, ObjectModelError.unavailable(app.appName)()).pipe(Effect.andThen(FiberMap.remove(loaders, id)), Effect.andThen(Ref.update(sessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), forHost(app)),
         didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => (pluginId === manifest.id ? sessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`))) : Effect.void),
-        hostAppLog: ({ details }) => Effect.logInfo(details.message).pipe(forHost(details.appInfo)),
+        hostAppLog: ({ details: { level = '', message, appInfo } }) => Effect.logWithLevel(LEVELS.get(level) ?? 'Info')(message).pipe(forHost(appInfo)),
     });
     const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);
     yield* Effect.addFinalizer(() => closed.pipe(Effect.andThen(current), Effect.flatMap(Effect.forEach(([client, { id }]) => nextRequestId.pipe(Effect.flatMap(sendPluginAction(client, { action: 'unload', pluginSessionId: id })), Effect.ignore), { concurrency: 'unbounded', discard: true }))));
@@ -114,9 +115,10 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
     );
     const reloadOnManifest = fs.watch(folder).pipe(
         Stream.filter((event) => event._tag !== 'Remove' && path.basename(event.path) === UxpManifest.file),
+        Stream.debounce('100 millis'),
         Stream.mapEffect(() => current),
         Stream.runForEach(
-            Effect.forEach(([client, { app, id }]) => attach(client, app, { action: 'reload', pluginSessionId: id }).pipe(Effect.andThen(Effect.logInfo(`${manifest.id} reloaded in ${app.appName}`)), Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to reload in ${app.appName}` })), {
+            Effect.forEach(([client, { app, id }]) => request(client, { action: 'reload', pluginSessionId: id }).pipe(Effect.andThen(Effect.logInfo(`${manifest.id} reloaded in ${app.appName}`)), Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to reload in ${app.appName}` })), {
                 concurrency: 'unbounded',
                 discard: true,
             }),

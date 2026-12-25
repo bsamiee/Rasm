@@ -16,14 +16,13 @@ import { Array, Chunk, Data, Effect, Equal, Function, HashMap, HashSet, Match, O
 import type { Tool } from 'effect/ai';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
-import { Integration } from '#/integration';
 import { ShownImages } from '#/shown-images';
 import { Target } from '#/target';
-import { Tools } from '#/tools';
+import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Given = Tool.Parameters<typeof Tools.act>;
+type Given = Tool.Parameters<(typeof AutomationTools)['tools']['act']>;
 type Step = typeof Action.Step.Type;
 type Node = ReturnType<InterfaceOutline['recall']>[number];
 type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: Required<Pick<typeof Action.Step.cases.pointer.Type, 'button'>>; Wheel: object }>;
@@ -41,7 +40,6 @@ interface Pending {
 interface Run extends Pick<Given, 'through' | 'observe' | 'into'>, Required<Pick<Given, 'record'>> {
     readonly target: ApplicationInterface;
     readonly longestSide: typeof Capture.LongestSide.Type;
-    readonly source: ReturnType<(typeof Integration)['Service']['source']>;
 }
 
 const Contact = Data.taggedEnum<Contact>();
@@ -80,7 +78,7 @@ const resolveTarget = Effect.fnUntraced(function* (target: ApplicationInterface,
     });
 });
 
-const resolvePointer = Effect.fnUntraced(function* ({ target, source, through }: Run, state: Instance['state'], index: number, { in: within, space, _tag, ...pointing }: Extract<Pending['step'], { readonly _tag: 'pointer' }>) {
+const resolvePointer = Effect.fnUntraced(function* ({ target, through }: Run, state: Instance['state'], index: number, { in: within, space, _tag, ...pointing }: Extract<Pending['step'], { readonly _tag: 'pointer' }>) {
     const toScreenPoint = yield* Effect.cached(target.screenPointOf({ state, within, space }));
     const aim = Match.type<typeof pointing.pointer>().pipe(
         Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(resolveTarget(target, index, at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
@@ -99,7 +97,7 @@ const resolvePointer = Effect.fnUntraced(function* ({ target, source, through }:
     const { at } = first;
     const path = rest.map(Struct.get('at'));
     const isDrawable = pointing.from === undefined && through === undefined && path.every(isSample);
-    const isCanvas = !isReference(at) && (isDrawable || Predicate.isNumber(at)) && Option.isSome(yield* source);
+    const isCanvas = !isReference(at) && (isDrawable || Predicate.isNumber(at)) && Option.isSome(yield* target.source);
     const canvas = isCanvas ? (yield* target.held()).region(at, first.windows) : Option.none();
     const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: Struct.get('center') }) : at;
     const operation = Option.flatMap(isDrawable ? canvas : Option.none(), ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...pointing, pointer, path } }, isDrawn));
@@ -166,9 +164,9 @@ const resolveBatch = Effect.fnUntraced(function* (run: Run, state: Instance['sta
 
 // --- [SENDING]
 
-const draw = Effect.fnUntraced(function* ({ source, target }: Run, operation: typeof InterfaceDescription.Operation.Type) {
-    const linked = yield* source;
-    const missing = operation._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name);
+const draw = Effect.fnUntraced(function* ({ target }: Run, operation: typeof InterfaceDescription.Operation.Type) {
+    const linked = yield* target.source;
+    const missing = operation._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.application.name);
     const route = yield* Option.match(linked, { onNone: () => missing, onSome: ({ operate }) => Effect.asSome(operate(operation)) });
     return Option.map(route, (taken) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(taken) && { route: taken }) }));
 });
@@ -184,7 +182,7 @@ const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], en
     const windows = Option.orElse(pointed, () => Option.map(Instance.frontWindow(state), ({ number }) => Array.of(number)));
     const source = Option.firstSomeOf([Option.map(windows, (numbers) => Source.cases.windows.make({ numbers })), Option.map(refOf(step), (ref) => Source.cases.element.make({ ref }))]);
     const movie = UndefinedOr.map(into, (url) => ShownImages.movie(url, index));
-    const record = Option.map(isRecorded ? source : Option.none(), (from) => ({ source: from, longestSide: Option.some(longestSide), keyFrameLimit: Tools.frames, ...(movie !== undefined && { movie }) }));
+    const record = Option.map(isRecorded ? source : Option.none(), (from) => ({ source: from, longestSide: Option.some(longestSide), keyFrameLimit: AutomationTools.pages.keyFrames, ...(movie !== undefined && { movie }) }));
     const request = AutomationClient.use((client) => client.act({ instance: target.live.instance, steps: Array.map(entries, Struct.get('step')), ...Struct.pick(run, ['through', 'observe']), ...Option.match(record, { onNone: () => ({}), onSome: (stated) => ({ record: stated }) }) }));
     const acted = yield* Option.isNone(drawn) ? Effect.asSome(request) : Effect.succeedNone;
     const recorded = Option.all({ source, frames: Option.flatMapNullishOr(acted, Struct.get('frames')), after: Option.map(acted, Struct.get('state')) });
@@ -245,10 +243,11 @@ const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state
 });
 
 const act = Effect.fnUntraced(function* ({ steps, record, ...given }: Given) {
-    const target = yield* Target.current;
-    const { live, row } = target;
-    const [client, maps, { awaitRunning }, seen, longestSide, integration] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), ShownImages.LongestSide, Integration]);
-    const run: Run = { ...given, target, longestSide, record: record ?? given.into !== undefined, source: yield* Effect.cached(integration.source(row)) };
+    const { current, condition } = yield* Target;
+    const target = yield* current;
+    const { live } = target;
+    const [client, maps, { awaitRunning }, seen, longestSide] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), ShownImages.LongestSide]);
+    const run: Run = { ...given, target, longestSide, record: record ?? given.into !== undefined };
     yield* client.changes.pipe(
         Stream.filter(({ instance }) => instance === live.instance),
         Stream.runForEach((event) => Ref.update(seen, Chunk.append(event))),
@@ -294,11 +293,11 @@ const act = Effect.fnUntraced(function* ({ steps, record, ...given }: Given) {
         released: replies.flatMap(Struct.get('released')),
         movies: taken.flatMap(Struct.get('movies')),
         events: observed.map(Struct.get('change')),
-        ...(yield* Target.condition(
+        ...(yield* condition(
             [live.instance],
             ran.some(({ outcome }) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: isUnanswered })),
         )),
-    } satisfies Tool.Success<typeof Tools.act>;
+    } satisfies Tool.Success<(typeof AutomationTools)['tools']['act']>;
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

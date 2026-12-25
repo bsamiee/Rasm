@@ -1,6 +1,5 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { redactHeaders } from '@rasm/http/message/redact-headers';
-import { Egress } from '@rasm/http/policy/egress';
+import { EgressPolicy } from '@rasm/http/policy/egress';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Number, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
@@ -80,7 +79,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 Provider.match(provider, {
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
                         const [{ Jwks, Jwt }, signature] = yield* Effect.all([Effect.promise(() => import('effect/jose')), Signature.Signature]);
-                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provide(Egress.layer({ hosts: [teamDomain.hostname] })));
+                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provide(EgressPolicy.layer({ hosts: [teamDomain.hostname] })));
                         const verified = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
                             const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
@@ -94,7 +93,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 }).pipe(
                     Effect.map(({ user: provided, logout, redactedHeaders }) => ({
                         user: resolveUser(provided),
-                        routes: Layer.mergeAll(HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(withNoStore, Effect.succeed, signOut)]), redactHeaders(redactedHeaders)),
+                        routes: Layer.mergeAll(
+                            HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(withNoStore, Effect.succeed, signOut)]),
+                            Layer.effect(Headers.CurrentRedactedNames, Headers.CurrentRedactedNames.useSync(Array.union(redactedHeaders))),
+                        ),
                     })),
                 ),
         });

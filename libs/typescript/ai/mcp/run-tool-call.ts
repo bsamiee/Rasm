@@ -1,4 +1,4 @@
-import { Array, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Match, Number, Option, RcMap, Record, Redacted, Ref, Result, Schema, Stream, Struct, SubscriptionRef, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Context, Deferred, Effect, Exit, Fiber, FiberSet, Formatter, Match, Number, Option, RcMap, Record, Redacted, Ref, Result, Schema, Stream, Struct, SubscriptionRef, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Jwt } from 'effect/jose';
 import { Handle } from '#/handle';
@@ -148,7 +148,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
 
         const keepAlive = pace.pipe(
             SubscriptionRef.changes,
-            Stream.debounce(Duration.minutes(1)),
+            Stream.debounce(server.reportWithin),
             Stream.runForEach(() => SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })))),
             Effect.andThen(Effect.never),
         );

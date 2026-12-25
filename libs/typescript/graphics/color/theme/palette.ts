@@ -4,7 +4,7 @@ import type { ColorScheme } from '#/theme/scheme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DEGREES = new Intl.NumberFormat(undefined, { style: 'unit', unit: 'degree', unitDisplay: 'narrow', signDisplay: 'exceptZero' });
+const DEGREES = new Intl.NumberFormat('en', { style: 'unit', unit: 'degree', unitDisplay: 'narrow', signDisplay: 'exceptZero' });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

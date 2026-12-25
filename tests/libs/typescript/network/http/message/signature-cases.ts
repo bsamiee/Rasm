@@ -1,8 +1,8 @@
 import { assert, layer } from '@effect/vitest';
 import { HttpError } from '@rasm/http/errors';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Duration, Effect, flow, Layer, Number, Redacted, Ref, Schema } from 'effect';
-import { type Digest, Mac, type Signature } from 'effect/crypto';
+import { Duration, Effect, flow, Layer, Number, type Record, Redacted, Ref, Schema } from 'effect';
+import { Digest, Mac, type Signature } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
@@ -108,7 +108,7 @@ const refusal = <A, E, R>(verified: Effect.Effect<A, E | HttpError, R>) => Effec
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest>) => {
+const signatureCases = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest>) => {
     layer(crypto, { buildPerTest: true })((it) => {
         it.effect.each(REQUEST_SIGNATURES)(
             'verifies the $source request signature',
@@ -159,7 +159,7 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         );
 
         it.effect.each([
-            { body: 'a JSON body', algorithm: 'sha-256', request: RFC_REQUEST, digest: 'sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:' },
+            { body: 'a JSON body', algorithm: 'sha-256', request: HttpClientRequest.removeHeader(RFC_REQUEST, 'content-digest'), digest: 'sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:' },
             { body: 'a JSON body', algorithm: 'sha-512', request: RFC_REQUEST, digest: RFC_REQUEST.headers['content-digest'] },
             { body: 'no body', algorithm: 'sha-256', request: HttpClientRequest.get('https://example.com/foo'), digest: 'sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:' },
         ] as const)(
@@ -245,36 +245,96 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         );
 
         it.effect(
-            'checks no further signature once one verifies',
+            'hashes a body once and checks one signature on each side, whatever the message holds beside it',
             Effect.fnUntraced(function* () {
-                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256' });
-                const checks = yield* Ref.make(0);
-                const { sign } = yield* scheme.loadSigner([SHARED_SECRET, SHARED_SECRET, SHARED_SECRET]);
-                const { verify } = yield* scheme.loadVerifier([SHARED_SECRET]).pipe(Effect.updateService(Mac.Mac, (mac) => ({ ...mac, verify: (key, signature, data) => Effect.andThen(Ref.update(checks, Number.increment), mac.verify(key, signature, data)) })));
-                yield* verify(HttpServerRequest.fromClientRequest(yield* sign(RFC_REQUEST)));
-                assert.strictEqual(yield* Ref.get(checks), 1);
+                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', components: ['@method', 'date', 'host', 'content-type', 'content-length'] });
+                const [checks, digests] = yield* Effect.all([Ref.make(0), Ref.make(0)]);
+                const counted = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                    effect.pipe(
+                        Effect.updateService(Mac.Mac, (mac) => ({ ...mac, verify: (key, signature, data) => Effect.andThen(Ref.update(checks, Number.increment), mac.verify(key, signature, data)) })),
+                        Effect.updateService(Digest.Digest, ({ digest, digestHex }) => ({ digestHex, digest: (algorithm, data) => Effect.andThen(Ref.update(digests, Number.increment), digest(algorithm, data)) })),
+                    );
+                const { sign } = yield* counted(scheme.loadSigner([SHARED_SECRET, SHARED_SECRET, SHARED_SECRET]));
+                const signed = HttpServerRequest.fromClientRequest(yield* sign(RFC_REQUEST));
+                assert.strictEqual(yield* Ref.getAndSet(digests, 0), 1);
+                const { verify } = yield* counted(scheme.loadVerifier([SHARED_SECRET]));
+                yield* verify(signed);
+                assert.deepStrictEqual([yield* Ref.get(checks), yield* Ref.get(digests)], [1, 1]);
             }),
         );
 
         it.effect(
-            'lets a request through layerRouter that layerClient signed, and answers the same request unsigned with 401',
+            'keeps each signature a message already holds, so that parties sign in turn and one replaces its own',
             Effect.fnUntraced(function* () {
-                const policy = { algorithm: 'hmac-sha256', keys: [SHARED_SECRET] } as const;
-                const routes = Layer.merge(MessageSignature.layerRouter(policy), HttpRouter.add('POST', '/foo', HttpServerResponse.empty()));
+                const application = MessageSignature.make({ algorithm: 'ed25519', label: 'app', contentDigest: 'sha-512' });
+                const proxy = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'proxy', components: ['@request-target', { name: 'signature', parameters: { key: 'app' } }], contentDigest: 'sha-512' });
+                const [first, second] = yield* Effect.all([application.loadSigner([{ keyid: 'app', key: ED25519_PRIVATE_PEM }]), proxy.loadSigner([SHARED_SECRET])]);
+                const digests = `sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:,${RFC_REQUEST.headers['content-digest']}`;
+                const signed = yield* RFC_REQUEST.pipe(HttpClientRequest.setHeader('content-digest', digests), first.sign, Effect.flatMap(second.sign));
+                yield* TestClock.adjust('10 seconds');
+                const received = HttpServerRequest.fromClientRequest(yield* second.sign(signed));
+                const verified = yield* Effect.all([Effect.flatMap(application.loadVerifier([{ keyid: 'app', key: ED25519_PUBLIC_PEM }]), ({ verify }) => verify(received)), Effect.flatMap(proxy.loadVerifier([SHARED_SECRET]), ({ verify }) => verify(received))]);
+                assert.deepStrictEqual(
+                    verified.map(({ label, parameters: { created } }) => [label, created]),
+                    [
+                        ['app', 0],
+                        ['proxy', 10],
+                    ],
+                );
+            }),
+        );
+
+        it.effect(
+            'signs the address of a request without the fragment and credentials no server receives',
+            Effect.fnUntraced(function* () {
+                const [{ sign }, { verify }] = yield* Effect.all([HMAC.loadSigner([SHARED_SECRET]), HMAC.loadVerifier([SHARED_SECRET])]);
+                const signed = yield* sign(HttpClientRequest.setUrl(RFC_REQUEST, 'https://user:pass@example.com/foo?param=Value&Pet=dog#part'));
+                yield* verify(HttpServerRequest.fromWeb(new Request('https://example.com/foo?param=Value&Pet=dog', { method: 'POST', headers: { ...signed.headers }, body: BODY })));
+            }),
+        );
+
+        it.effect(
+            'layerMiddleware tells a handler who signed, answers a request sent again with 401 before its body is read, and tells an unsigned one what to sign',
+            Effect.fnUntraced(function* () {
+                const policy = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'app', tag: 'v1' });
+                const accepted = yield* Ref.make<ReadonlySet<string>>(new Set());
+                const accept = ({ parameters: { nonce = '' } }: { readonly parameters: { readonly nonce?: string } }) =>
+                    Effect.filterOrFail(
+                        Ref.modify(accepted, (nonces) => [!nonces.has(nonce), new Set([...nonces, nonce])]),
+                        (isFresh) => isFresh,
+                        () => HttpError.of({ _tag: 'Mismatch' }, 'nonce'),
+                    );
+                const routes = HttpRouter.add(
+                    'POST',
+                    '/foo',
+                    Effect.map(MessageSignature.verified, ({ parameters: { keyid = '' } }) => HttpServerResponse.text(keyid)),
+                ).pipe(Layer.provide(MessageSignature.layerMiddleware({ ...policy, keys: [SHARED_SECRET], accept })));
                 const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, crypto), { disableLogger: true });
                 yield* Effect.addFinalizer(() => Effect.promise(dispose));
-                const unsigned = Layer.provide(
-                    FetchHttpClient.layer,
-                    Layer.succeed(FetchHttpClient.Fetch, (input, init) => handler(new Request(input, init))),
-                );
-                const statuses = yield* Effect.forEach([Layer.provide(MessageSignature.layerClient(policy), unsigned), unsigned], (client) =>
-                    HttpClient.execute(RFC_REQUEST).pipe(
-                        Effect.map(({ status }) => status),
-                        Effect.provide(client),
-                        TestClock.withLive,
-                    ),
-                );
-                assert.deepStrictEqual(statuses, [204, 401]);
+                const { sign } = yield* policy.loadSigner([SHARED_SECRET]);
+                const send = Effect.fnUntraced(function* (headers: Record.ReadonlyRecord<string, string>) {
+                    const request = new Request('https://example.com/foo', { method: 'POST', headers, body: BODY });
+                    const response = yield* Effect.promise(() => handler(request));
+                    return { status: response.status, wanted: response.headers.get('accept-signature'), text: yield* Effect.promise(() => response.text()), bodyRead: request.bodyUsed };
+                });
+                const { headers } = yield* TestClock.withLive(sign(HttpClientRequest.setUrl(RFC_REQUEST, 'https://example.com/foo'), { nonce: 'n-1' }));
+                const [first, again, unsigned] = yield* Effect.forEach([headers, headers, {}], send);
+                assert.deepStrictEqual([first?.status, first?.text, first?.bodyRead, first?.wanted], [200, 'hm-1', true, null]);
+                assert.deepStrictEqual([again?.status, again?.bodyRead], [401, false]);
+                assert.deepStrictEqual([unsigned?.status, unsigned?.wanted], [401, 'app=("@method" "@target-uri" "content-digest");created;alg="hmac-sha256";tag="v1"']);
+            }),
+        );
+
+        it.effect(
+            'lets a request through layerMiddleware that layerClient signed',
+            Effect.fnUntraced(function* () {
+                const policy = { algorithm: 'hmac-sha256', keys: [SHARED_SECRET] } as const;
+                const routes = Layer.provideMerge(HttpRouter.add('POST', '/foo', HttpServerResponse.empty()), MessageSignature.layerMiddleware(policy));
+                const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, crypto), { disableLogger: true });
+                yield* Effect.addFinalizer(() => Effect.promise(dispose));
+                const client = MessageSignature.layerClient(policy).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => handler(new Request(input, init)))));
+                const { status } = yield* HttpClient.execute(RFC_REQUEST).pipe(Effect.provide(client), TestClock.withLive);
+                assert.strictEqual(status, 204);
             }),
         );
 
@@ -290,14 +350,14 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         );
 
         it.effect.each([
-            { condition: 'its own public key', algorithm: 'ed25519', key: ED25519_PUBLIC_PEM },
-            { condition: 'a P-256 public key', algorithm: 'ed25519', key: ECC_P256_PUBLIC_PEM },
-            { condition: 'text without a PEM block', algorithm: 'ed25519', key: Redacted.make('JrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=') },
-            { condition: 'an Ed25519 private key', algorithm: 'hmac-sha256', key: ED25519_PRIVATE_JWK },
-        ] as const)(
-            'loadSigner refuses $condition for $algorithm',
-            Effect.fnUntraced(function* ({ algorithm, key }) {
-                const refused = yield* Effect.flip(MessageSignature.make({ algorithm }).loadSigner([key]));
+            { condition: 'a signer with its own public key', loading: Effect.asVoid(ED25519.loadSigner([ED25519_PUBLIC_PEM])) },
+            { condition: 'an ed25519 verifier with a P-256 public key', loading: Effect.asVoid(ED25519.loadVerifier([ECC_P256_PUBLIC_PEM])) },
+            { condition: 'an ed25519 verifier with text without a PEM block', loading: Effect.asVoid(ED25519.loadVerifier([Redacted.make('JrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=')])) },
+            { condition: 'an hmac-sha256 verifier with an Ed25519 private key', loading: Effect.asVoid(HMAC.loadVerifier([ED25519_PRIVATE_JWK])) },
+        ])(
+            'refuses to load $condition',
+            Effect.fnUntraced(function* ({ loading }) {
+                const refused = yield* Effect.flip(loading);
                 assert.strictEqual(refused.reason._tag, 'InvalidKey');
             }),
         );
@@ -306,4 +366,4 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { messageSignatures };
+export { signatureCases };

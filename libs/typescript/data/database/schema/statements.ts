@@ -1,6 +1,7 @@
 import { Array, Effect, Formatter, Option, Predicate, type Record, Result, Stream, String, Struct } from 'effect';
 import { type SqlClient, type SqlConnection, Statement } from 'effect/sql';
 import { Database } from '#/database';
+import type { Column } from '#/schema/column';
 import type { TableDefinition } from '#/schema/table-definition';
 import { SqlDialect } from '#/sql-dialect';
 
@@ -41,25 +42,32 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
     const among = (body: string) => sql`(${keys()}) IN (SELECT ${offered} FROM ${rows.rowSource(body)})`;
     const find = (body: string) => sql`SELECT ${projection()} FROM ${table} WHERE ${among(body)} ORDER BY ${keys(prefix)}`;
     const context = { sql, name, table, prefix, aliases, keys, projection, returnedKey: sql.csv(keyed.map((column) => rows.read(column, unscoped))), onConflict: (action: string | Statement.Fragment) => sql.join(' ', false)([sql`ON CONFLICT (${keys()})`, action]), insertInto, find };
+    const ranked = (column: Column, operand: Statement.Fragment) => rows.ranked?.(column, operand) ?? operand;
     const matching = (rules: Rules) =>
         sql.and(
             columns.flatMap((column) => {
                 const subject = sql`${prefix}${sql(column.name)}`;
-                const bound = (scalar: Scalar) => rows.element(column, sql`${`${scalar}`}`);
+                const bound = (scalar: Scalar) => ranked(column, rows.element(column, sql`${`${scalar}`}`));
                 const member = (body: string) => {
                     const source = rows.valueSource(body);
                     return sql.or([sql`${subject} IN (SELECT ${rows.element(column, sql.literal('e.value'))} FROM ${source})`, ...(column.nullable ? [sql`(${subject} IS NULL AND EXISTS (SELECT 1 FROM ${source} WHERE e.value IS NULL))`] : [])]);
                 };
                 const compared = ({ not, between, ...range }: Comparison) => [
                     ...Array.fromNullishOr(not).map((body) => sql`NOT coalesce(${member(body)}, false)`),
-                    ...Array.fromNullishOr(between).map(([low, high]) => sql`${subject} BETWEEN ${bound(low)} AND ${bound(high)}`),
-                    ...Struct.keys(comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${subject} ${sql.literal(comparisons[comparison])} ${bound(scalar)}`)),
+                    ...Array.fromNullishOr(between).map(([low, high]) => sql`${ranked(column, subject)} BETWEEN ${bound(low)} AND ${bound(high)}`),
+                    ...Struct.keys(comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(comparisons[comparison])} ${bound(scalar)}`)),
                 ];
                 return Array.fromNullishOr(rules[column.name]).flatMap((rule) => (Predicate.isString(rule) ? [member(rule)] : compared(rule)));
             }),
         );
     const select = ({ where, order = [], limit, offset = 0, per }: Selection) => {
-        const ordering = (scope: Statement.Fragment) => sql.csv([...order.map((entry) => (Predicate.isString(entry) ? sql`${scope}${sql(entry)}` : sql`${scope}${sql(entry.descending)} DESC`)), keys(scope)]);
+        const ordering = (scope: Statement.Fragment) => {
+            const by = (part: string) => {
+                const operand = sql`${scope}${sql(part)}`;
+                return Option.match(definition.column(part), { onNone: () => operand, onSome: (column) => ranked(column, operand) });
+            };
+            return sql.csv([...order, ...key].map((entry) => (Predicate.isString(entry) ? by(entry) : sql`${by(entry.descending)} DESC`)));
+        };
         const count = limit ?? Number.MAX_SAFE_INTEGER;
         const paging = limit === undefined && offset === 0 ? unscoped : sql` LIMIT ${count} OFFSET ${offset}`;
         const inner = listed(columns.map(Struct.get('name')), prefix);
@@ -69,6 +77,7 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
             ? sql`SELECT ${projection()} FROM ${table} WHERE ${matching(where)} ORDER BY ${ordering(prefix)}${paging}`
             : sql`SELECT ${projection(outer)} FROM (SELECT ${inner}, ROW_NUMBER() OVER (PARTITION BY ${prefix}${sql(per)} ORDER BY ${ordering(prefix)}) AS ${position} FROM ${table} WHERE ${matching(where)}) t WHERE t.${position} > ${offset} AND t.${position} <= ${offset + count} ORDER BY ${outer}${sql(per)}, ${ordering(outer)}`;
     };
+    const insertion = (offeredRows: readonly SqlConnection.Row[]) => insertInto(Formatter.formatJson(offeredRows), ...(rows.append === undefined ? [sql`RETURNING ${projection()}`] : []));
     const remove = (filter: Statement.Fragment) => sql`DELETE FROM ${table} WHERE ${filter} RETURNING ${projection()}`;
     const writing = (statement: Statement.Statement<SqlConnection.Row>) => SqlDialect.use(({ writes }) => (writes === undefined ? Effect.void : Effect.asVoid(statement)));
     return {
@@ -77,30 +86,26 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
         stream: (selection: Selection) => (rows.streaming ? select(selection).stream : Stream.fromIterableEffect(select(selection))),
         count: (where: Rules) => sql`SELECT COUNT(*) AS ${sql('count')} FROM ${table} WHERE ${matching(where)}`,
         exists: (where: Rules) => sql`SELECT 1 AS ${sql('present')} FROM ${table} WHERE ${matching(where)} LIMIT 1`,
-        insert: (offeredRows: readonly SqlConnection.Row[]) => {
-            const body = Formatter.formatJson(offeredRows);
-            return rows.append === undefined
-                ? insertInto(body, sql`RETURNING ${projection()}`)
-                : rows.append(insertInto(body), offeredRows, writable).pipe(
+        insertion,
+        insert: (offeredRows: readonly SqlConnection.Row[]) =>
+            rows.append === undefined
+                ? insertion(offeredRows)
+                : rows.append(insertion(offeredRows), offeredRows, writable).pipe(
                       Effect.filterOrElse(
                           () => Array.isReadonlyArrayEmpty(computed),
-                          () => find(body),
+                          () => find(Formatter.formatJson(offeredRows)),
                       ),
-                  );
-        },
+                  ),
         upsert: (body: string, updated: readonly string[]) => Writing.use(({ writes }) => Database.atomic(writes.upsert(context, body, updated))).pipe(Effect.map(Array.flatMap(Array.map(({ [aliases.inserted.value]: inserted, ...held }: SqlConnection.Row) => ({ key: held, inserted }))))),
         ensure: (body: string) => Writing.use(({ writes }) => Database.atomic(writes.ensure(context, body))).pipe(Effect.map(Array.lastNonEmpty)),
         update: (where: Rules, patch: Record.ReadonlyRecord<string, Scalar | null | undefined>) =>
-            Effect.andThen(
-                Writing,
-                sql`UPDATE ${table} SET ${sql.csv(
-                    writable.flatMap((column) => {
-                        const value = patch[column.name];
-                        return value === undefined ? [] : [sql`${sql(column.name)} = ${value === null ? sql.literal('NULL') : rows.element(column, sql`${`${value}`}`)}`];
-                    }),
-                )} WHERE ${matching(where)} RETURNING ${projection()}`,
-            ),
-        delete: (where: Rules) => Effect.andThen(Writing, remove(matching(where))),
+            sql`UPDATE ${table} SET ${sql.csv(
+                writable.flatMap((column) => {
+                    const value = patch[column.name];
+                    return value === undefined ? [] : [sql`${sql(column.name)} = ${value === null ? sql.literal('NULL') : rows.element(column, sql`${`${value}`}`)}`];
+                }),
+            )} WHERE ${matching(where)} RETURNING ${projection()}`,
+        delete: (where: Rules) => remove(matching(where)),
         retire: (body: string) => writing(remove(among(body))),
         replace: (names: readonly string[], held: (name: string) => string, body: string) => {
             const documents = Array.getSomes(names.map((column) => definition.column(column)));

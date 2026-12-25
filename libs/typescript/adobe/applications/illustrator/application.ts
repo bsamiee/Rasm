@@ -12,9 +12,7 @@ import { Array, Context, Effect, Layer, Path, Predicate, Schema, Struct } from '
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Application = HostObject({ name: Schema.NonEmptyString, path: Schema.NonEmptyString, userInteractionLevel: Schema.String, documents: HostObject.Collection, getSelectedToolName: HostObject.Callable, selectTool: HostObject.Callable });
-const DocumentKey = Schema.Struct({ fullName: Schema.Unknown });
-const Document = HostObject({ ...DocumentKey.fields, ...Struct.Record(['artboards', 'layers', 'pageItems'], HostObject.Collection), getPageItemFromUuid: HostObject.Callable, imageCapture: HostObject.Callable });
-const Identified = Schema.Struct({ uuid: Schema.String });
+const Document = HostObject({ fullName: Schema.Unknown, ...Struct.Record(['artboards', 'layers', 'pageItems'], HostObject.Collection), getPageItemFromUuid: HostObject.Callable, imageCapture: HostObject.Callable });
 const Rect = Schema.Struct({ bounds: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
 const Globals = Schema.Struct({ UserInteractionLevel: Schema.Struct({ DONTDISPLAYALERTS: Schema.String }), ImageCaptureOptions: Schema.declare((value): value is new (options: { readonly resolution: number; readonly transparency: boolean; readonly antiAliasing: boolean }) => object => Predicate.isFunction(value)) });
 
@@ -23,16 +21,10 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         ...globals,
         app,
         containment: new Containment(app, {
-            document: Containment.kind({ items: ({ documents }: typeof Application.Type) => documents, key: DocumentKey, is: Schema.is(Document)<object> }),
+            document: Containment.kind({ items: ({ documents }: typeof Application.Type) => documents, key: { fullName: Struct.get('fullName') }, is: Schema.is(Document)<object> }),
             artboard: Containment.kind({ items: ({ artboards }: typeof Document.Type) => artboards }),
             layer: Containment.kind({ items: ({ layers }: typeof Document.Type) => layers }),
-            pageItem: Containment.kind({
-                items: ({ pageItems }: typeof Document.Type) => pageItems,
-                key: Identified,
-                by: { uuid: (document, uuid) => document.getPageItemFromUuid(uuid) },
-                is: Schema.is(Identified.mapFields(Struct.assign({ parentDocument: Schema.Unknown })))<object>,
-                owner: ({ parentDocument }) => parentDocument,
-            }),
+            pageItem: Containment.kind({ items: ({ pageItems }: typeof Document.Type) => pageItems, key: { uuid: Struct.get('uuid') }, by: { uuid: (document, uuid) => document.getPageItemFromUuid(uuid) }, is: isPageItem<object>, owner: ({ parentDocument }) => parentDocument }),
         }),
     })),
 }) {
@@ -64,6 +56,7 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isPageItem = Schema.is(Schema.Struct({ uuid: Schema.String, parentDocument: Schema.Unknown }));
 const decodeGlobals = Schema.decodeUnknownEffect(Globals);
 const decodeDocument = Schema.decodeUnknownEffect(Document);
 const decodeRect = Schema.decodeUnknownEffect(Schema.Union([Rect.pipe(Schema.encodeKeys({ bounds: 'artboardRect' })), Rect.pipe(Schema.encodeKeys({ bounds: 'visibleBounds' }))]));

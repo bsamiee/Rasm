@@ -77,6 +77,23 @@ it('takes a lock from an owner gone or past its time, holds it, and clears it on
     expect(during.entries).toStrictEqual(LEASES.map(({ lease, isTaken }) => some(isTaken ? { owner: 'second', expiresAtMs: expect.any(Number) } : lease)));
 });
 
+it('renews a lock held longer than its time, also after a renewal the store refused, and clears it on release', async ($, on) => {
+    const written = new Recorder<number | undefined>();
+    const tries = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+    on('store.set', { key: 'lease' }, async (_, e, next) => {
+        written.add(e.ifVersion);
+        const answer = await (written.entries.length === 2 ? { deny: 'busy' } : next(e));
+        tries[written.entries.length - 1]?.resolve();
+        return answer;
+    });
+    on('session.version', () => Promise.all(tries.map(({ promise }) => promise)).then(() => VERSION));
+    mock.store(on);
+
+    expect(await evaluate($, 'Lease.take', 'first', true)).toStrictEqual({ value: true });
+    expect(written.entries).toStrictEqual([0, 1, 1]);
+    expect(await evaluate($, 'Lease.read')).toStrictEqual(NONE);
+});
+
 it('refuses an expired lock another owner takes first', async ($, on) => {
     const winner = { owner: 'winner', expiresAtMs: FAR };
     on('session.version', () => VERSION);

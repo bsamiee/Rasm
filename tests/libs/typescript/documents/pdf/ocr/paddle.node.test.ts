@@ -2,16 +2,20 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { Raster } from '@rasm/pdf/content/raster';
-import { Paddle } from '@rasm/pdf/ocr/paddle.node';
+import { Paddle } from '@rasm/pdf/ocr/paddle';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Effect, Option } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { type DocumentBlock, type DocumentItem, type DocumentPageResult, PaddleOcrService, type RecognitionResult, type TableCell } from 'ppu-paddle-ocr';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DOCUMENT = join(dirname(createRequire(import.meta.url).resolve('ppu-paddle-ocr')), 'core', 'document');
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeServices = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ options: Schema.Struct({ document: Schema.Struct({ scripts: Schema.Array(Schema.String) }) }) })));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -22,7 +26,7 @@ const recognize = Effect.fnUntraced(function* (page: Pick<DocumentPageResult, 'b
     const destroy = vi.spyOn(PaddleOcrService.prototype, 'destroy').mockResolvedValue();
     vi.spyOn(PaddleOcrService.prototype, 'recognizeDocumentPage').mockResolvedValue({ rotation: 0, skew: 0, markdown: '', text: '', textSource: 'ocr', ...page });
     yield* Effect.addFinalizer(() => Effect.sync(vi.restoreAllMocks));
-    const recognition = yield* Recognizer.use((recognizer) => recognizer.recognize(Raster.Bitmap.make({ data: new Uint8ClampedArray(4 * 200 * 200), width: 200, height: 200, resolution: { x: 72, y: 72 } }), { languages })).pipe(
+    const recognition = yield* Recognizer.use((recognizer) => recognizer.recognize(Raster.make({ data: new Uint8ClampedArray(4 * 200 * 200), width: 200, height: 200, x: 0, y: 0, resolution: { x: 72, y: 72 } }), { languages })).pipe(
         Effect.provide(Paddle.layer({ model: { detection: '', recognition: '', charactersDictionary: '', layout: '' } })),
     );
     return { recognition, started: initialize.mock.contexts, stopped: destroy.mock.contexts };
@@ -46,17 +50,17 @@ describe('Paddle recognition', () => {
                     { type: 'table', label: 'table', box, text: 'Cell', html: '', confidence: 1, cells: [{ row: 1, column: 2, rowSpan: 1, columnSpan: 3, header: true, ...held('Cell', box) }] },
                 ],
             });
+            assert.deepStrictEqual(
+                recognition.blocks.map(({ _tag }) => _tag),
+                ['Artifact', 'Paragraph', 'Heading', 'Code', 'Figure', 'Formula', 'Table'],
+            );
             assert.containSubset(recognition.blocks, [
-                { _tag: 'Artifact' },
-                { _tag: 'Paragraph' },
                 { _tag: 'Heading', level: 2 },
-                { _tag: 'Code' },
-                { _tag: 'Figure' },
                 { _tag: 'Formula', latex: Option.some('E=mc^2') },
                 { _tag: 'Table', cells: [{ row: 1, column: 2, columnSpan: 3, header: true, bounds: Box.make(box) }] },
             ]);
             assert.deepStrictEqual(
-                recognition.words().map(({ text }) => text),
+                recognition.words.map(({ text }) => text),
                 ['Header', 'Body', 'Title', 'x=1', 'Caption', 'E=mc^2', 'Cell'],
             );
         }),
@@ -67,7 +71,7 @@ describe('Paddle recognition', () => {
         Effect.fnUntraced(function* () {
             const { recognition } = yield* recognize({ blocks: [{ type: 'text', label: 'text', ...held('Total 99', { x: 12, y: 175, width: 80, height: 18 }) }] });
             assert.deepStrictEqual(
-                recognition.words().map(({ text, quad }) => [text, quad.bounds]),
+                recognition.words.map(({ text, quad }) => [text, quad.bounds]),
                 [
                     ['Total', Box.make({ x: 12, y: 175, width: 50, height: 18 })],
                     ['99', Box.make({ x: 72, y: 175, width: 20, height: 18 })],
@@ -92,7 +96,7 @@ describe('Paddle recognition', () => {
         'places the corners of $name',
         Effect.fnUntraced(function* ({ rotation, skew, box, ...corners }) {
             const { recognition } = yield* recognize({ rotation, skew, blocks: [{ type: 'text', label: 'text', ...held('Line', box) }] });
-            const [word] = recognition.words();
+            const [word] = recognition.words;
             assert.isDefined(word);
             assert.closeTo(Point.distance(word.quad.upperLeft, Point.make(corners.upperLeft)), 0, 1e-9);
             assert.closeTo(Point.distance(word.quad.upperRight, Point.make(corners.upperRight)), 0, 1e-9);
@@ -101,10 +105,13 @@ describe('Paddle recognition', () => {
     );
 
     it.effect(
-        'reads each language with the newest model of its script and stops every service it starts',
+        'reads languages with the models of their scripts, one service for a set of them, and stops every service it starts',
         Effect.fnUntraced(function* () {
             const { started, stopped } = yield* recognize({ blocks: [] }, [new Intl.Locale('ar'), new Intl.Locale('he'), new Intl.Locale('fa')]);
-            assert.containSubset(started, [{ options: { document: { scripts: [] } } }, { options: { document: { scripts: ['hebrew', 'v5-arabic-mobile'] } } }]);
+            assert.deepStrictEqual(
+                (yield* decodeServices(started)).map(({ options }) => options.document.scripts),
+                [[], ['hebrew', 'v5-arabic-mobile']],
+            );
             assert.sameMembers(stopped, started);
         }),
     );
@@ -130,7 +137,7 @@ describe('ppu-paddle-ocr patch', () => {
             characters: ['ا', 'ل', 'ع', 'د', 'ك', 'ب', 'ي', 'ر', '1', '2', '3', 'a', 'b'],
             expected: 'العدد 123 كبير',
         },
-        { name: 'keeps Latin text a surer Arabic reader misreads', item: { text: 'Hello 42', confidence: 0.98 }, reading: { text: 'xyz', confidence: 0.99 }, characters: ['ا', 'x', 'y', 'z'], expected: 'Hello 42' },
+        { name: 'keeps Latin text a surer Arabic reader misreads', item: { text: 'Hello 42', confidence: 0.9 }, reading: { text: 'xyxyx 42', confidence: 0.99 }, characters: ['ا', 'x', 'y', 'z'], expected: 'Hello 42' },
     ])('$name', async ({ item, reading, characters, expected }) => {
         const { readWithScripts } = await vi.importActual<{
             readonly readWithScripts: (canvas: object, items: readonly RecognitionResult[], readers: readonly { readonly characters: readonly string[]; readonly read: () => Promise<readonly RecognitionResult[]> }[], dictionary: readonly string[], hooks: object) => Promise<readonly RecognitionResult[]>;

@@ -4,11 +4,12 @@ import { UxpHost } from '@rasm/uxp/host';
 import { SecureStorage } from '@rasm/uxp/secure-storage';
 import { Effect, Layer } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
+import { vi } from 'vitest';
 import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-const stored = Layer.unwrap(Effect.as(fakeUxpRuntime(), SecureStorage.layer.pipe(Layer.provide(UxpHost.layer)))).pipe(Layer.provide(layer));
+const stored = Layer.unwrap(Effect.as(fakeUxpRuntime(), SecureStorage.layer.pipe(Layer.provideMerge(UxpHost.layer)))).pipe(Layer.provide(layer));
 
 it.layer(stored, { buildPerTest: true })('SecureStorage', (suite) => {
     suite.effect(
@@ -30,6 +31,18 @@ it.layer(stored, { buildPerTest: true })('SecureStorage', (suite) => {
             assert.deepStrictEqual(yield* store.keys, ['seed']);
             yield* Effect.all([store.clear, store.clear]);
             assert.strictEqual(yield* store.size, 0);
+        }),
+    );
+
+    suite.effect(
+        'removes a key whose value the host can no longer read, as after a move to another machine',
+        Effect.fnUntraced(function* () {
+            const [store, { uxp }] = yield* Effect.all([KeyValueStore.KeyValueStore, UxpHost]);
+            yield* store.set('token', 'a');
+            vi.spyOn(uxp.storage.secureStorage, 'getItem').mockRejectedValue(new Error('cannot decrypt'));
+            assert.strictEqual((yield* Effect.flip(store.get('token'))).method, 'get');
+            yield* store.remove('token');
+            assert.isEmpty(yield* store.keys);
         }),
     );
 });

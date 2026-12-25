@@ -1,28 +1,26 @@
 import { assert } from '@effect/vitest';
-import { Qpdf } from '@rasm/pdf/qpdf';
+import { Document } from '@rasm/pdf/document';
+import { Qpdf } from '@rasm/pdf/engines/qpdf';
 import { Effect, Option, Predicate, Record, Schema } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Report = Schema.fromJsonString(
-    Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)]),
-);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeReport = Schema.decodeEffect(Report);
+const decodeReport = Schema.decodeEffect(
+    Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)])),
+);
 
-const qpdf = Effect.fnUntraced(function* (bytes: Uint8Array, password = '') {
+const qpdf = Effect.fnUntraced(function* (source: Document | Uint8Array, password = '') {
+    const bytes = source instanceof Document ? yield* source.save() : source;
     const run = Effect.fnUntraced(function* (mode: '--check' | '--json=2') {
-        const { code, stdout, stderr } = yield* Qpdf.run({ mode: 'Inspect', arguments: [`--password=${password}`, mode], input: bytes }).pipe(Effect.orDie);
-        assert.strictEqual(code, 0, [...stdout, ...stderr].join('\n'));
-        return stdout.join('\n');
+        const { exitCode, stdout, stderr } = yield* Qpdf.run(bytes, [`--password=${password}`, mode]);
+        assert.strictEqual(exitCode, 0, `${stdout}\n${stderr}`);
+        return stdout;
     });
     yield* run('--check');
     const {
         qpdf: [, objects],
         ...sections
-    } = yield* run('--json=2').pipe(Effect.flatMap(decodeReport), Effect.orDie);
+    } = yield* Effect.flatMap(run('--json=2'), decodeReport);
     const object = (key: string) => Option.map(Record.get(objects, key), (held) => ('value' in held ? held.value : held.stream.dict));
     return (...path: readonly (string | number)[]): unknown =>
         path.reduce<unknown>(
@@ -35,7 +33,7 @@ const qpdf = Effect.fnUntraced(function* (bytes: Uint8Array, password = '') {
             },
             { ...sections, trailer: Option.getOrUndefined(object('trailer')) },
         );
-});
+}, Effect.orDie);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

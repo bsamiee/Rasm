@@ -1,3 +1,4 @@
+import type { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session';
 import { Record, Schema, Struct } from 'effect';
 import { Defaults } from '#/defaults';
 import { release } from '#/overlay/release';
@@ -6,7 +7,7 @@ import { Rank } from '#/rank';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Mode = Schema.Literals(Record.keys(Defaults.ports));
-const Phase = Schema.Literals(['Arming', 'Holding', 'Latched']);
+const State = Schema.Literals(['Arming', 'Holding', 'Latched'] as const satisfies readonly (typeof SwitcherSession.State.Type)['_tag'][]);
 const ActionKind = Schema.Literals(['close', 'mute', 'pin', 'duplicate', 'freeze', 'split', 'unsplit']);
 const Target = Schema.TaggedUnion({ Tab: { tabId: Schema.Int, windowId: Schema.Int }, Closed: Struct.Record(['sessionId'], Schema.String) });
 const SNAPSHOT = { tabs: Schema.Array(Rank.Tab), closed: Schema.Array(Rank.Closed) };
@@ -16,13 +17,13 @@ const PANEL = Struct.Record(['panelBlock'], Schema.Finite);
 
 const Message = {
     Mode,
-    Phase,
+    State,
     ActionKind,
     Target,
     HostIn: Schema.TaggedUnion({ Open: { ...KEY, ...CSS, ...PANEL, ...Struct.Record(['src', 'title'], Schema.String), zoom: Schema.Finite, reveal: Schema.Boolean }, Reveal: KEY, Theme: CSS, Resize: PANEL, [release.message.close]: KEY }),
     HostOut: Schema.TaggedUnion({ Mounted: KEY, Blurred: KEY, Released: KEY, Dismissed: KEY }),
     ViewIn: Schema.TaggedUnion({
-        Init: { hostTabId: Schema.Int, hostWindowId: Schema.Int, by: Schema.Int, phase: Phase, ...CSS, ...SNAPSHOT },
+        Init: { hostTabId: Schema.Int, hostWindowId: Schema.Int, by: Schema.Int, state: State, ...CSS, ...SNAPSHOT },
         Step: Struct.Record(['by'], Schema.Int),
         Reveal: {},
         Released: {},

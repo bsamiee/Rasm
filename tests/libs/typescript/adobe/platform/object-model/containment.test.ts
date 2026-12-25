@@ -3,13 +3,13 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Effect, Fiber, Option, Schema, Struct } from 'effect';
+import { Effect, Fiber, Option, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const NAMED = Schema.Struct({ name: Schema.String });
-const IDENTIFIED = Schema.Struct({ id: Schema.Unknown });
+const NAME_KEY = { name: ({ name }: { readonly name?: string }) => name };
+const ID_KEY = { id: ({ id }: { readonly id: unknown }) => id };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,9 +31,9 @@ const COVER = { typename: 'Document', name: 'cover.indd', pages: { length: 3, 1:
 const PLAN = { typename: 'Document', name: 'Plan "B" to print]', pages: { length: 0 }, layers: [] };
 const APPLICATION = { documents: [COVER, PLAN] };
 const DOCUMENTS = new Containment(APPLICATION, {
-    document: Containment.kind({ items: ({ documents }: typeof APPLICATION) => documents, key: NAMED }),
-    page: Containment.kind({ items: ({ pages }: { readonly pages: ArrayLike<{ readonly name?: string; readonly parent: () => object }> }) => pages, base: 1, key: NAMED, owner: ({ parent }) => parent() }),
-    layer: Containment.kind({ items: ({ layers }: typeof ART) => layers, key: NAMED, nested: true, owner: ({ parent }) => parent() }),
+    document: Containment.kind({ items: ({ documents }: typeof APPLICATION) => documents, key: NAME_KEY }),
+    page: Containment.kind({ items: ({ pages }: { readonly pages: ArrayLike<{ readonly name?: string; readonly parent: () => object }> }) => pages, base: 1, key: NAME_KEY, owner: ({ parent }) => parent() }),
+    layer: Containment.kind({ items: ({ layers }: typeof ART) => layers, key: NAME_KEY, nested: true, owner: ({ parent }) => parent() }),
 });
 
 class Swatch {
@@ -82,7 +82,7 @@ describe('Containment.resolve', () => {
         'finds an item by the lookup its kind states',
         Effect.fnUntraced(function* () {
             const unlisted = new Swatch();
-            const swatch = Containment.kind({ items: ({ swatches }: typeof palette) => swatches, key: NAMED, by: { name: (owner, name) => (owner === palette && name === 'Copper' ? unlisted : undefined) } });
+            const swatch = Containment.kind({ items: ({ swatches }: typeof palette) => swatches, key: NAME_KEY, by: { name: (owner, name) => (owner === palette && name === 'Copper' ? unlisted : undefined) } });
             assert.strictEqual(yield* resolve(new Containment(palette, { swatch }), '/swatch[@name="Copper"]'), unlisted);
         }),
     );
@@ -93,7 +93,7 @@ describe('Containment.resolve', () => {
     ])(
         'refuses a listed item whose lookup $outcome',
         Effect.fnUntraced(function* ({ lookup }) {
-            const swatch = Containment.kind({ items: ({ swatches }: typeof palette) => swatches, key: NAMED, by: { name: lookup } });
+            const swatch = Containment.kind({ items: ({ swatches }: typeof palette) => swatches, key: NAME_KEY, by: { name: lookup } });
             assert.deepStrictEqual(yield* refuse(new Containment(palette, { swatch }), '/swatch[@name="Copper"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'swatch', query: '/swatch[@name="Copper"]', candidates: ['Copper'] });
         }),
     );
@@ -119,7 +119,7 @@ describe('Containment.resolve', () => {
         'ends a nested search through an object that holds itself',
         Effect.fnUntraced(function* () {
             const layer = { name: 'Loop' };
-            const containment = new Containment(layer, { layer: Containment.kind({ items: (owner: typeof layer) => [owner], nested: true, key: NAMED }) });
+            const containment = new Containment(layer, { layer: Containment.kind({ items: (owner: typeof layer) => [owner], nested: true, key: NAME_KEY }) });
             assert.deepStrictEqual(yield* refuse(containment, '/layer[@name="Ink"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'layer', query: '/layer[@name="Ink"]', candidates: ['Loop'] });
         }),
     );
@@ -138,6 +138,79 @@ describe('Containment.resolve', () => {
     );
 });
 
+describe('Containment of a host that answers its collections as promises', () => {
+    const clip = { name: 'Harbor.mov', getId: () => 'c1', getParentBin: () => footage };
+    const footage = { name: 'Footage', getId: () => 'b1', getParentBin: (): object => project, getItems: () => Promise.resolve([clip]) };
+    const project = { name: 'Reel', getItems: (): Promise<readonly (typeof clip | typeof footage)[]> => Promise.resolve([footage]) };
+    const byId = { id: ({ getId }: { readonly getId: () => string }) => getId() };
+    const bins = new Containment(
+        { getActiveProject: () => Promise.resolve(project) },
+        {
+            project: Containment.kind({ property: ({ getActiveProject }: { readonly getActiveProject: () => Promise<typeof project> }) => getActiveProject(), is: (value): value is typeof project => value === project }),
+            projectItem: Containment.kind({ items: (owner: { readonly getItems?: typeof project.getItems }) => owner.getItems?.(), key: byId, nested: true, is: (value): value is typeof clip | typeof footage => 'getId' in value, owner: ({ getParentBin }) => getParentBin() }),
+        },
+    );
+
+    it.effect.each([
+        { specifier: '/project', expected: project },
+        { specifier: '/project/projectItem[0]', expected: footage },
+        { specifier: '/project/projectItem[@id="c1"]', expected: clip },
+        { specifier: '/project/projectItem[@id="b1"]/projectItem[@id="c1"]', expected: clip },
+    ])(
+        'finds the object $specifier names, waiting for each step',
+        Effect.fnUntraced(function* ({ specifier, expected }) {
+            assert.strictEqual(yield* resolve(bins, specifier), expected);
+        }),
+    );
+
+    it.effect(
+        'names a nested object by a key its host reads through a method, and finds it again',
+        Effect.fnUntraced(function* () {
+            const { specifier } = yield* Effect.fromOption(bins.reference(clip));
+            assert.strictEqual(specifier, '/project/projectItem[@id="b1"]/projectItem[@id="c1"]');
+            assert.strictEqual(yield* resolve(bins, specifier), clip);
+        }),
+    );
+
+    it.effect(
+        'refuses a key no item holds with the keys there are',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual(yield* refuse(bins, '/project/projectItem[@id="c9"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'projectItem', query: '/project/projectItem[@id="c9"]', candidates: ['b1'] });
+        }),
+    );
+
+    it.effect(
+        'refuses a step whose promise the host rejects as missing',
+        Effect.fnUntraced(function* () {
+            const offline = new Containment({}, { clip: Containment.kind({ items: () => Promise.reject(new Error('project closed')), key: byId }) });
+            assert.deepStrictEqual((yield* refuse(offline, '/clip[0]')).reason, { _tag: 'Missing' });
+        }),
+    );
+
+    it('names no item by its position in a list only a promise holds', () => {
+        const unnamed = { typename: 'Marker' };
+        assert.deepStrictEqual(new Containment({}, { marker: Containment.kind({ items: () => Promise.resolve([unnamed]) }) }).reference(unnamed), Option.none());
+    });
+
+    it.effect.each([
+        { given: 'a promise of an object behind a promise', body: '(async function () { return (await resolve(\'/project/projectItem[@id="c1"]\')).name; })', expected: Option.some('Harbor.mov') },
+        { given: 'the object itself where no promise stands in its way', body: "(function () { return resolve('/').getActiveProject === undefined; })", expected: Option.some(false) },
+    ])(
+        'hands a body $given',
+        Effect.fnUntraced(function* ({ body, expected }) {
+            assert.deepStrictEqual(yield* bins.evaluate(body), expected);
+        }),
+    );
+
+    it.effect(
+        'refuses a body whose resolved promise finds nothing, by the message of the search',
+        Effect.fnUntraced(function* () {
+            const failed = yield* Effect.flip(bins.evaluate('(async function () {\n    return await resolve(\'/project/projectItem[@id="c9"]\');\n})'));
+            assert.include(failed.message, 'projectItem');
+        }),
+    );
+});
+
 describe('Containment host reads', () => {
     const listing = () => {
         const layers = ['Ink', 'Art', 'Type', 'Paper'].map((name) => ({ typename: 'Layer', name }));
@@ -151,7 +224,7 @@ describe('Containment host reads', () => {
                 },
             }),
         };
-        return { layers, read, containment: new Containment(root, { layer: Containment.kind({ items: (owner: typeof root) => owner.layers, key: NAMED }) }) };
+        return { layers, read, containment: new Containment(root, { layer: Containment.kind({ items: (owner: typeof root) => owner.layers, key: NAME_KEY }) }) };
     };
 
     it.effect.each([
@@ -197,7 +270,7 @@ describe('Containment.reference', () => {
 
     it('names a class instance by its constructor when it states no typename', () => {
         const copper = new Swatch();
-        const containment = new Containment({}, { swatch: Containment.kind({ items: () => [copper], key: NAMED }) });
+        const containment = new Containment({}, { swatch: Containment.kind({ items: () => [copper], key: NAME_KEY }) });
         assert.deepStrictEqual(containment.reference(copper), Option.some({ type: 'Swatch', name: Option.some('Copper'), specifier: '/swatch[@name="Copper"]', valid: true }));
     });
 
@@ -212,7 +285,7 @@ describe('Containment.reference', () => {
         'names an object by the text of a host identifier',
         Effect.fnUntraced(function* () {
             const swatch = { typename: 'Swatch', id: { toString: () => 'Copper 7' } };
-            const containment = new Containment({}, { swatch: Containment.kind({ items: () => [swatch], key: IDENTIFIED }) });
+            const containment = new Containment({}, { swatch: Containment.kind({ items: () => [swatch], key: ID_KEY }) });
             assert.deepStrictEqual(containment.reference(swatch), Option.some({ type: 'Swatch', name: Option.none(), specifier: '/swatch[@id="Copper 7"]', valid: true }));
             assert.strictEqual(yield* resolve(containment, '/swatch[@id="Copper 7"]'), swatch);
         }),
@@ -221,7 +294,7 @@ describe('Containment.reference', () => {
     it('names an object by its index when its identifier throws', () => {
         const unreadable = { typename: 'Swatch', id: { toString: unavailable } };
         const readable = { typename: 'Swatch', id: { toString: () => 'Ink' } };
-        const containment = new Containment({}, { swatch: Containment.kind({ items: () => [readable, unreadable], key: IDENTIFIED }) });
+        const containment = new Containment({}, { swatch: Containment.kind({ items: () => [readable, unreadable], key: ID_KEY }) });
         assert.deepStrictEqual(containment.reference(unreadable), Option.some({ type: 'Swatch', name: Option.none(), specifier: '/swatch[1]', valid: true }));
     });
 

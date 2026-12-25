@@ -1,4 +1,4 @@
-import { Egress } from '@rasm/http/policy/egress';
+import { EgressPolicy } from '@rasm/http/policy/egress';
 import { type Array, ByteSize, type Cause, Data, type DateTime, Duration, Effect, Function, Predicate, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
 import { type CryptoError, Digest, SecureRandom } from 'effect/crypto';
 import { type Headers, HttpClient, type HttpClientError, HttpRouter, type HttpServerRequest, type HttpServerResponse, UrlParams } from 'effect/http';
@@ -82,12 +82,12 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
 
     sender({
         secrets,
-        egress = Egress.publicOnly,
+        egress = EgressPolicy.publicOnly,
         timeout = '30 seconds',
         origin,
     }: {
         readonly secrets: Array.NonEmptyReadonlyArray<K>;
-        readonly egress?: Egress | undefined;
+        readonly egress?: EgressPolicy | undefined;
         readonly timeout?: Duration.Input | undefined;
         readonly origin?: string | undefined;
     }): Effect.Effect<Sender<S, K, HttpClientError.HttpClientError | CryptoError.CryptoError | Cause.IllegalArgumentError>, CryptoError.CryptoError | Cause.IllegalArgumentError, R | HttpClient.HttpClient | SecureRandom.SecureRandom> {

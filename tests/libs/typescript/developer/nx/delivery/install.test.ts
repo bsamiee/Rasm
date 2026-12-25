@@ -35,6 +35,14 @@ describe('install', () => {
         expect([failure, readFileSync(at('dest/tool.sh'), 'utf-8'), statSync(at('dest/tool.sh')).mode & 0o777]).toStrictEqual([undefined, '#!/bin/sh\necho 2\n', 0o551]);
     });
 
+    test.for(['previous', 'next', '.gitignore'])('replaces a file named %s, which its own staging folder holds too, and leaves no folder behind', async (name, { workspace, installed: { at, read, run } }) => {
+        workspace.write({ [`src/${name}`]: 'new', [`dest/${name}`]: 'old' });
+
+        const failure = await run([[at(`src/${name}`), at(`dest/${name}`)]]);
+
+        expect([failure, read('dest'), readdirSync(at('dest'))]).toStrictEqual([undefined, { [name]: 'new' }, [name]]);
+    });
+
     test('opens every file of the copy to edits where its preparation asks for it, leaving the source sealed', async ({ workspace, installed: { at, run } }) => {
         workspace.write({ 'src/app/sealed.txt': 'sealed' });
         chmodSync(at('src/app/sealed.txt'), 0o444);

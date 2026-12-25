@@ -84,13 +84,13 @@ import { Rpc, RpcClient, RpcGroup } from 'effect/rpc';
 
 class Items extends RpcGroup.make(Rpc.make('Parse', { payload: { path: Schema.String }, success: Schema.Json })) {}
 
-class Parser extends Context.Service<Parser>()('@app/Parser', { make: RpcClient.make(Items) }) {}
-
-const ParserWorkers = (script: URL) =>
-    Layer.effect(Parser, Parser.make).pipe(
-        Layer.provide(RpcClient.layerProtocolWorker({ size: availableParallelism() })),
-        Layer.provide(layer(() => new Worker(script))),
-    );
+class Parser extends Context.Service<Parser>()('@app/Parser', { make: RpcClient.make(Items) }) {
+    static readonly layer = (script: URL) =>
+        Layer.effect(this, this.make).pipe(
+            Layer.provide(RpcClient.layerProtocolWorker({ size: availableParallelism() })),
+            Layer.provide(layer(() => new Worker(script))),
+        );
+}
 ```
 
 Worker scripts serve the group:

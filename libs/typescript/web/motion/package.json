@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-motion",
     "version": "0.1.0",
-    "description": "Motion for effect/ui: springs and curves as values and CSS, theme tokens that follow reduced motion, enter, exit, layout and view transitions, drags, pan and zoom, emphasis and endless scrolling",
+    "description": "Motion for effect/ui: springs and curves as values and CSS, theme tokens that follow reduced motion, enter, exit, layout and view transitions, drags, pan and zoom, emphasis, endless scrolling, and moving text and numbers",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -36,7 +36,11 @@
         "./styles/scroll.css": "./styles/scroll.css",
         "./styles/signal.css": "./styles/signal.css",
         "./styles/stagger.css": "./styles/stagger.css",
+        "./styles/text.css": "./styles/text.css",
         "./styles/view-transition.css": "./styles/view-transition.css",
+        "./text/segmentation": "./text/segmentation.ts",
+        "./text/split": "./text/split.ts",
+        "./text/transition": "./text/transition.ts",
         "./token": "./token.ts",
         "./transition": "./transition.ts",
         "./transition-pattern": "./transition-pattern.ts",
@@ -45,6 +49,8 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/format": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "motion-dom": "catalog:",
         "motion-utils": "catalog:"
     },

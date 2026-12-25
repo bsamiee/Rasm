@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { Egress } from '@rasm/http/policy/egress';
+import { EgressPolicy } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
 import { Paddle } from '@rasm/webhooks/providers/paddle';
@@ -168,7 +168,7 @@ it.effect(
         function* () {
             const endpoint = Endpoint.make({ scheme: Paddle.scheme, payload: Schema.Int });
             const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: ({ event }) => Effect.as(TestClock.adjust('1 second'), HttpServerResponse.empty({ status: event })) }));
-            const sender = yield* endpoint.sender({ secrets: [first], egress: Egress.permissive });
+            const sender = yield* endpoint.sender({ secrets: [first], egress: EgressPolicy.permissive });
             yield* Effect.forEach([204, 204, 500], (event) => Effect.result(sender.deliver({ url: new URL('/in', base) }, { event })), { discard: true });
             const named = (name: string, attributes = {}) => Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': name, ...attributes });
             const { count: handled, sum } = yield* Receiver.metrics.duration.pipe(named('process'), Metric.value);

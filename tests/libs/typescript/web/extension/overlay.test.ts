@@ -14,6 +14,13 @@ const pressCenter = async (page: Page) => {
     await page.mouse.click(x, y);
 };
 
+const screenChange = (page: Page) =>
+    page.evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers<null>();
+        document.addEventListener('fullscreenchange', () => resolve(null), { once: true });
+        return promise;
+    });
+
 const showScreen = async (page: Page, html: string, prepare: () => unknown = Function.constVoid) => {
     await page.evaluate((text) => {
         const { Array, Option, showDialogs } = globalThis.window.modules;
@@ -30,9 +37,16 @@ const showScreen = async (page: Page, html: string, prepare: () => unknown = Fun
         );
     }, html);
     await prepare();
-    await page.mouse.click(1, 1);
-    await page.waitForFunction(() => document.fullscreenElement !== null);
+    await Promise.all([screenChange(page), page.mouse.click(1, 1)]);
 };
+
+const setZoom = (page: Page, website: Page, zoom: number) =>
+    page.evaluate(
+        async ({ url, factor }) => {
+            await browser.tabs.setZoom(await globalThis.window.modules.findTab(url), factor);
+        },
+        { url: website.url(), factor: zoom },
+    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -60,23 +74,26 @@ it('updates the open overlay when opened again', async ({ page }) => {
     expect(reopened).toStrictEqual({ hosts: 1, samePopover: true, zoom: '2', scheme: 'light', inert: false, open: true });
 });
 
-it('returns focus into the closed shadow root that held it', async ({ page }) => {
-    const focused = await page.evaluate((options) => {
-        const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const field = document.createElement('input');
-        const section = document.createElement('section');
-        const root = section.attachShadow({ mode: 'closed' });
-        root.append(field);
-        document.body.append(section);
-        field.focus();
-        const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
-        const button = document.createElement('button');
-        overlay.popover.append(button);
-        button.focus();
-        const taken = root.activeElement === null;
-        overlay.close();
-        return { taken, returned: root.activeElement === field };
-    }, OPTIONS);
+it.for(['input', 'iframe'] as const)('returns focus to the %s that held it in a closed shadow root', async (name, { page }) => {
+    const focused = await page.evaluate(
+        ({ options, name: tag }) => {
+            const { ExtensionOverlay, Option } = globalThis.window.modules;
+            const field = document.createElement(tag);
+            const section = document.createElement('section');
+            const root = section.attachShadow({ mode: 'closed' });
+            root.append(field);
+            document.body.append(section);
+            field.focus();
+            const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
+            const button = document.createElement('button');
+            overlay.popover.append(button);
+            button.focus();
+            const taken = root.activeElement === null;
+            overlay.close();
+            return { taken, returned: root.activeElement === field };
+        },
+        { options: OPTIONS, name },
+    );
 
     expect(focused).toStrictEqual({ taken: true, returned: true });
 });
@@ -240,6 +257,28 @@ it('runs its closing motion in full when told to close twice', async ({ page }) 
     expect(states).toStrictEqual({ closing: true, ended: false });
 });
 
+it('stays when opened again during its closing motion', async ({ page }) => {
+    const kept = await page.evaluate(
+        async (options) => {
+            const { ExtensionOverlay, Option } = globalThis.window.modules;
+            const first = Option.getOrThrow(ExtensionOverlay.open(options));
+            const motions = () => first.popover.getAnimations();
+            first.close();
+            const closing = motions();
+            const second = Option.getOrThrow(ExtensionOverlay.open(options));
+            closing.forEach((animation) => animation.finish());
+            await Promise.allSettled([...closing, ...motions()].map(({ finished }) => finished));
+            const { promise, resolve } = Promise.withResolvers<unknown>();
+            requestAnimationFrame(resolve);
+            await promise;
+            return { moved: closing.length > 0, open: second.popover.matches(':popover-open'), aborted: second.signal.aborted };
+        },
+        { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' },
+    );
+
+    expect(kept).toStrictEqual({ moved: true, open: true, aborted: false });
+});
+
 it('runs its closing motion in full when closed before its opening motion ends', async ({ page }) => {
     const states = await page.evaluate(
         async (options) => {
@@ -272,22 +311,29 @@ it('runs its closing motion in full when closed before its opening motion ends',
 });
 
 it('follows the zoom of its tab until it closes', async ({ page, website }) => {
-    const setZoom = (zoom: number) =>
-        page.evaluate(
-            async ({ url, factor }) => {
-                await browser.tabs.setZoom(await globalThis.window.modules.findTab(url), factor);
-            },
-            { url: website.url(), factor: zoom },
-        );
     await page.evaluate((url) => globalThis.window.modules.injectOverlay(url), website.url());
-    await setZoom(1.5);
+    await setZoom(page, website, 1.5);
     await website.locator('html[data-tab-zoom="1.5"][data-popover-zoom="1.5"]').waitFor({ state: 'attached' });
     await website.getByRole('status').click();
     await website.locator(OPTIONS.tag).waitFor({ state: 'detached' });
-    await setZoom(1.25);
+    await setZoom(page, website, 1.25);
     await website.locator('html[data-tab-zoom="1.25"]').waitFor({ state: 'attached' });
 
     await expect(website.evaluate(() => document.documentElement.dataset['popoverZoom'])).resolves.toBe('1.5');
+});
+
+it.for([1, 1.5])('finds the zoom of its page when its caller states none, %d as it opens, and follows it', async (opened, { page, website }) => {
+    const note = website.getByText('Note');
+    const sizeAt = (zoom: number) => note.evaluate((popover: HTMLElement, factor) => ({ inert: popover.inert, width: Math.round(popover.getBoundingClientRect().width * factor) }), zoom);
+    await setZoom(page, website, opened);
+    await website.locator('html[data-extension]').waitFor({ state: 'attached' });
+    await website.evaluate(() => document.dispatchEvent(new Event('annotate')));
+
+    await expect.poll(() => sizeAt(opened)).toStrictEqual({ inert: false, width: 300 });
+
+    await setZoom(page, website, 2);
+
+    await expect.poll(() => sizeAt(2)).toStrictEqual({ inert: false, width: 300 });
 });
 
 it.for([
@@ -351,12 +397,14 @@ it.for([
 
     await expect(page.title()).resolves.toBe('pressed');
 
-    await page.evaluate(async (end) => {
-        document.title = '';
-        const screen = document.querySelector('main, dialog');
-        await { exitFullscreen: () => document.exitFullscreen(), remove: () => screen?.remove() }[end]();
-    }, ended);
-    await page.waitForFunction(() => document.fullscreenElement === null);
+    await Promise.all([
+        screenChange(page),
+        page.evaluate(async (end) => {
+            document.title = '';
+            const screen = document.querySelector('main, dialog');
+            await { exitFullscreen: () => document.exitFullscreen(), remove: () => screen?.remove() }[end]();
+        }, ended),
+    ]);
     await pressCenter(page);
 
     await expect(page.title()).resolves.toBe('pressed');

@@ -14,11 +14,21 @@ const csv = (header: string, rows: readonly (readonly (number | string)[])[]) =>
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/quran', () => {
+    it('Hafs corpus from the bundled mushaf and its printed pages', async ({ bench }) => {
+        await Workload.measure(bench, [[6236, undefined]], (workload) => [
+            workload('Corpus.decode mushaf ayahs', {
+                work: () => Effect.runPromise(Corpus.decode({ _tag: 'Mushaf' })),
+                verify: ({ ayahs, pages }) => assert.deepStrictEqual([ayahs.length, pages.length, new Set(pages.flatMap((page) => Array.getSomes(page.map(({ reference }) => reference)).map((reference) => reference.join(':')))).size], [6236, 604, 6236]),
+                digest: ({ ayahs, pages }) => [outline({ ayahs }), pages],
+            }),
+        ]);
+    });
+
     it('Hafs corpus from CSV rows', async ({ bench }) => {
-        const hafs = await Effect.runPromise(Corpus.decode({ _tag: 'Mushaf' }));
+        const hafs = await Effect.runPromise(Corpus.decode({ _tag: 'Mushaf', pages: false }));
         await Workload.measure(
             bench,
-            [hafs.ayahs.filter(({ surah }) => surah === 2), hafs.ayahs].map(
+            [hafs.ayahs.filter(({ reference: [surah] }) => surah === 2), hafs.ayahs].map(
                 (ayahs) =>
                     [
                         ayahs.length,

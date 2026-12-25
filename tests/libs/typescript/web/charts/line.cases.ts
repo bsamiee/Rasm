@@ -25,6 +25,7 @@ const LineCases = Case.make(examplePage('Line', Levels, LineChart), {
     fine: { props: { data: levels(4, { '2026-03-01': 1000, '2026-03-31': 1000.02 }), label: 'Level' } },
     elsewhere: { props: { data: levels(4, { '2026-03-01': 1, '2026-03-31': 4 }), label: 'Level', inspected: { value: DateTime.toDateUtc(DateTime.makeUnsafe('2026-12-01')) } } },
     persian: { props: { data: levels(6, { '2026-03-20T20:30Z': 0, '2026-09-22T20:30Z': 4 }), label: 'سطح', locale: new Intl.Locale('fa'), zone: 'tehran' as const } },
+    empty: { props: { data: levels(4, {}), label: 'Level' } },
     gap: { props: { data: levels(4, { '2026-03-01': 1, '2026-03-02': 3, '2026-03-03': null, '2026-03-04': 2, '2026-03-05': null, '2026-03-06': 4, '2026-03-07': 5 }), label: 'Level' } },
 });
 

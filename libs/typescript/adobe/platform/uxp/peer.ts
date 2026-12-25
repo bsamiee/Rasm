@@ -3,7 +3,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Peers } from '@rasm/rpc/transport/peers';
 import { SearchError } from '@rasm/search/errors';
-import { Effect, Predicate, Schema } from 'effect';
+import { Effect, Layer, Predicate, Result, Schema } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,6 +21,17 @@ const serving = <const Groups extends readonly RpcGroup.Any[]>(protocols: Groups
 
 class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({ application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]), plugin: Schema.String }) {
     static readonly path = '/link' as const;
+    static readonly serialization = Layer.effect(
+        RpcSerialization.RpcSerialization,
+        Effect.map(RpcSerialization.RpcSerialization, (binary) => ({
+            ...binary,
+            codecFor: (schema) =>
+                Result.getOrElse(
+                    Result.try(() => binary.codecFor(schema)),
+                    () => binary.codecFor(Schema.fromJsonString(Schema.toCodecJson(schema))),
+                ),
+        })),
+    ).pipe(Layer.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 'unbounded' })));
 
     static readonly Event = Event;
     static readonly EvaluateResult = EvaluateResult;
@@ -39,7 +50,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         origin = 'file://',
         ...options
     }: Omit<Parameters<typeof Peers.make<RpcGroup.Rpcs<ReturnType<typeof serving<Groups>>>, UxpPeer, never, EA, RA, EC, RC>>[1], 'path' | 'identity' | 'origin'> & { readonly protocols: Groups; readonly origin?: string | undefined }) =>
-        Peers.make(serving(protocols), { ...options, path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), identity: { schema: UxpPeer, key: ({ key }) => key } }).pipe(Effect.provide(RpcSerialization.layerJson));
+        Peers.make(serving(protocols), { ...options, path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), identity: { schema: UxpPeer, key: ({ key }) => key } }).pipe(Effect.provide(UxpPeer.serialization));
 
     get key(): string {
         return `${this.plugin} in ${Predicate.isString(this.application) ? this.application : this.application.href}`;

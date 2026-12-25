@@ -1,11 +1,11 @@
 import type { EngineInterface } from 'claude-code';
-import { Clock, Duration, Effect, Option, Schedule, Schema, type Scope } from 'effect';
+import { Cause, Clock, Duration, Effect, Option, Random, Ref, Schedule, Schema, type Scope } from 'effect';
 import { ModError } from '#/errors';
 import { call } from '#/host/call';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CONFLICT_BACKOFF = Schedule.exponential(Duration.millis(10)).pipe(Schedule.jittered, Schedule.upTo({ times: 6 }));
+const BACKOFF = Schedule.modifyDelay(Schedule.forever, ({ elapsed }) => Effect.map(Random.next, (share) => Duration.millis(elapsed * share)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ function makeStore($: EngineInterface) {
     return {
         get: <A, I>(key: string, schema: Schema.Codec<A, I>): Effect.Effect<Option.Option<A>, ModError> => Effect.flatMap(read(key), ({ value }) => codec(key, schema).decode(value)),
         set: <A, I>(key: string, schema: Schema.Codec<A, I>, value: NoInfer<A>): Effect.Effect<void, ModError> => Effect.flatMap(codec(key, schema).encode(value), (encoded) => call('store.set', key, () => $.store.set(key, encoded))),
-        update: <A, I>(key: string, schema: Schema.Codec<A, I>, change: (current: Option.Option<A>) => Option.Option<A>, backoff: Schedule.Schedule<unknown, ModError> = CONFLICT_BACKOFF): Effect.Effect<Option.Option<A>, ModError> =>
+        update: <A, I>(key: string, schema: Schema.Codec<A, I>, change: (current: Option.Option<A>) => Option.Option<A>, backoff: Schedule.Schedule<unknown, ModError> = BACKOFF): Effect.Effect<Option.Option<A>, ModError> =>
             Effect.gen(function* () {
                 const { decode, encode } = codec(key, schema);
                 const { value, version } = yield* read(key);
@@ -41,17 +41,31 @@ function makeStore($: EngineInterface) {
                 ).pipe(Effect.transposeOption);
                 return changed;
             }).pipe(Effect.retry({ schedule: backoff, while: ({ reason }) => reason._tag === 'Conflict' })),
-        lock: (key: string, { owner, ttl, isAlive = () => Effect.succeed(true) }: { readonly owner: string; readonly ttl: Duration.Input; readonly isAlive?: (owner: string) => Effect.Effect<boolean> }): Effect.Effect<boolean, ModError, Scope.Scope> =>
-            Effect.acquireRelease(
+        lock: Effect.fnUntraced(function* (key: string, { owner, ttl, isAlive = () => Effect.succeed(true) }: { readonly owner: string; readonly ttl: Duration.Input; readonly isAlive?: (owner: string) => Effect.Effect<boolean> }): Effect.fn.Return<boolean, ModError, Scope.Scope> {
+            const lasting = Duration.toMillis(ttl);
+            const lease = (ifVersion: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => writeIf(key, { owner, expiresAtMs: now + lasting }, ifVersion));
+            const held = yield* Effect.acquireRelease(
                 Effect.gen(function* () {
                     const [now, { value, version }] = yield* Effect.all([Clock.currentTimeMillis, read(key)]);
                     const holder = Option.filter(decodeLease(value), ({ expiresAtMs }) => expiresAtMs > now);
-                    const isHeld = yield* Option.match(holder, { onNone: () => Effect.succeed(false), onSome: (lease) => isAlive(lease.owner) });
-                    const written = isHeld ? { isSet: false, version } : yield* writeIf(key, { owner, expiresAtMs: now + Duration.toMillis(ttl) }, version);
-                    return written.isSet ? Option.some(written.version) : Option.none();
+                    const isHeld = yield* Option.match(holder, { onNone: () => Effect.succeed(false), onSome: (stored) => isAlive(stored.owner) });
+                    return yield* Ref.make(isHeld ? { isSet: false, version } : yield* lease(version));
                 }),
-                Option.match({ onNone: () => Effect.void, onSome: (ifVersion) => Effect.ignore(call('store.delete', key, () => $.store.delete(key, { ifVersion }))) }),
-            ).pipe(Effect.map(Option.isSome)),
+                (written) => Effect.flatMap(Ref.get(written), ({ isSet, version }) => (isSet ? Effect.ignore(call('store.delete', key, () => $.store.delete(key, { ifVersion: version }))) : Effect.void)),
+            );
+            const { isSet } = yield* Ref.get(held);
+            const renew = Ref.get(held).pipe(
+                Effect.flatMap(({ version }) => lease(version)),
+                Effect.tap((written) => Ref.set(held, written)),
+                Effect.uninterruptible,
+                Effect.tapError((error) => Effect.logWarning(`lock ${key} not renewed yet`, Cause.fail(error))),
+                Effect.retry(BACKOFF),
+                Effect.delay(lasting / 2),
+                Effect.repeat({ while: (written) => written.isSet }),
+            );
+            yield* isSet ? Effect.forkScoped(renew) : Effect.void;
+            return isSet;
+        }),
         remove: (key: string): Effect.Effect<void, ModError> => call('store.delete', key, () => $.store.delete(key)),
         keys: call('store.keys', $.plugin.name, () => $.store.keys()),
     };

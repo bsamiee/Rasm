@@ -1,14 +1,14 @@
-import { versionActions } from '@rasm/nx/version-actions';
+import { versionActions } from '@rasm/nx/release/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Effect, Schema, SemVer } from 'effect';
+import { Schema, SemVer } from 'effect';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const UxpVersionActions: versionActions['Class'] = versionActions({ options: Schema.Struct({}), manifests: [UxpManifest.file], decode: ({ text, file }) => NxWorkspace.decode(UxpManifest.Package, file)(text) })({
-    readVersion: ({ manifest }) => manifest.version.pipe(SemVer.format, Effect.succeed),
-    readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
-    writeVersion: ({ text }, next) => Effect.succeed(NxWorkspace.editJson(text, [[['version'], next]])),
+const UxpVersionActions = versionActions({ options: Schema.Struct({}), manifests: [UxpManifest.file], manifest: UxpManifest.Package, stable: true })({
+    readVersion: ({ manifest }) => SemVer.format(manifest.version),
+    readRegistry: () => ({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
+    writeVersion: ({ text }, version) => NxWorkspace.editJson(text, [[['version'], version]]),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

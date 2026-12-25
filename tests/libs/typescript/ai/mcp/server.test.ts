@@ -319,7 +319,7 @@ describe('session of a stateful client', () => {
 
 describe('keep-alive progress', () => {
     it.effect(
-        'advances idle progress after one minute and offsets the next report under a numeric token',
+        'reports progress once before a host gives up a minute of silence, and offsets the next report under a numeric token',
         Effect.fnUntraced(function* () {
             const [started, resume] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             const registrations = Server.toolkit(ProgressTool).pipe(
@@ -333,10 +333,7 @@ describe('keep-alive progress', () => {
             const first = yield* Queue.take(client.notifications);
             assert.deepStrictEqual(first, { _tag: 'Notification', method: 'notifications/progress', payload: { progressToken: 81, progress: 3, total: 10 } });
             yield* TestClock.adjust('59 seconds');
-            assert.strictEqual(yield* Queue.size(client.notifications), 0);
-            yield* TestClock.adjust('1 second');
-            const tick = yield* Queue.take(client.notifications);
-            assert.deepStrictEqual(tick, { _tag: 'Notification', method: 'notifications/progress', payload: { progressToken: 81, progress: 4 } });
+            assert.deepStrictEqual(yield* Queue.clear(client.notifications), [{ _tag: 'Notification', method: 'notifications/progress', payload: { progressToken: 81, progress: 4 } }]);
             yield* Deferred.succeed(resume, undefined);
             const final = yield* Queue.take(client.notifications);
             assert.deepStrictEqual(final, { _tag: 'Notification', method: 'notifications/progress', payload: { progressToken: 81, progress: 6, total: 11 } });

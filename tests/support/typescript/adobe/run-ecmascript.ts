@@ -6,7 +6,7 @@ import { Predicate, Record } from 'effect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LATER_THAN_ES5: ReadonlySet<string> = new Set(['Promise', 'Proxy', 'Reflect', 'Symbol', 'Map', 'Set', 'WeakMap', 'WeakSet', 'BigInt', 'Atomics', 'SharedArrayBuffer']);
-const DECLARED = ['JavaScript', 'global'].map((name) => readFileSync(new URL(import.meta.resolve(`types-for-adobe/shared/${name}.d.ts`)), 'utf-8').replaceAll('\r', '')).join('\n');
+const DECLARED = [import.meta.resolve('types-for-adobe/shared/JavaScript.d.ts'), import.meta.resolve('types-for-adobe/shared/global.d.ts')].map((url) => readFileSync(new URL(url), 'utf-8').replaceAll('\r', '')).join('\n');
 const MEMBERS = Record.fromEntries(
     DECLARED.matchAll(/^interface (?<name>\w+)(?:<\w+>)? \{\n(?<body>.*?)^\}/gmsv).map(
         ({ groups: { name = '', body = '' } = {} }) =>

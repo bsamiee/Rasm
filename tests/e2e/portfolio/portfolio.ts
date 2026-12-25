@@ -2,18 +2,19 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
-import { type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
+import { appTest } from '@rasm/testing/playwright/app-test';
 import { startApp } from '@rasm/testing/web/start-app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
-import { Effect, FileSystem, Function, Layer, Schema } from 'effect';
+import { Effect, FileSystem, Layer, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { CorePaths, Miniflare } from 'miniflare';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FORWARDED = { id: 'x-forwarded-user', email: 'x-forwarded-email' } as const;
-const identities = { owner: { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' }, guest: { [FORWARDED.id]: 'guest', [FORWARDED.email]: 'guest@portfolio.test' }, sameOrigin: { 'sec-fetch-site': 'same-origin' } } as const;
+const identities = { owner: { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' }, signedIn: { [FORWARDED.id]: 'signed-in', [FORWARDED.email]: 'signed-in@portfolio.test' }, sameOrigin: { 'sec-fetch-site': 'same-origin' } } as const;
 const STORAGE = { binding: 'BUCKET', bucket: 'portfolio', accessKeyId: 'portfolio', secretAccessKey: 'portfolio' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,20 +23,20 @@ const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Sch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeDelete = Schema.decodeUnknownEffect(Schema.Struct({ script: Schema.String }));
+const decodeScripts = Schema.decodeUnknownEffect(Schema.Struct({ clear: Schema.String, fill: Schema.String }));
 
-const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio }: { readonly files: readonly { readonly asset: { readonly id: string; readonly mime: string }; readonly bytes: Uint8Array }[]; readonly portfolio: object }) {
-    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-    const owner = HttpClient.mapRequest(client, Function.flow(HttpClientRequest.prependUrl(origin), HttpClientRequest.setHeaders({ ...identities.owner, ...identities.sameOrigin })));
+const publish = Effect.fnUntraced(function* (client: HttpClient.HttpClient, { files, portfolio }: typeof content) {
+    const owner = client.pipe(HttpClient.mapRequest(HttpClientRequest.setHeaders({ ...identities.owner, ...identities.sameOrigin })), HttpClient.filterStatusOk);
+    const storage = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
     yield* Effect.forEach(
         files,
         Effect.fnUntraced(function* ({ asset, bytes }) {
             const { attempt, objects } = yield* Effect.flatMap(owner.post('/api/assets', { body: HttpBody.jsonUnsafe(asset) }), HttpClientResponse.schemaBodyJson(Upload));
             const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post('/api/assets/signatures', { body: HttpBody.jsonUnsafe(PresignedUrl.Upload.cases.PutObject.make({ key })) }), HttpClientResponse.schemaBodyJson(PresignedUrl)));
-            yield* Effect.forEach(signed, ({ url, headers }) => client.put(url, { headers, body: HttpBody.uint8Array(bytes, asset.mime) }), { discard: true });
+            yield* Effect.forEach(signed, ({ url, headers }) => storage.put(url, { headers, body: HttpBody.uint8Array(bytes, asset.mime) }), { discard: true });
             yield* owner.post(`/api/assets/${asset.id}/uploads/${attempt}`);
         }),
-        { discard: true },
+        { concurrency: 'unbounded', discard: true },
     );
     yield* owner.put('/api/published', { headers: { 'if-match': '"0"' }, body: HttpBody.jsonUnsafe(portfolio) });
 });
@@ -67,22 +68,26 @@ const serve = Effect.gen(function* () {
     );
     const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [identities.owner[FORWARDED.email]])]);
     const database = join(state, 'portfolio.sqlite');
-    const { origin } = yield* startApp({
+    const { client, ...app } = yield* startApp({
         entry: join(import.meta.dirname, '../../../.artifacts/vite/@rasm/portfolio/node/index.js'),
         env: { LOG_LEVEL: 'warning', DB: database, BUCKET: STORAGE.bucket, AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: STORAGE.accessKeyId, AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey, ...identityEnv },
     });
-    const reset = Effect.gen(function* () {
-        const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
-        const { script } = yield* decodeDelete(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());
-        held.exec(`BEGIN;${script};COMMIT`);
-        const bucket = yield* Effect.promise(() => storage.getR2Bucket(STORAGE.binding));
-        const { objects } = yield* Effect.promise(() => bucket.list());
-        const keys = objects.map(({ key }) => key);
-        yield* Effect.promise(() => bucket.delete(keys));
-    }).pipe(Effect.scoped);
-    const run = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
-    return { origin, reset: () => run(reset), publish: (shown: Parameters<typeof publish>[1]) => run(publish(origin, shown)), content, headers: identities };
-});
+    yield* publish(client, content);
+    const rows = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
+    const published = join(state, 'published.sqlite');
+    rows.prepare('VACUUM INTO ?').run(published);
+    rows.prepare('ATTACH ? AS published').run(published);
+    const { clear, fill } = yield* decodeScripts(
+        rows
+            .prepare(
+                `SELECT group_concat(format('DELETE FROM main."%w"', name), ';') AS clear, group_concat(format('INSERT INTO main."%w" (%s) SELECT %s FROM published."%w"', name, columns, columns, name), ';') AS fill
+                FROM (SELECT t.name, group_concat(format('"%w"', c.name)) AS columns FROM sqlite_schema t, pragma_table_info(t.name) c WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*' GROUP BY t.name)`,
+            )
+            .get(),
+    );
+    const work = { blank: clear, published: `${clear};${fill}` } as const;
+    return { ...app, content, headers: identities, restore: (kept: keyof typeof work) => rows.exec(`BEGIN IMMEDIATE;${work[kept]};COMMIT`) };
+}).pipe(Effect.provide(Layer.merge(layerNodeHttp, layer)));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -94,12 +99,15 @@ const section = { id: '6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', kind: 'image', nam
 const room = { id: '5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e', kind: 'image', name: 'reading-room.png', mime: 'image/png', size: PIXEL.length, width: 1200, height: 1800 } as const;
 const panorama = { id: '8a4f2c6e-1b3d-4e5f-a7c9-0d2e4f6a8b1c', kind: 'image', name: 'harbour-panorama.png', mime: 'image/png', size: PIXEL.length, width: 4000, height: 1000 } as const;
 const drawings = { id: '1d3f5b7a-9c2e-4a6b-8d0f-2b4c6e8a0c1e', kind: 'pdf', name: 'drawing-set.pdf', mime: 'application/pdf', size: SHEET.length, pages: [{ width: 842, height: 595 }] } as const;
+const spare = { ...section, id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' } as const;
 const content = {
+    library: { placed: section, spare },
     files: [
         { asset: section, bytes: PIXEL },
         { asset: room, bytes: PIXEL },
         { asset: panorama, bytes: PIXEL },
         { asset: drawings, bytes: SHEET },
+        { asset: spare, bytes: PIXEL },
     ],
     portfolio: {
         name: 'Studio Rasm',
@@ -128,18 +136,16 @@ const content = {
     },
 } as const;
 
-const portfolio = test.extend<{ readonly owner: Page }, { readonly site: Effect.Success<typeof serve> }>({
-    site: [
-        ({}, use) =>
-            Effect.provide(serve, Layer.merge(layerNodeHttp, layer)).pipe(
-                Effect.flatMap((site) => Effect.promise(() => use(site))),
-                Effect.scoped,
-                Effect.runPromise,
-            ),
-        { scope: 'worker' },
+const portfolio = appTest(serve).extend<{ readonly owner: Page; readonly restored: void; readonly work: 'blank' | 'published' }>({
+    work: ['published', { option: true }],
+    restored: [
+        ({ app, work }, use) => {
+            app.restore(work);
+            return use();
+        },
+        { auto: true, box: true },
     ],
-    baseURL: ({ site: { origin } }, use) => use(origin),
-    owner: async ({ browser, site: { origin } }, use) => {
+    owner: async ({ app: { origin }, browser }, use) => {
         await using context = await browser.newContext({ extraHTTPHeaders: identities.owner, baseURL: origin });
         await use(await context.newPage());
     },

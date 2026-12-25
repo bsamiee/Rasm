@@ -83,33 +83,36 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
                 Array.map(Array.make(Color.black, Color.white), (backdrop) => from.compositeOver(backdrop).deltaE(into.compositeOver(backdrop), method)),
                 Number.Order,
             );
-        const measured = (positions: Array.NonEmptyReadonlyArray<number>) =>
-            Array.zip(
-                positions,
-                Array.scan(Array.window(Array.map(positions, this.at), 2), 0, (sum, [from, into]) => sum + apart(from, into)),
-            );
-        const halved = (values: Array.NonEmptyReadonlyArray<number>) =>
-            Array.prepend(
-                Array.window(values, 2).flatMap(([from, into]) => [(from + into) / 2, into]),
-                Array.headNonEmpty(values),
-            );
-        const refine = (knots: ReturnType<typeof measured>): ReturnType<typeof measured> => {
-            const [positions, sums] = Array.unzip(knots);
-            const finer = measured(halved(positions));
-            const [, total] = Array.lastNonEmpty(finer);
-            return Array.zipWith(finer, halved(sums), ([, sum], expected) => Math.abs(sum - expected)).every((error) => error <= total * 10 ** -defaults.precision) ? finer : refine(finer);
+        const knot = (position: number) => ({ position, color: this.at(position) });
+        const stretch = (from: ReturnType<typeof knot>, into: ReturnType<typeof knot>) => ({ from, into, length: apart(from.color, into.color) });
+        const coarse = Array.window(
+            Array.map(Array.range(0, 4 * this.pieces), (step) => knot(step / (4 * this.pieces))),
+            2,
+        ).map(([from, into]) => stretch(from, into));
+        const allowed = apart(Color.black, Color.white) * 10 ** -defaults.precision;
+        const refine = ({ from, into, length }: ReturnType<typeof stretch>): readonly ReturnType<typeof stretch>[] => {
+            const width = into.position - from.position;
+            const middle = knot((from.position + into.position) / 2);
+            const before = stretch(from, middle);
+            const after = stretch(middle, into);
+            const isEven = Math.abs(before.length - after.length) <= allowed && before.length + after.length - length <= allowed * width;
+            return isEven || width <= Number.Number.EPSILON ? [before, after] : [before, after].flatMap(refine);
         };
-        const knots = refine(measured(Array.makeBy(4 * this.pieces + 1, (index) => index / (4 * this.pieces))));
-        const [, length] = Array.lastNonEmpty(knots);
+        const [length, stretches] = Array.mapAccum(coarse.flatMap(refine), 0, (start, held) => [start + held.length, { ...held, start }]);
         const total = count(length);
         return Array.makeBy(total, (index) => {
             const target = length * Option.getOrElse(Number.divide(index, total - 1), () => 0.5);
-            const above = Number.clamp(
-                knots.findIndex(([, sum]) => sum >= target),
-                { minimum: 1, maximum: knots.length - 1 },
+            const {
+                from,
+                into,
+                start,
+                length: reach,
+            } = Option.getOrElse(
+                Array.findFirst(stretches, (held) => held.start + held.length >= target),
+                () => Array.getUnsafe(stretches, stretches.length - 1),
             );
-            const [[from, before], [into, after]] = [Array.getUnsafe(knots, above - 1), Array.getUnsafe(knots, above)];
-            return this.at(from + (into - from) * Option.getOrElse(Number.divide(target - before, after - before), () => 0)).toGamut({ space: Color.gamuts[gamut].space });
+            const share = Option.getOrElse(Number.divide(target - start, reach), () => 0);
+            return this.at((1 - share) * from.position + share * into.position).toGamut({ space: Color.gamuts[gamut].space });
         });
     }
 }

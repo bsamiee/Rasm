@@ -11,18 +11,23 @@ import { Identity } from '@rasm/web-hosting/auth/identity';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { Context, DateTime, Effect, FileSystem, Layer, Queue, Record, Schedule, Schema, String, Struct } from 'effect';
 import { HttpClient, type HttpClientResponse } from 'effect/http';
-import { createBuilder, createServer, type Plugin } from 'vite';
+import { CorePaths } from 'miniflare';
+import { createBuilder, createServer, type InlineConfig, type Plugin } from 'vite';
 import { vi } from 'vitest';
 import { hosting } from '#/drawing/hosting';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const root = join(import.meta.dirname, 'drawing');
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const build = (config: InlineConfig, options: Pick<Parameters<typeof hostedApp>[1], 'worker' | 'node'>) => Effect.promise(() => createBuilder({ configFile: false, logLevel: 'warn', ...config, plugins: [hostedApp(hosting, { server: join(root, 'server/main.ts'), ...options })] }).then((builder) => builder.buildApp()));
 
 const decodeAddress = Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }));
 const read = Effect.flatMap(({ text }: HttpClientResponse.HttpClientResponse) => text);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const root = join(import.meta.dirname, 'drawing');
 
 class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/serve.test/Bundle') {
     static readonly layer = Layer.effect(
@@ -30,21 +35,19 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
         Effect.gen(function* () {
             vi.stubEnv('NODE_ENV', 'production');
             const outDir = yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
-            const builder = yield* Effect.promise(() =>
-                createBuilder({ root, configFile: false, logLevel: 'warn', build: { outDir, emptyOutDir: true }, plugins: [hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } })] }),
-            );
-            yield* Effect.promise(() => builder.buildApp());
+            yield* build({ root, build: { outDir, emptyOutDir: true } }, { worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } });
             return join(outDir, App.bundle.environment, `${App.bundle.entry}.js`);
         }),
     );
 }
 
+const forwarded = { _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' } as const;
 const hosts = {
     Node: (state: string, identity: Readonly<Record<string, string>>) => Bundle.use((entry) => startApp({ entry, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite'), ...identity } })),
     workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorker({ root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
 };
 const start = Effect.fnUntraced(function* (host: keyof typeof hosts, state: string) {
-    const identity = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' });
+    const identity = yield* Identity.encodeEnv(forwarded);
     const { client } = yield* hosts[host](state, identity);
     return client;
 });
@@ -104,6 +107,26 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
             const client = yield* Effect.flatMap(folder, (state) => start(host, state));
             const sessions = yield* Effect.forEach([{}, { 'x-forwarded-user': 'guest', 'x-forwarded-email': 'guest@example.com' }, { 'x-forwarded-user': 'owner', 'x-forwarded-email': 'owner@example.com' }], (headers) => read(client.get('/session', { headers })));
             assert.deepStrictEqual(sessions, ['signedOut', 'signedIn', 'allowed']);
+        }),
+    );
+
+    methods.effect(
+        'runs a schedule Cloudflare fires on Mondays under its own number for that day',
+        Effect.fnUntraced(function* () {
+            const client = yield* Effect.flatMap(folder, (state) => start('workerd', state));
+            yield* client.get(CorePaths.SCHEDULED, { urlParams: { cron: '0 3 * * 2' } });
+            assert.strictEqual(yield* read(client.get('/notes')), 'Archived elevation');
+        }),
+    );
+
+    methods.effect(
+        'answers in a Worker dated before Cloudflare gave each one the modules of Node',
+        Effect.fnUntraced(function* () {
+            const [dated, state] = yield* Effect.all([folder, folder]);
+            yield* FileSystem.FileSystem.use((files) => files.copyFile(join(root, 'index.html'), join(dated, 'index.html')));
+            yield* build({ root: dated }, { worker: { compatibilityDate: '2026-08-03' }, node: false });
+            const { client } = yield* startWorker({ root: dated, state, env: { LOG_LEVEL: 'warning', ...(yield* Identity.encodeEnv(forwarded)) } });
+            assert.strictEqual((yield* client.get(App.probes.liveness)).status, 204);
         }),
     );
 

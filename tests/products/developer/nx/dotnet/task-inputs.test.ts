@@ -116,8 +116,9 @@ describe('task hashes', () => {
             )
             .graph(plugin);
         const inputsOf = (name: string, target: string) => graph.nodes[name]?.data.targets?.[target]?.inputs ?? [];
-        const hasPlatform = (inputs: readonly unknown[]) => inputs.some((input) => input === 'platform' || (Predicate.hasProperty(input, 'runtime') && input.runtime === 'node -p process.platform+process.arch'));
-        const toolRuntimes = (inputs: readonly unknown[]) => inputs.filter(Predicate.hasProperty('runtime')).filter(({ runtime }) => runtime !== 'node -p process.platform+process.arch');
+        const isPlatform = (input: unknown) => Predicate.hasProperty(input, 'runtime') && Predicate.isString(input.runtime) && input.runtime.startsWith('echo ');
+        const hasPlatform = (inputs: readonly unknown[]) => inputs.some(isPlatform);
+        const toolRuntimes = (inputs: readonly unknown[]) => inputs.filter(Predicate.hasProperty('runtime')).filter(Predicate.not(isPlatform));
 
         expect({
             sdkEnv: inputsOf('SdkLib', 'build').filter(Predicate.hasProperty('env')),

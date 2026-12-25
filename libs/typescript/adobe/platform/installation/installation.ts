@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Array, Cause, Context, Effect, FileSystem, Glob, HashMap, Layer, Option, Order, Path, PathFilter, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cache, Cause, Context, Duration, Effect, Exit, FileSystem, Glob, HashMap, Layer, Option, Order, Path, PathFilter, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import { Url } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
@@ -29,6 +29,29 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
     }: { readonly registry?: string | undefined; readonly library?: string | undefined; readonly dictionaries?: string | undefined } = {}) {
         const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const bundleOf = (application: Pick<Installation, 'url'>) => Effect.map(path.fromFileUrl(application.url), (folder) => ({ folder, name: path.basename(folder, '.app') }));
+        const shipped = yield* Cache.makeWith(
+            Effect.fnUntraced(function* ({ href, urlSchemes, locale }: { readonly href: string; readonly release: Option.Option<string>; readonly urlSchemes: Installation['urlSchemes']; readonly locale: string }) {
+                const schemes = new Set(Option.getOrElse(urlSchemes, Array.empty).map(String.toLowerCase));
+                const root = path.join((yield* bundleOf({ url: new URL(href) })).folder, 'Contents', 'Required', 'UXP');
+                const listed = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
+                const catalogs = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
+                const tools: Tools = HashMap.fromIterable(
+                    catalogs
+                        .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
+                        .flatMap(({ items }) => items)
+                        .filter(({ context, itemId }) => context?.trigger === 'tool_technique' && itemId !== '')
+                        .map(({ name, itemId, cmHelpXDetail: [detail] = [] }) => {
+                            const page = Option.fromUndefinedOr(detail?.id).pipe(
+                                Option.filter(String.isNonEmpty),
+                                Option.flatMap((id) => Result.getSuccess(Url.fromString(`${id}.html`, 'https://helpx.adobe.com/'))),
+                            );
+                            return [itemId, { label: name, ...Record.getSomes({ help: Option.map(page, Struct.get('href')) }) }] as const;
+                        }),
+                );
+                return tools;
+            }),
+            { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
+        );
         return {
             identify: Effect.fn('AdobeInstallation.identify')(function* (offered: readonly Installation[]) {
                 const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
@@ -57,25 +80,12 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                 const entries = yield* files.glob(PathFilter.select([PathFilter.include(`${Glob.escape(name)} *Settings/${pattern}`, { dot: true }), PathFilter.exclude({ match: (entry) => !entry.includes('/') && BETA.test(entry) !== isBeta }, { directoryOnly: true })]), { root });
                 return entries.map((entry) => path.join(root, entry));
             }),
-            tools: Effect.fn('AdobeInstallation.tools')(function* (application: Pick<Installation, 'url' | 'urlSchemes'>, { locale = 'en', stated = [] }: { readonly locale?: string | undefined; readonly stated?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {}) {
-                const schemes = new Set(Option.getOrElse(application.urlSchemes, Array.empty).map(String.toLowerCase));
-                const root = path.join((yield* bundleOf(application)).folder, 'Contents', 'Required', 'UXP');
-                const listed = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
-                const catalogs = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
-                const shipped: Tools = HashMap.fromIterable(
-                    catalogs
-                        .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
-                        .flatMap(({ items }) => items)
-                        .filter(({ context, itemId }) => context?.trigger === 'tool_technique' && itemId !== '')
-                        .map(({ name, itemId, cmHelpXDetail: [detail] = [] }) => {
-                            const page = Option.fromUndefinedOr(detail?.id).pipe(
-                                Option.filter(String.isNonEmpty),
-                                Option.flatMap((id) => Result.getSuccess(Url.fromString(`${id}.html`, 'https://helpx.adobe.com/'))),
-                            );
-                            return [itemId, { label: name, ...Record.getSomes({ help: Option.map(page, Struct.get('href')) }) }] as const;
-                        }),
-                );
-                return { tools: Array.reduceRight(stated, shipped, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (known) => Option.some({ ...Option.getOrUndefined(known), ...tool }))) };
+            tools: Effect.fn('AdobeInstallation.tools')(function* (
+                { url: { href }, urlSchemes, version, build }: Pick<Installation, 'url' | 'urlSchemes' | 'version' | 'build'>,
+                { locale = 'en', stated = [] }: { readonly locale?: string | undefined; readonly stated?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {},
+            ) {
+                const known = yield* Cache.get(shipped, { href, release: Option.firstSomeOf([build, version]), urlSchemes, locale });
+                return { tools: Array.reduceRight(stated, known, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (held) => Option.some({ ...Option.getOrUndefined(held), ...tool }))) };
             }),
             dictionary: Effect.fn('AdobeInstallation.dictionary')(function* (application: string) {
                 const releases = Array.filter(yield* files.readDirectory(dictionaries), String.startsWith(application));

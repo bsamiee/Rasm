@@ -1,9 +1,10 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
 import { DetachedProcess } from '@rasm/process/detached';
+import { runProcess } from '@rasm/process/run';
 import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
-import { DateTime, Effect, FileSystem, Layer, Option, Schedule, Schema, Struct } from 'effect';
+import { DateTime, Effect, Fiber, FileSystem, Layer, Option, Schedule, Schema, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,6 +36,7 @@ const endSupervisor = (child: DetachedProcess) =>
         Effect.tap(({ parent }) => Effect.sync(() => process.kill(parent, 'SIGKILL'))),
         Effect.andThen(child.wait()),
     );
+const searching = <A, E, R>(PATH: string, effect: Effect.Effect<A, E, R>) => Effect.updateService(effect, ChildProcessSpawner.ChildProcessSpawner, (spawner) => ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.setEnv(command, { PATH }))));
 const READY = 'echo > "$1"';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -59,6 +61,15 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
     it.effect.each([
         { name: 'a program that ends at the signal', script: `${READY}; sleep 30`, before: () => Effect.void },
         { name: 'a program that ignores the signal, with one it started', script: `trap "" TERM; sleep 30 & ${READY}; while :; do sleep 0.05; done`, before: () => Effect.void },
+        {
+            name: 'a program that ended by itself, with one it left behind that ignores the signal',
+            script: `trap "" TERM; sleep 30 & ${READY}; while [ ! -e "$1.go" ]; do sleep 0.05; done`,
+            before: (child: DetachedProcess) =>
+                Effect.andThen(
+                    FileSystem.FileSystem.use((fs) => fs.writeFileString(`${child.folder}.ready.go`, '')),
+                    child.wait(),
+                ),
+        },
         { name: 'a program that ended by itself', script: READY, before: (child: DetachedProcess) => child.wait() },
         { name: 'a program whose supervisor is gone', script: `${READY}; sleep 30`, before: endSupervisor },
         { name: 'a program that was stopped before', script: `${READY}; sleep 30`, before: (child: DetachedProcess) => child.stop(GRACE) },
@@ -83,33 +94,51 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
         }),
     );
 
+    it.effect(
+        'finishes a stop whose caller is cut while the program still has its grace',
+        Effect.fnUntraced(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const until = (path: string, isThere: boolean) => fs.exists(path).pipe(Effect.repeat({ until: (found) => found === isThere, schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
+            const { child, folder, left } = yield* start(`trap 'echo > "$1.asked"' TERM; ${READY}; while :; do sleep 0.05; done`);
+            const stopping = yield* Effect.forkChild(child.stop({ forceKillAfter: '1 second' }));
+            yield* until(`${folder}.ready.asked`, true);
+            yield* Fiber.interrupt(stopping);
+            yield* until(folder, false);
+            assert.deepStrictEqual(yield* left, []);
+        }),
+    );
+
     it.effect.skipIf(process.platform !== 'linux')(
         'stops a program whose supervisor is gone after the clock was set, where `ps` states another start than before',
         Effect.fnUntraced(function* () {
-            const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
+            const fs = yield* FileSystem.FileSystem;
             const bin = yield* fs.makeTempDirectoryScoped();
             yield* fs.writeFileString(`${bin}/ps`, '#!/bin/sh\necho "Thu Jan  1 00:00:00 1970"\n', { mode: 0o755 });
             const { child, left } = yield* start(`${READY}; sleep 30`);
             yield* endSupervisor(child);
-            const moved = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.setEnv(command, { PATH: `${bin}:${process.env['PATH']}` })));
-            yield* Effect.provideService(child.stop(GRACE), ChildProcessSpawner.ChildProcessSpawner, moved);
+            yield* searching(`${bin}:${process.env['PATH']}`, child.stop(GRACE));
             assert.deepStrictEqual(yield* left, []);
         }),
     );
 
     it.effect.each([
-        { name: 'its own record', former: { instance: 'another-boot:1' } },
-        { name: 'a record of an earlier version', former: { instance: undefined, start: DateTime.makeUnsafe(0) } },
+        { name: 'its own record', former: ({ instance }: DetachedProcess) => ({ instance: `${instance}0` }) },
+        { name: 'its exit status', former: ({ instance }: DetachedProcess) => ({ instance }), status: '0\n' },
+        { name: 'a record of an earlier version', former: () => ({ instance: undefined, start: DateTime.makeUnsafe(0) }) },
     ])(
-        'signals no process that took over the PID of a program whose supervisor is gone, by $name',
-        Effect.fnUntraced(function* ({ former }) {
+        'signals no process that took over the PID of a program whose supervisor is gone, by $name, with `ps` or without',
+        Effect.fnUntraced(function* ({ former, status }) {
+            const fs = yield* FileSystem.FileSystem;
             const { child, left } = yield* start(`${READY}; sleep 30`);
             yield* endSupervisor(child);
             assert.deepStrictEqual(yield* child.wait(), Option.none());
-            const stored = yield* encodeJson({ ...child, start: DateTime.toEpochMillis(former.start ?? child.start), instance: former.instance });
-            const taken = yield* decodeRecord(stored);
+            yield* status === undefined ? Effect.void : fs.writeFileString(`${child.folder}/status`, status);
+            const known = { ...child, ...former(child) };
+            const taken = yield* Effect.flatMap(encodeJson({ ...known, start: DateTime.toEpochMillis(known.start) }), decodeRecord);
+            const bin = yield* fs.makeTempDirectoryScoped();
+            yield* Effect.forEach(['bash', 'cat', 'grep', 'rm', 'sleep'], (name) => Effect.flatMap(runProcess(['/bin/sh', '-c', 'command -v "$1"', 'sh', name]), ({ text }) => fs.symlink(text, `${bin}/${name}`)));
             yield* taken.signal('SIGKILL');
-            yield* taken.stop(GRACE);
+            yield* searching(bin, Effect.andThen(taken.signal('SIGKILL'), taken.stop(GRACE)));
             const alive = yield* left;
             yield* Effect.sync(() => process.kill(-child.pid, 'SIGKILL'));
             assert.include(alive, child.pid);

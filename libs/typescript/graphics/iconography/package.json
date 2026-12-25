@@ -27,7 +27,6 @@
         "./formats/icon-composer": "./formats/icon-composer.ts",
         "./formats/icon-font": "./formats/icon-font.ts",
         "./formats/png": "./formats/png.ts",
-        "./platforms/chrome": "./platforms/chrome.ts",
         "./platforms/web": "./platforms/web.ts",
         "./rendering/frame": "./rendering/frame.ts",
         "./rendering/grid": "./rendering/grid.ts",

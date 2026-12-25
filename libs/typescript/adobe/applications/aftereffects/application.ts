@@ -7,7 +7,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
+import { Context, Effect, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
                 item: Containment.kind({
                     items: ({ items }: typeof Project.Type) => items,
                     base: 1,
-                    key: Identified,
+                    key: { id: Struct.get('id') },
                     by: { id: (project, id) => project.itemByID(id) },
                     is: Schema.is(HostObject(Identified.fields, (item): item is object => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem))<object>,
                     owner: () => app.project,
@@ -36,7 +36,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
                 layer: Containment.kind({
                     items: ({ layers }: typeof Composition.Type) => layers,
                     base: 1,
-                    key: Identified,
+                    key: { id: Struct.get('id') },
                     by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => isPlaced(layer) && layer.containingComp.id === composition.id)) },
                     is: Schema.is(Schema.Struct({ ...Identified.fields, containingComp: Schema.instanceOf(CompItem) }))<object>,
                     owner: ({ containingComp }) => containingComp,

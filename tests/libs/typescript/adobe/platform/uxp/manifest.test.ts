@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Result, Schema, SemVer } from 'effect';
+import { Predicate, Record, Result, Schema, SemVer } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -19,6 +19,21 @@ describe(UxpManifest, () => {
         { icon: { width: 0, height: 0, species: ['generic'] }, accepted: false },
     ])('accepts $accepted for icon $icon, as a panel icon is 23 pixels square and a plugin list icon 24', ({ icon, accepted }) => {
         assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ path: 'icons/plugin.png', ...icon }] })), accepted);
+    });
+
+    it.each([
+        { named: 'a name in several languages', stated: { name: { default: 'Tones', de: 'Töne' } } },
+        { named: 'no permission', stated: { requiredPermissions: undefined } },
+        { named: 'no entry point, as an add-on or a script host states none', stated: { entrypoints: undefined } },
+        { named: 'an empty list of extensions to launch', stated: { requiredPermissions: { launchProcess: { schemes: ['https'], extensions: [] } } } },
+        { named: 'a web view of local content alone', stated: { requiredPermissions: { webview: { allowLocalRendering: 'yes', enableMessageBridge: 'localOnly' } } } },
+        { named: 'a web view turned off', stated: { requiredPermissions: { webview: { allow: 'no' } } } },
+        { named: 'every CSS addition', stated: { featureFlags: { CSSNextSupport: true } } },
+        { named: 'one CSS addition', stated: { featureFlags: { CSSNextSupport: ['boxShadow'] } } },
+    ])('reads a manifest with $named, as Adobe documents it, and writes it back as it was', ({ stated }) => {
+        const written = Record.filter<string, unknown>({ ...STATED, entrypoints: [], ...stated }, Predicate.isNotUndefined);
+        const read = Schema.decodeUnknownSync(UxpManifest)(written);
+        assert.deepStrictEqual<unknown>(Schema.encodeSync(UxpManifest)(read), { requiredPermissions: {}, entrypoints: [], ...written });
     });
 
     it.each([

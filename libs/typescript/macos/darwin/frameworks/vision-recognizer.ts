@@ -3,7 +3,7 @@ import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import type { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Effect, Layer, Match, Option, Order, Schema, String } from 'effect';
+import { Array, Effect, Layer, Match, Option, Order, Schema, String, Struct } from 'effect';
 import { Vision } from '#/frameworks/vision';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -99,11 +99,11 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type) =>
     Layer.effect(
         Recognizer,
         Vision.useSync((vision) => ({
-            recognize: Effect.fn('Recognizer.recognize')(function* (...[bitmap, { languages }]: Parameters<Recognizer['Service']['recognize']>) {
+            recognize: Effect.fn('Recognizer.recognize')(function* (...[raster, { languages }]: Parameters<Recognizer['Service']['recognize']>) {
                 const blocks = yield* Match.value(options).pipe(
                     Match.discriminatorsExhaustive('request')({
-                        Text: ({ words = [], level = 'Accurate' }) => Effect.map(vision.recognizeText(bitmap, { languages, words, level }), (lines): readonly Block[] => imageLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
-                        Documents: ({ words = [] }) => Effect.map(vision.recognizeDocument(bitmap, { languages, words, minimumTextHeightFraction: 0 }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
+                        Text: ({ words = [], level = 'Accurate' }) => Effect.map(vision.recognizeText(raster, { languages, words, level }), (lines): readonly Block[] => imageLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
+                        Documents: ({ words = [] }) => Effect.map(vision.recognizeDocument(raster, { languages, words, minimumTextHeightFraction: 0 }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
                     }),
                     Effect.catchReason(
                         'PlatformError',
@@ -112,7 +112,7 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type) =>
                         (_, error) => Effect.fail(PdfError.of(ENGINE, 'page recognition', error)),
                     ),
                 );
-                return yield* decodeRecognition({ width: bitmap.width, height: bitmap.height, rotation: 0, blocks }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
+                return yield* decodeRecognition({ ...Struct.omit(raster, ['data']), rotation: 0, blocks }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
             }),
         })),
     );

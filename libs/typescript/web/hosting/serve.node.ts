@@ -86,7 +86,7 @@ const serveApp = Function.flow(
         Layer.unwrap(
             Effect.gen(function* () {
                 const fibers = yield* FiberSet.make<unknown, never>();
-                return Layer.effectDiscard(Effect.forEach(Record.toEntries(app.schedules), ([name, expression]) => WebHost.trigger([name]).pipe(Effect.ignore({ log: 'Error' }), Effect.schedule(Schedule.cron(expression)), Effect.forkScoped), { discard: true })).pipe(
+                return Layer.effectDiscard(Effect.forEach(Record.toEntries(app.schedules), ([name, schedule]) => WebHost.trigger([name]).pipe(Effect.ignore({ log: 'Error' }), Effect.schedule(Schedule.cron(schedule)), Effect.forkScoped), { discard: true })).pipe(
                     Layer.provideMerge(appLayer),
                     Layer.provide(Layer.succeed(WebHost, { waitUntil: (effect) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), FiberSet.run(fibers), Effect.asVoid), purge: () => Effect.void })),
                     Layer.tap(() => fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(app.gracefulShutdownTimeout), Effect.asVoid, Function.constant, Effect.addFinalizer)),

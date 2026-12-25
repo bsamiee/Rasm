@@ -60,7 +60,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
             [...container.querySelectorAll<SVGGraphicsElement>('[data-series]')].map((node) => {
                 const { x, y, width, height } = node.getBBox();
                 const { e, f } = node.getCTM() ?? new DOMMatrix();
-                return { tag: node.tagName, series: node.dataset['series'], opacity: node.getAttribute('opacity'), x: x + e + width / 2, y: y + f + height / 2, width, top: y + f, bottom: y + f + height };
+                return { tag: node.tagName, series: node.dataset['series'], opacity: node.getAttribute('opacity'), x: x + e + width / 2, y: y + f + height / 2, width, left: x + e, right: x + e + width, top: y + f, bottom: y + f + height };
             }),
         told: () => container.querySelector('output')?.textContent,
         tooltips: () => [...container.querySelectorAll<HTMLElement>('[data-chart-tooltip]')].map((tooltip) => (tooltip.checkVisibility() ? [...tooltip.querySelectorAll('strong, dl > div, p')].map(rowOf).join(' | ') : null)),

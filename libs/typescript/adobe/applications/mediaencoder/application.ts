@@ -13,11 +13,9 @@ const Module = Schema.Struct({
     ProgressCategoryContainer: HostObject({ getContainer: HostObject.Callable }, Predicate.isFunction),
     PresetManager: HostObject({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }, Predicate.isFunction),
 });
-const Identified = Schema.Struct({ id: Schema.String });
-const JobKey = Schema.Struct({ batchItemID: Schema.String });
 const ProgressItem = Schema.Struct({ referenceId: Schema.Unknown, getProgressState: HostObject.Callable });
 const Preset = HostObject(Struct.Record(['getID', 'getFormatName', 'getSummaryJSON'], HostObject.Callable));
-const Category = Identified.mapFields(Struct.assign({ getProgressItems: HostObject.Callable }));
+const Category = Schema.Struct({ id: Schema.String, getProgressItems: HostObject.Callable });
 
 class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/application/MediaEncoder', {
     make: Effect.map(UxpHost.require('mediaencoder', Module), (module) => {
@@ -25,15 +23,15 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         return {
             ...module,
             containment: new Containment(module, {
-                renderJobGroup: Containment.kind({ items: Function.constUndefined, key: Identified, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: Schema.is(Identified.mapFields(Struct.assign({ getOutputCount: HostObject.Callable })))<object> }),
-                renderJob: Containment.kind({ items: Function.constUndefined, key: JobKey, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: Schema.is(JobKey.mapFields(Struct.assign({ groupID: Schema.String, getGroup: HostObject.Callable })))<object>, owner: (job) => job.getGroup() }),
+                renderJobGroup: Containment.kind({ items: Function.constUndefined, key: { id: Struct.get('id') }, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: isJobGroup<object> }),
+                renderJob: Containment.kind({ items: Function.constUndefined, key: { batchItemID: Struct.get('batchItemID') }, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: isJob<object>, owner: (job) => job.getGroup() }),
                 progressCategory: Containment.kind({
                     items: () =>
                         decodeContainer(ProgressCategoryContainer.getContainer()).pipe(
                             Option.flatMap((container) => decodeCollection(container.getAllProgressCategories())),
                             Option.getOrUndefined,
                         ),
-                    key: Identified,
+                    key: { id: Struct.get('id') },
                     is: Schema.is(Category)<object>,
                 }),
                 progressItem: Containment.kind({ items: (category: typeof Category.Type) => Option.getOrUndefined(decodeCollection(category.getProgressItems())), is: Schema.is(ProgressItem)<object> }),
@@ -90,6 +88,8 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isJobGroup = Schema.is(Schema.Struct({ id: Schema.String, getOutputCount: HostObject.Callable }));
+const isJob = Schema.is(Schema.Struct({ batchItemID: Schema.String, groupID: Schema.String, getGroup: HostObject.Callable }));
 const decodeContainer = Schema.decodeUnknownOption(HostObject({ getAllProgressCategories: HostObject.Callable }));
 const decodeCollection = Schema.decodeUnknownOption(HostObject.Collection);
 const decodeFormats = Schema.decodeUnknownOption(Schema.Array(Schema.String));

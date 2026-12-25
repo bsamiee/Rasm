@@ -70,7 +70,7 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
             Array.bind('paint', () => paints),
             Array.bind('placed', () => Array.map(backdrops, (background, backdrop) => ({ background, backdrop }))),
             Array.bind('required', () => Struct.keys(level).flatMap((algorithm) => Array.fromNullishOr(level[algorithm]).map((minimum) => ({ algorithm, minimum })))),
-            Array.let('contrast', ({ mode, paint, placed, required }) => Math.abs(paint.color[mode].contrast(placed.background[mode], required.algorithm))),
+            Array.let('contrast', ({ mode, paint, placed, required }) => Math.abs(paint.color[mode].contrast(placed.background[mode], { algorithm: required.algorithm }))),
             Array.filter(({ contrast, required }) => contrast < required.minimum),
             Array.map(({ mode, paint: { part, property }, placed: { backdrop }, required, contrast }) => Finding.cases.Contrast.make({ mode, part, property, backdrop, contrast, ...required })),
         );

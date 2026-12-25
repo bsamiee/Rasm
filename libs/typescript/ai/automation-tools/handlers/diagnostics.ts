@@ -1,31 +1,35 @@
+import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Cli } from '@rasm/mcp/cli.node';
+import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
-import { Array, Effect, Option, Path, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Schema, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Integration } from '#/integration';
 import { Target } from '#/target';
-import { Tools } from '#/tools';
+import { TargetState } from '#/target-state';
+import { AutomationTools } from '#/tools';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Folders = (typeof AutomationRpcs.Diagnostics.payloadSchema.Type)['folders'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Tools.LogRecord));
+const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(AutomationTools.LogRecord));
 
-const ownLogs = Effect.gen(function* () {
-    const [path, { logs }] = yield* Effect.all([Path.Path, Cli]);
-    return { folders: [{ url: yield* path.toFileUrl(logs), glob: '*.log' }] };
-});
-const applicationLogs = Effect.fnUntraced(function* (application: string) {
-    const [row, client, { logs }, handle] = yield* Effect.all([Target.findUnclaimed(application), AutomationClient, Integration, Handle]);
-    const [instances, target, folders] = yield* Effect.all([client.instances.get, handle.get(Target), logs(row)]);
-    return { application: { url: row.url, ...Array.head(target.matching(instances, row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };
-});
-
-const diagnostics = Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof Tools.diagnostics>) {
-    const subject = yield* UndefinedOr.match(application, { onUndefined: () => ownLogs, onDefined: applicationLogs });
-    const reply = yield* AutomationClient.use((client) => client.diagnostics({ ...query, ...subject }));
-    return { ...reply, logs: reply.logs.map(({ file, text }) => ({ file, entry: Option.getOrElse(decodeEntry(text), () => text) })) };
-});
+const diagnostics = ({ logs = () => Effect.succeed([]), serverLogs = [] }: { readonly logs?: ((application: typeof ApplicationCatalog.Application.Type) => Effect.Effect<Folders, Error>) | undefined; readonly serverLogs?: Folders | undefined }) =>
+    Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<(typeof AutomationTools)['tools']['diagnostics']>) {
+        const [client, handle, { findUnclaimed }] = yield* Effect.all([AutomationClient, Handle, Target]);
+        const named = yield* Option.fromUndefinedOr(application).pipe(Option.map(findUnclaimed), Effect.transposeOption);
+        const subject = yield* Option.match(named, {
+            onNone: () => Effect.succeed({ folders: serverLogs }),
+            onSome: Effect.fnUntraced(function* (row) {
+                const [instances, state, folders] = yield* Effect.all([client.instances.get, handle.get(TargetState.Current), logs(row)]);
+                return { application: { url: row.url, ...Array.head(state.matching(instances, row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };
+            }),
+        });
+        const reply = yield* client.diagnostics({ ...query, ...subject });
+        return { ...reply, logs: reply.logs.map(({ file, text }) => ({ file, entry: Option.getOrElse(decodeEntry(text), () => text) })) };
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

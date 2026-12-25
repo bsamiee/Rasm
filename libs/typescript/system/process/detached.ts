@@ -17,25 +17,56 @@ folder=$1 pid=$2 instance=$4
 TZ=UTC LC_ALL=C printf -v start '%(%a %b %e %T %Y)T' "$3"
 [ -p "$folder/exit" ] && exec 3<>"$folder/exit" 4<"$folder/exit" 3>&-
 orphaned() { read -t 0 -u 4; }
-running() {
-  [ -p "$folder/exit" ] && [ ! -e "$folder/status" ] || return
-  orphaned || return 0
+same() {
   case $instance in
     *:*) [ "$(identify "$pid")" = "$instance" ] ;;
     *) local at; read -r at <<<"$(start_of "$pid")"; [ "$at" = "$start" ] ;;
   esac
 }
-send() { ! running || kill -s "$1" -- "-$pid" || ! ps -p "$pid" >/dev/null 2>&1; }`;
+gone() {
+  if [ -d /proc/self ]; then [ ! -e "/proc/$pid" ]
+  else ps -p "$$" >/dev/null 2>&1 && ! ps -p "$pid" >/dev/null 2>&1; fi
+}
+populated() {
+  [ -d /proc/self ] || { ps -A -o pgid= | grep -qx " *$pid"; return; }
+  local file stat
+  for file in /proc/[0-9]*/stat; do
+    stat=
+    read -r -d '' stat 2>/dev/null <"$file"
+    set -- \${stat##*) }
+    [ "$3" = "$pid" ] && return
+  done
+  return 1
+}
+left_behind() {
+  local boot
+  read -r boot 2>/dev/null </proc/sys/kernel/random/boot_id && case $instance in "$boot":*) ;; *:*) return 1 ;; esac
+  kill -0 -- "-$pid" 2>/dev/null
+}
+running() {
+  [ -p "$folder/exit" ] || return
+  if gone; then left_behind
+  elif [ -e "$folder/status" ]; then return 1
+  else ! orphaned || same; fi
+}
+send() { ! running || kill -s "$1" -- "-$pid" || ! populated; }`;
 const SIGNAL = `${ATTACH}
 send "$5"`;
-const STOP = `${ATTACH}
-if running; then
-  send TERM
-  if orphaned; then sleep "$5"; else read -r -t "$5" -u 4; fi
-  send KILL || exit
-  cat <&4 >/dev/null
-fi
-rm -rf -- "$folder"`;
+const STOP = `set -m
+( ${ATTACH}
+  if running; then
+    send TERM
+    sleep "$5" & grace=$!
+    read -r -t "$5" -u 4
+    while running && kill -0 "$grace" 2>/dev/null; do sleep 0.05; done
+    kill "$grace" 2>/dev/null
+    send KILL || exit
+    cat <&4 >/dev/null
+    while running; do sleep 0.05; done
+  fi
+  rm -rf -- "$folder"
+) &
+wait "$!"`;
 const LONGEST = Duration.seconds(2 ** 31 - 1);
 
 // --- [TYPES] ---------------------------------------------------------------------------

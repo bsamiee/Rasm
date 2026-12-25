@@ -1,0 +1,22 @@
+{
+    "name": "@rasm/records",
+    "version": "0.1.0",
+    "description": "Fields of a schema with the text, control and order of their values, and one query over them for a page, a server and a loaded list",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        "./fields": "./fields.ts",
+        "./query": "./query.ts",
+        "./package.json": "./package.json"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

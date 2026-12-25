@@ -31,7 +31,7 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, settings, resolveOutput, platformInput } = context;
+        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, settings, resolveOutput, browserInputs } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -107,7 +107,7 @@ const plugin = Plugin({
                               ...(resolved.hasWebServer && tasks.length === 0 && { parallelism: false }),
                               inputs: [
                                   'default',
-                                  'browser' in (context.nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput,
+                                  ...browserInputs,
                                   ...outsideTestDirs,
                                   ...config.inputs,
                                   ...envInputs,

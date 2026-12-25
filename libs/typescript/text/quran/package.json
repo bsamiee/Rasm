@@ -12,7 +12,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./ayah": "./ayah.ts",
         "./corpus": "./corpus.ts",
         "./errors": "./errors.ts",
         "./package.json": "./package.json"

@@ -1,6 +1,6 @@
 import { ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_SEND, METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpError } from '@rasm/http/errors';
-import type { Egress } from '@rasm/http/policy/egress';
+import type { EgressPolicy } from '@rasm/http/policy/egress';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { type Array, Cause, Context, type Duration, Effect, Metric, type Result, Schema } from 'effect';
 import type { CryptoError, SecureRandom } from 'effect/crypto';
@@ -20,7 +20,7 @@ interface Destination<K> {
     readonly url: string | URL;
     readonly secrets?: Array.NonEmptyReadonlyArray<K> | undefined;
     readonly headers?: Headers.Input | undefined;
-    readonly egress?: Egress | undefined;
+    readonly egress?: EgressPolicy | undefined;
     readonly timeout?: Duration.Input | undefined;
 }
 interface Outgoing<A> {
@@ -39,7 +39,7 @@ interface Policy<S extends Schema.Top, K> {
     readonly loadSigner: (secrets: Array.NonEmptyReadonlyArray<K>) => Effect.Effect<Signer, CryptoError.CryptoError>;
     readonly http: HttpClient.HttpClient;
     readonly random: SecureRandom.SecureRandom['Service'];
-    readonly egress: Egress;
+    readonly egress: EgressPolicy;
     readonly timeout: Duration.Input;
     readonly origin: string | undefined;
 }

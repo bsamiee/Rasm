@@ -19,6 +19,7 @@
         "./composition/line": "./composition/line.ts",
         "./composition/text-frame": "./composition/text-frame.ts",
         "./composition/verse": "./composition/verse.ts",
+        "./drawing": "./drawing.ts",
         "./errors": "./errors.ts",
         "./font/character-sets": "./font/character-sets.ts",
         "./font/face": "./font/face.ts",

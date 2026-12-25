@@ -1,3 +1,6 @@
+import { cp, mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Page } from '@playwright/test';
 import { Array, Effect, Option } from 'effect';
 import { inject, test } from 'vitest';
@@ -6,7 +9,8 @@ import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const launchChrome = Effect.gen(function* () {
-    const path = inject('unpackedExtension');
+    const { path } = yield* Effect.acquireDisposable(Effect.promise(() => mkdtempDisposable(join(tmpdir(), 'extension-'))));
+    yield* Effect.promise(() => cp(inject('unpackedExtension'), path, { recursive: true }));
     const { origin } = new URL(yield* Effect.fromOption(Array.head(manifest.host_permissions)));
     const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US', baseURL: origin, args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'] })));
     yield* Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));

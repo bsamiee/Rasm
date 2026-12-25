@@ -18,7 +18,7 @@ const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array,
 const decodePlan = Schema.decodeEffect(FontFace.SubsetPlan);
 const FontSubset = Effect.gen(function* () {
     const subsetter = yield* Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') });
-    const codec = yield* Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypographyError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') });
+    const codec = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypographyError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }));
     return Effect.fnUntraced(function* (face: FontFace, given: (typeof FontFace.SubsetPlan)['Encoded']) {
         const plan = yield* decodePlan(given);
         const subject = face.name();

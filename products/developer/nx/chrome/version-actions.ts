@@ -1,5 +1,5 @@
 import { joinPathFragments } from '@nx/devkit';
-import { versionActions } from '@rasm/nx/version-actions';
+import { versionActions } from '@rasm/nx/release/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { WebStoreClient } from '@rasm/web-extension/web-store/client';
@@ -12,8 +12,8 @@ const isVersionCore = Schema.is(ExtensionManifest.fields.version);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const ChromeVersionActions: versionActions['Class'] = versionActions({ manifests: [ExtensionManifest.file], options: WebStoreClient.Variables, decode: ({ text, file }) => NxWorkspace.decode(ExtensionManifest.Json, file)(text) })({
-    readVersion: ({ manifest }) => Effect.succeed(manifest.displayVersion),
+const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file], options: WebStoreClient.Variables, manifest: ExtensionManifest.Json })({
+    readVersion: ({ manifest }) => manifest.displayVersion,
     writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next) {
         const semver = yield* Effect.fromResult(SemVer.parse(next)).pipe(
             Effect.filterOrFail((parsed) => !SemVer.hasBuild(parsed) && isVersionCore(`${parsed.major}.${parsed.minor}.${parsed.patch}`)),
@@ -28,9 +28,12 @@ const ChromeVersionActions: versionActions['Class'] = versionActions({ manifests
         ]);
     }),
     readRegistry: Effect.fnUntraced(
-        function* ({ tree, root, options, read }) {
+        function* ({ root, options, read, readText }) {
             const storePath = joinPathFragments(root, WebStoreItem.file);
-            const stated = yield* Effect.fromOption(Option.fromNullishOr(tree.read(storePath, 'utf-8')), () => Cause.Done(`${storePath} does not exist`)).pipe(Effect.flatMap(NxWorkspace.decode(WebStoreItem.Json, storePath, WebStoreItem.decoding)));
+            const stated = yield* readText(storePath).pipe(
+                Effect.mapError(({ message }) => Cause.Done(message)),
+                Effect.flatMap(NxWorkspace.decode(WebStoreItem.Json, storePath, WebStoreItem.decoding)),
+            );
             const itemId = yield* Effect.fromOption(Option.fromNullishOr(stated.itemId), () => Cause.Done(`${storePath} states no itemId`));
             const store = yield* Effect.flatMap(
                 WebStoreClient.connect(options),

@@ -35,6 +35,7 @@
         position: relative;
         inline-size: 100%;
         aspect-ratio: var(--ratio, 2);
+        container-type: size;
 
         > :is(svg, [data-chart-raster]) { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
     }
@@ -47,9 +48,17 @@
 
     [data-chart-marks][data-ending-style] { opacity: 0; }
 
-    [data-opens='x'] { animation: chart-open-x var(--motion-spatial); }
+    :is([data-chart-raster][data-opens='x'], [data-chart-marks][data-opens='x'] > g > g > *) { animation: chart-open-x var(--motion-spatial-slow); }
 
-    [data-opens='y'] { animation: chart-open-y var(--motion-spatial); }
+    :is([data-chart-raster][data-opens='y'], [data-chart-marks][data-opens='y'] > g > g > *) { animation: chart-open-y var(--motion-spatial-slow); }
+
+    [data-chart-marks][data-opens] > g > g > :has([data-path]) { --from: var(--start, 0); }
+
+    [data-chart-marks][data-opens='x'] > g > g > :has([data-path]) { animation-name: chart-open-y; }
+
+    [data-chart-marks][data-opens='y'] > g > g > :has([data-path]) { animation-name: chart-open-x; }
+
+    [data-opens='radius'] { animation: chart-open-radius var(--motion-spatial-slow); }
 
     [data-chart-later] {
         opacity: 0.6;
@@ -90,7 +99,6 @@
 
     :is([data-chart-tooltip], [data-chart-latest]) {
         position: absolute;
-        inset-block-start: calc(var(--y, 0) * 100%);
         padding-block: var(--chart-gap-narrow);
         padding-inline: var(--chart-gap);
         font-variant-numeric: tabular-nums;
@@ -99,15 +107,20 @@
         background: var(--color-elevated, Canvas);
         border: 1px solid var(--color-separator-strong, currentcolor);
         border-radius: var(--chart-corner);
-
-        &[data-side='end'] { inset-inline-start: min(var(--x, 0) * 100%, 100% - 5em); }
-
-        &[data-side='start'] { inset-inline-end: min((1 - var(--x, 0)) * 100%, 100% - 5em); }
     }
 
     [data-chart-tooltip] {
-        margin-inline: var(--chart-gap);
-        translate: 0 calc(var(--y, 0) * -100%);
+        --sign: 1;
+
+        inset-block-start: 0;
+        inset-inline-start: 0;
+        max-inline-size: 100%;
+        translate: calc(var(--sign) * min(var(--x, 0) * 100cqi + var(--chart-gap), 100cqi - 100%)) calc(var(--y, 0) * (100cqb - 100%));
+        transition: translate var(--motion-effects-fast);
+
+        &:dir(rtl) { --sign: -1; }
+
+        &[data-side='start'] { translate: calc(var(--sign) * max(var(--x, 0) * 100cqi - 100% - var(--chart-gap), 0px)) calc(var(--y, 0) * (100cqb - 100%)); }
 
         dl { display: grid; gap: var(--chart-gap-narrow); margin: 0; }
 
@@ -123,11 +136,12 @@
     }
 
     [data-chart-latest] {
+        inset-block-start: calc(var(--y, 0) * 100%);
         translate: 0 -50%;
 
-        &[data-side='end'] { border-inline-start: 3px solid var(--color, currentcolor); }
+        &[data-side='end'] { inset-inline-start: min(var(--x, 0) * 100%, 100% - 5em); border-inline-start: 3px solid var(--color, currentcolor); }
 
-        &[data-side='start'] { border-inline-end: 3px solid var(--color, currentcolor); }
+        &[data-side='start'] { inset-inline-end: min((1 - var(--x, 0)) * 100%, 100% - 5em); border-inline-end: 3px solid var(--color, currentcolor); }
     }
 
     [data-chart-empty] { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; pointer-events: none; }
@@ -150,6 +164,8 @@
 
 /* --- [KEYFRAMES] --------------------------------------------------------------------- */
 
-@keyframes chart-open-x { 0% { clip-path: inset(0 100% 0 0) view-box; } 100% { clip-path: inset(0) view-box; } }
+@keyframes chart-open-x { 0% { clip-path: inset(0 calc((1 - var(--from, 0)) * 100%) 0 calc(var(--from, 0) * 100%)) view-box; } 100% { clip-path: inset(0) view-box; } }
 
-@keyframes chart-open-y { 0% { clip-path: inset(100% 0 0) view-box; } 100% { clip-path: inset(0) view-box; } }
+@keyframes chart-open-y { 0% { clip-path: inset(calc(var(--from, 1) * 100%) 0 calc((1 - var(--from, 1)) * 100%)) view-box; } 100% { clip-path: inset(0) view-box; } }
+
+@keyframes chart-open-radius { 0% { clip-path: circle(0%) view-box; } 100% { clip-path: circle(75%) view-box; } }

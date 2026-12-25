@@ -38,6 +38,6 @@ it.effect.prop(
 it('refuses a prerelease, which UXP versions cannot state, leaving the manifest alone', async () => {
     const { tree, file, actions } = await versioned();
 
-    await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(/^panel\/manifest\.json: undecodable .*at \["version"\]/sv);
+    await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow('panel/manifest.json: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)');
     expect(tree.read(file, 'utf-8')).toBe(manifest('1.0.0'));
 });

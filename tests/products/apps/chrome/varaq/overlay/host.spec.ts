@@ -69,9 +69,11 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
     await session.send('HeapProfiler.enable');
     const cycled = (times: number) =>
         Effect.promise(async () => {
+            await page.keyboard.down('Alt');
             const panel = await switcher.pressShortcut();
             await panel.locator('.query-input').press('ArrowRight');
             await switcher.dismiss();
+            await page.keyboard.up('Alt');
         }).pipe(Effect.repeat({ times: times - 1 }), Effect.runPromise);
     const measured = async () => {
         await page.evaluate(() => {

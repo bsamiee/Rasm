@@ -15,7 +15,7 @@ import { hosting } from '#/drawing/hosting';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const responses = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'none'"], 'script-src': ["'self'"] } });
+const responses = ResponsePolicy.make({ contentSecurityPolicy: { 'default-src': ["'none'"], 'script-src': ["'self'"] } });
 
 const DrawingsPage = Html.component({ name: 'DrawingsPage', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1('Drawings') });
 
@@ -39,7 +39,6 @@ export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
                 Effect.orDie,
             ),
         ),
-        Layer.effectDiscard(archive(Effect.void)),
         HttpRouter.add('GET', '/', HtmlRenderer.render(DrawingsPage, {}, { responses })),
         HttpRouter.add('GET', '/session', Effect.map(Identity.session, HttpServerResponse.text)),
         HttpRouter.add('GET', '/token', Config.NonEmptyString('TOKEN').pipe(Effect.match({ onSuccess: () => 'set', onFailure: ({ message }) => message }), Effect.map(HttpServerResponse.text))),
@@ -48,6 +47,7 @@ export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
             Effect.gen(function* () {
                 const services = yield* Effect.context<Layer.Success<typeof NOTES> | Layer.Success<typeof EXPORTS>>();
                 const notes = yield* KeyValueStore.KeyValueStore;
+                yield* archive(notes.set('north', 'Archived elevation'));
                 return [
                     HttpRouter.route('POST', '/notes', WebHost.use(({ waitUntil }) => waitUntil(notes.set('north', 'Quay elevation').pipe(Effect.delay('50 millis')))).pipe(Effect.as(HttpServerResponse.empty()))),
                     HttpRouter.route(
