@@ -17,6 +17,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     private let outline: Outline<Item>
     private let section: ((Item) -> LocalizedStringResource?)?
     private let canActivate: (Item) -> Bool
+    private let isLocked: (Item) -> Bool
     private let activate: (Item) -> Void
     private let title: ((Item) -> LocalizedStringResource)?
     private let row: (Item, Bool) -> Row
@@ -33,12 +34,13 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
 
     public init(
         _ outline: Outline<Item>, highlighted: Binding<Item.ID?>, expanded: Binding<Set<Item.ID>> = .constant([]), title: ((Item) -> LocalizedStringResource)? = nil,
-        section: ((Item) -> LocalizedStringResource?)? = nil, canActivate: @escaping (Item) -> Bool = { _ in true }, activate: @escaping (Item) -> Void,
-        @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
+        section: ((Item) -> LocalizedStringResource?)? = nil, canActivate: @escaping (Item) -> Bool = { _ in true }, isLocked: @escaping (Item) -> Bool = { _ in false },
+        activate: @escaping (Item) -> Void, @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
     ) {
         self.outline = outline
         self.section = section
         self.canActivate = canActivate
+        self.isLocked = isLocked
         self.activate = activate
         self.title = title
         self.row = row
@@ -98,8 +100,9 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         ) { phase in
             hovered = phase == .ended ? nil : entry.id
             highlighted = hovered ?? highlighted
-        }.accessibilityElement(children: .contain).accessibilityAddTraits(.isButton).accessibilityAction { choose(entry) }.accessibilityValue(state, isEnabled: entry.isBranch).disabled(!isReachable)
-            .id(entry.id)
+        }.accessibilityElement(children: .contain).accessibilityAddTraits(.isButton).accessibilityAction { choose(entry) }.accessibilityValue(state, isEnabled: entry.isBranch).disabled(
+            !isReachable && !isLocked(entry.item)
+        ).id(entry.id)
     }
 
     private func navigate(_ press: KeyPress, among reachable: [Item.ID]) -> KeyPress.Result {
@@ -127,7 +130,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     private func choose(_ row: Outline<Item>.Row) {
         switch (isEnabled, row.isBranch) {
         case (true, true): expanded[contains: row.id].toggle()
-        case (true, false) where canActivate(row.item): activate(row.item)
+        case (true, false) where canActivate(row.item) || isLocked(row.item): activate(row.item)
         case (true, false), (false, _): ()
         }
     }

@@ -13,7 +13,7 @@ public import Search
         case text
         case number(in: ClosedRange<Double>? = nil)
         case date(in: ClosedRange<Date>? = nil)
-        case choice([OptionItem<String>])
+        case choice([Choice.Option])
         case flag
 
         func condition(on day: Date) -> FilterCondition {
@@ -54,6 +54,16 @@ public import Search
     }
 
     @MemberwiseInit(.public) public struct Choice: Codable, Hashable, Sendable {
+        @MemberwiseInit(.public) public struct Option: Identifiable, Equatable, Sendable {
+            public let id: String
+            public let title: LocalizedStringResource
+            public var subtitle: LocalizedStringResource? = nil
+            public var keywords: [String] = []
+            public var icon: SymbolSource? = nil
+            public var isDisabled: Bool = false
+            public var children: [Self]? = nil
+        }
+
         @Init(label: "_") public var options: Set<String> = []
         public var excludes: Bool = false
     }

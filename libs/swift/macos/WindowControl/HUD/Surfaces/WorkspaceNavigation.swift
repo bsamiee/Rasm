@@ -173,17 +173,18 @@ struct WorkspaceNavigationView: View {
             }
             ForEach(tabs) { tab in
                 let group = tab.group
-                let items = group.members.map { window in OptionItem(id: window.id, title: "\(window.title.isEmpty ? window.appName : window.title)") }
                 let selection = Binding(get: { group.active.id }) { id in
                     switch group.members[id: id] {
                     case let member?: send(.tabSelected(workspace: navigation.workspace, member: member))
                     case nil: ()
                     }
                 }
+                let windows = Picker(LocalizedStringResource("Windows", bundle: .module), selection: selection) {
+                    ForEach(group.members, id: \.id) { window in Text(verbatim: window.title.isEmpty ? window.appName : window.title).tag(window.id) }
+                }.labelsHidden()
                 ViewThatFits(in: .horizontal) {
-                    OptionControl(LocalizedStringResource("Windows", bundle: .module), items: items, selection: .single(selection), presentation: .segmented).fixedSize(
-                        horizontal: true, vertical: false)
-                    OptionControl(LocalizedStringResource("Windows", bundle: .module), items: items, selection: .single(selection))
+                    windows.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                    windows.pickerStyle(.menu)
                 }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY)
             }
             workspaceBand.map { workspaceBand in

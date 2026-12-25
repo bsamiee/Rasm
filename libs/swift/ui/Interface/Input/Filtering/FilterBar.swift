@@ -182,11 +182,11 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
             }
     }
 
-    @ContentBuilder private func choice(_ condition: Binding<FilterCondition.Choice>, among options: [OptionItem<String>]) -> some View {
+    @ContentBuilder private func choice(_ condition: Binding<FilterCondition.Choice>, among options: [FilterCondition.Choice.Option]) -> some View {
         relation(condition.excludes, among: [false, true], label: \.exclusionLabel)
-        OptionControl(
-            LocalizedStringResource("Options", bundle: .module), items: options, selection: .multiple(condition.options),
-            presentation: .inlineList(searchable: options.count >= theme.filterBar.searchableOptionCount))
+        SearchPicker(LocalizedStringResource("Options", bundle: .module), options, children: \.children, selection: condition.options) { option in
+            PickerOption(option.title.resolved(in: locale), subtitle: option.subtitle?.resolved(in: locale), keywords: option.keywords, icon: option.icon, isDisabled: option.isDisabled)
+        }.searchPickerStyle(.inline(isSearchable: options.count >= theme.filterBar.searchableOptionCount))
     }
 }
 
@@ -214,7 +214,7 @@ extension Bool { fileprivate var exclusionLabel: LocalizedStringResource { self 
 extension FilterCondition.Kind {
     fileprivate func options(in locale: Locale) -> [(id: String, title: String)] {
         switch self {
-        case .choice(let options): options.map { ($0.id, $0.title.resolved(in: locale)) }
+        case .choice(let options): Outline(options, children: \.children).rows.filter { !$0.isBranch }.map { ($0.id, $0.item.title.resolved(in: locale)) }
         case .text, .number, .date, .flag: []
         }
     }

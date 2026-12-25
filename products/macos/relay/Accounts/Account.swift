@@ -15,7 +15,7 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-nonisolated enum Provider: String, CaseIterable, Codable, CustomStringConvertible, Sendable {
+nonisolated enum Provider: String, CaseIterable, Codable, CustomStringConvertible, Identifiable, Sendable {
     case claude
     case openAI
     case antigravity
@@ -30,6 +30,7 @@ nonisolated enum Provider: String, CaseIterable, Codable, CustomStringConvertibl
         }
     }
 
+    var id: Self { self }
     var name: String { traits.name }
     var tool: String { traits.tool }
     var desktopBundleIdentifier: String? { traits.desktop }

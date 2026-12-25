@@ -106,7 +106,7 @@ private struct ProviderTabs: View {
     @Binding var provider: Provider
 
     var body: some View {
-        TabRow("Providers", items: Provider.allCases.map { OptionItem(id: $0, title: "\($0.name)", icon: .image(Image($0.symbol))) }, selection: .single($provider)).labelStyle(.iconOnly).tabRowStyle(
+        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: .image(Image(provider.symbol))) }.labelStyle(.iconOnly).tabRowStyle(
             TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
     }
 }
