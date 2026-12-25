@@ -54,7 +54,7 @@ devSandbox = {
 - Checkers of named files (`ty`, `oxlint`) link on Linux alone, as a Mac's own dependency folders serve them in less time than a sync takes
 - `hk` never links, and `BOATPARTY` in its configuration keeps each tool a step starts on the same machine
 - Files of its Node and Python steps go to a sandbox as one run where a checkout holds no `node_modules` or no generated `infra/sdks`
-- `drivers` links each toolchain's build program (`cargo`, `dotnet`, `cmake`, `pnpm`, `uv`) and `dev-setup`
+- `drivers` links each toolchain's build programs (`cargo`, `dotnet`, `cmake`, `pnpm`, `uv`, and on Linux `swift` and `swiftc`) and `dev-setup`
 - `drivers` is on for Linux alone unless stated, as a Mac keeps dependency folders and real drivers for targets it alone runs
 - Links point at the engine of the system profile, and a machine without one runs the next program of each name
 - Programs a Nix shell supplies whole (`ruff`, `rustfmt`, `clang-format`) stay unlinked, and `bash`, `git`, `nix`, `sh` and `ssh` never link
@@ -66,6 +66,8 @@ Shell entry links each name to `boatparty` ahead of every other `PATH` entry, an
 - Linked name from any other caller (a language server, an editor task) -> next program of that name on `PATH`
 - Linked name in a sandbox, on a machine without sandboxes, in a checkout with no project file, or with `BOATPARTY` set -> next program
 - Driver call that needs sources alone (`cargo fmt`, `uv lock`, `uv run --script`, `<driver> --version`) -> calling machine
+- Nx graph query (`nx show`, `nx graph`, `nx report`, `nx list`) -> calling machine where its checkout holds `node_modules`, its sandbox otherwise
+- `docker` call -> sandbox holding its checkout's containers, beside a command running there
 - Linked name with an argument path outside its checkout -> sandbox, where files and folders to 64 MiB travel there and back
 - Linked command listening on a TCP port -> sandbox, with that port forwarded to its caller's loopback address
 - Any other program (`git`, `nix`, `rg`, a formatter, an inline script) -> machine holding the checkout
@@ -101,6 +103,7 @@ Work only one system or machine can do reaches it inside the same call:
 |  [02]   | `test-host` of a host Linux lacks                   | Host application installed there         | Caller of that system, or `run-on`    |
 |  [03]   | Effect of `install`                                 | Applications and services of one machine | Sandbox build, then `boatparty fetch` |
 
+- AppKit and SwiftUI type checks run on Linux through `swiftc` with the shell's `MACOS_SDKROOT` and `MACOS_RESOURCE_DIR`, in a sandbox
 - Targets only some systems run stay in every system's graph, and other systems end each without running it
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
@@ -213,7 +216,8 @@ Files cross by Git's rules:
 - Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and name one base
 - Sandboxes created from a base record each `[[ensure]]` key on a passing `check` and skip the step
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
-- Steps running `dev-setup` name their shell's profile in place of `flake.lock`, so a Forge move reruns them only where a tool of that shell moved
+- Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
+- Lock moves rerun their own install, and a Forge move reruns `tools` alone
 - Step `machine-id` binds a sandbox's first machine id over each later machine's, as Nx names its task database by that id
 - Toolchains of a shell state its package stores, build folder, lockfiles, variables, warm-up and split options, and Forge writes the steps
 - `devSandbox.sysctl` states kernel settings of each boot: `kernel.perf_event_paranoid` for `nx bench`, `kernel.yama.ptrace_scope` for attaching tests
@@ -225,6 +229,7 @@ Files cross by Git's rules:
 - `boatparty` rounds modification times under `output_dirs` down to whole seconds after each command, as a restore truncates them
 - Outputs outside `output_dirs` can look older than their sources after a restore, and their tools rebuild
 - Step `codegen` generates the ignored sources `hk` reads, and its failure stops no command, as a broken Nx graph would otherwise end every one
+- Step `codegen` keys on `infra/Pulumi.json` and `**/codegen.ts`, a Git pathspec the engine resolves in the synced tree
 - Lockfile and Forge moves rerun no `codegen`, as a sandbox lives until it is idle and the next one takes its sources from a newer base
 - Step `assets` clones the assets checkout sparse, with the files Linux suites read alone, as each file adds to a restore
 - Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
