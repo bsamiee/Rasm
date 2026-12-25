@@ -10,6 +10,7 @@ struct HTMLNode {
         "p", "div", "section", "article", "header", "footer", "main", "nav", "aside", "figure", "figcaption", "dl", "dt", "dd", "details", "summary", "address", "html", "body"
     ])
     private static let hidden: Set = ["head", "style", "script", "title", "meta", "link", "template", "button", "svg"]
+    private static let deepest = 48
     private static let marks = ["b": "**", "strong": "**", "i": "*", "em": "*", "del": "~~", "s": "~~", "strike": "~~"]
 
     let name: String
@@ -18,19 +19,35 @@ struct HTMLNode {
     let children: [Self]
     let holdsBlock: Bool
 
-    private init(_ node: xmlNodePtr) {
-        let isElement = unsafe node.pointee.type == XML_ELEMENT_NODE
+    private init(_ node: xmlNodePtr, depth: Int = 0) {
+        let isElement = unsafe node.pointee.type == XML_ELEMENT_NODE && depth < Self.deepest
         let name = unsafe isElement ? String(cString: node.pointee.name) : ""
         let properties = unsafe (isElement ? node.pointee.properties : nil).map { first in unsafe Array(sequence(first: first) { property in unsafe property.pointee.next }) } ?? []
-        let nested = unsafe node.pointee.children.map { first in unsafe Array(sequence(first: first) { child in unsafe child.pointee.next }) } ?? []
-        let children = unsafe nested.filter { child in unsafe [XML_ELEMENT_NODE, XML_TEXT_NODE, XML_CDATA_SECTION_NODE].contains(child.pointee.type) }.map { child in unsafe Self(child) }
+        let children = unsafe isElement ? Self.shown(in: node).map { child in unsafe Self(child, depth: depth + 1) } : []
         self.name = name
         self.children = children
-        text = unsafe (isElement ? nil : node.pointee.content).map { content in unsafe String(cString: content) } ?? ""
+        text = unsafe isElement ? "" : Self.text(under: node)
         attributes = unsafe Dictionary(
             properties.map { property in unsafe (String(cString: property.pointee.name), property.pointee.children?.pointee.content.map { value in unsafe String(cString: value) } ?? "") },
             uniquingKeysWith: { first, _ in first })
         holdsBlock = Self.blocks.contains(name) || children.contains(where: \.holdsBlock)
+    }
+
+    private static func shown(in node: xmlNodePtr) -> [xmlNodePtr] {
+        let children = unsafe node.pointee.children.map { first in unsafe Array(sequence(first: first) { child in unsafe child.pointee.next }) } ?? []
+        return unsafe children.filter { child in
+            unsafe [XML_ELEMENT_NODE, XML_TEXT_NODE, XML_CDATA_SECTION_NODE].contains(child.pointee.type) && child.pointee.name.map { name in unsafe !hidden.contains(String(cString: name)) } ?? true
+        }
+    }
+
+    private static func text(under node: xmlNodePtr) -> String {
+        let parts = unsafe sequence(state: [node]) { pending in
+            unsafe pending.popLast().map { next -> String in
+                unsafe pending.append(contentsOf: shown(in: next).reversed())
+                return unsafe next.pointee.content.map { text in unsafe String(cString: text) } ?? ""
+            }
+        }
+        return unsafe parts.joined()
     }
 
     static func parse(_ html: String) -> [Self] {
@@ -49,7 +66,6 @@ struct HTMLNode {
 
     private var names: [String] { [name] + children.flatMap(\.names) }
     fileprivate var plain: String { name == "br" ? "\n" : text + children.map(\.plain).joined() }
-    fileprivate var isShown: Bool { !Self.hidden.contains(name) }
     fileprivate var isBlank: Bool { name.isEmpty && text.allSatisfy(\.isWhitespace) }
     fileprivate var isList: Bool { name == "ul" || name == "ol" }
 
@@ -147,11 +163,11 @@ private enum MarkdownPattern {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [HTMLNode] {
-    fileprivate var markdownLine: String { filter(\.isShown).map(\.markdownText).joined() }
+    fileprivate var markdownLine: String { map(\.markdownText).joined() }
 
     fileprivate var markdownBlocks: [String] {
         let holdsItems = contains { node in node.name == "li" }
-        let shown = filter { node in node.isShown && !(holdsItems && node.isBlank) }
+        let shown = filter { node in !(holdsItems && node.isBlank) }
         return shown.chunked { left, right in left.holdsBlock ? left.name == "li" && right.name == "li" : !right.holdsBlock }.flatMap { group in
             switch group.first {
             case let first? where first.name == "li": [Array(group).markdownList(from: nil)]

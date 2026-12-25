@@ -16,7 +16,7 @@ struct MarkdownTests {
     { expectNoDifference(MarkdownTableLayout.widths(least: least, ideal: ideal, room: room), widths) }
 
     @Test(arguments: [
-        ("a **b** [c](https://a.example)\n", ["**", "** [", "](https://a.example)"]), ("- [ ] a `b`\n", ["`", "`"]), ("---\n", []), ("[a]: https://a.example\n", []), ("| a | b |\n| - | - |\n", []),
+        ("a **b** [c](https://a.example)\n", ["**", "**", "[", "](https://a.example)"]), ("- [ ] a `b`\n", ["`", "`"]), ("---\n", []), ("[a]: https://a.example\n", []), ("| a | b |\n| - | - |\n", []),
         ("plain\n", []), ("> *a*", ["*", "*"])
     ]) func aMarkIsWhatNoTextCovers(source: String, marks: [String]) async {
         let rendering = await MarkdownSourceRendering.render(source, configuration: .standard).whole

@@ -122,8 +122,9 @@ extension Spring {
             case ..<1: acos(dampingRatio) / (1 - dampingRatio * dampingRatio).squareRoot()
             default: acosh(dampingRatio) / (dampingRatio * dampingRatio - 1).squareRoot()
             }
+        let frequency = dampingRatio > 1 ? damping / (2 * mass * dampingRatio) : (stiffness / mass).squareRoot()
         let climbed = height > 0 ? min(1, abs(altitude / height)) : 1
-        return height * (stiffness / mass).squareRoot() * exp(dampingRatio * rise) * (1 - climbed * climbed).squareRoot()
+        return height * frequency * exp(dampingRatio * rise) * (1 - climbed * climbed).squareRoot()
     }
 }
 

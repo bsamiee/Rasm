@@ -19,12 +19,7 @@ struct MarkdownNode: Identifiable, Sendable {
     let children: [Self]
 
     static func parse(_ source: String, baseURL: URL?, depthLimit: Int = 32) -> [Self] {
-        let options = AttributedString.MarkdownParsingOptions(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true)
-        let text: AttributedString =
-            switch Result(catching: { try AttributedString(markdown: source, options: options, baseURL: baseURL) }) {
-            case .success(let parsed): parsed
-            case .failure: AttributedString(source)
-            }
+        let text = AttributedString.markdown(source, baseURL: baseURL)
         let runs = text.runs[\.presentationIntent].map { intent, range in
             let path = intent?.components ?? []
             return (path: path.count > depthLimit ? path.prefix(1) + path.suffix(depthLimit - 1) : path[...], text: text[range])
@@ -125,11 +120,12 @@ extension MarkdownNode {
     }
 
     private var line: String {
-        text.runs.map { run in
-            let content = String(text[run.range].characters)
-            let intent = run.inlinePresentationIntent ?? []
-            let marked = run.imageURL.map { url in "<img src=\"\(url.absoluteString.escapedForHTML)\" alt=\"\(content.escapedForHTML)\">" } ?? intent.html(around: content)
-            return run.link.map { url in "<a href=\"\(url.absoluteString.escapedForHTML)\">\(marked)</a>" } ?? marked
+        text.runs[\.link].map { link, range in
+            let content = text[range].runs.map { run in
+                let words = String(text[run.range].characters)
+                return run.imageURL.map { url in "<img src=\"\(url.absoluteString.escapedForHTML)\" alt=\"\(words.escapedForHTML)\">" } ?? (run.inlinePresentationIntent ?? []).html(around: words)
+            }.joined()
+            return link.map { url in "<a href=\"\(url.absoluteString.escapedForHTML)\">\(content)</a>" } ?? content
         }.joined()
     }
 }
