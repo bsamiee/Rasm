@@ -1994,6 +1994,12 @@ importers:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
 
+  libs/typescript/data/records:
+    devDependencies:
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
+
   libs/typescript/developer/benchmark:
     dependencies:
       '@rasm/errors':
@@ -5495,6 +5501,36 @@ importers:
       vitest:
         specifier: catalog:workers
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(vite@8.4.6)
+
+  tests/libs/typescript/data/records:
+    devDependencies:
+      '@effect/sql-pg':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
+      '@rasm/records':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/data/records
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/testing
+      '@testcontainers/postgresql':
+        specifier: 'catalog:'
+        version: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
 
   tests/libs/typescript/developer/benchmark:
     devDependencies:

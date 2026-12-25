@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/test-records",
+    "private": true,
+    "description": "@rasm/records suites over typed text, controls and limits of fields, and queries judged by SQLite and PostgreSQL",
+    "type": "module",
+    "devDependencies": {
+        "@effect/sql-pg": "catalog:",
+        "@effect/sql-sqlite-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/records": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@testcontainers/postgresql": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}
