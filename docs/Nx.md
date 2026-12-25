@@ -45,6 +45,8 @@ Workspace configuration and operations for Nx plugins.
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Executors of `local` rows pass `host` their effect on this machine and the command line a sandbox hands a caller of its own system
 - Handed-back commands run at the caller's checkout root, with each checkout path they name written under that root
+- Handed-back `run-many` and `affected` calls select the projects of those rows and each dependent that ran, by one `--exclude` list
+- That list names excluded projects or negates selected ones, the shorter form, and takes the place of the caller's own
 - Build outputs a handed-back command names are fetched first, as Git ignores them on the caller
 - `@rasm/nx:run` hands the commands of a `local` row back as they are, each in its `cwd` with its `env`
 - Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers

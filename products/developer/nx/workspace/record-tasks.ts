@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { parseArgs } from 'node:util';
 import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
@@ -15,6 +16,7 @@ import { CommandLine } from 'effect/process';
 const executed = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
 const caches = { compiler: 'sccache', lint: 'clang-tidy-cache' } as const;
 const CLOCK_TICKS = 100;
+const SELECTING: ReadonlySet<string> = new Set(['affected', 'run-many']);
 const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
 
 const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
@@ -179,9 +181,17 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                 onEmpty: () => Effect.void,
                 onNonEmpty: (held) => {
                     const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
+                    const names = Record.keys(nodes);
                     const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
-                    const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(held.map(Struct.get('project')), 'incoming'));
-                    return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...rest])).pipe(Effect.flatMap((line) => hand(`${ciInstall} && ${line}`)));
+                    const selected = Array.intersection(Reach(names, edges).reach(held.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
+                    const excluded = Array.min(
+                        [Array.difference(names, selected), ['*', ...selected.map((name) => `!${name}`)]],
+                        Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
+                    );
+                    const { tokens } = parseArgs({ args: rest, options: { exclude: { type: 'string' } }, strict: false, tokens: true });
+                    const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'exclude' ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
+                    const call = SELECTING.has(verb) ? [...excluded.slice(0, 1).map(() => `--exclude=${excluded.join()}`), ...rest.filter((_, index) => !stated.has(index))] : rest;
+                    return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${ciInstall} && ${line}`)));
                 },
             });
             yield* Effect.when(hand('false'), Effect.succeed(listed.some(Struct.get('requested')) && sent.length === 0 && !ran));
