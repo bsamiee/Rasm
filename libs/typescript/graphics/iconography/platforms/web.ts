@@ -1,8 +1,8 @@
 import type { Color } from '@rasm/color/color';
 import { Array, Effect, Record, Schema, Struct } from 'effect';
-import { Ico } from '#/containers/ico';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
+import { Ico } from '#/formats/ico';
 import { Frame } from '#/rendering/frame';
 import { Renderer } from '#/rendering/renderer';
 import type { IconTheme } from '#/rendering/theme';

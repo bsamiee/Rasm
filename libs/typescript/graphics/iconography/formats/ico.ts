@@ -1,9 +1,9 @@
 import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
 import { Array, Bytes, Effect, Number, Option, Order, Result, Schema, Struct } from 'effect';
 import { encode, hasPngSignature } from 'fast-png';
-import { Png } from '#/containers/png';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
+import { Png } from '#/formats/png';
 import { Frame } from '#/rendering/frame';
 import { Renderer } from '#/rendering/renderer';
 

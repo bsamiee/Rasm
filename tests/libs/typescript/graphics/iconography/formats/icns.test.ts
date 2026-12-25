@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertFailure } from '@effect/vitest/utils';
-import { Icns } from '@rasm/iconography/containers/icns';
+import { Icns } from '@rasm/iconography/formats/icns';
 import { Result, Struct } from 'effect';
 import { encode } from 'fast-png';
 

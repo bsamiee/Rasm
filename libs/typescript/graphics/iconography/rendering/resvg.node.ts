@@ -7,9 +7,9 @@ import { Array, Effect, Function, Match, Option, Path, Predicate, Record, Result
 import type { Xml } from 'effect/encoding';
 import { fontdb, type usvg } from 'resvg-napi';
 import { nodeExtent, type Parsed, type ParseOptions, parse, parseAsync, type RenderParams, renderPngAsync, renderRawAsync, systemFontsAsync } from 'resvg-napi/helpers';
-import { Png } from '#/containers/png';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
+import { Png } from '#/formats/png';
 import { Frame } from '#/rendering/frame';
 import { Ink } from '#/rendering/ink';
 import { inkFromUsvg } from '#/rendering/ink-from-usvg.node';

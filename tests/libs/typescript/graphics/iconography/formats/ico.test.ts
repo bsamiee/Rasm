@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertFailure } from '@effect/vitest/utils';
-import { Ico } from '@rasm/iconography/containers/ico';
+import { Ico } from '@rasm/iconography/formats/ico';
 import { Result, Struct } from 'effect';
 import { decode, encode } from 'fast-png';
 

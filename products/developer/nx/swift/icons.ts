@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { IconComposer } from '@rasm/iconography/containers/icon-composer';
+import { IconComposer } from '@rasm/iconography/formats/icon-composer';
 import { Effect, Record, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

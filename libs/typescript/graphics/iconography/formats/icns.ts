@@ -1,9 +1,9 @@
 import { addCodecSizePrefix, combineCodec, createDecoderThatConsumesEntireByteArray, Endian, fixCodecSize, getArrayCodec, getArrayEncoder, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getStructEncoder, getU32Codec, transformCodec } from '@solana/codecs';
 import { Array, Effect, Function, Record, Result, Schema, Struct } from 'effect';
 import { hasPngSignature } from 'fast-png';
-import { Png } from '#/containers/png';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
+import { Png } from '#/formats/png';
 import { Frame } from '#/rendering/frame';
 import { Renderer } from '#/rendering/renderer';
 

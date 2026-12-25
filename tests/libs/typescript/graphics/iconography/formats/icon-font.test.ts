@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertFailure } from '@effect/vitest/utils';
-import { iconFont } from '@rasm/iconography/containers/icon-font';
+import { iconFont } from '@rasm/iconography/formats/icon-font';
 import { Ink } from '@rasm/iconography/rendering/ink';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
 import { Path } from '@rasm/vector/path';

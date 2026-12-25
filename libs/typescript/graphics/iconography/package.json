@@ -20,13 +20,13 @@
         }
     },
     "exports": {
-        "./containers/icns": "./containers/icns.ts",
-        "./containers/ico": "./containers/ico.ts",
-        "./containers/icon-composer": "./containers/icon-composer.ts",
-        "./containers/icon-font": "./containers/icon-font.ts",
-        "./containers/png": "./containers/png.ts",
         "./errors": "./errors.ts",
         "./family": "./family.ts",
+        "./formats/icns": "./formats/icns.ts",
+        "./formats/ico": "./formats/ico.ts",
+        "./formats/icon-composer": "./formats/icon-composer.ts",
+        "./formats/icon-font": "./formats/icon-font.ts",
+        "./formats/png": "./formats/png.ts",
         "./platforms/chrome": "./platforms/chrome.ts",
         "./platforms/web": "./platforms/web.ts",
         "./rendering/frame": "./rendering/frame.ts",
