@@ -362,7 +362,7 @@ struct TapRouterState: Sendable {
             case .held(_, let deadline): deadline
             case .released, .blockedUntilRelease: nil
             }
-        return [trigger, systemGestures.deadline, context.secureInputActive ? nil : holds.recovery].compactMap(\.self).min()
+        return [trigger, systemGestures.deadline, policy.drag.flatMap(dragMonitor.restDeadline), context.secureInputActive ? nil : holds.recovery].compactMap(\.self).min()
     }
 
     fileprivate func capturedKey(_ code: CGKeyCode) -> Bool { capturedKeys.contains(code) }
@@ -381,7 +381,7 @@ struct TapRouterState: Sendable {
             _ = retireSystemGestures()
             return events
         case (false, true): return (next.desktop.switcher == nil ? cancelSwitcher() : []) + cancel(at: pointer) + drag(.cancel).events
-        case (false, false): return next.dragTargets == previous.dragTargets ? [] : drag(.refresh).events
+        case (false, false): return next.dragTargets == previous.dragTargets ? [] : drag(.refresh(at: nil)).events
         }
     }
 
@@ -458,7 +458,7 @@ struct TapRouterState: Sendable {
         default: ()
         }
         let isInterrupted = isBlocked || isTriggered || isTriggerButton || isEscape
-        let dragged = drag(isInterrupted ? .cancel : .tap(sample))
+        let dragged = drag(isInterrupted ? .cancel : sample.kind == .null ? .refresh(at: sample.timestamp) : .tap(sample))
         replays = isInterrupted && change == .button(.left, .up) ? [] : replays
         let disposition: TapRouting = dragged.swallow ? .swallow : routing
         switch (disposition, sample.kind, change) {

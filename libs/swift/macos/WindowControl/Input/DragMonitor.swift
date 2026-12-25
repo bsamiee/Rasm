@@ -15,7 +15,7 @@ enum DragKind: Hashable, Sendable {
 
 enum DragInput: Sendable {
     case tap(TapEventSample)
-    case refresh
+    case refresh(at: Duration?)
     case cancel
 }
 
@@ -31,6 +31,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var titlebarHeight: CGFloat = 50
     public var resizeEdgeTolerance: CGFloat = 6
     public var dragThreshold: CGFloat = 6
+    public var speedWindow = Duration.milliseconds(50)
     public var moveModifiers: Set<Modifier> = [.option]
     public var resizeModifiers: Set<Modifier> = [.command]
     public var spanModifiers: Set<Modifier> = [.shift, .control]
@@ -41,6 +42,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
         titlebarHeight = max(0, titlebarHeight)
         resizeEdgeTolerance = max(0, resizeEdgeTolerance)
         dragThreshold = max(0, dragThreshold)
+        speedWindow = max(.zero, speedWindow)
     }
 
     fileprivate func grip(at cursor: CGPoint, flags: CGEventFlags, among windows: [WindowRecord]) -> DragMonitor.Grip? {
@@ -113,6 +115,7 @@ struct DragMonitor: Sendable {
     private struct Drag: Sendable {
         let grip: Grip
         var latest: Sample
+        var trail: [Sample] = []
         var press: Data?
         var targets: (snap: EdgeSnap?, anchor: (displayID: Display.ID, index: Int)?)?
 
@@ -135,8 +138,11 @@ struct DragMonitor: Sendable {
 
         private func hover(_ sample: Sample, phase: InputTriggerPhase, policy: DragMonitorPolicy, over surroundings: DragEnvironmentSnapshot) -> (event: DragHoverEvent, next: Self) {
             let cursor = sample.cursor
-            let elapsed = CGFloat((sample.timestamp - latest.timestamp) / .seconds(1))
-            let velocity = elapsed > 0 ? CGVector(dx: (cursor.x - latest.cursor.x) / elapsed, dy: (cursor.y - latest.cursor.y) / elapsed) : .zero
+            let trail = (self.trail + [sample]).filter { earlier in earlier.timestamp + policy.speedWindow >= sample.timestamp }
+            let first = trail.first ?? sample
+            let elapsed = sample.timestamp - first.timestamp
+            let seconds = CGFloat(elapsed / .seconds(1))
+            let velocity = elapsed > .zero && elapsed * 5 >= policy.speedWindow * 2 ? CGVector(dx: (cursor.x - first.cursor.x) / seconds, dy: (cursor.y - first.cursor.y) / seconds) : .zero
             let spanning = policy.enableMultiZoneSpanning || sample.spansZones || !sample.flags.isDisjoint(with: policy.spanModifiers)
             let desktop = grip.kind == .move && phase != .cancelled ? surroundings : DragEnvironmentSnapshot()
             let displays = desktop.displays.filter(\.isUsable)
@@ -174,7 +180,7 @@ struct DragMonitor: Sendable {
                 travel: CGVector(dx: cursor.x - grip.origin.x, dy: cursor.y - grip.origin.y), isModifierDrag: grip.isModifierDrag, pressed: grip.window,
                 nativeResize: phase == .began && grip.kind != .move && !grip.isModifierDrag ? grip.window : nil, multiZoneSpanningRequested: spanning, snapPreview: snap, zonePreview: zone,
                 dropTarget: drop)
-            return (event, Self(grip: grip, latest: sample, targets: (snap, anchor)))
+            return (event, Self(grip: grip, latest: sample, trail: trail, targets: (snap, anchor)))
         }
     }
 
@@ -182,6 +188,11 @@ struct DragMonitor: Sendable {
     private var spanButtonHeld = false
 
     var isDragging: Bool { drag?.targets != nil }
+
+    func restDeadline(policy: DragMonitorPolicy) -> Duration? {
+        let rest = policy.speedWindow * 2
+        return drag.flatMap { drag in drag.trail.count > 1 && rest > .zero ? rest * Int((drag.latest.timestamp / rest).rounded(.down) + 2) : nil }
+    }
 
     func capturesSpanButton(_ change: MouseButton.Change?, policy: DragMonitorPolicy) -> Bool {
         switch change {
@@ -196,7 +207,8 @@ struct DragMonitor: Sendable {
         let (step, swallow): ((sample: Sample, phase: InputTriggerPhase)?, Bool) =
             switch input {
             case .tap(let tap): follow(tap, policy: policy, over: desktop)
-            case .refresh: (isDragging ? (drag?.latest).map { sample in (sample, .changed) } : nil, false)
+            case .refresh(let time):
+                (isDragging ? (drag?.latest).map { last in (Sample(cursor: last.cursor, timestamp: time ?? last.timestamp, flags: last.flags, spansZones: last.spansZones), .changed) } : nil, false)
             case .cancel: ((drag?.latest).map { sample in (sample, .cancelled) }, false)
             }
         let advanced = step.flatMap { step in drag?.advance(to: step.sample, phase: step.phase, policy: policy, over: desktop) }

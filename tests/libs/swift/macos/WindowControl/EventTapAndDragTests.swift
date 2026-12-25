@@ -442,6 +442,18 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         expectNoDifference(Set(hovers.map(\.dragKind)), [.resize(edges: [.left, .up])])
     }
 
+    @Test func speedIsThatOfTheHandAndEndsWithItsMovement() async throws {
+        let (double, router, _, stream) = try start()
+        try double.deliver(mouse(.leftMouseDown, at: CGPoint(x: 300, y: 110)))
+        try double.deliver(mouse(.leftMouseDragged, at: CGPoint(x: 310, y: 110)))
+        try double.deliver(mouse(.leftMouseDragged, at: CGPoint(x: 420, y: 110)), after: .milliseconds(30))
+        double.wakes.resolve()
+        let hovers = await Array(stream.compactMap { event in event[case: \.dragHover] }.prefix(4))
+        expectNoDifference(hovers.map { hover in hover.velocity.dx > 0 }, [false, false, true, false])
+        expectNoDifference(hovers.last?.cursor, CGPoint(x: 420, y: 110))
+        #expect(router.isRunning)
+    }
+
     @Test func aPressUnderMissionControlStartsNoDrag() async throws {
         let (double, router, events, stream) = try start()
         router.update { context in context.missionControlActive = true }
