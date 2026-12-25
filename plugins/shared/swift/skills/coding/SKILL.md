@@ -28,6 +28,7 @@ Functional, expression-oriented Swift with algebraic value types, typed failures
 - [05]-[SYSTEM](references/system.md): `FileDescriptor` locks, `Subprocess`, `kqueue` exits, `NetworkListener`, `Configuration`, `ServiceGroup`
 - [06]-[MACOS](references/macos.md): XPC peers, Keychain, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`, capture, event taps, crash-safe state
 - [07]-[INTEROPERABILITY](references/interoperability.md): C++26, `@objc @implementation`, `@c`, `@section`, C arrays, `CFGetTypeID`, audit tokens
+- [08]-[VIEWS](references/views.md): SwiftUI text fields, keys, identity, scrolling, reduced motion, and AppKit animations and alerts beside them
 
 Use `swift:build` for manifests, compiler features, and warning groups, `swift:testing` for suites, `code:benchmark` for benchmarks, and `swift:debugging` for runtime defects.
 
