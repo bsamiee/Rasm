@@ -282,7 +282,9 @@ public enum ImageTransition: Equatable, Sendable {
                 let length = flow.y == 0 ? size.width : size.height
                 let band = meniscus.fraction(of: length)
                 let reach = band > 0 ? positive(refraction) : 0
-                let record = LiquidWipe(flow: flow, amplitude: positive(amplitude), reach: reach, feather: feather.fraction(of: length), band: band, frequency: positive(frequency), seed: seed)
+                let feather = feather.fraction(of: length)
+                let record = LiquidWipe(
+                    flow: flow, amplitude: min(positive(amplitude), (1 + 2 * feather) / .pi), reach: reach, feather: feather, band: band, frequency: positive(frequency), seed: seed)
                 return Resolved(record, reach: SIMD2(Double(abs(flow.x) * reach), Double(abs(flow.y) * reach)))
             }()
         case .genie(let target, let pinch, let lift):

@@ -75,11 +75,11 @@ template <typename Sources>
 static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at, const float p, const Sources sources) -> float4 {
     const float2 uv = metal::select(at.uv, 1.0F - at.uv, wipe.flow < 0.0F);
     const float2 weights = metal::abs(wipe.flow);
-    const float wave = wipe.amplitude * metal::clamp(gradient_noise(uv * wipe.frequency, wipe.seed), -1.0F, 1.0F);
-    const float margin = metal::abs(wipe.amplitude) + wipe.feather;
-    const float distance = metal::dot(uv, weights) + wave - metal::mix(-margin, weights.x + weights.y + margin, p);
+    const float swell = metal::sinpi(p);
+    const float wave = wipe.amplitude * swell * metal::clamp(gradient_noise(uv * wipe.frequency, wipe.seed), -1.0F, 1.0F);
+    const float distance = metal::dot(uv, weights) + wave - metal::mix(-wipe.feather, weights.x + weights.y + wipe.feather, p);
     const float normalized = distance / metal::max(wipe.band, FLT_EPSILON);
-    const float2 shift = wipe.flow * wipe.reach * metal::fast::exp(-normalized * normalized) * metal::sinpi(p) / at.extent;
+    const float2 shift = wipe.flow * wipe.reach * metal::fast::exp(-normalized * normalized) * swell / at.extent;
     return pair_mix(sources, at.uv + shift, at.uv - shift, feathered(-distance, wipe.feather));
 }
 

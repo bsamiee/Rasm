@@ -176,16 +176,16 @@ struct EffectsOracleTests {
         expectNoDifference(pixel.w, Float(1 - progress))
     }
 
-    @Test(.gpu, arguments: [ImageTransition.mapWipe(.clock(center: .topLeading), softness: 0), .mapWipe(.clock(center: .leading), softness: 0), .radialSweep(feather: 0, center: .bottomTrailing)])
-    func aSweepAboutACornerTakesItsWholeTime(_ sweep: ImageTransition) async throws {
+    @Test(.gpu, arguments: [ImageTransition.liquidWipe(feather: .fraction(0)), .liquidWipe(amplitude: 2, feather: .fraction(0)), .mapWipe(.clock(center: .topLeading), softness: 0), .mapWipe(.clock(center: .leading), softness: 0), .radialSweep(feather: 0, center: .bottomTrailing)])
+    func aWipeTakesItsWholeTime(_ wipe: ImageTransition) async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let black = try device.texture(.rgba8, 24, 16) { _, _ in SIMD4<UInt8>(0, 0, 0, 255) }
         let white = try device.texture(.rgba8, black.width, black.height) { _, _ in SIMD4<UInt8>(255, 255, 255, 255) }
         let (early, late) = (try device.output(.rgba8, black.width, black.height), try device.output(.rgba8, black.width, black.height))
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try sweep.encode(from: black, progress: 0.2, into: early, graph: &graph, to: white)
-            try sweep.encode(from: black, progress: 0.8, into: late, graph: &graph, to: white)
+            try wipe.encode(from: black, progress: 0.04, into: early, graph: &graph, to: white)
+            try wipe.encode(from: black, progress: 0.96, into: late, graph: &graph, to: white)
         }
         _ = try await ticket.completion()
         let revealed = try [early, late].map { output in try output.raster(.rgba8).values.count { pixel in pixel.x > 127 } }
