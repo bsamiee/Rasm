@@ -209,7 +209,8 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
     private var dragOverlayView: DragInterceptingView?
     private var source: Source?
-    private var fittedSize: CGSize?
+    private var fittedSize = FittedSize()
+    private let epoch = ContinuousClock.now
     private var observation: WindowObservation?
     private var inputMonitors: [EventMonitor] = []
     private var childFocusObservation: NotificationCenter.ObservationToken?
@@ -427,10 +428,11 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     }
 
     private func fitContent() {
-        let measured = source?.fitsContent == true ? measuredPanelSize : fittedSize
+        let next = followedSize(within: hostingView?.rootView.availableSize)
         switch phase {
-        case .presented where measured != fittedSize && notchAnimation == nil: refit()
-        case .hidden where measured != nil && measured != fittedSize && contentBox.notchBehavior == nil: refit()
+        case _ where next.value == fittedSize.value: fittedSize = next
+        case .presented where notchAnimation == nil: refit()
+        case .hidden where next.value != nil && contentBox.notchBehavior == nil: refit()
         case .hidden, .presented, .leaving: break
         }
     }
@@ -438,7 +440,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func applyFitting(_ fitting: PanelPlacementResolver.Fitting, to window: SurfacePanelWindow?) {
         measure(within: fitting.availableSize)
         let heldHeight = profile.sizing == .tallest && isPresented ? frame?.height ?? 0 : 0
-        let size = source?.explicitSize ?? fittedSize.map { CGSize(width: $0.width, height: max($0.height, heldHeight)) } ?? contentBox.panelTheme.panels.fallbackSize
+        let size = source?.explicitSize ?? fittedSize.value.map { CGSize(width: $0.width, height: max($0.height, heldHeight)) } ?? contentBox.panelTheme.panels.fallbackSize
         applyFrame(fitting.frame(size), to: window)
     }
 
@@ -447,10 +449,18 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         case let host? where host.rootView.availableSize != size: host.rootView.availableSize = size
         default: break
         }
-        fittedSize = source?.fitsContent == true ? measuredPanelSize : nil
+        fittedSize = followedSize(within: size)
     }
 
-    private var measuredPanelSize: CGSize? { hostingView.map(\.intrinsicContentSize).flatMap { $0.isPositiveFinite ? $0 : nil } }
+    private func followedSize(within room: CGSize?) -> FittedSize {
+        switch (source, hostingView?.intrinsicContentSize) {
+        case (let source?, let measured?) where source.fitsContent && measured.isPositiveFinite:
+            var size = fittedSize
+            size.follow(measured, within: room ?? (panelWindow?.screen ?? .main)?.frame.size, at: epoch.duration(to: .now))
+            return size
+        case (.some, _), (nil, _): return FittedSize()
+        }
+    }
 
     private func applyFrame(_ frame: CGRect, to window: SurfacePanelWindow?) {
         switch window {
@@ -621,7 +631,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func releaseWindow() {
         detachNotch()
         source = nil
-        fittedSize = nil
+        fittedSize = FittedSize()
         panelWindow?.onLayout = nil
         panelWindow = nil
         offscreenFrame = nil
@@ -937,7 +947,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         let requestedSize = size.flatMap { $0.isPositiveFinite ? $0 : nil }
         let describedSize = geometry.expandedSize != NotchGeometry.defaultExpandedSize ? geometry.expandedSize : nil
         let hover = profile.notchPresentation == .onHover && !profile.ignoresMouseEvents
-        let fitting = requestedSize ?? behavior.requestedSize ?? describedSize ?? behavior.initialSize ?? measuredPanelSize ?? geometry.expandedSize
+        let fitting = requestedSize ?? behavior.requestedSize ?? describedSize ?? behavior.initialSize ?? followedSize(within: geometry.screenFrame.size).value ?? geometry.expandedSize
         behavior.place(geometry, size: fitting, bleed: bleed, fallback: screen, hover: hover, offscreen: presenter.offscreen != nil)
         behavior.presentationStateChanged = { [weak self] previous, next in
             switch self {
