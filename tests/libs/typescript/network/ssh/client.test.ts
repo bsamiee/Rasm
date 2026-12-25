@@ -68,19 +68,19 @@ Sshd.describe('SshClient', (it) => {
     );
 
     it.effect.each([
-        { preferred: ['answering'], taken: 'preferred' },
-        { preferred: ['refusing'], taken: 'stated' },
-        { preferred: ['silent'], taken: 'stated' },
-        { preferred: ['refusing', 'silent', 'answering'], taken: 'preferred' },
+        { preferred: ['answering'], dialed: 'preferred' },
+        { preferred: ['refusing'], dialed: 'stated' },
+        { preferred: ['silent'], dialed: 'stated' },
+        { preferred: ['refusing', 'silent', 'answering'], dialed: 'preferred' },
     ] as const)(
-        'connects a host preferring $preferred dials through its $taken dial',
-        Effect.fnUntraced(function* ({ preferred, taken }) {
+        'connects a host preferring $preferred dials through its $dialed dial',
+        Effect.fnUntraced(function* ({ preferred, dialed }) {
             const sshd = yield* Sshd;
             const [answering, refusing, quiet] = yield* Effect.all([sshd.port, sshd.port, silent]);
             yield* sshd.startSshd(answering.containerPort);
             const dials = { answering: answering.dial, refusing: refusing.dial, silent: quiet };
             const { run } = yield* sshd.client('dialed', { route: { _tag: 'Direct', preferred: Array.map(preferred, (kind) => ({ ...dials[kind], timeout: kind === 'silent' ? 1000 : handshake })) } });
-            assert.strictEqual(yield* run(listener), `${{ preferred: answering.containerPort, stated: sshd.sshEndpoint.containerPort }[taken]}\n`);
+            assert.strictEqual(yield* run(listener), `${{ preferred: answering.containerPort, stated: sshd.sshEndpoint.containerPort }[dialed]}\n`);
         }),
     );
 
@@ -291,8 +291,8 @@ Sshd.describe('SshClient', (it) => {
                 Effect.tap((master) => Effect.sync(() => process.kill(master, signal))),
                 Effect.scoped,
             );
-            const ended = yield* Effect.try({ try: () => process.kill(pid, 0), catch: (cause) => ({ cause }) }).pipe(Effect.repeat(Schedule.spaced('20 millis')), Effect.flip, Effect.timeout('5 seconds'));
-            assert.propertyVal(ended.cause, 'code', 'ESRCH');
+            const failure = yield* Effect.try({ try: () => process.kill(pid, 0), catch: (cause) => ({ cause }) }).pipe(Effect.repeat(Schedule.spaced('20 millis')), Effect.flip, Effect.timeout('5 seconds'));
+            assert.propertyVal(failure.cause, 'code', 'ESRCH');
         }),
     );
 
@@ -301,8 +301,8 @@ Sshd.describe('SshClient', (it) => {
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('mute', yield* silent);
-            const ended = yield* Effect.flip(connection.run(['true'], { timeout: '1 second' }));
-            assert.strictEqual(ended._tag === 'ProcessError' && ended.reason._tag, 'StartTimedOut');
+            const failure = yield* Effect.flip(connection.run(['true'], { timeout: '1 second' }));
+            assert.strictEqual(failure._tag === 'ProcessError' && failure.reason._tag, 'StartTimedOut');
         }),
     );
 

@@ -36,14 +36,14 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         yield* folder === undefined ? Effect.addFinalizer(() => terminate) : Effect.void;
 
         const open = Effect.fnUntraced(function* (destination: Destination) {
-            const { name, route } = destination;
+            const { name } = destination;
             const home = path.join(root, name);
-            const state = path.join(home, hash('sha256', Array.flatten(render(destination, '', '').files).join('\0')).slice(0, 8));
-            const { config, controlPath, files } = render(destination, `${state}${path.sep}`, `${home}${path.sep}`);
-            const names = [name, ...(route._tag === 'Jump' ? route.hops.map((hop) => hop.name) : [])];
+            const stateFolder = path.join(home, hash('sha256', Array.flatten(render(destination, '', '').files).join('\0')).slice(0, 8));
+            const { config, controlPath, files, hops, preferred, routeDirectives } = render(destination, `${stateFolder}${path.sep}`, `${home}${path.sep}`);
+            const names = [name, ...hops.map((hop) => hop.name)];
             yield* Effect.fromResult(
                 Result.all([
-                    ...(route._tag === 'ProxyCommand' ? [CommandLine.join(route.command)] : []),
+                    routeDirectives,
                     Result.liftPredicate(
                         names,
                         (all) => new Set(all.map((each) => each.toLowerCase())).size === all.length,
@@ -56,16 +56,16 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                     ),
                     Result.liftPredicate(
                         config,
-                        (file) => (route._tag !== 'Jump' && destination.config.length === 0) || Result.getOrUndefined(CommandLine.quote(file)) === file,
+                        (file) => (hops.length === 0 && destination.config.length === 0) || Result.getOrUndefined(CommandLine.quote(file)) === file,
                         (file) => new Cause.IllegalArgumentError(`config path: ${file} requires quoting for ProxyJump`),
                     ),
                 ]),
             );
-            yield* fs.makeDirectory(state, { recursive: true, mode: 0o700 });
+            yield* fs.makeDirectory(stateFolder, { recursive: true, mode: 0o700 });
             yield* Effect.forEach(
                 files,
                 Effect.fnUntraced(function* ([file, text]) {
-                    const temporary = path.join(yield* fs.makeTempDirectoryScoped({ directory: state }), path.basename(file));
+                    const temporary = path.join(yield* fs.makeTempDirectoryScoped({ directory: stateFolder }), path.basename(file));
                     yield* fs.writeFileString(temporary, text, { mode: 0o600 });
                     yield* fs.rename(temporary, file);
                 }, Effect.scoped),
@@ -73,7 +73,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
             );
 
             const candidates = Array.append(
-                (route._tag === 'Direct' ? route.preferred : []).map(({ host, port, timeout }) => ({ timeout, args: ['-o', `HostName=${Host.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`] })),
+                preferred.map(({ host, port, timeout }) => ({ timeout, args: ['-o', `HostName=${Host.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`] })),
                 { timeout: Option.getOrUndefined(destination.timeout), args: Array.empty<string>() },
             );
             const dial = (...options: readonly string[]) => Effect.firstSuccessOf(candidates.map(({ timeout, args }) => runProcess(['ssh', '-F', config, ...args, ...options, '--', name, 'exit'], { timeout, env: { SHELL: undefined }, detached: false })));
@@ -106,11 +106,21 @@ const parseTarget = (target: string): typeof Destination.Encoded => {
     return { name: host.replaceAll(':', '_'), ...(host.includes(':') && { host }), ...(user !== undefined && { user }), ...(port !== undefined && { port: Number(port) }), config: ['~/.ssh/config', '/etc/ssh/ssh_config'] };
 };
 
+const resolveRoute = Match.type<Destination['route']>().pipe(
+    Match.withReturnType<{ readonly hops: readonly Endpoint[]; readonly preferred: Extract<Destination['route'], { readonly _tag: 'Direct' }>['preferred']; readonly routeDirectives: Result.Result<Directives, CommandLine.CommandLineError> }>(),
+    Match.tagsExhaustive({
+        Direct: ({ preferred }) => ({ hops: [], preferred, routeDirectives: Result.succeed({}) }),
+        Jump: ({ hops }) => ({ hops, preferred: [], routeDirectives: Result.succeed({ ProxyJump: hops.map(({ name }) => name).join(',') }) }),
+        ProxyCommand: ({ command }) => ({ hops: [], preferred: [], routeDirectives: Result.map(CommandLine.join(command), (line) => ({ ProxyCommand: line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%') })) }),
+    }),
+);
+
 const render = (destination: Destination, state: string, home: string) => {
-    const { route, persist, keepalive, timeout, compression, config: configFiles } = destination;
+    const { persist, keepalive, timeout, compression, config: configFiles } = destination;
+    const route = resolveRoute(destination.route);
     const controlPath = `${state}control`;
     const strict = { GlobalKnownHostsFile: 'none', StrictHostKeyChecking: 'yes', UpdateHostKeys: 'no' };
-    const endpoints = Array.map(Array.make<[Endpoint, ...Endpoint[]]>(destination, ...(route._tag === 'Jump' ? route.hops : [])), ({ name, host, port, user, identity, trust }) => {
+    const endpoints = Array.map(Array.make<[Endpoint, ...Endpoint[]]>(destination, ...route.hops), ({ name, host, port, user, identity, trust }) => {
         const identityDirectives = Option.map(identity, (identityCase) => {
             const file = `${state}${name}`;
             return Match.value(identityCase).pipe(
@@ -151,16 +161,11 @@ const render = (destination: Destination, state: string, home: string) => {
             ),
         };
     });
-    const [[main, ...repeated], ...hops] = Array.map(endpoints, ({ blocks }) => blocks);
-    const routeDirectives = Match.valueTags(route, {
-        Direct: () => ({}),
-        Jump: ({ hops: jumps }) => ({ ProxyJump: jumps.map(({ name }) => name).join(',') }),
-        ProxyCommand: ({ command }) => ({ ProxyCommand: Result.match(CommandLine.join(command), { onFailure: () => '', onSuccess: (line) => (line.toLowerCase() === 'none' ? `'${line}'` : line.replaceAll('%', '%%')) }) }),
-    });
+    const [[main, ...repeated], ...hopBlocks] = Array.map(endpoints, ({ blocks }) => blocks);
     const text = [
-        { ...main, ...routeDirectives, ControlMaster: 'auto', ControlPath: [controlPath], ...Record.getSomes({ ControlPersist: Option.map(persist, (duration) => `${Duration.toSeconds(duration)}`) }) },
+        { ...main, ...Result.getOrElse(route.routeDirectives, () => ({})), ControlMaster: 'auto', ControlPath: [controlPath], ...Record.getSomes({ ControlPersist: Option.map(persist, (duration) => `${Duration.toSeconds(duration)}`) }) },
         ...repeated,
-        ...hops.flat(),
+        ...hopBlocks.flat(),
         {
             Host: '*',
             BatchMode: 'yes',
@@ -177,7 +182,7 @@ const render = (destination: Destination, state: string, home: string) => {
         .reduce((document, block) => document.append(block), new SSHConfig())
         .toString();
     const config = `${state}config`;
-    return { config, controlPath, files: [...endpoints.flatMap(({ files }) => files), [config, text] as const] };
+    return { ...route, config, controlPath, files: [...endpoints.flatMap(({ files }) => files), [config, text] as const] };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

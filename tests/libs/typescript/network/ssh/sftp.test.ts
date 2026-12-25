@@ -199,14 +199,14 @@ Sshd.describe('Sftp', (live) => {
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ connection, run }, folder] = yield* Effect.all([sshd.client('temporary'), sshd.scratch]);
-            const written = yield* Effect.gen(function* () {
+            const fileText = yield* Effect.gen(function* () {
                 const sftp = yield* connection.sftp;
                 const inside = yield* sftp.makeTempDirectoryScoped({ directory: folder, prefix: 'tmp-' });
                 const file = yield* sftp.makeTempFileScoped({ directory: inside, prefix: 'f-', suffix: '.txt' });
                 yield* sftp.writeFileString(file, 'temporary');
                 return yield* run(['cat', file]);
             }).pipe(Effect.scoped);
-            assert.deepStrictEqual([written, yield* run(['ls', '-A', folder])], ['temporary', '']);
+            assert.deepStrictEqual([fileText, yield* run(['ls', '-A', folder])], ['temporary', '']);
         }),
     );
 
@@ -280,15 +280,15 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
                 opendir: (request, send) => {
                     const id = request.readUint32();
                     const path = request.readString();
-                    const free = unread.size < 256;
-                    send(free ? 'handle' : 'status', id, ...(free ? [Function.SK(unread.add(path), path)] : [4, 'Too many open files', '']));
+                    const hasDescriptor = unread.size < 256;
+                    send(hasDescriptor ? 'handle' : 'status', id, ...(hasDescriptor ? [Function.SK(unread.add(path), path)] : [4, 'Too many open files', '']));
                 },
                 readdir: (request, send) => {
                     const id = request.readUint32();
                     const path = request.readString();
                     const names = unread.delete(path) ? inside(path) : [];
-                    const ended = names.length === 0;
-                    send(ended ? 'status' : 'name', id, ...(ended ? [1, 'eof', ''] : [names.length, ...names.flatMap((name) => [name, name, 4, 0o4_0755])]));
+                    const isAtEnd = names.length === 0;
+                    send(isAtEnd ? 'status' : 'name', id, ...(isAtEnd ? [1, 'eof', ''] : [names.length, ...names.flatMap((name) => [name, name, 4, 0o4_0755])]));
                 },
             });
             const listed = yield* sftp.readDirectory('/tree', { recursive: true });

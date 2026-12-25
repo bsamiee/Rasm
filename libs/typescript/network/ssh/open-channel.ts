@@ -98,7 +98,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
                 Effect.flatMap((adjustment) => (adjustment > 0 ? Effect.ignore(emit(encode(MESSAGE.windowAdjust, peer.senderChannel, adjustment))) : Effect.void)),
             ),
         );
-    const notices: Readonly<Record<string, (reader: SshReader) => Effect.Effect<unknown>>> = {
+    const requestHandlers: Readonly<Record<string, (reader: SshReader) => Effect.Effect<unknown>>> = {
         'exit-status': (reader) => Deferred.succeed(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) }),
         'exit-signal': (reader) => Deferred.succeed(status, { _tag: 'Signaled', signal: Option.getOrElse(decodeSignal(Array.headNonEmpty(String.split(reader.readString(), '@'))), (): ChildProcess.Signal => 'SIGTERM') }),
     };
@@ -118,7 +118,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         [MESSAGE.close]: () => Effect.all([finish, close], { discard: true }),
         [MESSAGE.request]: (reader) => {
             const name = reader.readString();
-            return reader.readUint8() === 0 ? (notices[name]?.(reader) ?? Effect.void) : Effect.ignore(emit(encode(MESSAGE.failure, peer.senderChannel)));
+            return reader.readUint8() === 0 ? (requestHandlers[name]?.(reader) ?? Effect.void) : Effect.ignore(emit(encode(MESSAGE.failure, peer.senderChannel)));
         },
         [MESSAGE.success]: () => Queue.offer(replies, true),
         [MESSAGE.failure]: () => Queue.offer(replies, false),
@@ -133,7 +133,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         Effect.forkScoped,
     );
 
-    const order = Semaphore.makeUnsafe(1);
+    const inputLock = Semaphore.makeUnsafe(1);
     const endInput = TxRef.modify(credit, (current) => [Result.isSuccess(current), Result.flatMap(current, () => Result.fail(SshError.from({ _tag: 'Protocol', detail: 'write after eof' }, wire.subject)()))]).pipe(Effect.flatMap((writable) => (writable ? emit(encode(MESSAGE.eof, peer.senderChannel)) : Effect.void)));
     return {
         window: { size: INITIAL_WINDOW_SIZE, packet: MAXIMUM_PACKET_SIZE },
@@ -141,9 +141,9 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         stdout: read(stdout),
         stderr: read(stderr),
         close,
-        send: (chunks: readonly Uint8Array[]) => Effect.forEach(chunks, transmit, { discard: true }).pipe(order.withPermit),
+        send: (chunks: readonly Uint8Array[]) => Effect.forEach(chunks, transmit, { discard: true }).pipe(inputLock.withPermit),
         endInput,
-        eof: order.withPermit(endInput),
+        eof: inputLock.withPermit(endInput),
         request: (name: string, ...body: Fields) => emit(encode(MESSAGE.request, peer.senderChannel, name, false, ...body)),
         ask: (requests: readonly (readonly [name: string, ...body: Fields])[]) =>
             Array.match(requests, {

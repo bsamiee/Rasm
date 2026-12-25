@@ -38,16 +38,16 @@ class SshError extends ReasonError.tagged<SshError>()(
     { severity: { Unreachable: 'Warn', Disconnected: 'Warn', Protocol: 'Warn', Refused: 'Info', Sftp: 'Info' } },
 ) {
     toPlatformError(target: Pick<Parameters<typeof PlatformError.systemError>[0], 'module' | 'method' | 'pathOrDescriptor'>) {
-        const resolveTag = (tag: PlatformError.SystemErrorTag) => (Cause.isTimeoutError(this.cause) || (isProcessError(this.cause) && 'after' in this.cause.reason) ? 'TimedOut' : tag);
-        const _tag = SshError.fields.reason.match(this.reason, {
-            Unreachable: () => resolveTag('Unknown'),
-            Disconnected: () => resolveTag('UnexpectedEof'),
-            Refused: (): PlatformError.SystemErrorTag => 'PermissionDenied',
-            Protocol: (): PlatformError.SystemErrorTag => 'InvalidData',
-            Sftp: ({ code }) => sftpTags.get(code) ?? 'Unknown',
+        const failure = { description: this.message, cause: this };
+        const systemError = (tag: PlatformError.SystemErrorTag) => PlatformError.systemError({ ...target, ...failure, _tag: tag });
+        const connectionError = (tag: PlatformError.SystemErrorTag) => systemError(Cause.isTimeoutError(this.cause) || (isProcessError(this.cause) && 'after' in this.cause.reason) ? 'TimedOut' : tag);
+        return SshError.fields.reason.match(this.reason, {
+            Unreachable: () => connectionError('Unknown'),
+            Disconnected: () => connectionError('UnexpectedEof'),
+            Refused: () => systemError('PermissionDenied'),
+            Protocol: () => systemError('InvalidData'),
+            Sftp: ({ code }) => (code === INVALID_PARAMETER ? PlatformError.badArgument({ module: target.module, method: target.method, ...failure }) : systemError(sftpTags.get(code) ?? 'Unknown')),
         });
-        const { module, method } = target;
-        return this.reason._tag === 'Sftp' && this.reason.code === INVALID_PARAMETER ? PlatformError.badArgument({ module, method, description: this.message, cause: this }) : PlatformError.systemError({ ...target, _tag, description: this.message, cause: this });
     }
 }
 

@@ -26,8 +26,8 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                 stdout.trim(),
             );
         const destination = (alias: string, fields: Partial<typeof Destination.Encoded> = {}): typeof Destination.Encoded => ({ name: alias, user: 'root', ...sshEndpoint.dial, identity: { _tag: 'File', paths: [files.client] }, trust: { _tag: 'HostKeys', keys: [hostKey] }, persist: 30_000, ...fields });
-        const free = yield* Queue.bounded<number>(16);
-        yield* Queue.offerAll(free, Array.range(2201, 2216));
+        const reservedPorts = yield* Queue.bounded<number>(16);
+        yield* Queue.offerAll(reservedPorts, Array.range(2201, 2216));
         const runForStdout =
             (connection: SshConnection) =>
             (...input: Parameters<typeof connection.run<never, never>>) =>
@@ -52,7 +52,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                     catch: (cause) => new Cause.UnknownError(cause, 'sshd took no connection to hold a loopback port'),
                 }),
             ).pipe(Effect.flatMap(({ localPort }) => Effect.fromNullishOr(localPort))),
-            port: Effect.acquireRelease(Queue.take(free), (containerPort) => Queue.offer(free, containerPort)).pipe(Effect.map(endpoint)),
+            port: Effect.acquireRelease(Queue.take(reservedPorts), (containerPort) => Queue.offer(reservedPorts, containerPort)).pipe(Effect.map(endpoint)),
             startSshd: (containerPort: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${containerPort}`, ...policy.map((word) => `'${word}'`)), () => Effect.ignore(exec('pkill', '-KILL', '-f', `'^sshd: /usr/sbin/sshd -p ${containerPort} '`))),
             scratch: Effect.acquireRelease(exec('mktemp', '-d'), (remotePath) => Effect.ignore(exec('rm', '-rf', remotePath))),
             client: Effect.fnUntraced(function* (...address: Parameters<typeof destination>) {

@@ -212,8 +212,8 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const parent = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
             const host = yield* Schema.decodeEffect(Destination)(base);
-            const inside = (folder: string) => Effect.flatMap(SshClient.make(path.join(parent, folder)), ({ connect }) => connect(host));
-            const shortest = (yield* inside('f')).controlPath;
+            const connectIn = (folder: string) => Effect.flatMap(SshClient.make(path.join(parent, folder)), ({ connect }) => connect(host));
+            const shortest = (yield* connectIn('f')).controlPath;
             const outcomes = yield* Effect.forEach(
                 Array.range(80, 112),
                 (length) =>
@@ -223,11 +223,11 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                         yield* fs.makeDirectory(path.dirname(listening), { recursive: true });
                         yield* Effect.ignore(fakeControlMaster(listening));
                         const answered = yield* Effect.flatMap(ChildProcess.make('ssh', ['-F', 'none', '-o', 'ProxyCommand=false', '-S', listening, '-O', 'check', base.name], { stdin: 'ignore' }), Struct.get('exitCode'));
-                        return { reached: answered === 0, taken: yield* Effect.isSuccess(inside(folder)) };
+                        return { reached: answered === 0, accepted: yield* Effect.isSuccess(connectIn(folder)) };
                     }).pipe(Effect.scoped),
                 { concurrency: 4 },
             );
-            assert.deepStrictEqual([Array.sort(Array.dedupe(outcomes.map(Struct.get('reached'))), Order.Boolean), outcomes.filter(({ reached, taken }) => reached !== taken)], [[false, true], []]);
+            assert.deepStrictEqual([Array.sort(Array.dedupe(outcomes.map(Struct.get('reached'))), Order.Boolean), outcomes.filter(({ reached, accepted }) => reached !== accepted)], [[false, true], []]);
         }),
     );
 

@@ -16,7 +16,7 @@ const serveMaster = Effect.fnUntraced(function* (handlers: Parameters<typeof fak
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const sent = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
+const input = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
 const command = ChildProcess.make('any');
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -154,12 +154,12 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
                     Queue.offerUnsafe(received, message.readMpInt());
                 },
             });
-            yield* connection.session(ChildProcess.make('any', [], { stdin: Stream.make(sent) }));
+            yield* connection.session(ChildProcess.make('any', [], { stdin: Stream.make(input) }));
             const before = yield* Queue.takeN(received, 2);
             const early = yield* Queue.size(received);
             (yield* Deferred.await(adjusting))();
             const after = yield* Queue.takeN(received, 2);
-            assert.deepStrictEqual([early, [...before, ...after].map(({ length }) => length), Bytes.concat([...before, ...after])], [0, [8, 8, 8, 8], sent]);
+            assert.deepStrictEqual([early, [...before, ...after].map(({ length }) => length), Bytes.concat([...before, ...after])], [0, [8, 8, 8, 8], input]);
         }),
     );
 

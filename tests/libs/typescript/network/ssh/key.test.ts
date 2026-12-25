@@ -9,7 +9,7 @@ import { ChildProcess } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const written = Effect.fnUntraced(function* (line: SshKey | SshCertificate) {
+const writeLine = Effect.fnUntraced(function* (line: SshKey | SshCertificate) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const file = path.join(yield* fs.makeTempDirectoryScoped(), 'key.pub');
     return yield* Effect.as(fs.writeFileString(file, `${line.toString()}\n`), file);
@@ -50,7 +50,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshKey', (keys
                 { subjectKey: subject.publicKey, key: subject.publicKey, algorithm: 'sha512' },
                 { subjectKey: certificate, key: certificate.publicKey, algorithm: 'sha256' },
             ] as const;
-            const theirs = yield* Effect.forEach(cases, ({ subjectKey, algorithm }) => Effect.flatMap(written(subjectKey), (file) => Effect.map(runProcess(['ssh-keygen', '-lf', file, '-E', algorithm]), ({ stdout }) => stdout.split(' ')[1])));
+            const theirs = yield* Effect.forEach(cases, ({ subjectKey, algorithm }) => Effect.flatMap(writeLine(subjectKey), (file) => Effect.map(runProcess(['ssh-keygen', '-lf', file, '-E', algorithm]), ({ stdout }) => stdout.split(' ')[1])));
             assert.deepStrictEqual(yield* Effect.forEach(cases, ({ key, algorithm }) => key.fingerprint(algorithm)), theirs);
         }),
     );
@@ -107,7 +107,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
         Effect.fnUntraced(function* () {
             const { authority, subject } = yield* pairs;
             const issued = yield* SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'deploy', principals: ['root', 'deploy'], serial: 42n, validAfter: issuedAt, validBefore: Duration.hours(1), criticalOptions: forced, extensions: { 'permit-pty': '' } });
-            const file = yield* written(issued);
+            const file = yield* writeLine(issued);
             const lines = yield* Effect.map(runProcess(['ssh-keygen', '-L', '-f', file], { env: { TZ: 'UTC' } }), ({ stdout }) => stdout.split('\n').map(String.trim));
             assert.deepStrictEqual(
                 {
@@ -139,7 +139,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
             const { authority } = yield* pairs;
             const key = yield* algorithm === 'hardware' ? Schema.decodeEffect(SshKey.Line)(hardware) : Effect.map(SshKey.generate(algorithm), Struct.get('publicKey'));
             const issued = yield* SshCertificate.issue(key, { authority: authority.privateKey, keyId: 'typed', principals: ['root'] });
-            const [listed, alone] = yield* Effect.all([Effect.flatMap(written(issued), (file) => runProcess(['ssh-keygen', '-L', '-f', file])), Effect.flatMap(written(key), (file) => runProcess(['ssh-keygen', '-l', '-E', 'sha256', '-f', file]))]);
+            const [listed, alone] = yield* Effect.all([Effect.flatMap(writeLine(issued), (file) => runProcess(['ssh-keygen', '-L', '-f', file])), Effect.flatMap(writeLine(key), (file) => runProcess(['ssh-keygen', '-l', '-E', 'sha256', '-f', file]))]);
             const { publicKey } = yield* Schema.decodeEffect(SshCertificate.Line)(issued.toString());
             assert.include(listed.stdout.split(/\s+/v), alone.stdout.split(' ')[1]);
             assert.deepStrictEqual([publicKey, yield* issued.verify(authority.publicKey, { principal: 'root' })], [key, true]);

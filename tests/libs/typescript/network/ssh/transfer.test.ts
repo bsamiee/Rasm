@@ -154,6 +154,14 @@ Sshd.describe('transfer', (it) => {
             act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/tree` }, { fs, path: `${folder}/target` }),
             left: ['release/new: copied', 'release/old: standing', 'target -> release', 'target/new: copied', 'target/old: standing'],
         },
+        {
+            copied: 'a pipe',
+            standing: 'a link to a file',
+            stand: 'mkfifo pipe; echo standing > other; ln -s other target',
+            act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/pipe` }, { fs, path: `${folder}/target` }),
+            refused: 'BadArgument',
+            left: ['other: standing', 'target -> other'],
+        },
         { copied: 'a link', standing: 'a link to a folder', stand: 'mkdir release; ln -s release target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/link` }, { fs, path: `${folder}/target` }, { followSymlinks: false }), left: ['target -> tree', 'target/new: copied'] },
     ] as const)(
         'puts $copied where $standing stands, touching nothing it was not asked to',
