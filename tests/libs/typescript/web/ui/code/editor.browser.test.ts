@@ -2,7 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Array, Effect, MutableRef } from 'effect';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { code, EditorCases } from '#/code/editor.cases';
@@ -64,6 +64,22 @@ it.live(
 );
 
 it.live(
+    'names each pane from the moment it stands on the page',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(EditorCases.panes);
+        const names = MutableRef.make<readonly (string | null)[]>([]);
+        const observer = new MutationObserver(() => {
+            MutableRef.update(names, Array.appendAll([...container.querySelectorAll('.cm-content')].map((content) => content.getAttribute('aria-label'))));
+        });
+        observer.observe(container, { subtree: true, childList: true });
+        yield* until(() => container.querySelectorAll('.cm-content').length, 2);
+        observer.disconnect();
+
+        assert.sameMembers(Array.dedupe(MutableRef.get(names)), ['Left', 'Right']);
+    }),
+);
+
+it.live(
     'keeps one history over two panes, a pane taken away and a text given from outside',
     Effect.fnUntraced(function* () {
         const { chord, end, keys, text } = yield* open(EditorCases.panes);
@@ -104,12 +120,13 @@ it.live(
 );
 
 it.live(
-    'keeps the line breaks of a file from Windows',
+    'keeps the line breaks of a file from Windows, and tells where the caret stands in it after each key',
     Effect.fnUntraced(function* () {
-        const { end, keys, text } = yield* open(EditorCases.windows);
+        const { end, keys, reads, text } = yield* open(EditorCases.windows);
         yield* end('Left');
         yield* keys('{Enter}x');
         yield* text('let a;\r\nlet b;\r\nx');
+        yield* reads('Caret', '3:2, 17');
     }),
 );
 

@@ -1,6 +1,6 @@
 import { history, invertedEffects, isolateHistory, redo, undo } from '@codemirror/commands';
 import { foldedRanges, foldEffect } from '@codemirror/language';
-import { Annotation, type ChangeSpec, EditorSelection, EditorState, type Extension, type RangeSet, type RangeValue, StateEffect, Transaction } from '@codemirror/state';
+import { Annotation, type ChangeSpec, EditorSelection, EditorState, type Extension, type RangeSet, type RangeValue, StateEffect, type Text, Transaction } from '@codemirror/state';
 import { type Command, EditorView, keymap } from '@codemirror/view';
 import { Array, Effect, Hash, Iterable, Option, type Scope, TextDiff } from 'effect';
 
@@ -67,8 +67,8 @@ class CodeDocument {
         return this.#state.doc.sliceString(0, undefined, this.#lineBreak);
     }
 
-    offset(position: number): number {
-        return position + (this.#lineBreak.length - 1) * (this.#state.doc.lineAt(position).number - 1);
+    offset(doc: Text, position: number): number {
+        return position + (this.#lineBreak.length - 1) * (doc.lineAt(position).number - 1);
     }
 
     attach(pane: string, parent: HTMLElement, onChange: Pane['onChange'], extensions: Extension): Effect.Effect<EditorView, never, Scope.Scope> {

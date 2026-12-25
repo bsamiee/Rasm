@@ -7,26 +7,38 @@ import { codeLayer } from '#/code/grammars';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Edited: { text: Schema.String }, Toggled: {}, Replaced: {} });
+const Message = UiSchema.TaggedEnum({ Edited: { text: Schema.String }, Selected: { caret: Schema.String }, Toggled: {}, Replaced: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const EditedText = Html.component({
     name: 'EditedText',
     props: Schema.Struct({ text: Schema.String, language: Schema.String, content: Schema.Literals(['code', 'prose']), panes: Schema.Array(Schema.String), accepts: Schema.optionalKey(Schema.Natural), savedValue: Schema.optionalKey(Schema.String) }),
-    model: Schema.Struct({ text: Schema.String, isShown: Schema.Boolean }),
+    model: Schema.Struct({ text: Schema.String, caret: Schema.String, isShown: Schema.Boolean }),
     message: Message,
 }).make({
-    init: ({ props: { text } }) => ({ text, isShown: true }),
-    update: { Edited: ($, { text }) => (text.length > ($.props.accepts ?? Number.POSITIVE_INFINITY) ? $.model : $.evolve({ text })), Toggled: ($) => $.evolve({ isShown: !$.model.isShown }), Replaced: ($) => $.evolve({ text: `${$.model.text}\nlet given = 1;` }) },
-    view: (h, { text, isShown }) =>
+    init: ({ props: { text } }) => ({ text, caret: '', isShown: true }),
+    update: { Edited: ($, { text }) => (text.length > ($.props.accepts ?? Number.POSITIVE_INFINITY) ? $.model : $.evolve({ text })), Selected: ($, { caret }) => $.evolve({ caret }), Toggled: ($) => $.evolve({ isShown: !$.model.isShown }), Replaced: ($) => $.evolve({ text: `${$.model.text}\nlet given = 1;` }) },
+    view: (h, { text, caret, isShown }) =>
         h.div.children(
             isShown
-                ? h.props.panes.map((pane) => CodeEditor(h, { ...Struct.pick(h.props, ['language', 'content', ...(h.props.savedValue === undefined ? [] : (['savedValue'] as const))]), key: pane, label: pane, documentId: 'text', paneId: pane, value: text, onUpdate: (next) => Message.Edited({ text: next }) }))
+                ? h.props.panes.map((pane) =>
+                      CodeEditor(h, {
+                          ...Struct.pick(h.props, ['language', 'content', ...(h.props.savedValue === undefined ? [] : (['savedValue'] as const))]),
+                          key: pane,
+                          label: pane,
+                          documentId: 'text',
+                          paneId: pane,
+                          value: text,
+                          onUpdate: (next) => Message.Edited({ text: next }),
+                          onSelectionChange: ({ line, column, ranges: [{ end }] }) => Message.Selected({ caret: `${line}:${column}, ${end}` }),
+                      }),
+                  )
                 : undefined,
             h.button.on('click', Message.Toggled()).children('Toggle'),
             h.button.on('click', Message.Replaced()).children('Give'),
             h.output.attr('aria-label', 'Text').children(text),
+            h.output.attr('aria-label', 'Caret').children(caret),
         ),
 });
 
