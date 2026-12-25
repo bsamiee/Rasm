@@ -193,7 +193,7 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
     public let activation: Activation
 
     init(displayUUID: UUID, spaces: IdentifiedArrayOf<SpaceRecord>, currentSpaceID: SpaceRecord.ID? = nil) {
-        self.init(displayUUID: displayUUID, spaces: spaces, activation: currentSpaceID.flatMap { id in spaces.ids.contains(id) ? .current(id) : nil } ?? .unavailable)
+        self.init(displayUUID: displayUUID, spaces: spaces, activation: currentSpaceID.flatMap { id in spaces[id: id] }.map { space in .current(space.id) } ?? .unavailable)
     }
 
     public var showsFullScreenSpace: Bool { activation.current.flatMap { id in spaces[id: id] }?.isFullscreen == true }
@@ -203,7 +203,7 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
     func spaceID(for target: NativeSpaceTarget) -> SpaceRecord.ID? {
         switch target {
         case .space(let ordinal): ordinal > 0 ? managedSpaceIDs.dropFirst(ordinal - 1).first : nil
-        case .spaceID(let id): id != 0 && spaces.ids.contains(id) ? id : nil
+        case .spaceID(let id): id == 0 ? nil : spaces[id: id]?.id
         case .previous, .next:
             activation.current.flatMap { id in spaces.index(id: id) }.flatMap { current in
                 let index = current + (target == .next ? 1 : -1)
@@ -357,7 +357,7 @@ extension ServerConnection {
             switch (layout, displayUUID, target) {
             case (.shared(let primary), _, _): primary.flatMap { uuid in displays.first { display in display.displayUUID == uuid } }.map { [$0] } ?? displays
             case (.separate, let uuid?, _): displays.filter { display in display.displayUUID == uuid }
-            case (.separate, nil, .spaceID(let id)): displays.filter { display in display.spaces.ids.contains(id) }
+            case (.separate, nil, .spaceID(let id)): displays.filter { display in display.spaces[id: id] != nil }
             case (.separate, nil, .space), (.separate, nil, .previous), (.separate, nil, .next): displays
             }
         let display = candidates.count == 1 ? candidates.first : nil
@@ -455,7 +455,7 @@ extension SkyLightRegistry {
                         switch SLSManagedDisplayIsAnimating?(connectionID, identity) {
                         case .some(true): .transitioning
                         case .some(false):
-                            (SLSManagedDisplayGetCurrentSpace?(connectionID, identity)).map(SpaceRecord.ID.init(rawValue:)).flatMap { current in rows.ids.contains(current) ? .current(current) : nil }
+                            (SLSManagedDisplayGetCurrentSpace?(connectionID, identity)).map(SpaceRecord.ID.init(rawValue:)).flatMap { current in rows[id: current] }.map { space in .current(space.id) }
                                 ?? .unavailable
                         case nil: .unavailable
                         }
