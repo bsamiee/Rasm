@@ -43,6 +43,8 @@ public import SwiftUI
 }
 
 public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
+    private enum Part { case title, track, fields }
+
     private let title: Text
     @Edited private var values: SIMD2<Double>
     private let scale: NumericScale
@@ -60,6 +62,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
     @State private var isHovered = false
+    @State private var isTitleHeld = false
     @State private var thumb: Double?
     @State private var width: CGFloat = 0
 
@@ -107,13 +110,16 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
                     track
                 }
             case .inline(let swapsTitle):
-                let isSwapped = swapsTitle && (isHovered || $values.isActive)
+                let isSwapped = swapsTitle && !isTitleHeld && (isHovered || $values.isActive)
                 HStack(spacing: spacing) {
-                    isSwapped ? nil : name
-                    isSwapped ? fields.transition(.opacity) : nil
-                    track.onHoverIntent(dwell: HoverDwell(enterDelay: .milliseconds(500), exitDelay: .milliseconds(250))) { isHovered = $0 }
-                    isSwapped ? nil : fields.transition(.opacity)
-                }.motionAnimation(.snappy, value: isSwapped)
+                    ForEach(isSwapped ? [Part.fields, .track] : [.title, .track, .fields], id: \.self) { part in
+                        switch part {
+                        case .title: name
+                        case .track: track.onHoverIntent(dwell: HoverDwell(enterDelay: .milliseconds(500), exitDelay: .milliseconds(250))) { isHovered = $0 }
+                        case .fields: fields
+                        }
+                    }
+                }.motionAnimation(.snappy, value: isSwapped).onChange(of: $values.isActive) { _, isActive in isTitleHeld = isTitleHeld && isActive }
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(title)
     }
@@ -122,7 +128,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
 
     private var name: some View {
         title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).modifier(
-            Adjusting(session: $values, parts: parts, pointer: .steps(), feedback: theme.slider.feedback)
+            Adjusting(session: $values, parts: parts, pointer: .steps(), feedback: theme.slider.feedback, onHold: { _ in isTitleHeld = true })
         ).allowsHitTesting(leastSpan == nil).accessibilityHidden(true)
     }
 
