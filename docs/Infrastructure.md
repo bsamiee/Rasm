@@ -79,13 +79,14 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - CI pushes paths to the public niks3 route with GitHub OIDC tokens through `Mic92/niks3-action`, bound to the repository owner and `main`
 - Hosts push with the niks3 API token that Pulumi generates in 1Password
 - Nx tasks share one cache on Derby, which stores each file of every result once
-- Derby's Nx cache removes the results read longest ago when they outgrow the free disk space
+- One cache server on Derby holds Nx results and `compiler-cache` files, and removes entries read longest ago once both outgrow free disk space
 - Machines reach that cache at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some cannot connect to Derby's provider
 - Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
 - Reads of the Nx cache take no token
 - Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
-- Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
-- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
+- Compilers, clang-tidy and vcpkg share results at `compiler-cache`, behind every machine's own disk cache
+- Sessions without the Nx cache token name no `compiler-cache` and keep results on their own disk, every Mac among them
+- Reads of `compiler-cache` take no token, and writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
 - Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder
 - Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
