@@ -250,7 +250,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     func insertion(beside target: PaneID?, allows: (PaneID, Edge) -> Bool) -> (PaneID, Edge)? {
         let anchors = ((target.flatMap { contains($0) ? [$0] : nil } ?? []) + leaves).uniqued()
-        let placements = [Edge.trailing] + Edge.allCases.filter { $0 != .trailing }
+        let placements: [Edge] = [.trailing, .leading, .top, .bottom]
         return product(anchors, placements).first { anchor, placement in allows(anchor, placement) }
     }
 

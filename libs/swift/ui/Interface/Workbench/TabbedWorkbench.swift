@@ -381,10 +381,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let isTabActive = isSelected && isActivePane && appearsActive
         let tabShape = metrics.tabCornerRadius.map { radius in ConcentricRectangle(corners: .fixed(radius), isUniform: true) } ?? theme.surfaceShape(.control)
         let inset = metrics.tabHorizontalPadding ?? theme.spacing.sm
-        let (pin, trailing, onClose): (Image?, CGFloat, (@MainActor () -> Void)?) =
-            pinned ? (Image(systemName: "pin.fill"), inset, nil) : (nil, (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl, { Task { await close(tab.id) } })
-        let (traits, fill): (AccessibilityTraits, SwiftUI::Color) =
-            isSelected ? (.isSelected, theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity)) : ([], .clear)
+        let closeSpace = (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl
+        let closes: @MainActor () -> Void = { Task { await close(tab.id) } }
+        let (pin, trailing, onClose): (Image?, CGFloat, (@MainActor () -> Void)?) = pinned ? (Image(systemName: "pin.fill"), inset, nil) : (nil, closeSpace, closes)
+        let selection = theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity)
+        let (traits, fill): (AccessibilityTraits, SwiftUI::Color) = isSelected ? (.isSelected, selection) : ([], .clear)
         let label = HStack(spacing: metrics.tabLabelSpacing ?? theme.spacing.xs) {
             PanelLabel(panel: panel, spacing: metrics.tabLabelSpacing, isPreview: tab.kind == .preview)
             pin.map { $0.accessibilityLabel(Text("Pinned", bundle: .module)) }
@@ -410,7 +411,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let others = group.closable(besides: tab.id)
         let following = group.closable(besides: tab.id, following: true)
         let panes = layout.window.tree.leaves.filter { $0 != pane }
-        let placements = newPane == nil ? [] : Edge.allCases.filter { permitsSplit(pane, $0) }
+        let placements = newPane == nil ? [] : Edge.sides.filter { permitsSplit(pane, $0) }
         onClose.map { Button(LocalizedStringResource("Close Tab", bundle: .module), action: $0) }
         others.isEmpty ? nil : Button(LocalizedStringResource("Close Other Tabs", bundle: .module)) { Task { await close(others[...]) } }
         following.isEmpty ? nil : Button(LocalizedStringResource("Close Tabs to the Right", bundle: .module)) { Task { await close(following[...]) } }

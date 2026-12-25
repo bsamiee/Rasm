@@ -252,10 +252,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                     let panel = child.containerValues.workbenchPanel
                     let title = String(localized: panel?.title ?? "\(String(describing: pane))")
                     let hides = visible.contains(pane)
+                    let isClosable = panel?.isPinned != true && !closing.contains(pane)
+                    let isInsertable = panes.contains(pane) || canInsert
                     let (label, enabled): (LocalizedStringResource, Bool) =
-                        hides
-                        ? (LocalizedStringResource("Hide \(title)", bundle: .module), panel?.isPinned != true && !closing.contains(pane))
-                        : (LocalizedStringResource("Show \(title)", bundle: .module), panes.contains(pane) || canInsert)
+                        hides ? (LocalizedStringResource("Hide \(title)", bundle: .module), isClosable) : (LocalizedStringResource("Show \(title)", bundle: .module), isInsertable)
                     return visibilityID(pane).map { id in
                         Command(id, label, systemImage: panel?.systemImage, isEnabled: enabled) {
                             switch hides {
@@ -384,6 +384,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     private func header(_ panel: PanelDescriptor) -> some View {
         let closeTitle = PanelDescriptor.closeTitle(panel.title)
         let isHeaderActive = isActive && appearsActive
+        let edges: [Edge?] = Edge.sides.map(Optional.some) + [nil]
         return HStack(spacing: metrics.headerItemSpacing ?? theme.spacing.sm) {
             Button(action: onActivate) { PanelLabel(panel: panel, spacing: metrics.headerLabelSpacing).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain)
                 .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload<Pane>.self) { drag() }.dragConfiguration(.movesWithinApp)
@@ -402,7 +403,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 : Menu(LocalizedStringResource("Move Panel", bundle: .module)) {
                     ForEach(destinations, id: \.id) { target in
                         Menu(target.title) {
-                            ForEach((Edge.allCases.map(Optional.some) + [nil]).filter { canMove(target.id, $0) }, id: \.self) { edge in
+                            ForEach(edges.filter { canMove(target.id, $0) }, id: \.self) { edge in
                                 Button(edge?.titles.place ?? LocalizedStringResource("Swap", bundle: .module)) { move(target.id, edge) }
                             }
                         }

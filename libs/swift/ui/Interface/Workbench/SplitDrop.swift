@@ -81,6 +81,8 @@ extension DragSession {
 }
 
 extension Edge {
+    static let sides: [Self] = [.leading, .trailing, .top, .bottom]
+
     static func nearest(to point: CGPoint, in bounds: CGRect, band: CGFloat = WorkbenchMetrics.standard.dropBand) -> Self? {
         switch (bounds.contains(point), (point.x - bounds.minX) / bounds.width, (point.y - bounds.minY) / bounds.height) {
         case (true, ..<band, _): .leading
