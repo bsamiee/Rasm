@@ -1,4 +1,4 @@
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { Array, Effect, Layer, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
@@ -25,7 +25,7 @@ const Drawings = Html.component({
     }),
     model: Page,
     message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: () => Page.Plans(),
     subscriptions: ({ model }) => [Router.subscription(Page, model, (page) => Message.Navigated({ page }))],

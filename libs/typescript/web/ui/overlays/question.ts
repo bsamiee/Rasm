@@ -5,12 +5,12 @@ import { Command, Component, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, PopoverDismissReason, type PopoverProps } from 'effect/ui/kit';
 import type { ActionButton } from '#/actions/button';
-import { decorate } from '#/decorate';
 import { HeadingLevel } from '#/heading-level';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
 import { Overlay } from '#/overlay';
 import { OverlayDialog } from '#/overlays/dialog';
 import { OverlayPopover } from '#/overlays/popover';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ const QuestionView = Html.component({
     model: Schema.Struct({ pendingIndex: Schema.NullOr(Schema.Int), error: Schema.NullOr(Schema.String) }),
     message: Message,
     events: Schema.Union([Message.cases.Answered, Message.cases.Dismissed, Message.cases.Settled]),
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     restore: false,
 }).make({
     init: () => ({ pendingIndex: null, error: null }),
@@ -67,11 +67,11 @@ const QuestionView = Html.component({
         const safeIndex = answers.findIndex(({ tone, disabled = false }) => tone !== 'danger' && disabled === false);
         const body = h.div.children(
             form?.(h, (value) => Message.Answered({ value })),
-            decorate(h.p, 'error').attr('role', 'alert').children(error),
+            Part(h.p, 'error').attr('role', 'alert').children(error),
         );
         const buttons = answers.map(({ label, description: details, tone, disabled = false }, index) =>
             Button(h, {
-                element: decorate(h.button.key(`${index}`), 'button', { tone, variant: index === safeIndex ? 'outline' : 'solid' }).attrs({
+                element: Part(h.button.key(`${index}`), 'button', { tone, variant: index === safeIndex ? 'outline' : 'solid' }).attrs({
                     autofocus: open === true && form === undefined && index === safeIndex ? '' : undefined,
                     'aria-busy': index === pendingIndex ? 'true' : undefined,
                     'aria-description': Predicate.isString(disabled) ? disabled : details,
@@ -83,7 +83,7 @@ const QuestionView = Html.component({
         const footer = h.footer.class('part-overlay-footer').children(buttons);
         const titleId = h.id('title');
         const drawSection = () =>
-            HeadingLevel(h, { view: ({ heading }) => h.section.attrs({ class: 'part-Question', 'aria-labelledby': titleId }).children(decorate(heading, 'title').attr('id', titleId).children(title), description === undefined ? undefined : decorate(h.p, 'description').children(description), body, footer) });
+            HeadingLevel(h, { view: ({ heading }) => h.section.attrs({ class: 'part-Question', 'aria-labelledby': titleId }).children(Part(heading, 'title').attr('id', titleId).children(title), description === undefined ? undefined : Part(h.p, 'description').children(description), body, footer) });
         const drawOverlay = (isOpen: boolean) => {
             const options = { title, description, open: isOpen, blockedReason: isPending ? texts(h.reads.locale).pending : undefined, onOpen: (_open: boolean, reason: PopoverDismissReason) => Message.Dismissed({ reason }), onSettled: (hasOpened: boolean) => Message.Settled({ open: hasOpened }) };
             return anchor === undefined ? OverlayDialog(h, { ...options, alert: answers.some(({ tone }) => tone === 'danger'), children: () => body, footer: () => buttons }) : OverlayPopover(h, { ...options, anchor, modal: true, initialFocus: true, children: () => [body, footer] });

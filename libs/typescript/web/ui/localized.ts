@@ -17,7 +17,7 @@ interface Localized<Msg> extends Html.H<Msg>, Component.SharedHelpers<typeof rea
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const LocaleProvider = Object.assign(
+const Localized = Object.assign(
     Html.component({ name: 'Locale', props: Schema.Struct({ locale: Locale }), model: Schema.Null, message: Schema.Never, shares: { key: LocaleKey, value: ({ props }) => props.locale, schema: Locale } }).make({
         init: () => null,
         update: ($) => $.model,
@@ -83,4 +83,4 @@ const LocaleProvider = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { LocaleProvider, type Localized };
+export { Localized };

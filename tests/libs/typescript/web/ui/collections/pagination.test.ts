@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { Pagination } from '@rasm/web-ui/collections/pagination';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Effect, Schema } from 'effect';
 import { Html, HtmlServer } from 'effect/ui/html';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Orders = Html.component({ name: 'Orders', props: Schema.Struct({ page: Schema.Int, total: Schema.Int, presentation: Schema.Literals(['numbers', 'dots']) }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Orders = Html.component({ name: 'Orders', props: Schema.Struct({ page: Schema.Int, total: Schema.Int, presentation: Schema.Literals(['numbers', 'dots']) }), model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => Pagination(h, { ...h.props, size: 1, href: (page) => `?page=${page}` }),

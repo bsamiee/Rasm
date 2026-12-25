@@ -11,7 +11,7 @@ import { MediaAsset } from '@rasm/web-media/asset';
 import { ingestFile } from '@rasm/web-media/ingest/file';
 import { Ladder } from '@rasm/web-media/ladder';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Duration, Effect, Number, Option, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { WavOutputFormat } from 'mediabunny';
@@ -25,7 +25,7 @@ const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ mini
 const Recording = Html.component({ name: 'Recording', props: Schema.Struct({ audio: MediaAsset.cases.audio, src: Schema.String, locale: Locale }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: h.props.locale }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(AudioPlayer(h, { key: 'player', props: { audio: h.props.audio, src: h.props.src, label: 'Site visit' } })) }),
+    view: (h) => Localized(h, { props: { locale: h.props.locale }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(AudioPlayer(h, { key: 'player', props: { audio: h.props.audio, src: h.props.src, label: 'Site visit' } })) }),
 });
 
 const openRecording = Effect.fnUntraced(function* (locale: Intl.Locale) {

@@ -9,9 +9,9 @@ import { Component, Mount, Subscription, UiAtom, UiSchema, View } from 'effect/u
 import { Html, HtmlSubscription } from 'effect/ui/html';
 import { DirectionProvider, ToastProvider, VirtualKeyboard } from 'effect/ui/kit';
 import { ActionButton } from '#/actions/button';
-import { decorate } from '#/decorate';
 import { Notice } from '#/feedback/notice';
-import { type Localized, LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -202,7 +202,7 @@ const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ local
     view: () => View.text(''),
 });
 
-const Provider = decorate(ToastProvider);
+const Provider = Part(ToastProvider);
 
 const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless.Parts<typeof ToastProvider>, drag: Parameters<typeof Drag>[0]) => (toast: (typeof parts)['toasts'][number], entry: Entry) => {
     const { key, revision, label, description, tone, leading, details, progress, actions = [], dismissal, dismissible = true } = entry;
@@ -211,7 +211,7 @@ const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless
         .content({ element: h.div, toast })
         .onMount(Drag({ ...drag, disabled: !dismissible || dismissal !== undefined }).pipe(Mount.map((event) => Message.Dragged({ key, event }))))
         .children(
-            decorate(h.div.class('part-Toasts-popup'), 'popup', { tone }).children(
+            Part(h.div.class('part-Toasts-popup'), 'popup', { tone }).children(
                 h.span.class('part-Toasts-swipe-area'),
                 revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ class: 'part-Toasts-highlight', 'data-phase': 'once' }),
                 Notice(h, {
@@ -225,7 +225,7 @@ const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless
                     leading: leading?.(h),
                     trailing: [
                         ...actions.map((action, index) => h.span.key(`action-${index}`).children(ActionButton(h, { label: action.label, size: 's', message: dismiss({ reason: 'action', index }) }))),
-                        dismissible ? ActionButton(h, { label: LocaleProvider.text(h.reads.locale).close, size: 's', variant: 'ghost', shape: 'square', element: h.button.class('part-Toasts-close'), message: dismiss({ reason: 'close' }) }) : undefined,
+                        dismissible ? ActionButton(h, { label: Localized.text(h.reads.locale).close, size: 's', variant: 'ghost', shape: 'square', element: h.button.class('part-Toasts-close'), message: dismiss({ reason: 'close' }) }) : undefined,
                     ],
                 }),
                 parts.title({ element: h.span.attr('hidden', ''), toast }).children(toast.title),
@@ -234,13 +234,7 @@ const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless
         );
 };
 
-const Host = Html.component({
-    name: 'Toasts',
-    props: Props,
-    model: Schema.Struct({ draggedKey: Schema.NullOr(Schema.Int), isWindowFocused: Schema.Boolean, isPageVisible: Schema.Boolean }),
-    message: Message,
-    reads: { entries, locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
-}).make({
+const Host = Html.component({ name: 'Toasts', props: Props, model: Schema.Struct({ draggedKey: Schema.NullOr(Schema.Int), isWindowFocused: Schema.Boolean, isPageVisible: Schema.Boolean }), message: Message, reads: { entries, ...Localized.reads, direction: { provider: DirectionProvider, optional: true } } }).make({
     init: () => ({ draggedKey: null, isWindowFocused: true, isPageVisible: true }),
     update: {
         ChangedWindowFocus: ($, { isFocused }) => $.evolve({ isWindowFocused: isFocused }),

@@ -2,7 +2,7 @@ import { RecordFields } from '@rasm/records/fields';
 import { FilterBar } from '@rasm/web-ui/collections/filter-bar';
 import { CollectionQuery } from '@rasm/web-ui/collections/query';
 import { QueryKey } from '@rasm/web-ui/collections/query-key';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { DateTime, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -26,7 +26,7 @@ const Provider = Html.component({ name: 'Collection', model: Schema.Struct({ que
     parts: (_p, { query }) => ({ query }),
 });
 
-const Region = Html.component({ name: 'FilterRegion', props: Props, model: Schema.Struct({ query: CollectionQuery }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Region = Html.component({ name: 'FilterRegion', props: Props, model: Schema.Struct({ query: CollectionQuery }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { query = CollectionQuery.empty } }) => ({ query }),
     update: { Queried: ($, { query }) => $.set({ query }) },
     view: (h, model) => {
@@ -43,7 +43,7 @@ const Page = Html.component({ name: 'FilterPage', props: Props, model: Schema.Nu
     update: ($) => $.model,
     view: (h) => {
         const { language = 'en', ...props } = h.props;
-        return LocaleProvider(h, { props: { locale: new Intl.Locale(language) }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Region(h, { props })) });
+        return Localized(h, { props: { locale: new Intl.Locale(language) }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Region(h, { props })) });
     },
 });
 

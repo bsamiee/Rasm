@@ -7,11 +7,11 @@ import { Command, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button, Input } from 'effect/ui/kit';
 import { CaseSensitive, ChevronDown, ChevronRight, ChevronUp, Languages, Regex, Repeat, TextSelect, WholeWord, X } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
 import { FindQuery } from '#/input/find-query';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -209,7 +209,7 @@ const Bar = Html.component({
     model: Schema.Struct({ isReplaceOpen: Schema.Boolean }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     restore: false,
 }).make({
     init: ($) => $.set({ isReplaceOpen: true }).run(...focusCommands),
@@ -229,7 +229,7 @@ const Bar = Html.component({
     view: (h, { isReplaceOpen }) => {
         const { query, source, selection, options, isReplaceable, isClosable, label } = h.props;
         const { locale } = h.reads;
-        const labels = { ...LocaleProvider.text(locale), ...texts(locale) };
+        const labels = { ...Localized.text(locale), ...texts(locale) };
         const result = Predicate.isString(source) ? Result.map(query.search(source, selection), ({ matches, activeIndex }): typeof MatchCount.Type => ({ count: matches.length, activeIndex })) : Result.succeed(source);
         const { count, activeIndex, isSearching = false } = Result.getOrElse(result, (): typeof MatchCount.Type => ({ count: 0, activeIndex: null }));
         const positionText = activeIndex === null ? labels.results(count) : labels.position({ position: activeIndex + 1, count });
@@ -237,7 +237,7 @@ const Bar = Html.component({
         const statusText = isSearching ? labels.searching : countText;
         const button = (name: string, message: typeof Message.Type, { icon, disabled = false, pressed }: { readonly icon?: typeof X; readonly disabled?: boolean; readonly pressed?: boolean }) =>
             Button(h, {
-                element: decorate(h.button.key(name), 'button', { size: 'xs', variant: 'ghost', shape: icon === undefined ? undefined : 'square' })
+                element: Part(h.button.key(name), 'button', { size: 'xs', variant: 'ghost', shape: icon === undefined ? undefined : 'square' })
                     .attrs({ 'aria-label': icon === undefined ? undefined : name, title: icon === undefined ? undefined : name, ...(pressed !== undefined && { 'aria-pressed': `${pressed}`, 'data-pressed': pressed ? '' : undefined }) })
                     .children(icon === undefined ? name : Icon(h, icon)),
                 props: { disabled, focusableWhenDisabled: true },

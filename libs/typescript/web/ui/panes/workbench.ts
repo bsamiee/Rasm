@@ -4,11 +4,11 @@ import type { UndoHistory } from '@rasm/web-interaction/undo-history';
 import { Array, Equal, Option, Record, Struct } from 'effect';
 import type { Component, View } from 'effect/ui';
 import { Tabs } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
 import { PanesFrame } from '#/panes/frame';
 import { TabDrag } from '#/panes/tab-drag';
 import type { WorkbenchLayout } from '#/panes/workbench-layout';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -154,11 +154,11 @@ const text = translate(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Frame = decorate(PanesFrame);
+const Frame = Part(PanesFrame);
 
-const TabStrip = decorate(Tabs);
+const TabStrip = Part(Tabs);
 
-const Drag = decorate(TabDrag);
+const Drag = Part(TabDrag);
 
 const dropTabs = (layout: WorkbenchLayout, { ids, isTab, destination }: typeof TabDrag.Event.cases.Dropped.Type): WorkbenchLayout =>
     ids.reduce((previous, id, index) => {
@@ -265,7 +265,7 @@ const Workbench = Object.assign(
                                             ),
                                         isPinned
                                             ? null
-                                            : decorate(h.button, 'button', { shape: 'square', size: 'xs', variant: 'ghost' })
+                                            : Part(h.button, 'button', { shape: 'square', size: 'xs', variant: 'ghost' })
                                                   .attrs({ type: 'button', tabindex: '-1', 'aria-hidden': 'true', title: messages.closeTab({ name: title }) })
                                                   .disabled(busy)
                                                   .on('click', onClose(id))

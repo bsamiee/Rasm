@@ -1,6 +1,6 @@
 import { ActionButton } from '@rasm/web-ui/actions/button';
 import { Announcer } from '@rasm/web-ui/announcer';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Duration, Effect, MutableRef, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -26,7 +26,7 @@ const Buttons = Html.component({ name: 'Buttons', props: Schema.Struct({ languag
     init: () => ({ done: [] }),
     update: { Ran: ($, { action }) => $.evolve({ done: (current) => [...current, action] }) },
     view: (h, { done }) =>
-        LocaleProvider(h, {
+        Localized(h, {
             props: { locale: new Intl.Locale(h.props.language ?? 'en') },
             view: (region) =>
                 h.main

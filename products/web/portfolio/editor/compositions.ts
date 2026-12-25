@@ -1,7 +1,7 @@
 import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { Collection } from '@rasm/web-ui/collection';
 import { InputChoice } from '@rasm/web-ui/input/choice';
-import type { Localized } from '@rasm/web-ui/localization';
+import type { Localized } from '@rasm/web-ui/localized';
 import { Array, Option, Schema } from 'effect';
 import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';

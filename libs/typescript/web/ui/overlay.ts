@@ -4,7 +4,7 @@ import { Command, Component, Mount, UiAtom, UiSchema, type View } from 'effect/u
 import { Html } from 'effect/ui/html';
 import type { DrawerDismissReason, PopoverDismissReason } from 'effect/ui/kit';
 import { UiError } from '#/errors';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ const RunEffect = Command.make('OverlayEffect', { args: { effect: Schema.Any } }
 
 const SignalMount = Mount.make('OverlayMount', { args: { mounted: Schema.Any } }, (_node: HTMLElement, { mounted }: Pick<Entry, 'mounted'>) => Effect.as(Deferred.succeed(mounted, undefined), Component.noop));
 
-const OverlayEntry = Html.component({ name: 'OverlayEntry', props: Schema.Struct({ entry: Schema.declare((value: unknown): value is Entry => Predicate.hasProperty(value, 'mounted')) }), model: Schema.Null, message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const OverlayEntry = Html.component({ name: 'OverlayEntry', props: Schema.Struct({ entry: Schema.declare((value: unknown): value is Entry => Predicate.hasProperty(value, 'mounted')) }), model: Schema.Null, message: Message, reads: Localized.reads }).make({
     init: () => null,
     update: { Opened: ($) => $.model, Requested: ($, args) => $.run(Command.asNoop(RunEffect.make(args))) },
     view: (h) => {

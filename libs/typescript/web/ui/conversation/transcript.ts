@@ -8,11 +8,11 @@ import { Component, Renderer, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, Markdown, MarkdownParser } from 'effect/ui/html';
 import { VirtualList, VirtualListScrollTarget } from 'effect/ui/kit';
 import { ChevronLeft, ChevronRight } from 'lucide';
-import { decorate } from '#/decorate';
 import { DisplayAvatar } from '#/display/avatar';
 import { Icon } from '#/display/icon';
 import { Prose } from '#/display/prose';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -221,7 +221,7 @@ const MessageRef = Renderer.ref<HTMLElement>('TranscriptMessage');
 
 const ApprovalRef = Renderer.ref<HTMLDivElement>('TranscriptApproval');
 
-const Thread = decorate(
+const Thread = Part(
     Html.component({
         name: 'Transcript',
         props: Schema.Struct({ turns: Schema.Array(Schema.Struct({ key: Schema.String, index: Schema.Int })), messageIndexes: Schema.Array(Schema.Int), firstMessageIndex: Schema.Int, canLoadPrevious: Schema.Boolean, isStreaming: Schema.Boolean, initialPosition: InitialPosition, autoScroll: Schema.Boolean }),
@@ -354,7 +354,7 @@ function Transcript<Msg, R>(
     const toolCalls = new Map(responseParts.flatMap((part) => (part.type === 'tool-call' ? [[part.id, part] as const] : [])));
     const approvalResponses = new Map(responseParts.flatMap((part) => (part.type === 'tool-approval-response' ? [[part.approvalId, part] as const] : [])));
     const lastPart = responseParts.at(-1);
-    const createButton = (size: 'xs' | 's', variant: 'solid' | 'outline' | 'ghost') => decorate(h.button.attr('type', 'button'), 'button', { size, variant });
+    const createButton = (size: 'xs' | 's', variant: 'solid' | 'outline' | 'ghost') => Part(h.button.attr('type', 'button'), 'button', { size, variant });
     const renderDocument = (part: Prompt.TextPart | Prompt.ReasoningPart, id: string) => {
         const document = parseDocument(part);
         const busy = isStreaming && part === lastPart;
@@ -370,7 +370,7 @@ function Transcript<Msg, R>(
 
     const renderFile = (part: Prompt.FilePart): View.Children<Msg, R>[number] => {
         const url = toFileUrl(part);
-        const badge = decorate(h.span, 'badge', { tone: 'neutral' }).children(part.fileName ?? part.mediaType);
+        const badge = Part(h.span, 'badge', { tone: 'neutral' }).children(part.fileName ?? part.mediaType);
         const link = url.startsWith('http') && Markdown.isAllowedUrl(url) ? h.a.attr('href', url).children(badge) : badge;
         return part.mediaType.startsWith('image/') ? h.img.attrs({ class: 'part-Transcript-image', src: url, alt: part.fileName ?? text.image, loading: 'lazy' }) : link;
     };
@@ -386,12 +386,12 @@ function Transcript<Msg, R>(
         const status = result === undefined ? pendingStatus : resultStatus;
         const title = { running: labels.running, done: labels.done, failed: labels.failed ?? text.failed(toolTitle), stopped: text.stopped(toolTitle) }[status];
         const attributes = { class: 'part-Transcript-toolCall', 'data-status': status };
-        return labels.children === undefined ? h.p.key(call.id).attrs(attributes).children(title) : decorate(h.details.key(call.id).attrs(attributes), 'disclosure').children(h.summary.children(title), h.div.children(labels.children()));
+        return labels.children === undefined ? h.p.key(call.id).attrs(attributes).children(title) : Part(h.details.key(call.id).attrs(attributes), 'disclosure').children(h.summary.children(title), h.div.children(labels.children()));
     };
 
     const renderReasoning = (part: Prompt.ReasoningPart, id: string): View.Children<Msg, R>[number] => {
         const isActive = isStreaming && part === lastPart;
-        return decorate(h.details.key(id).attrs({ class: 'part-Transcript-reasoning', 'data-active': isActive ? '' : undefined }), 'disclosure').children(
+        return Part(h.details.key(id).attrs({ class: 'part-Transcript-reasoning', 'data-active': isActive ? '' : undefined }), 'disclosure').children(
             h.summary.children(
                 h.span
                     .key(isActive ? 'active' : 'complete')
@@ -408,14 +408,14 @@ function Transcript<Msg, R>(
             .attrs({ 'aria-label': text.previousVersion, 'aria-disabled': index === 0 ? 'true' : undefined })
             .on('click', () => (index === 0 ? undefined : onSelect(index - 1)))
             .children(Icon(h, ChevronLeft, { directional: true })),
-        h.span.children(LocaleProvider.text(h.reads.locale).position({ position: index + 1, count })),
+        h.span.children(Localized.text(h.reads.locale).position({ position: index + 1, count })),
         createButton('xs', 'ghost')
             .attrs({ 'aria-label': text.nextVersion, 'aria-disabled': index + 1 === count ? 'true' : undefined })
             .on('click', () => (index + 1 === count ? undefined : onSelect(index + 1)))
             .children(Icon(h, ChevronRight, { directional: true })),
     ];
 
-    const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? decorate(h.span.class('part-Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
+    const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? Part(h.span.class('part-Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
 
     const renderUserPart = (part: Prompt.UserMessagePart): View.Children<Msg, R>[number] => (part.type === 'file' ? renderFile(part) : renderText(part));
 
@@ -457,13 +457,13 @@ function Transcript<Msg, R>(
                 const question = getApprovalQuestion(request);
                 const outcome = [approved === true ? text.approved : text.denied, ...Array.fromNullishOr(response?.reason)].join(': ');
                 return thread
-                    .approval(decorate(h.div.key(approvalId).attr('aria-label', question), 'card', { size: 's' }), approvalId)
+                    .approval(Part(h.div.key(approvalId).attr('aria-label', question), 'card', { size: 's' }), approvalId)
                     .children(
                         h.p.children(question),
                         approved === undefined
                             ? [
                                   canRemember ? h.label.children(thread.rememberCheckbox(h.input, approvalId), ' ', text.remember) : undefined,
-                                  thread.reasonInput(decorate(h.input.attrs({ 'aria-label': text.reason, placeholder: text.reason }), 'inputGroup', { size: 's' }), approvalId),
+                                  thread.reasonInput(Part(h.input.attrs({ 'aria-label': text.reason, placeholder: text.reason }), 'inputGroup', { size: 's' }), approvalId),
                                   h.div.class('part-Transcript-approvalActions').children(thread.approvalButton(createButton('s', 'solid'), { approvalId, approved: true }).children(text.approve), thread.approvalButton(createButton('s', 'outline'), { approvalId, approved: false }).children(text.deny)),
                               ]
                             : h.p.attr('role', 'status').children(outcome),
@@ -485,7 +485,7 @@ function Transcript<Msg, R>(
             const renderFooter = (message: ConversationMessage, index: number, { delivery, sources = [], versions }: MessageDetails<Msg>): View.Children<Msg, R> => [
                 sources.length === 0
                     ? undefined
-                    : decorate(h.details.class('part-Transcript-sources'), 'disclosure').children(
+                    : Part(h.details.class('part-Transcript-sources'), 'disclosure').children(
                           h.summary.children(h.span.attrs({ class: 'part-Transcript-sourceInitials', 'aria-hidden': 'true' }).children(sources.slice(0, 3).map(({ id, title }) => h.span.key(id).children(title.slice(0, 1)))), text.sources(sources.length)),
                           h.ul.children(sources.map((source) => h.li.key(source.id).children(source.sourceType === 'url' && Markdown.isAllowedUrl(source.url.href) ? h.a.attrs({ href: source.url.href, rel: 'noreferrer' }).children(source.title) : source.title))),
                       ),
@@ -493,7 +493,7 @@ function Transcript<Msg, R>(
                     .class('part-Transcript-footer')
                     .children(
                         versions === undefined ? undefined : renderVersions(versions),
-                        Predicate.isObject(delivery) ? [decorate(h.span.attr('role', 'alert'), 'error').children(delivery.error), thread.retryButton(createButton('xs', 'outline'), index).children(text.retry)] : undefined,
+                        Predicate.isObject(delivery) ? [Part(h.span.attr('role', 'alert'), 'error').children(delivery.error), thread.retryButton(createButton('xs', 'outline'), index).children(text.retry)] : undefined,
                         Predicate.isString(delivery) ? h.span.children(text[delivery]) : undefined,
                         isStreaming && index === firstMessageIndex + allMessages.length - 1 ? undefined : actions?.(message, index),
                     ),
@@ -524,7 +524,7 @@ function Transcript<Msg, R>(
                 .class('part-Transcript')
                 .children(
                     thread.viewport(h.div.attrs({ role: 'region', 'aria-label': label })).children(turns.length === 0 ? empty : undefined, thread.list(h.ol).children(thread.items.flatMap(renderTurn))),
-                    thread.scrollButton(decorate(h.button.attr('data-presence', 'initial'), 'button', { size: 's', variant: 'elevated' })).children(thread.unreadCount > 0 ? text.unread(thread.unreadCount) : text.scrollToEnd),
+                    thread.scrollButton(Part(h.button.attr('data-presence', 'initial'), 'button', { size: 's', variant: 'elevated' })).children(thread.unreadCount > 0 ? text.unread(thread.unreadCount) : text.scrollToEnd),
                     h.output.attrs({ class: 'part-Transcript-status', 'data-visually-hidden': '' }).children(pendingApproval === undefined ? { streaming: text.responding, complete: text.responseComplete, idle: '' }[thread.status] : getApprovalQuestion(pendingApproval)),
                 );
         },

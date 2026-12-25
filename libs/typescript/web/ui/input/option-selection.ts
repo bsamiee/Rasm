@@ -3,10 +3,10 @@ import { Array, Effect, Equal, Formatter, MutableRef, Option, Predicate, Record,
 import { AsyncResult } from 'effect/reactivity';
 import { Mount, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { decorate } from '#/decorate';
 import type { ListItem } from '#/display/list-item';
 import type { InputField } from '#/input/field';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ const OptionSelection = <Value, Msg, R>(h: Localized<Msg>, input: OptionSelectio
         toItems: (listedRows: Iterable<OptionRow<Value, Msg, R>>) => Array.fromIterable(listedRows).map((row) => ({ value: row.id, label: row.label, group: row.group, keywords: row.keywords, disabled: isDisabled(row) })),
         clearOnKey: ({ key }: Pick<Html.KeyPayload, 'key'>) => (canClear && (key === 'Backspace' || key === 'Delete') ? onClear : undefined),
         clearButton: canClear
-            ? decorate(h.button.key('clear'), 'button', { variant: 'ghost', size: 'xs', shape: 'square' })
+            ? Part(h.button.key('clear'), 'button', { variant: 'ghost', size: 'xs', shape: 'square' })
                   .attrs({ type: 'button', 'aria-label': text.clear(label) })
                   .on('click', onClear)
                   .onMount(FocusField())
@@ -120,15 +120,15 @@ const OptionSelection = <Value, Msg, R>(h: Localized<Msg>, input: OptionSelectio
             const isSelected = unitedIds.size === selectedIds.size;
             return input.multiple !== true || isLocked || enabledIds.size < 2 || unitedIds.size > limit
                 ? undefined
-                : decorate(h.button.key('select-all'), 'button', { variant: 'ghost', size: 's' })
+                : Part(h.button.key('select-all'), 'button', { variant: 'ghost', size: 's' })
                       .attr('type', 'button')
                       .on('mousedown', () => undefined, { preventDefault: true })
                       .on('click', () => select([...(isSelected ? selectedIds.difference(new Set(visibleIds)) : unitedIds)]))
                       .children(isSelected ? text.deselect : text.select);
         },
-        loadStatus: loadStatus === undefined ? undefined : decorate(h.output.key('status'), 'description').children(loadStatus),
+        loadStatus: loadStatus === undefined ? undefined : Part(h.output.key('status'), 'description').children(loadStatus),
         describeStatus: (count: number) => {
-            const { noResults, results } = LocaleProvider.text(h.reads.locale);
+            const { noResults, results } = Localized.text(h.reads.locale);
             return loadStatus ?? (count === 0 ? noResults : results(count));
         },
     };

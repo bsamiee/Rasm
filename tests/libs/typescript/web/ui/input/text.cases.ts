@@ -1,5 +1,5 @@
 import { InputText } from '@rasm/web-ui/input/text';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Redacted, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -13,13 +13,7 @@ const states = ['email', 'uncontrolled', 'search', 'password', 'code', 'complete
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Board = Html.component({
-    name: 'TextBoard',
-    props: Schema.Struct({ kind: Schema.Literals(states) }),
-    model: Schema.Struct({ value: Schema.String, suggestion: Schema.String, log: Schema.Array(Schema.String) }),
-    message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const Board = Html.component({ name: 'TextBoard', props: Schema.Struct({ kind: Schema.Literals(states) }), model: Schema.Struct({ value: Schema.String, suggestion: Schema.String, log: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { kind } }) => ({ value: '', suggestion: kind === 'completed' ? ' floor plan' : '', log: [] }),
     update: {
         Updated: ($, { value }) => $.evolve({ value }),
@@ -49,7 +43,7 @@ const Board = Html.component({
 const Page = Html.component({ name: 'TextPage', props: Schema.Struct({ kind: Schema.Literals(states), locale: Schema.Literals(['en', 'fa']) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: ({ lang, dir }) => h.main.attrs({ lang, dir }).children(Board(h, { props: { kind: h.props.kind } })) }),
+    view: (h) => Localized(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: ({ lang, dir }) => h.main.attrs({ lang, dir }).children(Board(h, { props: { kind: h.props.kind } })) }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

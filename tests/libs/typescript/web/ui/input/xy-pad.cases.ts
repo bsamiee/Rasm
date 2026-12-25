@@ -1,6 +1,6 @@
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { InputXyPad } from '@rasm/web-ui/input/xy-pad';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -26,7 +26,7 @@ const yAxis = { label: 'Down', scale: percentScale, reversed: true };
 
 const formatRegion = (region: typeof Region.Type) => `${region.x.join('-')} by ${region.y.join('-')}`;
 
-const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ crops: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ point: Point, region: Region, saves: Schema.Array(Schema.String) }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ crops: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ point: Point, region: Region, saves: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: () => ({ point: { x: 50, y: 25 }, region: { x: [20, 60], y: [20, 60] } as const, saves: [] }),
     update: { Moved: ($, { point }) => $.evolve({ point }), Saved: ($, { point }) => $.evolve({ point, saves: (saves) => [...saves, `${point.x}, ${point.y}`] }), Cropped: ($, { region }) => $.evolve({ region }), SavedCrop: ($, { region }) => $.evolve({ region, saves: (saves) => [...saves, formatRegion(region)] }) },
     view: (h, { point, region, saves }) =>

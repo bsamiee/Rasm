@@ -1,5 +1,5 @@
 import { CommandRegistry } from '@rasm/web-ui/commands/registry';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { FloatingPanel } from '@rasm/web-ui/overlays/floating-panel';
 import { Question } from '@rasm/web-ui/overlays/question';
 import { Layer, Schema, Struct } from 'effect';
@@ -20,13 +20,13 @@ const ClearButton = Html.component({ name: 'ClearButton', model: Schema.String, 
     view: (h, label) => h.button.attr('aria-description', 'Asks before it clears').on('click', ClearMessage.Pressed()).children(label),
 });
 
-const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ position: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), count: Schema.Int }), message: Message, reads: LocaleProvider.reads }).make({
+const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ position: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), count: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: () => ({ position: { x: 0, y: 0 }, count: 0 }),
     update: { Moved: ($, position) => $.evolve({ position: Struct.pick(position, ['x', 'y']) }), Pressed: ($) => $.evolve({ count: (previous) => previous + 1 }) },
     view: (h, { position, count }) =>
         CommandRegistry(h, {
             view: () =>
-                LocaleProvider(h, {
+                Localized(h, {
                     props: { locale: new Intl.Locale(h.props.language ?? 'en') },
                     view: (attributes) =>
                         h.main

@@ -4,7 +4,7 @@ import { Number } from 'effect';
 import type { View } from 'effect/ui';
 import { InputField } from '#/input/field';
 import { Handles } from '#/input/handles';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

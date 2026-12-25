@@ -4,12 +4,12 @@ import { Array, Schema, Struct, UndefinedOr } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Autocomplete, AutocompleteProps, Combobox, ComboboxItem, ComboboxProps } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
 import { joinSlots } from '#/input/join-slots';
 import { OptionSelection } from '#/input/option-selection';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -48,16 +48,16 @@ const search = (items: readonly (typeof Item.Type)[], query: string) => (query =
 
 const ComboboxPopup = popup(Combobox, Schema.Struct({ ...Struct.omit(ComboboxProps.fields, ['open']), ...popup.fields }));
 
-const Suggested = decorate(popup(Autocomplete, Schema.Struct({ ...Struct.omit(AutocompleteProps.fields, ['open']), ...popup.fields })));
+const Suggested = Part(popup(Autocomplete, Schema.Struct({ ...Struct.omit(AutocompleteProps.fields, ['open']), ...popup.fields })));
 
-const Searched = decorate(
+const Searched = Part(
     Html.component({
         name: 'Combobox',
         props: Schema.Struct({ ...Struct.omit(ComboboxProps.fields, ['open', 'inputValue', 'items', 'filteredItems']), ...popup.fields, items: Schema.Array(Item), loadedItems: Schema.Array(Item), selectedLabel: Schema.String, creatable: Schema.Boolean }),
         model: Schema.Struct({ text: Schema.NullOr(Schema.String) }),
         message: Combobox.events,
         events: SearchedEvents,
-        reads: { locale: { provider: LocaleProvider, optional: true } },
+        reads: Localized.reads,
         restore: false,
     }).make({
         init: () => ({ text: null }),
@@ -93,7 +93,7 @@ const drawAutocomplete = <Msg, R>(h: Localized<Msg>, input: AutocompleteInput<Ms
                 h.div
                     .class('part-choice')
                     .children(
-                        decorate(combobox.inputGroup(h.div), 'inputGroup', styleOptions).children(combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', placeholder), selection.clearButton),
+                        Part(combobox.inputGroup(h.div), 'inputGroup', styleOptions).children(combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', placeholder), selection.clearButton),
                         combobox.mounted
                             ? combobox
                                   .positioner(h.div)
@@ -129,7 +129,7 @@ const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: ComboboxInput<Val
             creatable: creatable !== undefined,
             autoHighlight: true,
             removedLabel: text.removed,
-            dismissLabel: LocaleProvider.text(h.reads.locale).close,
+            dismissLabel: Localized.text(h.reads.locale).close,
         },
         onEmit: {
             Created: ({ text: label }) => creatable?.(label),
@@ -144,10 +144,10 @@ const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: ComboboxInput<Val
             InputField(h, { ...input, labelElement: 'label', filled: selectedRows.length > 0 }, (field, styleOptions) => {
                 const control = combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', selectedRows.length === 0 || !multiple ? placeholder : undefined);
                 const chip = ({ id, label, leading, disabled = false }: (typeof selectedRows)[number]) =>
-                    decorate(combobox.chip({ element: h.div, value: id }), 'badge').children(leading, h.span(label), disabled === false ? combobox.chipRemove({ element: h.button.attr('aria-label', text.remove(label)), value: id }).children(h.span.attrs({ class: 'part-cross', 'aria-hidden': 'true' })) : undefined);
+                    Part(combobox.chip({ element: h.div, value: id }), 'badge').children(leading, h.span(label), disabled === false ? combobox.chipRemove({ element: h.button.attr('aria-label', text.remove(label)), value: id }).children(h.span.attrs({ class: 'part-cross', 'aria-hidden': 'true' })) : undefined);
                 const visibleIds = combobox.items.map(({ value }) => value).filter((id) => id !== NEW_OPTION);
                 return h.div.class('part-choice').children(
-                    decorate(combobox.inputGroup(h.div), 'inputGroup', styleOptions).children(multiple ? combobox.chips(h.div).children(selectedRows.map(chip), control) : control, selection.clearButton),
+                    Part(combobox.inputGroup(h.div), 'inputGroup', styleOptions).children(multiple ? combobox.chips(h.div).children(selectedRows.map(chip), control) : control, selection.clearButton),
                     combobox.mounted
                         ? combobox.positioner(h.div).children(
                               combobox.popup(h.div).children(

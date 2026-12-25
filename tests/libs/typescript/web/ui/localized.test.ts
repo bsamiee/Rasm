@@ -1,7 +1,7 @@
 import { it } from '@effect/vitest';
 import { Badge } from '@rasm/web-ui/display/badge';
 import { HeadingLevel } from '@rasm/web-ui/heading-level';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Effect, Schema } from 'effect';
 import { Component } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -10,31 +10,24 @@ import { Locator, TestHost } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const CloseLabel = Html.component({ name: 'CloseLabel', model: Schema.Null, message: Schema.Never, reads: LocaleProvider.reads }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => h.span(LocaleProvider.text(h.reads.locale).close),
-});
+const CloseLabel = Html.component({ name: 'CloseLabel', model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => h.span(Localized.text(h.reads.locale).close) });
 
 const Loading = Component.lazy('Loading', () => Promise.resolve(CloseLabel));
 
-const Article = Html.component({ name: 'Article', model: Schema.Null, message: Schema.Never, reads: LocaleProvider.reads }).make({
+const Article = Html.component({ name: 'Article', model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {
         const drawCount = (id: string) => h.p.attr('id', id).children(Badge(h, { count: 12, formatLabel: () => '' }), CloseLabel(h, { key: id }));
         return h.article(
             drawCount('before'),
-            LocaleProvider(h, {
-                props: { locale: new Intl.Locale('fa') },
-                view: (attributes) => h.blockquote.attrs({ id: 'region', ...attributes }).children(drawCount('quotation'), HeadingLevel(h, { view: () => drawCount('nested') }), Loading(h, { fallback: () => drawCount('loading') })),
-            }),
+            Localized(h, { props: { locale: new Intl.Locale('fa') }, view: (attributes) => h.blockquote.attrs({ id: 'region', ...attributes }).children(drawCount('quotation'), HeadingLevel(h, { view: () => drawCount('nested') }), Loading(h, { fallback: () => drawCount('loading') })) }),
             drawCount('after'),
         );
     },
 });
 
-const Page = Html.component({ name: 'Page', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale('en') }, view: (attributes) => h.main.attrs(attributes).children(Article(h, {})) }) });
+const Page = Html.component({ name: 'Page', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => Localized(h, { props: { locale: new Intl.Locale('en') }, view: (attributes) => h.main.attrs(attributes).children(Article(h, {})) }) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -51,5 +44,6 @@ it.effect(
 );
 
 it('speaks the language of a region where something else stands in for a part of it that loads', () => {
-    HtmlScene.start(Article, {}).childPending(Loading).expect(Locator.attr('id', 'region')).toHaveText('۱۲۱۲۱۲').expect(Locator.attr('id', 'after')).toHaveText('12');
+    const scene = HtmlScene.start(Article, {}).childPending(Loading);
+    scene.expect(Locator.attr('id', 'region')).toHaveText('۱۲۱۲۱۲').expect(Locator.attr('id', 'after')).toHaveText('12');
 });

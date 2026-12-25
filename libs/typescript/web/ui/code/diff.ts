@@ -7,8 +7,8 @@ import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { CodeBlock } from '#/code/block';
 import { CodeLine } from '#/code/line';
-import { decorate } from '#/decorate';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -337,7 +337,7 @@ const Diff = Html.component({
     model: Schema.Struct({ expandedGaps: Schema.HashSet(Schema.Natural), decided: Schema.NullOr(Schema.Struct({ index: Schema.Natural, line: Schema.Natural, offset: Schema.Int })) }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     queries: { sides: { queryMany: CodeBlock.HighlightCode, args: ({ props: { source, language } }) => Array.fromIterable(new Set(getSideTexts(source).map(({ code }) => code))).map((code) => ({ language, code })), restore: false } },
 }).make({
     init: () => ({ expandedGaps: HashSet.empty<number>(), decided: null }),
@@ -421,8 +421,8 @@ const renderDiff = <Msg>(
         UndefinedOr.map(row === undefined ? undefined : changeIndexes.get(row), (index) =>
             changeGroup(h.div, index).children(
                 h.span.attr('aria-hidden', 'true').children(text.change({ position: index + 1, count: changeIndexes.size })),
-                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Enter Meta+Enter'), 'button', { size: 'xs', variant: 'outline' }), { index, isKept: true }).children(text.keep),
-                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Backspace Meta+Backspace'), 'button', { size: 'xs', variant: 'ghost' }), { index, isKept: false }).children(text.undo),
+                decisionButton(Part(h.button.attr('aria-keyshortcuts', 'Control+Enter Meta+Enter'), 'button', { size: 'xs', variant: 'outline' }), { index, isKept: true }).children(text.keep),
+                decisionButton(Part(h.button.attr('aria-keyshortcuts', 'Control+Backspace Meta+Backspace'), 'button', { size: 'xs', variant: 'ghost' }), { index, isKept: false }).children(text.undo),
             ),
         );
     const renderPair = ([before, after]: readonly [Row | undefined, Row | undefined], marks: MarksByRow) => {

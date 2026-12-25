@@ -1,7 +1,7 @@
 import { translate } from '@rasm/intl/translate';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { MotionPolicy } from '@rasm/web-motion/policy';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
@@ -122,7 +122,7 @@ const VideoPlayer = Object.assign(
         model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Option(Extent), skin: Skin, motion: Schema.Boolean }),
         message: Message,
         events: Playback,
-        reads: { locale: { provider: LocaleProvider, optional: true }, motion: { provider: MotionPolicy, optional: true, onChange: (policy) => Message.PreferredMotion({ reduced: policy !== 'system' }) } },
+        reads: { ...Localized.reads, motion: { provider: MotionPolicy, optional: true, onChange: (policy) => Message.PreferredMotion({ reduced: policy !== 'system' }) } },
     }).make({
         init: () => ({ ...LoadState.initial, revealed: Option.none(), skin: 'loading' as const, motion: false }),
         onPropsChange: LoadState.reload(({ source }) => source.src),

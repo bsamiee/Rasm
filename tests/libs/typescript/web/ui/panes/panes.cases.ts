@@ -1,9 +1,9 @@
 import { UndoHistory } from '@rasm/web-interaction/undo-history';
-import { decorate } from '@rasm/web-ui/decorate';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { SplitView } from '@rasm/web-ui/panes/split-view';
 import { Workbench } from '@rasm/web-ui/panes/workbench';
 import { WorkbenchLayout } from '@rasm/web-ui/panes/workbench-layout';
+import { Part } from '@rasm/web-ui/part';
 import { Array, Record, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -17,7 +17,7 @@ const Message = UiSchema.TaggedEnum({ Arranged: { layout: WorkbenchLayout, commi
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const reads = { locale: { provider: LocaleProvider, optional: true } } as const;
+const reads = { ...Localized.reads } as const;
 
 const defaultLayout = ['plan', 'section', 'detail'].reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
 
@@ -42,7 +42,7 @@ const Editor = Html.component({ name: 'Editor', props: Schema.Struct({ width: Sc
         return h.div.children(
             h.div.style({ inlineSize: `${h.props.width}px`, blockSize: '300px' }).children(Workbench(h, options)),
             Workbench.actions(h, options).map(({ id, label, disabled, message }) =>
-                decorate(h.button, 'button')
+                Part(h.button, 'button')
                     .key(id)
                     .disabled(disabled)
                     .on('click', () => message)

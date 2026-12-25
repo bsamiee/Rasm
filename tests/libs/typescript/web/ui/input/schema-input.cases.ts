@@ -1,6 +1,6 @@
 import { SchemaForm } from '@rasm/web-ui/input/schema-form';
 import { SchemaInput } from '@rasm/web-ui/input/schema-input';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { DateTime, Record, Redacted, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -28,11 +28,11 @@ const Message = UiSchema.TaggedEnum({ Submitted: { text: Schema.String } });
 
 const ShipmentForm = SchemaForm.of(Shipment, (h, form) => [...Record.values(form.fields).map((field) => SchemaInput(h, field)), h.button.key('submit').attr('type', 'submit').children('Send')]);
 
-const Sheet = Html.component({ name: 'Shipment', props: Schema.Struct({ language: Schema.Literals(['en', 'fa']), isFilled: Schema.Boolean }), model: Schema.Struct({ submitted: Schema.String }), message: Message, reads: LocaleProvider.reads }).make({
+const Sheet = Html.component({ name: 'Shipment', props: Schema.Struct({ language: Schema.Literals(['en', 'fa']), isFilled: Schema.Boolean }), model: Schema.Struct({ submitted: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: () => ({ submitted: '' }),
     update: { Submitted: ($, { text }) => $.set({ submitted: text }) },
     view: (h, { submitted }) =>
-        LocaleProvider(h, {
+        Localized(h, {
             props: { locale: new Intl.Locale(h.props.language) },
             view: (attributes) =>
                 h.section

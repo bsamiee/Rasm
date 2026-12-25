@@ -1,4 +1,3 @@
-import { LocaleKey } from '@rasm/intl/locale-key';
 import { translate } from '@rasm/intl/translate';
 import { RecordFields } from '@rasm/records/fields';
 import { Array, Equal, Function, HashMap, HashSet, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaIssue, SchemaTransformation, type StandardSchema, Stream, Struct } from 'effect';
@@ -8,7 +7,7 @@ import { Html } from 'effect/ui/html';
 import type { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
 import { UnsavedChangesGuard } from '#/input/unsaved-changes-guard';
-import type { Localized } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -340,7 +339,7 @@ const SchemaForm = {
             return fields;
         }
 
-        const FormComponent = Html.component({ name: 'SchemaForm', props: FormProps, model: FormModel, message: FormMessage, events: FormEvents, reads: { locale: { provider: LocaleKey, optional: true } } }).make({
+        const FormComponent = Html.component({ name: 'SchemaForm', props: FormProps, model: FormModel, message: FormMessage, events: FormEvents, reads: Localized.reads }).make({
             init: ({ props }) => ({ draft: props.draft ?? createDraft(props.value), saved: normalizeValue(props.value ?? {}), sent: null, pending: [], step: 0, skipped: [] }),
             onPropsChange: ({ value = {}, draft }, previous) => {
                 const restored = draft === undefined || draft === previous.draft ? undefined : FormMessage.Restored({ draft });

@@ -7,15 +7,15 @@ import { Html } from 'effect/ui/html';
 import { Button, Popover } from 'effect/ui/kit';
 import { CollectionQuery } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
-import { decorate } from '#/decorate';
 import { InputChoice } from '#/input/choice';
 import { SchemaInput } from '#/input/schema-input';
 import { InputSelect } from '#/input/select';
-import { type Localized, LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const FilterPopover = decorate(Popover, 'FilterBar');
+const FilterPopover = Part(Popover, 'FilterBar');
 
 const texts = translate(
     'en',
@@ -236,7 +236,7 @@ const Events = UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } });
 
 const Props = Schema.Struct({ schema: parentValue((value): value is RowSchema => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is Fields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
 
-const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Struct({ draft: Schema.NullOr(Draft), isOpen: Schema.Boolean }), message: Message, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Struct({ draft: Schema.NullOr(Draft), isOpen: Schema.Boolean }), message: Message, events: Events, reads: Localized.reads }).make({
     init: () => ({ draft: null, isOpen: false }),
     update: ($, message) => {
         const { schema, fields, query, timeZone = DateTime.zoneMakeLocal() } = $.props;
@@ -282,9 +282,9 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                     : undefined,
                 InputSelect(h, { key: 'operator', label: text.condition, size: 's', value: current.operator, options: (field === undefined ? [] : listOperators(field.definition)).map((operator) => ({ value: operator, label: text[operator] })), onUpdate: (operator) => change({ operator }) }),
                 ...editors[current.operator](),
-                decorate(h.div.key('actions'), 'stack', { axis: 'inline', gap: '2xs' }).children(
-                    decorate(h.button.attr('type', 'submit'), 'button', { size: 's', variant: 'solid', tone: 'accent' }).children(text.apply),
-                    condition === undefined || match === 'all' ? undefined : Button(h, { element: decorate(h.button, 'button', { size: 's' }), onPress: replace(current.index ?? 0, condition, condition) }).children(text.duplicate),
+                Part(h.div.key('actions'), 'stack', { axis: 'inline', gap: '2xs' }).children(
+                    Part(h.button.attr('type', 'submit'), 'button', { size: 's', variant: 'solid', tone: 'accent' }).children(text.apply),
+                    condition === undefined || match === 'all' ? undefined : Button(h, { element: Part(h.button, 'button', { size: 's' }), onPress: replace(current.index ?? 0, condition, condition) }).children(text.duplicate),
                 ),
             ];
         };
@@ -305,13 +305,13 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                         const label = describeField(schema, fields, condition.field)?.describe(condition, text, format, timeZone) ?? condition.field;
                         const isPaused = condition.paused === true;
                         const { paused: _, ...active } = condition;
-                        return decorate(h.span.key(`${index}`).attrs({ role: 'group', 'aria-label': label, 'data-paused': isPaused ? '' : undefined }), 'group', { axis: 'inline' }).children(
-                            popover.trigger({ element: decorate(h.button.attr('id', triggerId(index)), 'button', { size: 's' }) }).children(label, isPaused ? h.span.attr('data-visually-hidden', '').children(`, ${text.paused}`) : undefined),
-                            Button(h, { element: decorate(h.button.attrs({ class: 'part-FilterBar-pause', 'aria-label': text.pause({ label }), 'aria-pressed': `${isPaused}` }), 'button', { size: 's', shape: 'square' }), onPress: replace(index, isPaused ? active : { ...condition, paused: true }) }),
-                            Button(h, { element: decorate(h.button.attrs({ class: 'part-FilterBar-remove', 'aria-label': text.remove({ label }) }), 'button', { size: 's', shape: 'square' }), onPress: replace(index) }),
+                        return Part(h.span.key(`${index}`).attrs({ role: 'group', 'aria-label': label, 'data-paused': isPaused ? '' : undefined }), 'group', { axis: 'inline' }).children(
+                            popover.trigger({ element: Part(h.button.attr('id', triggerId(index)), 'button', { size: 's' }) }).children(label, isPaused ? h.span.attr('data-visually-hidden', '').children(`, ${text.paused}`) : undefined),
+                            Button(h, { element: Part(h.button.attrs({ class: 'part-FilterBar-pause', 'aria-label': text.pause({ label }), 'aria-pressed': `${isPaused}` }), 'button', { size: 's', shape: 'square' }), onPress: replace(index, isPaused ? active : { ...condition, paused: true }) }),
+                            Button(h, { element: Part(h.button.attrs({ class: 'part-FilterBar-remove', 'aria-label': text.remove({ label }) }), 'button', { size: 's', shape: 'square' }), onPress: replace(index) }),
                         );
                     }),
-                    popover.trigger({ element: decorate(h.button.key('new').attr('id', triggerId(null)), 'button', { size: 's', variant: 'ghost' }) }).children(text.add),
+                    popover.trigger({ element: Part(h.button.key('new').attr('id', triggerId(null)), 'button', { size: 's', variant: 'ghost' }) }).children(text.add),
                     popover
                         .portal(h.div)
                         ?.children(

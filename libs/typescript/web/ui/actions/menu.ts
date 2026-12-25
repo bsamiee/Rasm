@@ -5,10 +5,10 @@ import type { Component, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { type ButtonElement, Menu, Menubar, MenuEvents, MenuProps } from 'effect/ui/kit';
 import { ActionButton } from '#/actions/button';
-import { decorate, type StyleOptions } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { DisplayShortcut } from '#/display/shortcut';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,7 +17,7 @@ type Entry<Msg, R> = (ActionButton<Msg, R> & { readonly part?: undefined }) | Ac
 
 interface ActionMenu<Msg, R = never> extends ListItem<Msg, R> {
     readonly id?: string | undefined;
-    readonly tone?: StyleOptions['tone'];
+    readonly tone?: Part['tone'];
     readonly group?: string | undefined;
     readonly collapse?: 'label' | 'icon' | 'menu' | undefined;
     readonly message?: Msg | undefined;
@@ -25,7 +25,7 @@ interface ActionMenu<Msg, R = never> extends ListItem<Msg, R> {
     readonly actions: readonly (Entry<Msg, R> | null)[];
 }
 
-interface PlacementOptions<Msg, R> extends StyleOptions {
+interface PlacementOptions<Msg, R> extends Part {
     readonly key?: string | undefined;
     readonly heading?: View.Input<Msg, R>;
     readonly filter?: string | undefined;
@@ -40,7 +40,7 @@ interface TriggerOptions<Msg, R> extends PlacementOptions<Msg, R> {
     readonly contextMenuArea?: View.Input<Msg, R>;
 }
 
-interface MenubarOptions<Msg, R> extends StyleOptions {
+interface MenubarOptions<Msg, R> extends Part {
     readonly key?: string | undefined;
     readonly label: string;
     readonly menus: readonly ActionMenu<Msg, R>[];
@@ -52,21 +52,19 @@ const MenuOptions = MenuProps.mapFields(Struct.assign(popup.fields));
 
 const MenuPopup = popup(Menu, MenuOptions);
 
-const ActionMenuState = decorate(
-    Html.component({ name: 'Menu', props: Schema.Struct({ menu: MenuOptions, effects: ActionButton.EffectsById, searchable: Schema.Boolean }), model: Schema.Struct({ query: Schema.String }), message: MenuEvents, events: MenuEvents, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make(
-        {
-            init: () => ({ query: '' }),
-            update: {
-                RequestedOpen: ($, event) => $.emit(event),
-                RequestedClose: ($, event) => $.emit(event),
-                Highlighted: ($, event) => $.emit(event),
-                RequestedQuery: ($, { query }) => $.set({ query }),
-                Settled: ($, event) => $.set({ query: event.open ? $.model.query : '' }).emit(event),
-                Picked: ($, event) => Option.match(Option.fromNullishOr($.props.effects.get(event.value)), { onNone: () => $.emit(event), onSome: (run) => $.run(ActionButton.start(event.value, run, $.reads.locale)) }),
-            },
-            parts: (p, { query }) => p.child(MenuPopup, { props: { ...p.props.menu, ...(p.props.searchable && { query, autoHighlight: true }) }, onEmit: (event) => event, parts: (parts) => ({ ...parts, labels: LocaleProvider.text(p.reads.locale) }) }),
+const ActionMenuState = Part(
+    Html.component({ name: 'Menu', props: Schema.Struct({ menu: MenuOptions, effects: ActionButton.EffectsById, searchable: Schema.Boolean }), model: Schema.Struct({ query: Schema.String }), message: MenuEvents, events: MenuEvents, reads: Localized.reads, restore: false }).make({
+        init: () => ({ query: '' }),
+        update: {
+            RequestedOpen: ($, event) => $.emit(event),
+            RequestedClose: ($, event) => $.emit(event),
+            Highlighted: ($, event) => $.emit(event),
+            RequestedQuery: ($, { query }) => $.set({ query }),
+            Settled: ($, event) => $.set({ query: event.open ? $.model.query : '' }).emit(event),
+            Picked: ($, event) => Option.match(Option.fromNullishOr($.props.effects.get(event.value)), { onNone: () => $.emit(event), onSome: (run) => $.run(ActionButton.start(event.value, run, $.reads.locale)) }),
         },
-    ),
+        parts: (p, { query }) => p.child(MenuPopup, { props: { ...p.props.menu, ...(p.props.searchable && { query, autoHighlight: true }) }, onEmit: (event) => event, parts: (parts) => ({ ...parts, labels: Localized.text(p.reads.locale) }) }),
+    }),
 );
 
 type Parts = Component.Headless.Parts<typeof ActionMenuState>;
@@ -97,7 +95,7 @@ const listEntries = <Msg, R>({ actions, message, href, ...self }: ActionMenu<Msg
 const drawSubmenu = <Msg, R>(h: Html.H<Msg>, parts: Parts, menu: ActionMenu<Msg, R>) => {
     const value = getId(menu);
     const trailing = h.span.attrs({ class: 'part-submenuIndicator', 'aria-hidden': 'true' });
-    return drawMenu(h, menu, {}, value, (submenu) => ListItem(h, { ...menu, trailing }, decorate(parts.item({ element: submenu.submenuTrigger(h.div), value }), 'item', { tone: menu.tone })));
+    return drawMenu(h, menu, {}, value, (submenu) => ListItem(h, { ...menu, trailing }, Part(parts.item({ element: submenu.submenuTrigger(h.div), value }), 'item', { tone: menu.tone })));
 };
 
 const drawAction = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Exclude<Entry<Msg, R>, ActionMenu<Msg, R>>) => {
@@ -111,10 +109,10 @@ const drawAction = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Exclude<Entry<M
     const outcomes = [effect === undefined ? undefined : ActionButton.Response(h, { key: value, props: { id: value, interactive: false }, onEmit: () => undefined }), result === undefined ? undefined : ActionButton.Outcome(h, { key: value, props: { result } })];
     const drawChoice = () => (getChoice(entry) === undefined ? parts.checkboxItem(target) : parts.radioItem({ ...target, closeOnClick: true }));
     return href === undefined
-        ? ListItem(h, item, decorate(checked === undefined ? parts.item({ ...target, closeOnClick: effect === undefined }) : drawChoice(), 'item', { tone }))
+        ? ListItem(h, item, Part(checked === undefined ? parts.item({ ...target, closeOnClick: effect === undefined }) : drawChoice(), 'item', { tone }))
               .attrs(attributes)
               .children(outcomes)
-        : ListItem(h, item, decorate(parts.linkItem({ element: h.a.attr('href', isDisabled(entry) ? undefined : href), value, closeOnClick: true }), 'item', { tone }))
+        : ListItem(h, item, Part(parts.linkItem({ element: h.a.attr('href', isDisabled(entry) ? undefined : href), value, closeOnClick: true }), 'item', { tone }))
               .attrs(attributes)
               .children(outcomes);
 };
@@ -124,7 +122,7 @@ const drawEntry = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Entry<Msg, R>): 
 const drawSection = <Msg, R>(h: Html.H<Msg>, parts: Parts, section: Array.NonEmptyReadonlyArray<Entry<Msg, R>>) => {
     const label = getGroupLabel(section[0]);
     const rows = section.map((entry) => drawEntry(h, parts, entry));
-    const drawGroup = () => (label === '' ? rows : parts.group({ element: h.div, group: label }).children(parts.groupLabel({ element: decorate(h.div, 'description'), group: label }).children(label), rows));
+    const drawGroup = () => (label === '' ? rows : parts.group({ element: h.div, group: label }).children(parts.groupLabel({ element: Part(h.div, 'description'), group: label }).children(label), rows));
     return getChoice(section[0]) === undefined ? drawGroup() : parts.radioGroup(h.div).attr('aria-label', label).children(rows);
 };
 
@@ -148,7 +146,7 @@ const drawMenu = <Msg, R>(h: Html.H<Msg>, menu: ActionMenu<Msg, R>, { key = getI
                 );
             const drawList = () =>
                 sections.flatMap((section, index) => [
-                    index === 0 ? undefined : parts.separator(decorate(h.div, 'separator')).key(`separator-${index}`),
+                    index === 0 ? undefined : parts.separator(Part(h.div, 'separator')).key(`separator-${index}`),
                     h.div
                         .key(`section-${index}`)
                         .class('part-Menu-section')

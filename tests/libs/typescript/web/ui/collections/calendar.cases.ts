@@ -1,6 +1,6 @@
 import { Collection } from '@rasm/web-ui/collection';
 import { CollectionCalendar } from '@rasm/web-ui/collections/calendar';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { DateTime, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -37,7 +37,7 @@ const long = decodeMeetings([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Schedule = Html.component({ name: 'Schedule', props: Props, model: Schema.Struct({ view: CollectionCalendar.View, status: Schema.String }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Schedule = Html.component({ name: 'Schedule', props: Props, model: Schema.Struct({ view: CollectionCalendar.View, status: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { period } }) => ({ view: { period, date: DateTime.makeUnsafe('2026-12-22T12:00:00Z') }, status: '' }),
     update: {
         ChangedView: ($, { view }) => $.set({ view, status: `${view.period} ${DateTime.formatIso(view.date)}` }),
@@ -69,7 +69,7 @@ const SchedulePage = Html.component({ name: 'SchedulePage', props: Schema.Struct
     update: ($) => $.model,
     view: (h) => {
         const { locale = 'en', width = 1000, ...props } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale: new Intl.Locale(locale) },
             view: (region) =>
                 h.div

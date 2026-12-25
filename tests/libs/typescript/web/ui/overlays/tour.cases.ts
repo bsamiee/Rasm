@@ -1,4 +1,4 @@
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayTour } from '@rasm/web-ui/overlays/tour';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -9,11 +9,11 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Stepped: { step: Schema.NullOr(Schema.Int), ending: Schema.String }, Pressed: {} });
 
-const Studio = Html.component({ name: 'Studio', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ events: Schema.Array(Schema.String), presses: Schema.Int }), message: Message, reads: LocaleProvider.reads }).make({
+const Studio = Html.component({ name: 'Studio', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ events: Schema.Array(Schema.String), presses: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: () => ({ events: [], presses: 0 }),
     update: { Stepped: ($, { step, ending }) => $.evolve({ events: (previous) => [...previous, `${step ?? ending}`] }), Pressed: ($) => $.evolve({ presses: (count) => count + 1 }) },
     view: (h, { events, presses }) =>
-        LocaleProvider(h, {
+        Localized(h, {
             props: { locale: new Intl.Locale(h.props.language ?? 'en') },
             view: (attributes) =>
                 h.main.attrs(attributes).children(

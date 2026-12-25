@@ -2,7 +2,7 @@ import '#/editor/panel.css';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { InputField } from '@rasm/web-ui/input/field';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Overlay } from '@rasm/web-ui/overlay';
 import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
 import { Question } from '@rasm/web-ui/overlays/question';
@@ -180,7 +180,7 @@ const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy'
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EditorPanel = Component.provide(
-    Html.component({ name: 'EditorPanel', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    Html.component({ name: 'EditorPanel', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents, reads: Localized.reads }).make({
         init: ($) =>
             $.set({
                 document: EditorState.DraftLoad.Loading(),

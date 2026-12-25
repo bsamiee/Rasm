@@ -1,6 +1,6 @@
 import { Array, HashSet, Iterable, Match, Number, Option } from 'effect';
 import { type Html, Markdown } from 'effect/ui/html';
-import { decorate } from '#/decorate';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -54,13 +54,13 @@ const Prose = <Msg, R = never, InlineR = R>(h: Html.H<Msg>, { document, level = 
         Heading: (_, heading, content) => {
             const depth = Number.max(0, heading.level - firstLevel);
             const id = headingIds.get(heading);
-            return decorate(h.el(`h${Number.min(6, level + depth)}`), headingRoles[Number.min(depth, headingRoles.length - 1)] ?? 'title')
+            return Part(h.el(`h${Number.min(6, level + depth)}`), headingRoles[Number.min(depth, headingRoles.length - 1)] ?? 'title')
                 .attr('id', id)
                 .children(id === undefined || hasLink(heading.content) ? content : h.a.attr('href', `#${encodeURIComponent(id)}`).children(content));
         },
         Image: (_, image) => h.img.attrs({ src: image.url, alt: image.alt, title: Option.getOrUndefined(image.title), loading: 'lazy', decoding: 'async' }),
-        InlineCode: (_, { value }) => decorate(h.code, 'code').attr('dir', 'auto').children(value),
-        CodeBlock: (_, { value }) => decorate(h.pre, 'scroller').attrs({ tabindex: '0', dir: 'ltr' }).children(decorate(h.code, 'code').children(value)),
+        InlineCode: (_, { value }) => Part(h.code, 'code').attr('dir', 'auto').children(value),
+        CodeBlock: (_, { value }) => Part(h.pre, 'scroller').attrs({ tabindex: '0', dir: 'ltr' }).children(Part(h.code, 'code').children(value)),
         ListItem: (_, { checked, blocks }, content) => {
             const [first] = blocks;
             const taskName = first?._tag === 'Paragraph' ? getText(first.content) : undefined;
@@ -71,12 +71,12 @@ const Prose = <Msg, R = never, InlineR = R>(h: Html.H<Msg>, { document, level = 
                 .map(({ content }) => getText(content).trim())
                 .filter((title) => title !== '')
                 .join(', ');
-            return decorate(h.div, 'scroller')
+            return Part(h.div, 'scroller')
                 .attrs({ tabindex: '0', ...(label !== '' && { role: 'group', 'aria-label': label }) })
-                .children(decorate(h.table, 'table').children(h.thead.children(header), h.tbody.children(rows)));
+                .children(Part(h.table, 'table').children(h.thead.children(header), h.tbody.children(rows)));
         },
     };
-    return decorate(h.div, 'prose')
+    return Part(h.div, 'prose')
         .attr('aria-busy', busy ? 'true' : undefined)
         .children(Markdown.viewBlocks(h, document, { views: { ...defaultViews, ...views }, islands, inlineIslands }));
 };

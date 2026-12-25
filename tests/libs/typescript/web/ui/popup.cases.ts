@@ -1,5 +1,5 @@
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { popup } from '@rasm/web-ui/popup';
 import { Schema, Struct } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
@@ -51,7 +51,7 @@ const Plan = Html.component({ name: 'Plan', props: Schema.Struct({ ...PopupOptio
                                 ),
                         ),
                 });
-            return LocaleProvider(h, {
+            return Localized(h, {
                 props: { locale: new Intl.Locale(language) },
                 view: (region) =>
                     h.main

@@ -1,7 +1,7 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { AppearancePreference } from '@rasm/web-ui/appearance/preference';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayTooltip } from '@rasm/web-ui/overlays/tooltip';
@@ -192,7 +192,7 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: PageModel, message: PageMessage, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: PageModel, message: PageMessage, reads: Localized.reads }).make({
     init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, picture: undefined, pushed: false }).run(Arrive.make({ route: $.props.route })),
     head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
     subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route) => PageMessage.Navigated({ route })), followedSections],
@@ -211,10 +211,7 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
             const { project: current } = searched($.model.route);
             return $.run(Rest.make({ current, visibleId }));
         },
-        LeftEntry: ($, { visibleId }) =>
-            $.model.pushed || layerOf($.model.route).open
-                ? $.model
-                : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
+        LeftEntry: ($, { visibleId }) => ($.model.pushed || layerOf($.model.route).open ? $.model : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop))),
         SelectedComposition: ($, { project: entry, composition: compositionId }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
         OpenedContactSheet: ($, { project: entry, composition: compositionId }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
         OpenedPicture: ($, { slot, ...search }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...search, picture: slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),

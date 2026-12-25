@@ -4,9 +4,9 @@ import { Array, Effect, Option, Order, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { NavigationLinks } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -79,13 +79,13 @@ const NavigationState = Html.component({
     model: Schema.Struct({ currentSection: ScrollSpy.Event.fields.id, requestedSection: Schema.optional(Schema.String), query: Schema.String }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: () => ({ currentSection: Option.none(), query: '' }),
     update: { Scrolled: ($, { id, scrolled }) => $.evolve({ currentSection: id }).emit(...(scrolled ? [Events.ChangedSection({ section: Option.getOrNull(id) })] : [])), FollowedSection: ($, { section }) => $.evolve({ requestedSection: section }), ChangedQuery: ($, { query }) => $.evolve({ query }) },
     parts: (p, { currentSection, requestedSection, query }) => {
         const { sections, orientation } = p.props;
-        const texts = LocaleProvider.text(p.reads.locale);
+        const texts = Localized.text(p.reads.locale);
         return p.child(NavigationLinks, {
             props: { orientation },
             parts: (links) => ({
@@ -161,7 +161,7 @@ const NavigationList = <Msg, R = never>(
             const drawAnchor = (link: NavigationList<Msg, R>) => {
                 const ariaCurrent = readAriaCurrent(link);
                 const isDisabled = link.disabled !== undefined && link.disabled !== false;
-                const element = decorate(h.a.key('link'), 'item').attrs({ href: isDisabled ? undefined : link.href, role: isDisabled || link.href === undefined ? 'link' : undefined });
+                const element = Part(h.a.key('link'), 'item').attrs({ href: isDisabled ? undefined : link.href, role: isDisabled || link.href === undefined ? 'link' : undefined });
                 return ListItem(h, link, navigation.sectionLink(navigation.link({ element, active: ariaCurrent !== undefined }), isDisabled ? undefined : parseSection(link, current)).attr('aria-current', ariaCurrent));
             };
             const drawPanel = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => {
@@ -169,18 +169,18 @@ const NavigationList = <Msg, R = never>(
                 return [
                     link.href === undefined ? undefined : drawAnchor(link),
                     link.href === undefined
-                        ? ListItem(h, link, decorate(h.button.key('trigger'), 'item').attrs({ type: 'button', popovertarget: id, 'data-contains-current': hasCurrentLink(link) ? '' : undefined }))
+                        ? ListItem(h, link, Part(h.button.key('trigger'), 'item').attrs({ type: 'button', popovertarget: id, 'data-contains-current': hasCurrentLink(link) ? '' : undefined }))
                         : h.button.key('trigger').attrs({ class: 'part-trigger', type: 'button', popovertarget: id, 'aria-label': link.label }),
-                    decorate(h.div.key('panel'), 'popup').attrs({ id, popover: 'auto' }).children(drawLinks(link, path)),
+                    Part(h.div.key('panel'), 'popup').attrs({ id, popover: 'auto' }).children(drawLinks(link, path)),
                 ];
             };
             const drawDisclosure = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => [
                 link.href === undefined ? undefined : drawAnchor(link),
-                decorate(h.details.key('disclosure'), 'disclosure')
+                Part(h.details.key('disclosure'), 'disclosure')
                     .attr('open', link.folds === 'open' || hasCurrentLink(link) || readAriaCurrent(link) !== undefined ? '' : undefined)
-                    .children(link.href === undefined ? ListItem(h, link, decorate(h.summary, 'item').attr('data-contains-current', hasCurrentLink(link) ? '' : undefined)) : h.summary.attrs({ class: 'part-trigger', 'aria-label': link.label }), drawLinks(link, path)),
+                    .children(link.href === undefined ? ListItem(h, link, Part(h.summary, 'item').attr('data-contains-current', hasCurrentLink(link) ? '' : undefined)) : h.summary.attrs({ class: 'part-trigger', 'aria-label': link.label }), drawLinks(link, path)),
             ];
-            const drawGroup = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => [link.href === undefined ? ListItem(h, link, decorate(h.div.key('heading'), 'item').attr('data-heading', '')) : drawAnchor(link), drawLinks(link, path)];
+            const drawGroup = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => [link.href === undefined ? ListItem(h, link, Part(h.div.key('heading'), 'item').attr('data-heading', '')) : drawAnchor(link), drawLinks(link, path)];
             const drawLink = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => {
                 const isTopLevel = path.lastIndexOf('-') === 0;
                 const drawInColumn = link.folds === undefined ? drawGroup : drawDisclosure;
@@ -198,7 +198,7 @@ const NavigationList = <Msg, R = never>(
                         .body(h.div)
                         .class('part-navigation-body')
                         .children(
-                            rank === undefined ? undefined : decorate(h.div.key('search'), 'inputGroup', { size: 's' }).children(navigation.searchInput(h.input)),
+                            rank === undefined ? undefined : Part(h.div.key('search'), 'inputGroup', { size: 's' }).children(navigation.searchInput(h.input)),
                             isSearching && visibleLinks.length === 0 ? h.p.key('no-results').attr('role', 'status').children(navigation.noResults) : (hasPanels ? list : navigation.list(list)).children(visibleLinks.map((link, index) => drawItem(link, `-${index}`))),
                         ),
                 );

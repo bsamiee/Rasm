@@ -4,8 +4,8 @@ import { Array, Number, Predicate, Schema, Tuple } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 import type { Collection } from '#/collection';
-import { decorate } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -124,7 +124,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
                 },
             });
             const drawOverflow = (side: 'previous' | 'next', count: number, targetIndex: number) => {
-                const button = decorate(h.button.attrs({ type: 'button', class: `part-Hero-${side}` }), 'button', { size: 's' })
+                const button = Part(h.button.attrs({ type: 'button', class: `part-Hero-${side}` }), 'button', { size: 's' })
                     .attr('data-empty', count === 0 ? '' : undefined)
                     .children(h.span.attr('data-visually-hidden', '').children(messages[`${side}Items`](count)), h.span.attr('aria-hidden', 'true').children(format.number(count)));
                 return Array.match(rows.slice(targetIndex, targetIndex + 1), { onEmpty: () => button, onNonEmpty: ([row]) => collection.rowTrigger(button, row.id) });

@@ -2,7 +2,6 @@ import type { RecordFields } from '@rasm/records/fields';
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { Array, DateTime, Match, Option, Predicate, Record, Redacted, Schema } from 'effect';
 import type { View } from 'effect/ui';
-import { decorate } from '#/decorate';
 import { InputCheckbox } from '#/input/checkbox';
 import { InputChoice } from '#/input/choice';
 import { InputDate } from '#/input/date';
@@ -11,7 +10,8 @@ import { InputFile } from '#/input/file';
 import { InputNumber } from '#/input/number';
 import { InputSelect } from '#/input/select';
 import { InputText } from '#/input/text';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,12 +62,12 @@ const createScale = ({ minimum, maximum, step }: { readonly minimum: { readonly 
 const drawAction = <Msg>(h: Localized<Msg>, action: RowAction<Msg> | undefined, rowLabel?: string) =>
     action === undefined
         ? undefined
-        : decorate(h.button.key(action.id).attrs({ type: 'button', 'aria-label': rowLabel === undefined ? undefined : `${action.label}: ${rowLabel}` }), 'button', { size: 'xs' })
+        : Part(h.button.key(action.id).attrs({ type: 'button', 'aria-label': rowLabel === undefined ? undefined : `${action.label}: ${rowLabel}` }), 'button', { size: 'xs' })
               .on('click', action.message)
               .children(action.label);
 
 const drawGroup = <Msg>(h: Localized<Msg>, { value: _value, onUpdate: _onUpdate, onCommit: _onCommit, onClear: _onClear, ...field }: InputField<unknown, Msg>, content: readonly View.Input<Msg>[]) =>
-    InputField(h, { ...field, labelElement: 'legend', filled: content.length > 0 }, (control) => decorate(control.group(h.div), 'stack').children(...content));
+    InputField(h, { ...field, labelElement: 'legend', filled: content.length > 0 }, (control) => Part(control.group(h.div), 'stack').children(...content));
 
 const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Input<Msg> => {
     const { definition, precision = 'minute', timeZone, options = definition.options, fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;

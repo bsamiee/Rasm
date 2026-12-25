@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Toasts } from '@rasm/web-ui/overlays/toasts';
 import { Array, Cause, Duration, Effect, Exit, Fiber, Layer, Number, Ref, Schema, Stream, Struct } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
@@ -28,7 +28,7 @@ interface ExpectedState {
 const Page = Html.component({ name: 'Page', props: Schema.Struct({ limit: Schema.optionalKey(Schema.Int), language: Schema.optionalKey(Schema.String) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale(h.props.language ?? 'en') }, view: () => h.main.children(Toasts(h, Struct.pick(h.props, ['limit']))) }),
+    view: (h) => Localized(h, { props: { locale: new Intl.Locale(h.props.language ?? 'en') }, view: () => h.main.children(Toasts(h, Struct.pick(h.props, ['limit']))) }),
 });
 
 const runtime = Layer.provideMerge(TestHost.layer(), AtomRegistry.layer);

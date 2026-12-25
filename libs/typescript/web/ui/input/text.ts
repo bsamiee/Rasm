@@ -3,10 +3,10 @@ import { Array, Effect, flow, Redacted, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Check, Copy, Eye, EyeOff, X } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -178,7 +178,7 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
     const code = field.type === 'one-time-code' ? { length: field.length, accept: field.accept } : undefined;
     const canReveal = field.type === 'password' && field.reveal !== false;
     const canCopy = field.type === 'password' && field.copies === true;
-    const labels = { ...LocaleProvider.text(h.reads.locale), ...texts(h.reads.locale) };
+    const labels = { ...Localized.text(h.reads.locale), ...texts(h.reads.locale) };
     const isReadOnly = busy || disabled !== false;
     return Draft(h, {
         ...(key !== undefined && { key }),
@@ -198,7 +198,7 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
                 inputmode: code !== undefined && (code.accept ?? digits) === digits ? 'numeric' : undefined,
             };
             const toolButton = (element: ReturnType<typeof draft.clear<Html.H<Msg>['button']>>, icon: Parameters<typeof Icon>[1], label: string, isVisible = true) =>
-                isVisible ? decorate(element, 'button', { size: 'xs', variant: 'ghost' }).attrs({ 'aria-label': label, 'data-shape': 'square' }).children(Icon(h, icon)) : undefined;
+                isVisible ? Part(element, 'button', { size: 'xs', variant: 'ghost' }).attrs({ 'aria-label': label, 'data-shape': 'square' }).children(Icon(h, icon)) : undefined;
             return InputField(h, { ...field, key: undefined, labelElement: 'label', hasFrame: true, filled: draft.text !== '' }, (control) => {
                 const element =
                     rows === undefined

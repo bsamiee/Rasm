@@ -1,7 +1,7 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Duration, Effect, Function, Number, Option, Schema, Stream, Struct } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
@@ -76,7 +76,7 @@ const AudioPlayer = Html.component({
     model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, requested: Schema.Option(Schema.Struct({ time: Schema.Finite, isReleased: Schema.Boolean })) }),
     message: Message,
     events: Playback,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: () => ({ ...LoadState.initial, revealed: false, time: 0, requested: Option.none() }),
     onPropsChange: LoadState.reload(Struct.get('src')),

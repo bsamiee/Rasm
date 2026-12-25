@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { Collection } from '@rasm/web-ui/collection';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { assert, describe, it } from 'vitest';
@@ -19,11 +19,7 @@ const Sheet = Schema.Struct({ id: Schema.String, title: Schema.String, level: Sc
 
 const Sheets = Collection.of(Sheet, { key: 'id', title: 'title' });
 
-const SheetList = Html.component({ name: 'SheetList', props: Schema.Struct({ items: Schema.Array(Sheet) }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => Sheets(h, { label: 'Drawing sheets', items: h.props.items }),
-});
+const SheetList = Html.component({ name: 'SheetList', props: Schema.Struct({ items: Schema.Array(Sheet) }), model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => Sheets(h, { label: 'Drawing sheets', items: h.props.items }) });
 
 const makeSheets = (count: number) => Array.makeBy(count, (index) => Sheet.make({ id: `sheet-${index}`, title: `Sheet A-${100 + index}`, level: (index % 40) + 1 }));
 

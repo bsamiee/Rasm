@@ -6,7 +6,7 @@ import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { HeadingLevel } from '@rasm/web-ui/heading-level';
 import { InputSelect } from '@rasm/web-ui/input/select';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
 import { Effect, Schema } from 'effect';
@@ -32,7 +32,7 @@ const Props = Schema.Struct({
     sizes: Schema.optional(Schema.Array(Schema.String)),
 });
 
-const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: Localized.reads }).make({
     init: () => [],
     update: ($, { open, reason }) => $.set([...$.model, `${open ? 'open' : 'close'} ${reason}`]),
     view: (h, requests) => {
@@ -56,7 +56,7 @@ const Region = Html.component({ name: 'Region', props: Props, model: Schema.Arra
 const Page = Html.component({ name: 'Page', props: Props, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale(h.props.locale ?? 'en') }, view: (region) => h.main.attrs(region).children(HeadingLevel(h, { view: ({ heading }) => h.section.children(heading.children('Drawing'), Region(h, { props: h.props })) })) }),
+    view: (h) => Localized(h, { props: { locale: new Intl.Locale(h.props.locale ?? 'en') }, view: (region) => h.main.attrs(region).children(HeadingLevel(h, { view: ({ heading }) => h.section.children(heading.children('Drawing'), Region(h, { props: h.props })) })) }),
 });
 
 const openPopup = Effect.fnUntraced(function* ({ width = 900, ...props }: typeof Props.Type & { readonly width?: number }) {
@@ -221,7 +221,7 @@ it.live.each([
         yield* openPopup({ kind: 'drawer', side: 'start', locale });
         const popup = yield* measure(page.getByRole('dialog', { name: 'Export drawing' }));
         assert.strictEqual(Math.round(right ? popup.right : popup.left), right ? 900 : 0);
-        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: LocaleProvider.text(new Intl.Locale(locale)).close })).toBeVisible());
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: Localized.text(new Intl.Locale(locale)).close })).toBeVisible());
     }),
 );
 

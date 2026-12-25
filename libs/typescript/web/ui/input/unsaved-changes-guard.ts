@@ -1,10 +1,10 @@
 import { Format } from '@rasm/intl/format';
-import { LocaleKey } from '@rasm/intl/locale-key';
 import { translate } from '@rasm/intl/translate';
 import { Array, Effect, Queue, Schema, Stream, Struct } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, Router, Subscription, UiAtom, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
+import { Localized } from '#/localized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ const askToLeave = (locale: Intl.Locale) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UnsavedChangesGuard = Object.assign(
-    Html.component({ name: 'UnsavedChangesGuard', model: Model, message: Message, reads: { drafts: Drafts, locale: { provider: LocaleKey, optional: true } } }).make({
+    Html.component({ name: 'UnsavedChangesGuard', model: Model, message: Message, reads: { drafts: Drafts, ...Localized.reads } }).make({
         init: () => ({ ...idle, language: 'en', hasUnsavedChanges: false }),
         update: {
             Blocked: ($, { attempt }) => $.evolve({ language: $.reads.locale?.baseName ?? $.model.language, attempt, phase: $.reads.drafts.some(isUnsent) ? ('asking' as const) : ('waiting' as const) }),

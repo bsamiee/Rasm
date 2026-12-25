@@ -4,7 +4,7 @@ import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { Collection } from '@rasm/web-ui/collection';
 import { CollectionHero } from '@rasm/web-ui/collections/hero';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { PanZoomArea } from '@rasm/web-ui/pan-zoom/area';
 import { Array, Number, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -45,7 +45,7 @@ const Lightbox = Html.component({
     model: Schema.Struct({ pattern: TransitionPattern, retries: Schema.Record(Schema.String, Schema.Int) }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
+    reads: { ...Localized.reads, direction: { provider: DirectionProvider, optional: true } },
 }).make({
     init: () => ({ pattern: 'container-transform', retries: {} }),
     update: {
@@ -59,7 +59,7 @@ const Lightbox = Html.component({
     view: (h, { pattern, retries }) => {
         const { items, index, open, label, popupId = h.id('popup') } = h.props;
         const text = localization(h.reads.locale);
-        const builtin = LocaleProvider.text(h.reads.locale);
+        const builtin = Localized.text(h.reads.locale);
         const getTargetIndex = (delta: number) => Number.clamp(index + delta, { minimum: 0, maximum: items.length - 1 });
         const current = Array.getUnsafe(items, getTargetIndex(0));
         const forward = h.reads.direction?.direction === 'rtl' ? -1 : 1;

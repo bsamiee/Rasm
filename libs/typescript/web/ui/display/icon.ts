@@ -2,7 +2,7 @@ import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
 import { Array, Match, Option, Record, Schema } from 'effect';
 import type { Html } from 'effect/ui/html';
 import type { IconNode } from 'lucide';
-import { decorate } from '#/decorate';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -35,17 +35,17 @@ const Icon = Object.assign(
         const accessibility = { 'data-directional': directional ? '' : undefined, ...(label === undefined ? ({ 'aria-hidden': 'true' } as const) : ({ role: 'img', 'aria-label': label } as const)) };
         return Match.value(source).pipe(
             Match.when(isSpriteSymbol, ({ viewBox, href }) =>
-                decorate(h.svg, 'icon')
+                Part(h.svg, 'icon')
                     .attrs({ ...accessibility, viewBox: viewBox.join(' ') })
                     .children(h.use.attr('href', href)),
             ),
             Match.when(isMask, ({ url }) =>
-                decorate(h.span, 'icon')
+                Part(h.span, 'icon')
                     .attrs(accessibility)
                     .style({ maskImage: `url("${url.replaceAll(/[\n\f\r"\\]/gv, (character) => encodeURIComponent(character))}")` }),
             ),
             Match.orElse((nodes) =>
-                decorate(h.svg, 'icon')
+                Part(h.svg, 'icon')
                     .attrs({ ...lineAttributes, ...accessibility })
                     .children(nodes.map(([tag, attributes]) => h.el(tag).attrs(Record.map(attributes, (value) => value?.toString())))),
             ),

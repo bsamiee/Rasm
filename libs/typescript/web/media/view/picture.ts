@@ -1,4 +1,4 @@
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Effect, Function, Option, Schema, Struct } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
@@ -72,7 +72,7 @@ const Picture = Object.assign(
         model: LoadState,
         message: LoadState.Message,
         events: LoadState.Message,
-        reads: { locale: { provider: LocaleProvider, optional: true } },
+        reads: Localized.reads,
     }).make({
         init: () => LoadState.initial,
         onPropsChange: LoadState.reload(Struct.get('src')),

@@ -1,12 +1,11 @@
-import { LocaleKey } from '@rasm/intl/locale-key';
 import { EditKeys } from '@rasm/web-interaction/keyboard/edit';
 import { Array, Equal, Option, Result, Schema, SchemaIssue } from 'effect';
 import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { InputField } from '#/input/field';
-import type { Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -36,7 +35,7 @@ const InlineEdit = {
         const decode = Schema.decodeUnknownResult(type);
         const validValue = Schema.decodeUnknownOption(type);
         const Events = UiSchema.TaggedEnum({ Committed: { value: type, previousValue: type } });
-        const Editor = Html.component({ name: 'InlineEdit', props: Schema.Struct({ label: Schema.String, value: type, text: Schema.String, busy: Schema.Boolean, error: Schema.optional(Schema.String) }), model: Model, message: Message, events: Events, reads: { locale: { provider: LocaleKey, optional: true } } }).make({
+        const Editor = Html.component({ name: 'InlineEdit', props: Schema.Struct({ label: Schema.String, value: type, text: Schema.String, busy: Schema.Boolean, error: Schema.optional(Schema.String) }), model: Model, message: Message, events: Events, reads: Localized.reads }).make({
             init: () => ({ phase: 'rest' as const, draft: undefined, isInvalid: false }),
             update: ($, message) => {
                 const { model, props } = $;
@@ -71,7 +70,7 @@ const InlineEdit = {
                                   .children(
                                       input(h, { path: ['value'], label, labelHidden: true, value: Option.getOrNull(validValue(draft)), busy: busy && phase === 'sent', errors, onUpdate: (next) => Message.Updated({ value: next }), onCommit: (next) => Message.Committed({ value: next }), onBlur: Message.Blurred() }),
                                   )
-                            : Button(h, { element: decorate(h.button.key('text').ref(Opener), 'button', { variant: 'ghost' }), onPress: Message.Opened() }).children(h.span.attr('data-visually-hidden', '').children(`${label}, `), text),
+                            : Button(h, { element: Part(h.button.key('text').ref(Opener), 'button', { variant: 'ghost' }), onPress: Message.Opened() }).children(h.span.attr('data-visually-hidden', '').children(`${label}, `), text),
                     );
             },
         });

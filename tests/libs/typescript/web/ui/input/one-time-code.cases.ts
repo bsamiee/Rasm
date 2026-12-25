@@ -1,5 +1,5 @@
 import { InputOneTimeCode } from '@rasm/web-ui/input/one-time-code';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Redacted, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -15,7 +15,7 @@ const Message = UiSchema.TaggedEnum({ Updated: { code: Code }, Completed: { code
 
 const CodeProps = Schema.Struct({ code: Schema.String, length: Schema.Int, groupEvery: Schema.Int, accept: Schema.optional(Schema.String) });
 
-const SignIn = Html.component({ name: 'SignIn', props: CodeProps, model: Schema.Struct({ code: Code, isChecking: Schema.Boolean, isRefused: Schema.Boolean, completedCodes: Schema.Array(Schema.String) }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const SignIn = Html.component({ name: 'SignIn', props: CodeProps, model: Schema.Struct({ code: Code, isChecking: Schema.Boolean, isRefused: Schema.Boolean, completedCodes: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { code } }) => ({ code: Redacted.make(code), isChecking: false, isRefused: false, completedCodes: [] }),
     update: { Updated: ($, { code }) => $.evolve({ code, isRefused: false }), Completed: ($, { code }) => $.evolve({ completedCodes: [...$.model.completedCodes, Redacted.value(code)] }), Checked: ($) => $.evolve({ isChecking: true }), Refused: ($) => $.evolve({ isChecking: false, isRefused: true }) },
     view: (h, { code, isChecking, isRefused, completedCodes }) =>
@@ -33,7 +33,7 @@ const Region = Html.component({ name: 'Region', props: Schema.Struct({ locale: S
     update: ($) => $.model,
     view: (h) => {
         const { locale, ...props } = h.props;
-        return LocaleProvider(h, { props: { locale: new Intl.Locale(locale) }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(SignIn(h, { props })) });
+        return Localized(h, { props: { locale: new Intl.Locale(locale) }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(SignIn(h, { props })) });
     },
 });
 

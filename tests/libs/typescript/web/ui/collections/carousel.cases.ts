@@ -1,6 +1,6 @@
 import { Locale } from '@rasm/intl/locale';
 import { Carousel } from '@rasm/web-ui/collections/carousel';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -19,7 +19,7 @@ const Boards = Html.component({ name: 'Boards', props: Boarded, model: Schema.St
     update: { Moved: ($, { id }) => $.evolve({ current: id, log: (log) => Array.append(log, id) }), Reversed: ($) => $.evolve({ names: Array.reverse($.model.names) }), RequestedLast: ($) => $.evolve({ current: Array.lastNonEmpty($.model.names) }) },
     view: (h, { names, current, log }) => {
         const { controlled = true, slidesPerView, dots, wrap, locale } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale },
             view: ({ lang, dir }) =>
                 h.div

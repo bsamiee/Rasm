@@ -4,14 +4,14 @@ import { translate } from '@rasm/intl/translate';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { ActionToolbar } from '@rasm/web-ui/actions/toolbar';
-import { decorate } from '@rasm/web-ui/decorate';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Notice } from '@rasm/web-ui/feedback/notice';
 import { FindBar } from '@rasm/web-ui/input/find-bar';
 import { FindQuery } from '@rasm/web-ui/input/find-query';
 import { InputText } from '@rasm/web-ui/input/text';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
+import { Part } from '@rasm/web-ui/part';
 import { Array, Effect, Match, Number, Option, Predicate, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, Mount, UiSchema } from 'effect/ui';
@@ -166,7 +166,7 @@ const findAction = (query: FindQuery, kind: 'Find' | 'Refine' | 'Again', previou
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PdfReader = Object.assign(
-    Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Events, slots: ['actions'], reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+    Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Events, slots: ['actions'], reads: Localized.reads, restore: false }).make({
         init: () => createModel(0),
         onPropsChange: (props, previous) =>
             Match.value(props).pipe(
@@ -265,7 +265,7 @@ const PdfReader = Object.assign(
                                                   h.label.class('part-PdfReader-page').children(
                                                       h.span(text.page),
                                                       Input(h, {
-                                                          element: decorate(field, 'inputGroup', { size: 's' })
+                                                          element: Part(field, 'inputGroup', { size: 's' })
                                                               .ref(PageRef)
                                                               .attrs({
                                                                   role: 'spinbutton',
@@ -362,7 +362,7 @@ const PdfReader = Object.assign(
                                           errors: Option.exists(locked, ({ rejected }) => rejected) ? [text.rejected] : [],
                                           onUpdate: (draft) => Message.PasswordEdited({ draft }),
                                       }),
-                                      decorate(h.div, 'stack', { axis: 'inline', justify: 'end' }).children(decorate(h.button, 'button', { tone: 'accent', variant: 'solid' }).attr('type', 'submit').children(text.open)),
+                                      Part(h.div, 'stack', { axis: 'inline', justify: 'end' }).children(Part(h.button, 'button', { tone: 'accent', variant: 'solid' }).attr('type', 'submit').children(text.open)),
                                   ),
                       })
                     : undefined,

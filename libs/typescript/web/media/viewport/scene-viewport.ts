@@ -9,7 +9,7 @@ import { MotionScheme } from '@rasm/web-motion/scheme';
 import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Cause, Effect, Equal, Function, MutableRef, Number, Option, Predicate, Queue, Record, Schema, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount, HtmlSubscription } from 'effect/ui/html';
@@ -314,7 +314,7 @@ const SceneViewport = Object.assign(
         props: Schema.Struct({ source: Source, alt: Schema.NonEmptyString, poster: Schema.optionalKey(Picture.Still), styles: Schema.optionalKey(Schema.Array(Schema.instanceOf(SurfaceStyle))), view: Schema.optionalKey(View), backend: Schema.optionalKey(Backend), transition: Schema.optionalKey(Transition) }),
         model: Schema.Struct({ ...LoadState.fields, aim: Aim, commanded: Schema.Boolean }),
         message: Message,
-        reads: { locale: { provider: LocaleProvider, optional: true } },
+        reads: Localized.reads,
     }).make({
         init: ({ props }) => {
             markSceneByReference(props);

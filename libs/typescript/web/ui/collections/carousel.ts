@@ -3,9 +3,9 @@ import { Array, Effect, Equal, MutableRef, Number, Option, Order, Queue, Schema,
 import { Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { ArrowLeft, ArrowRight } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -107,14 +107,14 @@ const CarouselState = Html.component({
     model: Schema.Struct({ currentId: Schema.String, visibleId: Schema.String }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: ({ props: { ids, current = ids[0] } }) => ({ currentId: current, visibleId: current }),
     update: { Scrolled: ($, { id }) => $.set({ currentId: id, visibleId: id }).emit(...(id === ($.props.current ?? $.model.currentId) ? [] : [Events.ChangedCurrent({ id })])), Requested: ($, { id }) => $.evolve({ currentId: id }).emit(Events.ChangedCurrent({ id })) },
     parts: (p, { currentId, visibleId }) => {
         const { ids, current = currentId, slidesPerView, wrap } = p.props;
         const { carousel, slide, slides, previous, next } = texts(p.reads.locale);
-        const { position } = LocaleProvider.text(p.reads.locale);
+        const { position } = Localized.text(p.reads.locale);
         const pageSize = Math.floor(slidesPerView);
         const pages = Array.dedupe(Array.makeBy(Math.ceil(ids.length / pageSize), (page) => Number.clamp(page * pageSize, { minimum: 0, maximum: Math.max(0, ids.length - pageSize) })));
         const findPage = (id: string) =>
@@ -165,14 +165,14 @@ const Carousel = <Msg, R = never>(h: Html.H<Msg>, { key, label, slides, current,
                               .class('part-carousel-controls')
                               .children(
                                   leading,
-                                  carousel.previous(decorate(h.button.key('previous'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowLeft, { directional: true })),
+                                  carousel.previous(Part(h.button.key('previous'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowLeft, { directional: true })),
                                   dots
                                       ? h.div
                                             .key('dots')
                                             .class('part-dots')
                                             .children(carousel.pages.map((page) => carousel.dot(h.button.key(`${page}`), page).class('part-dot')))
                                       : undefined,
-                                  carousel.next(decorate(h.button.key('next'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowRight, { directional: true })),
+                                  carousel.next(Part(h.button.key('next'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowRight, { directional: true })),
                                   carousel.status(h.span.key('status').attr('data-visually-hidden', '')),
                               ),
                     carousel

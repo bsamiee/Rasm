@@ -6,9 +6,9 @@ import { Array, Duration, Effect, MutableRef, Option, Queue, Record, Scheduler, 
 import { Mount, Router, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Progress, VirtualKeyboard } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 import { Preference } from '#/preference';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -199,7 +199,7 @@ const forms = Preference.of('AppShell', { schema: Schema.Record(Schema.String, F
 
 const formOf = ({ forms: [initial, ...others] }: typeof Sidebar.Type, chosenForm: typeof Form.Type | undefined) => (chosenForm !== undefined && [initial, ...others].includes(chosenForm) ? chosenForm : initial);
 
-const Frame = decorate(
+const Frame = Part(
     Html.component({ name: 'AppShell', props: Props, model: Schema.Struct({ overlay: Schema.NullOr(Schema.String), loading: Schema.Boolean }), message: Message, reads: { forms }, restore: false }).make({
         init: () => ({ overlay: null, loading: false }),
         onPropsChange: ({ current }, previous) => (current === previous.current ? undefined : Message.ChangedCurrent()),
@@ -251,7 +251,7 @@ const Frame = decorate(
     }),
 );
 
-const LoadingLine = decorate(Progress);
+const LoadingLine = Part(Progress);
 
 const AppShell = <Msg, R = never>(
     h: Localized<Msg>,
@@ -301,12 +301,12 @@ const AppShell = <Msg, R = never>(
                         );
                     return shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(
                         shell
-                            .opener(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
+                            .opener(Part(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
                             .attr('aria-label', label)
                             .children(icon()),
                         allowed.length > 1
                             ? shell
-                                  .folder(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
+                                  .folder(Part(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
                                   .attr('aria-label', label)
                                   .children(icon())
                             : undefined,

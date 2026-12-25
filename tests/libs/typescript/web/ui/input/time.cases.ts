@@ -1,5 +1,5 @@
 import { InputTime } from '@rasm/web-ui/input/time';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -16,7 +16,7 @@ const Opening = Html.component({ name: 'Opening', props: Schema.Struct({ locale:
     init: () => ({ time: TimeOfDay.make('14:30') }),
     update: { Set: ($, { time }) => $.evolve({ time }), Cleared: ($) => $.evolve({ time: null }) },
     view: (h, { time }) =>
-        LocaleProvider(h, {
+        Localized(h, {
             props: { locale: new Intl.Locale(h.props.locale) },
             view: ({ lang, dir }) =>
                 h.main

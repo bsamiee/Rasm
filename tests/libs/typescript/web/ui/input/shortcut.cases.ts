@@ -1,6 +1,6 @@
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { InputShortcut } from '@rasm/web-ui/input/shortcut';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import type { Hotkey } from '@tanstack/hotkeys';
 import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -13,13 +13,7 @@ const Message = UiSchema.TaggedEnum({ Recorded: { keys: InputShortcut.Value }, C
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const KeyEditor = Html.component({
-    name: 'KeyEditor',
-    props: Schema.Struct({ steps: Schema.Int, keys: Schema.NullOr(InputShortcut.Value) }),
-    model: Schema.Struct({ keys: Schema.NullOr(InputShortcut.Value), log: Schema.Array(Schema.String) }),
-    message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const KeyEditor = Html.component({ name: 'KeyEditor', props: Schema.Struct({ steps: Schema.Int, keys: Schema.NullOr(InputShortcut.Value) }), model: Schema.Struct({ keys: Schema.NullOr(InputShortcut.Value), log: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { keys } }) => ({ keys, log: [] }),
     subscriptions: () => [Shortcuts({ export: { hotkey: 'Control+E', meta: { name: 'Export sheet' } } }, () => Message.Exported())],
     update: { Recorded: ($, { keys }) => $.set({ keys, log: [...$.model.log, Array.ensure(keys).join(' ')] }), Cleared: ($) => $.set({ keys: null, log: [...$.model.log, 'cleared'] }), Exported: ($) => $.evolve({ log: [...$.model.log, 'exported'] }) },

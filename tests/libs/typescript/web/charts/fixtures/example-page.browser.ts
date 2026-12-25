@@ -7,7 +7,7 @@ import { ChartInspection } from '@rasm/web-charts/inspection';
 import { ChartProvider } from '@rasm/web-charts/provider';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { Transition } from '@rasm/web-motion/transition';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import type { ChartValue } from '@tanstack/charts/types';
 import { Function, Match, Record, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -94,7 +94,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                     view: (parts) => parts.figure(h),
                 });
             return h.main(
-                LocaleProvider(h, {
+                Localized(h, {
                     props: { locale },
                     view: () => ChartProvider(h, { props: { format: formatOf(locale)[zone], ...(theme !== undefined && { theme }), ...(markBudget !== undefined && { markBudget }), ...(transition !== undefined && { transition }) }, view: () => h.div(draw('one'), isPaired && draw('two')) }),
                 }),

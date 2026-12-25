@@ -4,7 +4,7 @@ import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { Effect, Layer, MutableRef, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
@@ -22,7 +22,7 @@ const Message = UiSchema.TaggedEnum({ Navigated: { page: Page }, Answered: {}, H
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Album = Html.component({ name: 'Album', model: Schema.Struct({ page: Page, isWaiting: Schema.Boolean, isPatient: Schema.Boolean }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Album = Html.component({ name: 'Album', model: Schema.Struct({ page: Page, isWaiting: Schema.Boolean, isPatient: Schema.Boolean }), message: Message, reads: Localized.reads }).make({
     init: () => ({ page: Page.First(), isWaiting: false, isPatient: true }),
     subscriptions: ({ model }) => [Router.subscription(Page, model.page, (next) => Message.Navigated({ page: next })), model.isWaiting && Router.unsettled],
     update: { Navigated: ($, { page: next }) => $.evolve({ page: () => next, isWaiting: next._tag === 'Slow' }), Answered: ($) => $.evolve({ isWaiting: false }), Hurried: ($) => $.evolve({ isPatient: false }) },

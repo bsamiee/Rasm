@@ -1,5 +1,5 @@
 import { Pagination } from '@rasm/web-ui/collections/pagination';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -13,13 +13,7 @@ const Props = Schema.Struct({ page: Schema.Int, total: Schema.Int, presentation:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Orders = Html.component({
-    name: 'Orders',
-    props: Props,
-    model: Schema.Struct({ page: Schema.Int }),
-    message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const Orders = Html.component({ name: 'Orders', props: Props, model: Schema.Struct({ page: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ($) => ({ page: $.props.page }),
     update: { ChangedPage: ($, { page }) => $.set({ page }) },
     view: (h, { page }) => {
@@ -34,7 +28,7 @@ const OrdersPage = Html.component({ name: 'OrdersPage', props: Schema.Struct({ .
     update: ($) => $.model,
     view: (h) => {
         const { locale, width, ...props } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale: new Intl.Locale(locale) },
             view: (region) =>
                 h.div

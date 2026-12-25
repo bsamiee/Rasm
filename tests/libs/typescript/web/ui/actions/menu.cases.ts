@@ -3,7 +3,7 @@ import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { RadialMenu } from '@rasm/web-ui/actions/radial-menu';
 import { ActionToolbar } from '@rasm/web-ui/actions/toolbar';
 import { Announcer } from '@rasm/web-ui/announcer';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Duration, Effect, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -39,7 +39,7 @@ const Menus = Html.component({ name: 'Menus', props: Schema.Struct({ language: S
     init: () => ({ done: [] }),
     update: { Ran: ($, { action }) => $.evolve({ done: (current) => [...current, action] }) },
     view: (h, { done }) =>
-        LocaleProvider(h, {
+        Localized(h, {
             props: { locale: new Intl.Locale(h.props.language ?? 'en') },
             view: (region) =>
                 h.main.attrs(region).children(

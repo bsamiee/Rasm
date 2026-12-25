@@ -6,8 +6,8 @@ import { Array, Number, Option, Record, Result, Stream, Struct, UndefinedOr } fr
 import { Mount, type View } from 'effect/ui';
 import type { Collection } from '#/collection';
 import type { CollectionQuery } from '#/collections/query';
-import { decorate } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -156,7 +156,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             return size === undefined ? { minimum, track: `minmax(${minimum}, ${share}fr)` } : { minimum: `${size}px`, track: `${size}px` };
         });
         const columnStyle = ({ id, pin }: CollectionQuery['columns'][number]) => (pin === null ? {} : { '--column-offset': `${readOffset(id, pin)}px` });
-        const menuItem = (label: string, next: CollectionQuery) => collection.queryTrigger(decorate(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
+        const menuItem = (label: string, next: CollectionQuery) => collection.queryTrigger(Part(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
         const header = (column: CollectionQuery['columns'][number], index: number) => {
             const { id, pin, width } = column;
             const label = readLabel(id);
@@ -236,12 +236,12 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                 .key('columns')
                 .class('part-CollectionTable-tools')
                 .children(
-                    decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', popovertarget: columnsId }).children(messages.columns),
+                    Part(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', popovertarget: columnsId }).children(messages.columns),
                     h.div.attrs({ id: columnsId, popover: 'auto', class: 'part-popup part-CollectionTable-menu', role: 'group', 'aria-label': messages.columns }).children(
                         columns.map(({ id, isVisible }) =>
                             collection
                                 .queryTrigger(
-                                    decorate(h.button, 'item', { variant: 'ghost' })
+                                    Part(h.button, 'item', { variant: 'ghost' })
                                         .key(id)
                                         .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${isVisible}`, disabled: isVisible && visible.length === 1 ? '' : undefined }),
                                     query.withColumn(ids, id, { isVisible: !isVisible }),
@@ -251,10 +251,10 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                         query.columns.length === 0 ? undefined : menuItem(messages.reset, query.with({ columns: [] })),
                     ),
                 ),
-            decorate(h.div, 'scroller')
+            Part(h.div, 'scroller')
                 .key('scroller')
                 .children(
-                    collection.root(decorate(h.table.attr('role', 'grid'), 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
+                    collection.root(Part(h.table.attr('role', 'grid'), 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
                         lists.filter(({ count }) => count > 0).flatMap(group),
                         hasTotals

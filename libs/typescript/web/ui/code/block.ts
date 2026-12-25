@@ -9,7 +9,7 @@ import { Ansi } from '#/code/ansi';
 import { CodeHighlighter } from '#/code/highlighter';
 import { CodeLine } from '#/code/line';
 import { UiError } from '#/errors';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -172,7 +172,7 @@ const Block = Html.component({
     props: Props,
     model: Schema.Struct({ copyState: CopyState, isExpanded: Schema.Boolean, followsEnd: Schema.Boolean }),
     message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     queries: { lines: { query: HighlightCode, args: ({ props }) => getHighlightArgs(props), restore: false } },
 }).make({
     init: () => ({ copyState: 'idle' as const, isExpanded: false, followsEnd: true }),
@@ -238,7 +238,7 @@ const Block = Html.component({
                 .children(copyState === 'idle' ? '' : text[copyState]),
             collapsed?.from === 'end' ? expandButton : undefined,
             streaming ? pre.onMount(FollowEnd({ followsEnd }).pipe(Mount.map((isFollowing) => Message.FollowChanged({ followsEnd: isFollowing })))) : pre,
-            streaming && !followsEnd ? h.button.key('end').attrs({ class: 'part-CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(LocaleProvider.text(h.reads.locale).scrollToEnd) : undefined,
+            streaming && !followsEnd ? h.button.key('end').attrs({ class: 'part-CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(Localized.text(h.reads.locale).scrollToEnd) : undefined,
             collapsed?.from === 'end' ? undefined : expandButton,
         ]);
     },

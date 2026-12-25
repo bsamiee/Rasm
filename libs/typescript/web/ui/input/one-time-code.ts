@@ -3,15 +3,15 @@ import { matchesKeyboardEvent } from '@tanstack/hotkeys';
 import { Array, Effect, Function, MutableRef, Redacted, Stream } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
 import { DirectionProvider, OTPField } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { InputField } from '#/input/field';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const digitPattern = '[0-9]';
 
-const OneTimeCodeField = decorate(OTPField);
+const OneTimeCodeField = Part(OTPField);
 
 const passwordManagerIgnore = { 'data-1p-ignore': '', 'data-bwignore': '', 'data-lpignore': 'true', 'data-form-type': 'other' };
 
@@ -150,7 +150,7 @@ const CodeEditing = Mount.makeStream('InputOneTimeCodeEditing', {}, (root: HTMLE
 
 const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, onCommit, length, groupEvery = length, accept = digitPattern, ...options }: InputField<Redacted.Redacted, Msg, R> & { readonly length: number; readonly groupEvery?: number | undefined; readonly accept?: string | undefined }) => {
     const code = value ?? Redacted.make('');
-    const { position } = LocaleProvider.text(h.reads.locale);
+    const { position } = Localized.text(h.reads.locale);
     const groups = Array.chunksOf(Array.makeBy(length, Function.identity), groupEvery);
     return InputField(h, { ...options, labelElement: 'legend', filled: Redacted.value(code) !== '' }, (field) =>
         DirectionProvider(h, {
@@ -165,9 +165,9 @@ const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, 
                             .onMount(CodeEditing())
                             .children(
                                 groups.map((group) =>
-                                    decorate(h.span, 'group').children(
+                                    Part(h.span, 'group').children(
                                         group.map((index) =>
-                                            parts.input({ element: decorate(field.member(h.input), 'inputGroup').attrs({ 'aria-label': `${options.label} ${position({ position: index + 1, count: length })}`, autocapitalize: 'none', ...(index !== 0 && passwordManagerIgnore) }), index }).attr('pattern', accept),
+                                            parts.input({ element: Part(field.member(h.input), 'inputGroup').attrs({ 'aria-label': `${options.label} ${position({ position: index + 1, count: length })}`, autocapitalize: 'none', ...(index !== 0 && passwordManagerIgnore) }), index }).attr('pattern', accept),
                                         ),
                                     ),
                                 ),

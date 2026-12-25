@@ -2,7 +2,7 @@ import { Format } from '@rasm/intl/format';
 import { Cause, Effect, Predicate, Schema, Stream } from 'effect';
 import { Subscription, View } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const setAppBadge = (badge: (typeof Props.Type)['badge']) => {
     return 'setAppBadge' in navigator ? Effect.ignore(Effect.tryPromise({ try: () => navigator.setAppBadge(count), catch: (cause) => new Cause.UnknownError(cause) })) : Effect.void;
 };
 
-const Badge = Html.component({ name: 'PageBadge', props: Props, model: Schema.Null, message: Schema.Never, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Badge = Html.component({ name: 'PageBadge', props: Props, model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({
     init: () => null,
     update: ($) => $.model,
     head: ({ props, reads }): readonly HtmlHead.Link[] => [HtmlHead.link({ rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: `data:image/svg+xml,${encodeURIComponent(renderIcon(props, formatBadge(props, reads.locale)))}`, key: 'PageBadge' })],

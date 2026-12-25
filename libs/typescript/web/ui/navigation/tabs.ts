@@ -3,8 +3,8 @@ import { Array, Schema } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Tabs } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
 import { ListItem } from '#/display/list-item';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ interface NavigationTab<Msg, R = never> extends ListItem<Msg, R> {
     readonly children: () => View.Input<Msg, R>;
 }
 
-interface NavigationTabs<Msg, R = never> extends StyleOptions<'tabs'> {
+interface NavigationTabs<Msg, R = never> extends Part<'tabs'> {
     readonly key?: string | undefined;
     readonly label: string;
     readonly tabs: Array.NonEmptyReadonlyArray<NavigationTab<Msg, R>>;
@@ -38,7 +38,7 @@ const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (ty
     return [...after, ...Array.reverse(before)].map(({ value }) => tabs.find((tab) => tab.value === value)).find((tab) => tab !== undefined && isEnabled(tab))?.value ?? tabs.find(isEnabled)?.value;
 };
 
-const TabsState = decorate(
+const TabsState = Part(
     Html.component({ name: 'NavigationTabs', props: Schema.Struct({ tabs: Schema.NonEmptyArray(Tab), current: Schema.optional(Schema.String), keepMounted: Schema.Boolean }), model: Schema.Struct({ current: Schema.String }), message: Message, events: Events }).make({
         init: ({ props: { tabs, current } }) => ({ current: current ?? (tabs.find(isEnabled) ?? tabs[0]).value }),
         onPropsChange: ({ tabs }, previous) => (tabs === previous.tabs ? undefined : Message.ChangedTabs({ previous: previous.tabs })),
@@ -66,7 +66,7 @@ const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, curr
         props: { tabs: Array.map(tabs, ({ id, disabled }) => ({ value: id, disabled: disabled !== undefined && disabled !== false })), current, keepMounted: height === 'longest' },
         onEmit: { ChangedCurrent: ({ value }) => onCurrent?.(value) },
         view: (parts) =>
-            parts.root(decorate(h.div, 'tabs', { ...styles, presentation, height })).children(
+            parts.root(Part(h.div, 'tabs', { ...styles, presentation, height })).children(
                 parts
                     .list(h.div.key('list'))
                     .attr('aria-label', label)

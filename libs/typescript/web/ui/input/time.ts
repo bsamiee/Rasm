@@ -5,7 +5,7 @@ import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { formatTimeOfDay, TimeField, TimeOfDay, timeOfDayParts } from 'effect/ui/kit';
 import { InputField } from '#/input/field';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -90,7 +90,7 @@ const EditableTime = Html.component({
     model: Schema.Struct({ refused: Schema.Boolean }),
     message: Messages,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     restore: false,
 }).make({
     init: () => ({ refused: false }),

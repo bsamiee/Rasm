@@ -1,5 +1,5 @@
 import { Composer } from '@rasm/web-ui/conversation/composer';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Predicate, Schema } from 'effect';
 import { Prompt } from 'effect/ai';
 import { UiSchema } from 'effect/ui';
@@ -28,7 +28,7 @@ const describeText = (part: Prompt.TextPart) => (Predicate.hasProperty(part.opti
 
 const summary = (draft: typeof Draft.Type) => draft.map((part) => (part.type === 'file' ? `[${part.fileName ?? ''}]` : describeText(part))).join('|');
 
-const Desk = Html.component({ name: 'ComposerDesk', props: Props, model: Schema.Struct({ draft: Draft, completion: Schema.String, listening: Schema.Boolean, lastEvent: Schema.String }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Desk = Html.component({ name: 'ComposerDesk', props: Props, model: Schema.Struct({ draft: Draft, completion: Schema.String, listening: Schema.Boolean, lastEvent: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { completion = '' } }) => ({ draft: [], completion, listening: false, lastEvent: '' }),
     update: {
         Wrote: ($, { draft }) => $.evolve({ draft }),

@@ -1,7 +1,7 @@
 import { Color } from '@rasm/color/color';
 import { GradientStops } from '@rasm/color/gradient-stops';
 import { InputGradient } from '@rasm/web-ui/input/gradient';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Result, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -15,7 +15,7 @@ const Message = UiSchema.TaggedEnum({ Moved: { value: GradientStops }, Saved: { 
 
 const formatStops = ({ stops }: GradientStops) => stops.map(({ color, position }) => `${color.toHex()} ${position}`).join(', ');
 
-const GradientPage = Html.component({ name: 'GradientPage', props: Schema.Struct({ initial: GradientStops }), model: Schema.Struct({ value: GradientStops, saves: Schema.Int }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const GradientPage = Html.component({ name: 'GradientPage', props: Schema.Struct({ initial: GradientStops }), model: Schema.Struct({ value: GradientStops, saves: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ({ props }) => ({ value: props.initial, saves: 0 }),
     update: { Moved: ($, { value }) => $.evolve({ value }), Saved: ($, { value }) => $.evolve({ value, saves: (saves) => saves + 1 }) },
     view: (h, { value, saves }) =>

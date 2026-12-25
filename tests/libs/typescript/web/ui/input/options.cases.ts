@@ -1,7 +1,7 @@
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { InputCombobox } from '@rasm/web-ui/input/combobox';
 import { InputSelect } from '@rasm/web-ui/input/select';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -36,7 +36,7 @@ const MaterialForm = Html.component({
     }),
     model: Schema.Struct({ value: Schema.NullOr(Material), highlighted: Schema.NullOr(Material), tags: Schema.Array(Schema.String), tagOptions: Schema.Array(Schema.String), search: Schema.String }),
     message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: ({ props: { source } }) => ({ value: source === 'reloading' || source === 'missing' ? { id: 9, finish: 'brushed' } : null, highlighted: null, tags: [], tagOptions: ['Concrete', 'Glass', 'École', 'Oak'], search: '' }),
     update: {
@@ -70,7 +70,7 @@ const MaterialForm = Html.component({
     },
 });
 
-const ReasonForm = Html.component({ name: 'ReasonForm', model: Schema.Struct({ value: Schema.NullOr(Schema.String) }), message: WordsMessage, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const ReasonForm = Html.component({ name: 'ReasonForm', model: Schema.Struct({ value: Schema.NullOr(Schema.String) }), message: WordsMessage, reads: Localized.reads }).make({
     init: () => ({ value: null }),
     update: { Chose: (_, { value }) => ({ value }) },
     view: (h, { value }) =>
@@ -80,7 +80,7 @@ const ReasonForm = Html.component({ name: 'ReasonForm', model: Schema.Struct({ v
         ),
 });
 
-const PlaceForm = Html.component({ name: 'PlaceForm', model: Schema.Struct({ value: Schema.String }), message: WordsMessage, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const PlaceForm = Html.component({ name: 'PlaceForm', model: Schema.Struct({ value: Schema.String }), message: WordsMessage, reads: Localized.reads }).make({
     init: () => ({ value: '' }),
     update: { Chose: (_, { value }) => ({ value }) },
     view: (h, { value }) => h.div.children(InputCombobox(h, { allowsCustomValue: true, autocomplete: 'both', label: 'Place', options: { Rome: 'Rome', Rotterdam: 'Rotterdam' }, value, onUpdate: (next) => WordsMessage.Chose({ value: next }) }), h.output.attr('aria-label', 'Value').children(value)),

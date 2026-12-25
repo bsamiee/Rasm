@@ -14,8 +14,8 @@ import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
 import { CollectionQuery } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
-import { decorate, type StyleOptions } from '#/decorate';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ interface CollectionMove<Item> {
 
 type CanDrop<Item> = (item: Item, destination: { readonly list: string }) => boolean | string;
 
-interface CollectionOptions<Item, Name extends string, Msg, R, E> extends StyleOptions {
+interface CollectionOptions<Item, Name extends string, Msg, R, E> extends Part {
     readonly key?: string;
     readonly label: string;
     readonly items: readonly Item[] | { readonly rows: readonly Item[]; readonly total: number | null };
@@ -563,7 +563,7 @@ const Collection = {
             message: Message,
             events: Events,
             shares: { key: QueryKey, value: ({ model, props }) => props.query ?? model.query, schema: CollectionQuery, receives: ['Queried'] },
-            reads: { locale: { provider: LocaleProvider, optional: true } },
+            reads: Localized.reads,
         }).make({
             init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: { id: undefined, request: 0 }, drag: undefined, refused: [], followsEnd: true }),
             onPropsChange: (props, previous) => {
@@ -854,7 +854,7 @@ const Collection = {
                 };
             },
         });
-        const DecoratedRows = decorate(Rows);
+        const DecoratedRows = Part(Rows);
 
         return <Msg, R = never, E = never>(h: Localized<Msg>, options: CollectionOptions<Item, keyof F & string, Msg, R, E>) => {
             const { key: instance, label, items, item: draw, lanes, groups = 'stacked', capacity, layout, anchor, search, filters, more, onEnd, actions, dragType, accept, canDrop, onMove, query, onQuery, selected, onSelect, itemAction, current, onCurrent, empty, ...look } = options;
@@ -894,7 +894,7 @@ const Collection = {
                 view: (parts) => {
                     const { messages, selection, lists, rows, isInteractive } = parts;
                     const format = Format.of(messages.locale);
-                    const sharedMessages = LocaleProvider.text(messages.locale);
+                    const sharedMessages = Localized.text(messages.locale);
                     const text = (id: string, name: string) => parts.formatField(id, name).map(({ text: piece, matched }, index) => (matched ? h.mark.key(`${index}`).children(piece) : piece));
                     const item = (id: string): View.Input<Msg, R> => UndefinedOr.match(parts.getItem(id), { onUndefined: () => undefined, onDefined: (value) => draw?.(value, (name) => text(id, name)) ?? text(id, titleField) });
                     const rowsById = new Map(rows.map((row) => [row.id, row] as const));
@@ -909,7 +909,7 @@ const Collection = {
                         ];
                     };
                     const collection: Collection<Item, Msg, R> = { ...parts, fields, controls, item, text };
-                    const button = (name: string) => decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', 'data-collection': name });
+                    const button = (name: string) => Part(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', 'data-collection': name });
                     const isGrouped = parts.query.group !== null;
                     const visibleLists = lists.filter(({ count }) => groups === 'beside' || count > 0);
                     const roles = isInteractive ? ({ root: 'grid', list: 'rowgroup', heading: 'row', row: 'row', cell: 'gridcell' } as const) : ({ root: isGrouped ? 'group' : 'list', list: 'list', heading: undefined, row: 'listitem', cell: undefined } as const);
@@ -975,7 +975,7 @@ const Collection = {
                     const count = selection.count ?? 0;
                     const hasSelection = isSelectable && (selection.except !== null || selection.ids.size > 0);
                     const resultCount = parts.total ?? 0;
-                    return parts.container(decorate(h.div, 'stack', look)).children(
+                    return parts.container(Part(h.div, 'stack', look)).children(
                         search === undefined && filters === undefined
                             ? undefined
                             : h.div
@@ -984,7 +984,7 @@ const Collection = {
                                   .children(
                                       search === undefined
                                           ? undefined
-                                          : decorate(h.div, 'inputGroup')
+                                          : Part(h.div, 'inputGroup')
                                                 .key('search')
                                                 .children(parts.search(h.input.attrs({ type: 'search', 'aria-label': search, placeholder: search }))),
                                       filters?.(h, { schema, fields, query: parts.query }),

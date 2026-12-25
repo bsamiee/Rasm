@@ -1,7 +1,7 @@
 import { Collection } from '@rasm/web-ui/collection';
 import { CollectionQuery } from '@rasm/web-ui/collections/query';
 import { CollectionTable } from '@rasm/web-ui/collections/table';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Number, Optic, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -95,7 +95,7 @@ const OrdersPage = Html.component({
     view: (h, { query, logged, removedIds, orders: listed, folders: tree, current, basket, count }) => {
         const { groups = 'stacked', locale = 'en', variant = 'plain' } = h.props;
         const items = listed.filter(({ id }) => !removedIds.includes(id));
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale: new Intl.Locale(locale) },
             view: (attributes) =>
                 h.div.attrs(attributes).children(
@@ -128,7 +128,7 @@ const OrdersList = Html.component({
     model: Schema.Null,
     message: Message,
     events: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: () => null,
     update: ($, message) => $.emit(message),

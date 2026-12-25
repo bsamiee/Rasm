@@ -1,7 +1,7 @@
 import { Array, Predicate } from 'effect';
 import { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { decorate } from '#/decorate';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -30,15 +30,15 @@ const isControl = ({ elementAttrs, tag }: Builder) => rolesNamedByContent.has(el
 
 function ListItem<Msg, R = never>(h: Html.H<Msg>, item: ListItem<Msg, R>): View.WithRequirements<Html.H<Msg>['div'], R>;
 function ListItem<Msg, E extends Builder & View.BuilderRef<Msg, unknown>, R = never>(h: Html.H<Msg>, item: ListItem<Msg, R>, element: E, labelElement?: Builder & View.BuilderRef<Msg, R>): View.WithRequirements<E, R>;
-function ListItem<Msg>(h: Html.H<Msg>, { label, description, leading, trailing, disabled = false }: ListItem<Msg, unknown>, element: Builder = decorate(h.div, 'item'), labelElement: Builder = h.span): unknown {
+function ListItem<Msg>(h: Html.H<Msg>, { label, description, leading, trailing, disabled = false }: ListItem<Msg, unknown>, element: Builder = Part(h.div, 'item'), labelElement: Builder = h.span): unknown {
     const descriptions = [description, disabled].filter(Predicate.isString);
     const control = [labelElement, element].find(isControl);
     const describe = (builder: Builder) => (builder === control ? builder.attr('aria-description', descriptions.length === 0 ? undefined : descriptions.join(', ')).attr('aria-disabled', disabled === false ? undefined : 'true') : builder);
     const drawSlot = (part: string, content: View.Input<unknown, unknown>) => Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).class(`part-${part}`), nodes) });
     const texts = [
-        decorate(describe(labelElement), 'label').children(label),
+        Part(describe(labelElement), 'label').children(label),
         ...descriptions.map((text, index) =>
-            decorate(h.span, 'description')
+            Part(h.span, 'description')
                 .key(`${index}`)
                 .attr('aria-hidden', control === undefined ? undefined : 'true')
                 .children(text),

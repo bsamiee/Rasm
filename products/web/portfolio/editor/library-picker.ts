@@ -1,6 +1,6 @@
 import { Icon } from '@rasm/web-ui/display/icon';
 import { InputSelect } from '@rasm/web-ui/input/select';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Option, Record, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -34,7 +34,7 @@ const readPlacements = ({ assets, assetId }: typeof LibraryPickerProps.Type, ord
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const LibraryPicker = Html.component({ name: 'LibraryPicker', props: LibraryPickerProps, model: LibraryPickerModel, message: LibraryPickerMessage, events: LibraryPickerEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const LibraryPicker = Html.component({ name: 'LibraryPicker', props: LibraryPickerProps, model: LibraryPickerModel, message: LibraryPickerMessage, events: LibraryPickerEvents, reads: Localized.reads }).make({
     init: () => ({ order: [] }),
     update: {
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(LibraryPickerEvents.SelectedAsset({ assetId })),

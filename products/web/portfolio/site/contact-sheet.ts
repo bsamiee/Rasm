@@ -1,5 +1,5 @@
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Array, Option, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
@@ -18,7 +18,7 @@ const ContactSheetEvents = UiSchema.TaggedEnum({ RequestedClose: {}, Selected: {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ContactSheet = Html.component({ name: 'ContactSheet', props: ContactSheetProps, model: Schema.Null, message: ContactSheetMessage, events: ContactSheetEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const ContactSheet = Html.component({ name: 'ContactSheet', props: ContactSheetProps, model: Schema.Null, message: ContactSheetMessage, events: ContactSheetEvents, reads: Localized.reads }).make({
     init: () => null,
     update: {
         RequestedClose: ($, event) => $.emit(event),

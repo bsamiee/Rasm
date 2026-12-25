@@ -5,10 +5,10 @@ import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { NumberField, NumberFieldFormat } from 'effect/ui/kit';
 import { Minus, Plus, X } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -101,13 +101,13 @@ const InputNumber = <Msg, R = never>(h: Localized<Msg>, { key, value, onUpdate, 
                         number.input(control.control(h.input)).attrs({ placeholder, dir: 'ltr' }),
                         onClear === undefined || number.value === null || isReadOnly
                             ? undefined
-                            : decorate(number.clear(h.button.key('clear')), 'button', buttonStyle)
+                            : Part(number.clear(h.button.key('clear')), 'button', buttonStyle)
                                   .attrs({ 'aria-label': labels.clear, 'data-shape': 'square' })
                                   .children(Icon(h, X)),
-                        decorate(number.decrement({ element: h.button.key('decrease') }), 'button', buttonStyle)
+                        Part(number.decrement({ element: h.button.key('decrease') }), 'button', buttonStyle)
                             .attrs({ 'aria-label': labels.decrease, 'data-shape': 'square' })
                             .children(Icon(h, Minus)),
-                        decorate(number.increment({ element: h.button.key('increase') }), 'button', buttonStyle)
+                        Part(number.increment({ element: h.button.key('increase') }), 'button', buttonStyle)
                             .attrs({ 'aria-label': labels.increase, 'data-shape': 'square' })
                             .children(Icon(h, Plus)),
                     );

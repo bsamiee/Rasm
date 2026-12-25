@@ -1,7 +1,7 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { InputErrorSummary } from '@rasm/web-ui/input/error-summary';
 import { InputText } from '@rasm/web-ui/input/text';
-import type { Localized } from '@rasm/web-ui/localization';
+import type { Localized } from '@rasm/web-ui/localized';
 import { Record, type StandardSchema } from 'effect';
 import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';

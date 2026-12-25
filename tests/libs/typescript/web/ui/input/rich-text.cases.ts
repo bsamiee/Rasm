@@ -1,5 +1,5 @@
 import { InputRichText } from '@rasm/web-ui/input/rich-text';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Formatter, Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html, Markdown } from 'effect/ui/html';
@@ -45,7 +45,7 @@ const whole: Markdown.Document = {
 
 const encode = Schema.encodeSync(Markdown.Document);
 
-const Notes = Html.component({ name: 'Notes', props: Schema.Struct({ value: Schema.NullOr(Markdown.Document), refused: Schema.Boolean }), model: Schema.Struct({ value: Schema.NullOr(Markdown.Document), commits: Schema.Int }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Notes = Html.component({ name: 'Notes', props: Schema.Struct({ value: Schema.NullOr(Markdown.Document), refused: Schema.Boolean }), model: Schema.Struct({ value: Schema.NullOr(Markdown.Document), commits: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { value } }) => ({ value, commits: 0 }),
     update: { Edited: ($, { value }) => $.evolve({ value }), Committed: ($) => $.evolve({ commits: $.model.commits + 1 }), Imported: ($) => $.evolve({ value: { blocks: [paragraph(text('Imported')), ...($.model.value?.blocks ?? [])] } }) },
     view: (h, { value, commits }) =>

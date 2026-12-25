@@ -1,6 +1,6 @@
 import { AppearancePreference } from '@rasm/web-ui/appearance/preference';
 import { InputChoice } from '@rasm/web-ui/input/choice';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -15,7 +15,7 @@ const AppearanceMessage = UiSchema.TaggedEnum({ Changed: { scheme: AppearancePre
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const AppearanceChoice = Html.component({ name: 'AppearanceChoice', model: Schema.Null, message: AppearanceMessage, reads: { scheme: AppearancePreference.preference, locale: { provider: LocaleProvider, optional: true } } }).make({
+const AppearanceChoice = Html.component({ name: 'AppearanceChoice', model: Schema.Null, message: AppearanceMessage, reads: { scheme: AppearancePreference.preference, ...Localized.reads } }).make({
     init: () => null,
     update: { Changed: ($, { scheme }) => $.run(AppearancePreference.preference.set(() => scheme)) },
     view: (h) => InputChoice(h, { label: 'Appearance', options: APPEARANCES, value: h.reads.scheme, onCommit: (scheme) => AppearanceMessage.Changed({ scheme }) }),

@@ -3,7 +3,7 @@ import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Overlay } from '@rasm/web-ui/overlay';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Question } from '@rasm/web-ui/overlays/question';
@@ -19,7 +19,7 @@ const Message = UiSchema.TaggedEnum({ RequestedDeletion: {}, Deleted: {}, Kept: 
 
 const deletion = { title: 'Delete sheet?', description: 'This cannot be undone' };
 
-const Sheets = Html.component({ name: 'Sheets', props: Schema.Struct({ editing: Schema.Boolean }), model: Schema.String, message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Sheets = Html.component({ name: 'Sheets', props: Schema.Struct({ editing: Schema.Boolean }), model: Schema.String, message: Message, reads: Localized.reads }).make({
     init: () => 'nothing',
     update: { RequestedDeletion: ($) => $.set('asking').run(Question.command({ ...deletion, answers: [{ label: 'Keep' }, { label: 'Delete', tone: 'danger', value: Message.Deleted() }] })), Deleted: () => 'deleted', Kept: () => 'kept' },
     view: (h, state) =>

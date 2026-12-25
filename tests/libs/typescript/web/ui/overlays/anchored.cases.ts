@@ -1,8 +1,8 @@
-import { decorate } from '@rasm/web-ui/decorate';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayPopover } from '@rasm/web-ui/overlays/popover';
 import { OverlayPreviewCard } from '@rasm/web-ui/overlays/preview-card';
 import { OverlayTooltip } from '@rasm/web-ui/overlays/tooltip';
+import { Part } from '@rasm/web-ui/part';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -17,7 +17,7 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ language: S
     update: { RequestedOpen: ($, { open }) => $.evolve({ requests: (previous) => [...previous, open] }), PressedZoom: ($) => $.evolve({ isZoomed: true }) },
     view: (h, { requests, isZoomed }) => {
         const { language = 'en', isControlled = false } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale: new Intl.Locale(language) },
             view: (region) =>
                 h.main
@@ -30,8 +30,8 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ language: S
                         h.button.id('canvas').on('click', Message.PressedZoom()).children('Zoom'),
                         OverlayPopover(h, { key: 'level', title: 'Zoom level', anchor: 'canvas', open: isZoomed, children: () => '120 %' }),
                         h.p.children('Drawn after ', OverlayPreviewCard(h, { trigger: h.a.attr('href', '#plan').children('the first plan'), children: () => h.p.children('Plan of 1931') }), '.'),
-                        OverlayTooltip(h, { key: 'bold', text: 'Bold', shortcut: 'Mod+B', trigger: decorate(h.button, 'button', { shape: 'square' }).attr('aria-label', 'Bold').children('B') }),
-                        decorate(h.button, 'button', { shape: 'square' }).attrs({ 'aria-label': 'Undo', 'aria-keyshortcuts': 'Control+Z' }).children('↶'),
+                        OverlayTooltip(h, { key: 'bold', text: 'Bold', shortcut: 'Mod+B', trigger: Part(h.button, 'button', { shape: 'square' }).attr('aria-label', 'Bold').children('B') }),
+                        Part(h.button, 'button', { shape: 'square' }).attrs({ 'aria-label': 'Undo', 'aria-keyshortcuts': 'Control+Z' }).children('↶'),
                         h.button.attrs({ 'aria-disabled': 'true', 'aria-description': 'Nothing is selected' }).children('Remove'),
                         h.button.children('Save'),
                         h.p.id('cut').style({ inlineSize: '6rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }).children('Courtyard section through the north stair'),

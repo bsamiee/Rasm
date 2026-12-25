@@ -5,11 +5,11 @@ import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { Array, Effect, Function, Number, Option, Result, Schema, Stream, UndefinedOr } from 'effect';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { decorate } from '#/decorate';
 import { InputField } from '#/input/field';
 import { InputSlider } from '#/input/slider';
 import { InputXyPad } from '#/input/xy-pad';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ const Editor = Html.component({
     model: Schema.Struct({ gamut: Color.Gamut, draftColor: Schema.Option(Color), hueDragColor: Schema.Option(Color), codeDraft: Schema.NullOr(Schema.String), isCodeInvalid: Schema.Boolean, hasEyeDropper: Schema.Boolean }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     restore: false,
 }).make({
     init: ($) => $.set({ gamut: $.props.gamuts[0], draftColor: Option.none(), hueDragColor: Option.none(), codeDraft: null, isCodeInvalid: false, hasEyeDropper: false }).run(DetectEyeDropper.make()),
@@ -200,7 +200,7 @@ const Editor = Html.component({
                     .class('part-InputColor-details')
                     .children(
                         h.span.attrs({ class: 'part-swatch part-InputColor-swatch', 'aria-hidden': 'true' }),
-                        decorate(h.input.key('code'), 'inputGroup')
+                        Part(h.input.key('code'), 'inputGroup')
                             .attrs({ 'aria-label': text.code, 'aria-invalid': isCodeInvalid ? 'true' : undefined, 'aria-describedby': isCodeInvalid ? h.id('code-error') : undefined, dir: 'ltr', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' })
                             .disabled(disabled)
                             .value(codeDraft ?? (value === null && Option.isNone(draftColor) ? '' : formatCode(color)))
@@ -208,14 +208,14 @@ const Editor = Html.component({
                             .on('keydown', ({ key }) => (codeDraft === null ? undefined : { Enter: Message.CodeCommitted(), Escape: Message.CodeReverted() }[key]), { preventDefault: true })
                             .on('blur', Message.CodeCommitted()),
                         UndefinedOr.map(contrast, (ratio) =>
-                            decorate(h.output, 'badge', { tone: ratio >= Color.contrastRequirements.text.WCAG21 ? 'success' : 'warning' })
+                            Part(h.output, 'badge', { tone: ratio >= Color.contrastRequirements.text.WCAG21 ? 'success' : 'warning' })
                                 .attr('aria-label', `${text.contrast} ${ratio}:1`)
                                 .children(`${ratio}:1`),
                         ),
-                        hasEyeDropper ? decorate(h.button, 'button', { size: 's' }).attr('type', 'button').disabled(disabled).on('click', Message.EyeDropperPressed()).children(text.eyeDropper) : undefined,
+                        hasEyeDropper ? Part(h.button, 'button', { size: 's' }).attr('type', 'button').disabled(disabled).on('click', Message.EyeDropperPressed()).children(text.eyeDropper) : undefined,
                         gamuts.length < 2
                             ? undefined
-                            : decorate(h.select, 'button', { size: 's' })
+                            : Part(h.select, 'button', { size: 's' })
                                   .attr('aria-label', text.gamut)
                                   .disabled(disabled)
                                   .value(gamut)
@@ -228,7 +228,7 @@ const Editor = Html.component({
                                   .children(gamuts.map((option) => h.option.key(option).attr('value', option).children(gamutNames[option]))),
                     ),
                 isCodeInvalid
-                    ? decorate(h.p.key('code-error'), 'error')
+                    ? Part(h.p.key('code-error'), 'error')
                           .attrs({ id: h.id('code-error'), role: 'alert' })
                           .children(text.invalid)
                     : undefined,

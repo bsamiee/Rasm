@@ -8,7 +8,7 @@ import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Playback } from '@rasm/web-media/view/playback';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
 import { MotionPolicy } from '@rasm/web-motion/policy';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Duration, Effect, Fiber, Option, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -72,7 +72,7 @@ const Skinned = Html.component({ name: 'Skinned', props: Schema.Struct({ video: 
     update: ($) => $.model,
     view: (h) => {
         const { video, src, locale } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale },
             view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(VideoPlayer(h, { key: 'film', props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Inline.make({ label: 'Walk', controls: 'skin' }), active: true, tracks: [] } })),
         });

@@ -1,16 +1,16 @@
 import { translate } from '@rasm/intl/translate';
 import { Record } from 'effect';
 import type { View } from 'effect/ui';
-import { decorate } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
 import { PanesFrame } from '#/panes/frame';
 import { SplitTree } from '#/panes/split-tree';
+import { Part } from '#/part';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const text = translate('en', { divider: ({ first, second }: { readonly first: string; readonly second: string }) => `Divider between ${first} and ${second}` }, { ar: { divider: ({ first, second }) => `الفاصل بين ${first} و${second}` }, fa: { divider: ({ first, second }) => `جداکنندهٔ ${first} و ${second}` } });
 
-const Frame = decorate(PanesFrame);
+const Frame = Part(PanesFrame);
 
 const SplitView = <Msg, R = never>(
     h: Localized<Msg>,

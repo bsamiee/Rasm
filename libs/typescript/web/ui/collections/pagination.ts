@@ -2,8 +2,8 @@ import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Array, Match, Number, Predicate } from 'effect';
 import type { Html } from 'effect/ui/html';
-import { decorate } from '#/decorate';
-import { type Localized, LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ const Pagination = <Msg>(h: Localized<Msg>, { page, size, total, label, presenta
         Match.orElse(({ onPage }) => ({ disabled: button, createControl: (target: number) => button.on('click', () => onPage(target)) })),
     );
     const drawControl = (name: 'previous' | 'next' | 'page', target: number, controlLabel: string) =>
-        decorate((isPage(target) ? createControl(target) : disabled.attr('aria-disabled', 'true')).class(`part-Pagination-${name}`), 'button', { variant: 'ghost', shape: 'square' }).children(
+        Part((isPage(target) ? createControl(target) : disabled.attr('aria-disabled', 'true')).class(`part-Pagination-${name}`), 'button', { variant: 'ghost', shape: 'square' }).children(
             h.span.attr('data-visually-hidden', '').children(controlLabel),
             name === 'page' && presentation === 'numbers' ? h.span.attr('aria-hidden', 'true').children(format.number(target)) : undefined,
         );
@@ -68,7 +68,7 @@ const Pagination = <Msg>(h: Localized<Msg>, { page, size, total, label, presenta
                 h.li
                     .key('position')
                     .class('part-Pagination-position')
-                    .children(LocaleProvider.text(h.reads.locale).position({ position: currentPage, count: pageCount })),
+                    .children(Localized.text(h.reads.locale).position({ position: currentPage, count: pageCount })),
                 h.li.key('next').children(drawControl('next', currentPage + 1, messages.next)),
             ),
         );
