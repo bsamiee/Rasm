@@ -107,7 +107,7 @@ private struct ProviderTabs: View {
     @Binding var provider: Provider
 
     var body: some View {
-        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: .image(Image(decorative: provider.symbol))) }.labelStyle(.iconOnly).tabRowStyle(
+        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).tabRowStyle(
             TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
     }
 }
@@ -359,6 +359,8 @@ struct AccountCard: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Provider {
+    var icon: SymbolSource { .image(Image(symbol)) }
+
     var symbol: ImageResource {
         switch self {
         case .claude: .claude
