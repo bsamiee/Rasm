@@ -14,7 +14,7 @@ import { Ripples } from '@rasm/web-effects/programs/ripples';
 import { Truchet } from '@rasm/web-effects/programs/truchet';
 import { RenderingContext } from '@rasm/web-effects/rendering-context';
 import { Shader } from '@rasm/web-effects/shader';
-import { Array, Effect, Fiber, Formatter, Function, Layer, Logger, Queue, Record, Schedule, Stream } from 'effect';
+import { Array, Effect, Formatter, Function, Layer, Logger, Queue, Record, Schedule } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { ShaderCases } from '#/shader.cases';
 
@@ -306,24 +306,32 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
         'spreads ripples from a point that moves, equally far at any rate of frames, and none from one at rest',
         Effect.fnUntraced(function* () {
             const timers = yield* frozen;
-            const step = Effect.andThen(
-                Effect.sync(() => timers.advanceTimersToNextFrame()),
-                Effect.sleep('4 millis'),
+            const reached = yield* Effect.forEach(
+                [60, 20],
+                Effect.fnUntraced(function* (rate) {
+                    const page = yield* shown({ program: Ripples, rate, ramp: gray, params: { at: [{ follows: '--place', from: 0.4, to: 0.6 }, 0.5], force: 0.6 } });
+                    const spread = Effect.map(picture(page), ({ lit }) => lit.filter(({ y, red }) => y === 128 && Math.abs(red - (lit[0]?.red ?? 0)) > 6).reduce((most, { x }) => Math.max(most, x), 0));
+                    yield* Effect.repeat(
+                        Effect.andThen(
+                            Effect.sync(() => timers.advanceTimersToNextFrame()),
+                            Effect.sleep('4 millis'),
+                        ),
+                        { times: 12 },
+                    );
+                    assert.strictEqual(yield* spread, 0);
+                    page.style.setProperty('--place', '1');
+                    const next = Effect.andThen(
+                        until(() => timers.getTimerCount() > 0),
+                        Effect.sync(() => timers.advanceTimersToNextFrame()),
+                    );
+                    yield* Effect.repeat(next, { times: 36 });
+                    yield* until(() => timers.getTimerCount() > 0);
+                    return yield* spread;
+                }, Effect.scoped),
             );
-            const pages = yield* Effect.forEach([60, 20], (rate) => shown({ program: Ripples, rate, ramp: gray, params: { at: [{ follows: '--place', from: 0.4, to: 0.6 }, 0.5], force: 0.6 } }));
-            yield* Effect.repeat(step, { times: 12 });
-            const spread = Effect.map(Effect.forEach(pages, picture), (pictures) => pictures.map(({ lit }) => lit.filter(({ y, red }) => y === 128 && Math.abs(red - (lit[0]?.red ?? 0)) > 6).reduce((most, { x }) => Math.max(most, x), 0)));
-            assert.deepStrictEqual(yield* spread, [0, 0]);
-            const woken = yield* Effect.forkChild(
-                Effect.forEach(pages, (page) => Stream.runHead(Stream.fromEventListener(page, 'transitionrun')), { concurrency: 'unbounded' }),
-                { startImmediately: true },
-            );
-            pages.forEach((page) => page.style.setProperty('--place', '1'));
-            yield* Fiber.join(woken);
-            yield* Effect.repeat(step, { times: 36 });
-            const [often, seldom] = yield* spread;
-            assert.isAbove(often ?? 0, 210);
-            assert.closeTo(often ?? 0, seldom ?? 0, 12);
+            const [often = 0, seldom = 0] = reached;
+            assert.isAbove(often, 210);
+            assert.closeTo(often, seldom, 12);
         }),
     );
 
