@@ -388,7 +388,7 @@ const Diff = Html.component({
             changeGroup: p.part('div', (b, index: number) =>
                 b
                     .ref(ChangeRef.at(`${index}`))
-                    .attrs({ part: 'CodeDiff-change', role: 'group', tabindex: '-1', translate: 'yes', dir: 'auto', 'aria-label': words.change({ position: index + 1, count: changes.length }) })
+                    .attrs({ part: 'CodeDiff-change', role: 'group', tabindex: '-1', translate: 'yes', dir: 'auto', 'aria-label': text.change({ position: index + 1, count: changes.length }) })
                     .on('keydown', ({ key, ctrl, meta }) => (ctrl || meta ? Option.getOrUndefined(Option.map(Record.get(decisionKeys, key), (isKept) => Message.ChangeDecided({ index, isKept }))) : undefined), { preventDefault: true }),
             ),
             decisionButton: p.part('button', (b, { index, isKept }: { readonly index: number; readonly isKept: boolean }) => b.attr('type', 'button').on('click', Message.ChangeDecided({ index, isKept }))),
@@ -418,9 +418,9 @@ const renderDiff = <Msg>(
     const renderDecision = (row: Row | undefined) =>
         UndefinedOr.map(row === undefined ? undefined : changeIndexes.get(row), (index) =>
             changeGroup(h.div, index).children(
-                h.span.attr('aria-hidden', 'true').children(words.change({ position: index + 1, count: changeIndexes.size })),
-                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Enter Meta+Enter'), 'button', { size: 'xs', variant: 'outline' }), { index, isKept: true }).children(words.keep),
-                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Backspace Meta+Backspace'), 'button', { size: 'xs', variant: 'ghost' }), { index, isKept: false }).children(words.undo),
+                h.span.attr('aria-hidden', 'true').children(text.change({ position: index + 1, count: changeIndexes.size })),
+                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Enter Meta+Enter'), 'button', { size: 'xs', variant: 'outline' }), { index, isKept: true }).children(text.keep),
+                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Backspace Meta+Backspace'), 'button', { size: 'xs', variant: 'ghost' }), { index, isKept: false }).children(text.undo),
             ),
         );
     const renderPair = ([before, after]: readonly [Row | undefined, Row | undefined], marks: MarksByRow) => {
