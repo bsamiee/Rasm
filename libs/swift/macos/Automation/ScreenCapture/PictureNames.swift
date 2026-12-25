@@ -1,5 +1,4 @@
 internal import AppKit
-internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import Encoding
