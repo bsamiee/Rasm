@@ -50,7 +50,7 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
 
     public var selectableTypes: [UTType] {
         let files = allowedContentTypes.isEmpty ? [.data, .package] : allowedContentTypes
-        return allowsDirectories ? Array((files + [.directory]).uniqued()) : files
+        return allowsDirectories ? Array((files + [.folder]).uniqued()) : files
     }
 
     public func accepts(contentType: UTType?) -> Bool { allowedContentTypes.isEmpty || contentType.map { type in allowedContentTypes.contains(where: type.conforms) } == true }

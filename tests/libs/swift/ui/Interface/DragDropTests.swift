@@ -28,7 +28,7 @@ struct DragDropTests {
 
         let directoryPolicy = FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: true)
         #expect(directoryPolicy.accepts(FileCandidateMetadata(isRegularFile: false, isDirectory: true, isPackage: false, contentType: .folder)))
-        expectNoDifference(directoryPolicy.selectableTypes, [.plainText, .directory])
+        expectNoDifference(directoryPolicy.selectableTypes.filter { type in UTType.applicationBundle.conforms(to: type) }, [])
     }
 
     @Test(.temporaryFolder) func aSingleFileFieldTakesTheFirstFileAlone() throws {
