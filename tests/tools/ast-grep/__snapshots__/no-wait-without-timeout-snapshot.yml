@@ -1,0 +1,78 @@
+id: no-wait-without-timeout
+snapshots:
+  "import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); #expect(arrived.wait(timeout: .distantFuture) == .success) }":
+    labels:
+    - source: "arrived.wait(timeout: .distantFuture)"
+      style: primary
+      start: 88
+      end: 125
+    - source: arrived
+      style: secondary
+      start: 88
+      end: 95
+    - source: arrived.wait
+      style: secondary
+      start: 88
+      end: 100
+    - source: .distantFuture
+      style: secondary
+      start: 110
+      end: 124
+    - source: "timeout: .distantFuture"
+      style: secondary
+      start: 101
+      end: 124
+    - source: "(timeout: .distantFuture)"
+      style: secondary
+      start: 100
+      end: 125
+    - source: "(timeout: .distantFuture)"
+      style: secondary
+      start: 100
+      end: 125
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); #expect(arrived.wait(timeout: .distantFuture) == .success) }"
+      style: secondary
+      start: 0
+      end: 140
+  "import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); arrived.wait() }":
+    labels:
+    - source: arrived.wait()
+      style: primary
+      start: 80
+      end: 94
+    - source: arrived
+      style: secondary
+      start: 80
+      end: 87
+    - source: arrived.wait
+      style: secondary
+      start: 80
+      end: 92
+    - source: ()
+      style: secondary
+      start: 92
+      end: 94
+    - source: ()
+      style: secondary
+      start: 92
+      end: 94
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); arrived.wait() }"
+      style: secondary
+      start: 0
+      end: 96

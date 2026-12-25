@@ -1,6 +1,0 @@
-language: swift
-severity: error
-rule:
-    kind: navigation_expression
-    has: { field: target, regex: '^(Foundation(\.|::))?JSONSerialization$' }
-message: '`JSONSerialization` produces untyped `Any` trees, decode into typed `Codable` values with `JSONDecoder`'

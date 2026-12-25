@@ -1,0 +1,19 @@
+language: swift
+severity: error
+utils:
+    idle-arm: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break)[\t-\r ]*$' } }
+    rooted: { kind: 'call_expression, navigation_expression', has: { nthChild: 1, any: [{ kind: simple_identifier, pattern: $NAME }, { matches: rooted }] } }
+    effect: { any: [{ matches: rooted }, { kind: assignment, has: { field: target, has: { matches: rooted } } }, { kind: 'await_expression, try_expression', has: { matches: effect } }] }
+    read: { kind: simple_identifier, pattern: $NAME, not: { inside: { kind: 'navigation_suffix, value_argument_label' } } }
+rule:
+    kind: switch_statement
+    not: { has: { kind: switch_entry, nthChild: { position: 3, ofRule: { kind: switch_entry } } } }
+    all:
+        - has: { matches: idle-arm }
+        - has:
+              kind: switch_entry
+              not: { has: { regex: '^where$' } }
+              all:
+                  - has: { kind: switch_pattern, regex: '^(let \w+\?|\.some\(let \w+\))$', has: { stopBy: end, kind: simple_identifier, pattern: $NAME, follows: { kind: value_binding_pattern } } }
+                  - has: { kind: statements, not: { has: { nthChild: 2 } }, has: { matches: effect, not: { any: [{ has: { stopBy: end, kind: 'value_argument, lambda_literal', has: { stopBy: end, matches: read } } }, { has: { field: result, any: [{ matches: read }, { has: { stopBy: end, matches: read } }] } }] } } }
+message: 'This `switch` unwraps `$NAME` for one call on it. Call the member on the optional, `<optional>?.<member>`'

@@ -1,0 +1,116 @@
+id: no-assignment-initializer
+snapshots:
+  "public struct Span { public let start: Int; public let end: Int; private var length = 0; public init(start: Int, end: Int) { self.start = start; self.end = end } }":
+    labels:
+    - source: "public init(start: Int, end: Int) { self.start = start; self.end = end }"
+      style: primary
+      start: 89
+      end: 161
+    - source: self.start = start; self.end = end
+      style: secondary
+      start: 125
+      end: 159
+    - source: self.start = start; self.end = end
+      style: secondary
+      start: 125
+      end: 159
+    - source: "end: Int"
+      style: secondary
+      start: 113
+      end: 121
+    - source: public
+      style: secondary
+      start: 89
+      end: 95
+    - source: public
+      style: secondary
+      start: 89
+      end: 95
+    - source: struct
+      style: secondary
+      start: 7
+      end: 13
+    - source: "public struct Span { public let start: Int; public let end: Int; private var length = 0; public init(start: Int, end: Int) { self.start = start; self.end = end } }"
+      style: secondary
+      start: 0
+      end: 163
+    - source: "{ public let start: Int; public let end: Int; private var length = 0; public init(start: Int, end: Int) { self.start = start; self.end = end } }"
+      style: secondary
+      start: 19
+      end: 163
+  "public struct Span { public let start: Int; public let end: Int; public init(start: Int, end: Int = 0) { self.start = start; self.end = end } }":
+    labels:
+    - source: "public init(start: Int, end: Int = 0) { self.start = start; self.end = end }"
+      style: primary
+      start: 65
+      end: 141
+    - source: self.start = start; self.end = end
+      style: secondary
+      start: 105
+      end: 139
+    - source: self.start = start; self.end = end
+      style: secondary
+      start: 105
+      end: 139
+    - source: "end: Int"
+      style: secondary
+      start: 89
+      end: 97
+    - source: public
+      style: secondary
+      start: 65
+      end: 71
+    - source: public
+      style: secondary
+      start: 65
+      end: 71
+    - source: struct
+      style: secondary
+      start: 7
+      end: 13
+    - source: "public struct Span { public let start: Int; public let end: Int; public init(start: Int, end: Int = 0) { self.start = start; self.end = end } }"
+      style: secondary
+      start: 0
+      end: 143
+    - source: "{ public let start: Int; public let end: Int; public init(start: Int, end: Int = 0) { self.start = start; self.end = end } }"
+      style: secondary
+      start: 19
+      end: 143
+  "public struct Span { public var start: Int; public var end: Int; public init(start: Int, end: Int) { (self.start, self.end) = (start, end) } }":
+    labels:
+    - source: "public init(start: Int, end: Int) { (self.start, self.end) = (start, end) }"
+      style: primary
+      start: 65
+      end: 140
+    - source: (self.start, self.end) = (start, end)
+      style: secondary
+      start: 101
+      end: 138
+    - source: (self.start, self.end) = (start, end)
+      style: secondary
+      start: 101
+      end: 138
+    - source: "end: Int"
+      style: secondary
+      start: 89
+      end: 97
+    - source: public
+      style: secondary
+      start: 65
+      end: 71
+    - source: public
+      style: secondary
+      start: 65
+      end: 71
+    - source: struct
+      style: secondary
+      start: 7
+      end: 13
+    - source: "public struct Span { public var start: Int; public var end: Int; public init(start: Int, end: Int) { (self.start, self.end) = (start, end) } }"
+      style: secondary
+      start: 0
+      end: 142
+    - source: "{ public var start: Int; public var end: Int; public init(start: Int, end: Int) { (self.start, self.end) = (start, end) } }"
+      style: secondary
+      start: 19
+      end: 142

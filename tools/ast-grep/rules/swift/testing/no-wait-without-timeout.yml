@@ -1,0 +1,10 @@
+language: swift
+severity: error
+rule:
+    kind: call_expression
+    pattern: $WAIT
+    all:
+        - has: { nthChild: 1, kind: navigation_expression, regex: '\.wait$', has: { field: target, matches: { swift-typed-use: { type: { regex: '^(Dispatch(\.|::))?Dispatch(Semaphore|Group)$' } } } } }
+        - has: { kind: call_suffix, has: { kind: value_arguments, any: [{ regex: '^\([\t-\r ]*\)$' }, { has: { kind: value_argument, has: { field: value, regex: '\.distantFuture$' } } }] } }
+        - inside: { stopBy: end, kind: source_file, has: { kind: import_declaration, has: { kind: identifier, regex: '^Testing$' } } }
+message: '`$WAIT` holds its thread for good when the signal never comes, and a time limit cannot end a blocked thread. Pass a time and expect the answer, `#expect(<semaphore>.wait(timeout: .now() + 5) == .success)`'

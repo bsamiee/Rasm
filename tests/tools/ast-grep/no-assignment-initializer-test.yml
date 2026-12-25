@@ -1,0 +1,15 @@
+id: no-assignment-initializer
+valid:
+    - 'public struct Span { public let start: Int; public let end: Int; public init(start: Int, end: Int) { self.start = start; self.end = max(start, end) } }'
+    - 'public struct Card<Content: View> { public let title: String; public let content: () -> Content; public init(title: String, @ViewBuilder content: @escaping () -> Content) { self.title = title; self.content = content } }'
+    - 'public struct Handle: ~Copyable { public let raw: Raw; public let name: String; public init(raw: consuming Raw, name: String) { self.raw = raw; self.name = name } }'
+    - 'public struct Span { public let start: Int; public init(start: Int) { self.start = start } }'
+    - 'public struct Span { private let start: Int; public let end: Int; public init(start: Int, end: Int) { self.start = start; self.end = end } }'
+    - 'public struct Span { public private(set) var start: Int; public let end: Int; public init(start: Int, end: Int) { self.start = start; self.end = end } }'
+    - 'public struct Span { public let start: Int; public let end: Int; public init(from start: Int, to end: Int) { self.start = start; self.end = end } }'
+    - 'extension Span { public init(start: Int, end: Int) { self.start = start; self.end = end } }'
+    - 'public struct Settings { public var level: Int; public var name: String { get { read() } set { write(newValue) } }; public init(level: Int, name: String) { self.level = level; self.name = name } }'
+invalid:
+    - 'public struct Span { public let start: Int; public let end: Int; public init(start: Int, end: Int = 0) { self.start = start; self.end = end } }'
+    - 'public struct Span { public var start: Int; public var end: Int; public init(start: Int, end: Int) { (self.start, self.end) = (start, end) } }'
+    - 'public struct Span { public let start: Int; public let end: Int; private var length = 0; public init(start: Int, end: Int) { self.start = start; self.end = end } }'

@@ -1,0 +1,6 @@
+language: swift
+severity: error
+rule:
+    kind: navigation_expression
+    has: { field: target, regex: '^(Foundation(\.|::))?(JSON|PropertyList)Serialization$', pattern: $SERIALIZATION }
+message: '`$SERIALIZATION` reads and writes untyped `Any` trees, code typed values with `JSONDecoder` and `JSONEncoder`, or `PropertyListDecoder` and `PropertyListEncoder`'
