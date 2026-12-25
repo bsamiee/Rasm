@@ -244,6 +244,15 @@ extension ServerConnection {
 
     // --- [SYMBOLIC_HOTKEYS]
 
+    public static var symbolicHotKeys: [UInt32: (keyCode: CGKeyCode, flags: CGEventFlags)] {
+        let assigned = (0..<512 as Range<UInt32>).compactMap { id -> (UInt32, (keyCode: CGKeyCode, flags: CGEventFlags))? in
+            var (character, keyCode, modifiers): (UInt16, CGKeyCode, UInt64) = (0, .max, 0)
+            let status = unsafe CGSGetSymbolicHotKeyValue?(id, &character, &keyCode, &modifiers)
+            return status == .success && keyCode != .max ? (id, (keyCode, CGEventFlags(rawValue: modifiers))) : nil
+        }
+        return Dictionary(uniqueKeysWithValues: assigned)
+    }
+
     public static func isSymbolicHotKeyEnabled(_ id: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(id) }
 
     public static func setSymbolicHotKey(_ id: UInt32, enabled: Bool) throws(WindowServerError) { try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(id, enabled) ?? .notImplemented) }

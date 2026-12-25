@@ -308,9 +308,7 @@ public actor WindowController: Service {
             edit(&next)
             let previous = state.settings
             let hotkeys = await registrar?.value
-            let keyboardChanged =
-                previous.bindings != next.bindings || previous.input.hyperKey != next.input.hyperKey || previous.input.symbolicHotKeys != next.input.symbolicHotKeys
-                || previous.input.reservedShortcutCacheTTL != next.input.reservedShortcutCacheTTL
+            let keyboardChanged = previous.bindings != next.bindings || previous.input.hyperKey != next.input.hyperKey || previous.input.reservedShortcutCacheTTL != next.input.reservedShortcutCacheTTL
             let updatingKeys = keyboardChanged ? hotkeys : nil
             try settingsFile?.save(next)
             let bindings: BindingStore<SystemShortcut>

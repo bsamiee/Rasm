@@ -17,7 +17,6 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var multitouch = MultitouchPolicy.default
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
-        public var symbolicHotKeys: Set<UInt32> = []
         @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
 
         public init() {}

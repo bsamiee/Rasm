@@ -23,6 +23,7 @@ internal import Testing
     var reservedQueryCount = 0
     var runLoopMode = RunLoop.Mode.default
     var enabledSymbolic: Set<UInt32> = [79]
+    var symbolic: [UInt32: SystemShortcut] = Dictionary(uniqueKeysWithValues: (79...81).map { id in (id, SystemShortcut(keyCode: CGKeyCode(id), modifiers: [.control])) })
     var failingSymbolic: Set<UInt32> = []
     var symbolicUpdates: [(id: UInt32, enabled: Bool)] = []
     var mapped: [HIDUsage: [HIDUsage]] = [:]
@@ -33,7 +34,7 @@ internal import Testing
             reservedShortcuts: { [self] in
                 reservedQueryCount += 1
                 return reserved
-            }, runLoopMode: { [self] in runLoopMode }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
+            }, runLoopMode: { [self] in runLoopMode }, symbolicHotKeys: { [self] in symbolic }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
             setSymbolicHotKey: { [self] hotKeyID, enabled throws(WindowControlError) in
                 symbolicUpdates.append((hotKeyID, enabled))
                 switch failingSymbolic.firstIndex(of: hotKeyID) {
@@ -51,14 +52,17 @@ internal import Testing
     func trigger(_ shortcut: SystemShortcut, phase: GlobalHotKey.Phase = .pressed) { handlers[shortcut]?(phase) }
 }
 
-private func input(symbolicHotKeys: Set<UInt32> = []) -> WindowSettings.Input {
+private func input() -> WindowSettings.Input {
     var input = WindowSettings.Input()
     input.reservedShortcutCacheTTL = .zero
-    input.symbolicHotKeys = symbolicHotKeys
     return input
 }
 
 private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChord> { BindingStore(bindings: links) }
+
+private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
+    BindingStore(bindings: codes.map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tilePromote, allowsReservedShortcut: true) })
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -176,11 +180,24 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         expectNoDifference(delivered, [.hotKey(bindingID: link.id, shortcut: shortcut, phase: .pressed), .hotKey(bindingID: link.id, shortcut: shortcut, phase: .cancelled)])
     }
 
+    @Test func aBindingTakesTheSystemShortcutThatHoldsItsKeysWhereverItWasMoved() throws {
+        let double = TestHotKeyState()
+        let tab = Key.Special.tab.codes.key
+        double.symbolic = [1: SystemShortcut(keyCode: tab, modifiers: [.control]), 27: SystemShortcut(keyCode: tab, modifiers: [.command])]
+        double.enabledSymbolic = [1, 27]
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        let link = BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .switcherOpen(slot: 1), allowsReservedShortcut: true)
+        _ = try registrar.configure(bindings: bindings(link), input: input())
+        expectNoDifference(double.enabledSymbolic, [1])
+        _ = try registrar.configure(bindings: bindings(), input: input())
+        expectNoDifference(double.enabledSymbolic, [1, 27])
+    }
+
     @Test(.temporaryFolder) func aShortcutThePersonTurnedOffAfterARestartStaysOff() throws {
         let double = TestHotKeyState()
         let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
         let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal, boot: UUID())
-        _ = try crashed.configure(bindings: BindingStore(), input: input(symbolicHotKeys: [79]))
+        _ = try crashed.configure(bindings: taking(79), input: input())
         let restarted = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal, boot: UUID())
         expectNoDifference(restarted.restoreSymbolicHotKeys().restored, [])
         expectNoDifference(double.enabledSymbolic, [])
@@ -211,8 +228,8 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         double.enabledSymbolic = [79, 80]
         let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
         let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
-        _ = try crashed.configure(bindings: BindingStore(), input: input(symbolicHotKeys: [79, 81]))
-        _ = try crashed.configure(bindings: BindingStore(), input: input(symbolicHotKeys: [79, 80, 81]))
+        _ = try crashed.configure(bindings: taking(79, 81), input: input())
+        _ = try crashed.configure(bindings: taking(79, 80, 81), input: input())
         expectNoDifference(double.enabledSymbolic, [])
         double.failingSymbolic = [80]
         let relaunched = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)

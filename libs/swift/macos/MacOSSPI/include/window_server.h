@@ -103,6 +103,13 @@ SPI_WEAK_SYMBOL(CGError,
 
 // --- [HOT_KEYS]
 
+SPI_WEAK_SYMBOL(CGError,
+    cgs_get_symbolic_hot_key_value,
+    CGSGetSymbolicHotKeyValue,
+    uint32_t hot_key,
+    uint16_t* key_equivalent,
+    uint16_t* key_code,
+    uint64_t* modifiers);
 SPI_WEAK_SYMBOL(bool, cgs_is_symbolic_hot_key_enabled, CGSIsSymbolicHotKeyEnabled, uint32_t hot_key);
 SPI_WEAK_SYMBOL(CGError, cgs_set_symbolic_hot_key_enabled, CGSSetSymbolicHotKeyEnabled, uint32_t hot_key, bool enabled);
 

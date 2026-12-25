@@ -75,6 +75,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 @MainActor struct HotKeyClient {
     var reservedShortcuts: @MainActor () throws(KeyboardError) -> Set<SystemShortcut>
     var runLoopMode: @MainActor () -> RunLoop.Mode
+    var symbolicHotKeys: @MainActor () -> [UInt32: SystemShortcut]
     var isSymbolicHotKeyEnabled: @MainActor (UInt32) throws(WindowControlError) -> Bool
     var setSymbolicHotKey: @MainActor (UInt32, Bool) throws(WindowControlError) -> Void
     var keyMappings: @MainActor (Set<HIDUsage>) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]
@@ -83,6 +84,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     static let carbon = Self(
         reservedShortcuts: { () throws(KeyboardError) in try SystemShortcut.reserved }, runLoopMode: { RunLoop.current.currentMode ?? .default },
+        symbolicHotKeys: { ServerConnection.symbolicHotKeys.mapValues { assigned in SystemShortcut(keyCode: assigned.keyCode, flags: assigned.flags) } },
         isSymbolicHotKeyEnabled: { id throws(WindowControlError) in
             switch ServerConnection.isSymbolicHotKeyEnabled(id) {
             case let enabled?: enabled
@@ -165,7 +167,9 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         try validate(desired)
         let changed = !layouts.elementsEqual(nextLayouts) { former, next in former.matches(next) }
         let previousHyperKey = hyperKey
-        let staged = try withSymbolicHotKeys(input.symbolicHotKeys) { ownership, systemChanged throws(WindowControlError) in
+        let claimed = Set(desired.filter(\.allowReserved).map(\.shortcut))
+        let taken = claimed.isEmpty ? [] : Set(client.symbolicHotKeys().filter { _, shortcut in claimed.contains(shortcut) }.keys)
+        let staged = try withSymbolicHotKeys(taken) { ownership, systemChanged throws(WindowControlError) in
             let staged = try stage(desired, revalidateAll: changed || systemChanged, cacheTTL: input.reservedShortcutCacheTTL)
             try record(\.symbolicHotKeys, as: ownership)
             try remap(input.hyperKey)
