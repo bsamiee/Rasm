@@ -77,6 +77,19 @@ struct MotionPolicyTests {
         expectNoDifference(channel.current.location(resting: .topLeading), .topLeading)
     }
 
+    @Test(arguments: [(CGPoint(x: 0, y: 0), 1, 1, -1), (CGPoint(x: 1, y: 0.5), 1, 0, 1), (CGPoint(x: 0.75, y: 0.5), 0.5, 0, 0.5)] as [(CGPoint, Double, CGFloat, CGFloat)])
+    func aSurfaceLeansTowardThePointerAndNeverPastItsAngle(location: CGPoint, share: Double, x: CGFloat, y: CGFloat) {
+        let lean = SurfaceInteraction(phase: .hovered, normalizedLocation: location).lean()
+        expectNoDifference(lean.share, share)
+        expectNoDifference([lean.axis.x, lean.axis.y], [x, y])
+    }
+
+    @Test func aFollowedPointerCountsFromTheLeadingEdge() {
+        let measured = SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: 0.25, y: 0.75), velocity: CGVector(dx: 8, dy: 2))
+        expectNoDifference(measured.read(in: .leftToRight), measured)
+        expectNoDifference(measured.read(in: .rightToLeft), SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: 0.75, y: 0.75), velocity: CGVector(dx: -8, dy: 2)))
+    }
+
     // --- [KEYFRAMES]
 
     @Test(arguments: [0, 0.2]) func aSecondTriggerGoesOnFromTheValueOnScreen(delay: TimeInterval) {
