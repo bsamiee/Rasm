@@ -40,6 +40,15 @@ internal import UniformTypeIdentifiers
             }
         }
 
+        fileprivate var mediaQuery: String? {
+            switch self {
+            case .all, .light: nil
+            case .dark: "(prefers-color-scheme: dark)"
+            case .lightIncreasedContrast: "(prefers-color-scheme: light) and (prefers-contrast: more)"
+            case .darkIncreasedContrast: "(prefers-color-scheme: dark) and (prefers-contrast: more)"
+            }
+        }
+
         public var layers: [Self] {
             switch self {
             case .all: [.all]
@@ -90,13 +99,9 @@ internal import UniformTypeIdentifiers
     }
 
     public struct Resolved: Sendable {
+        public let source: ThemeDocument
         public let document: ThemeDocument
         public let solvedPalette: Palette?
-
-        fileprivate init(document: ThemeDocument, solvedPalette: Palette?) {
-            self.document = document
-            self.solvedPalette = solvedPalette
-        }
 
         public func applying(to inherited: Theme) -> Theme {
             var palette = solvedPalette ?? inherited.colors
@@ -204,7 +209,16 @@ internal import UniformTypeIdentifiers
 
     // --- [FILES]
 
-    public init(contentsOf file: URL) throws(InterfaceError) { self = try Self(Self.data(at: file), from: file) }
+    public init(contentsOf file: URL, identifier: String = DesignTokens.identifier) throws(InterfaceError) {
+        let data = try Self.data(at: file)
+        switch try InterfaceError.decoded(JSONValue.self, from: data, at: file)[CodingKeys.schemaVersion.rawValue] {
+        case .some: self = try Self(data, from: file)
+        case nil:
+            let tokens = try InterfaceError.decoded(DesignTokens.self, from: data, at: file)
+            let name = file.lastPathComponent.split(separator: ".").first.map { name in String(name) }
+            self = try InterfaceError.catching(Self(tokens, name: name ?? file.lastPathComponent, identifier: identifier)) { failure in .decoding(file, failure) }
+        }
+    }
 
     init(_ data: Data, from file: URL) throws(InterfaceError) { self = try InterfaceError.decoded(Self.self, from: data, at: file) }
 
@@ -289,7 +303,22 @@ internal import UniformTypeIdentifiers
             }
         let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
-        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError.colorScheme(id, $0) }
+        return solvedPalette.map { Resolved(source: self, document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError.colorScheme(id, $0) }
+    }
+}
+
+extension ThemeDocument.Resolved {
+    public func css(over inherited: Theme = .default, selector: String = ":root", property: (SolvedColorScheme.Role) -> String = { role in "--\(role.rawValue)" }) -> String {
+        let palette = applying(to: inherited).colors
+        let rules = ThemeDocument.Appearance.resolvedCases.compactMap { appearance in
+            appearance.traits.map { traits in
+                let colors = palette.resolved(for: traits.scheme, contrast: traits.contrast)
+                let declarations = SolvedColorScheme.Role.allCases.map { role in "  \(property(role)): \(colors[role].css);" }.joined(separator: "\n")
+                let rule = "\(selector) {\n\(declarations)\n}"
+                return appearance.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
+            }
+        }
+        return rules.joined(separator: "\n\n") + "\n"
     }
 }
 

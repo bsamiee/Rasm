@@ -107,6 +107,14 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         return channels.indices.map { index in UInt8(channels[index].rounded()) }
     }
 
+    public var css: String {
+        let color = oklch
+        let channels = [color.lightness, color.chroma, color.hue, color.alpha].map { channel in
+            channel?.formatted(.number.precision(.fractionLength(0...5)).grouping(.never).locale(Locale(identifier: "en_US_POSIX"))) ?? "none"
+        }
+        return "oklch(\(channels.prefix(3).joined(separator: " ")) / \(channels[3]))"
+    }
+
     public var cgColor: CGColor {
         let (wide, narrow) = (linear(.displayP3), encoded(.sRGB))
         return extendedLinearDisplayP3.flatMap { space in CGColor(headroom: Float(headroom ?? 0), colorSpace: space, red: wide.x, green: wide.y, blue: wide.z, alpha: alpha) }

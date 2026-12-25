@@ -1,6 +1,9 @@
+public import CasePaths
+internal import Foundation
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum JSONValue: Codable, Hashable, Sendable {
+@CasePathable @dynamicMemberLookup public enum JSONValue: Codable, Hashable, Sendable {
     case null
     case bool(Bool)
     case integer(Int128)
@@ -60,6 +63,27 @@ public enum JSONValue: Codable, Hashable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [READERS]
+
+extension JSONValue {
+    public init(encoding value: some Encodable) throws(CodingError) { self = try CodingError.catching { try JSONDecoder().decode(Self.self, from: JSONEncoder().encode(value)) } }
+
+    public func decoded<Value: Decodable>(as type: Value.Type = Value.self) throws(CodingError) -> Value {
+        try CodingError.catching { try JSONDecoder().decode(type, from: JSONEncoder().encode(self)) }
+    }
+
+    public var double: Double? {
+        switch self {
+        case .integer(let value): Double(value)
+        case .unsignedInteger(let value): Double(value)
+        case .number(let value): value
+        case .null, .bool, .string, .array, .object: nil
+        }
+    }
+
+    public subscript(name: String) -> Self? { object?[name] }
+}
 
 // --- [MERGE_PATCH]
 
