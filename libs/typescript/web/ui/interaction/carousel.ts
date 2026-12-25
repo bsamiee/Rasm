@@ -1,5 +1,5 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, Number, Option, Order, Result, Schema, Stream } from 'effect';
+import { Array, Effect, MutableRef, Number, Option, Order, Result, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { LocaleProvider } from '#/localization';
@@ -25,35 +25,52 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
         const origin = node.getBoundingClientRect()[edge];
         return (element: HTMLElement, from = 0) => from + element.getBoundingClientRect()[edge] - origin;
     };
-    return Stream.merge(
-        changes.pipe(
-            Stream.zipWithIndex,
-            Stream.tap(([{ selected }, count]) =>
-                Array.get(slides(), selected).pipe(
-                    Option.map((target) => Effect.sync(() => node.scrollTo({ left: offset()(target, node.scrollLeft), behavior: count === 0 ? 'instant' : 'auto' }))),
-                    Effect.transposeOption,
+    const asked = MutableRef.make(Option.none<number>());
+    const show = (index: number, behavior: ScrollBehavior) =>
+        Array.get(slides(), index).pipe(
+            Option.map((target) => {
+                const from = node.scrollLeft;
+                node.scrollTo({ left: offset()(target, from), behavior });
+                return node.scrollLeft !== from;
+            }),
+            Option.getOrElse(() => false),
+        );
+    return Stream.mergeAll(
+        [
+            changes.pipe(
+                Stream.zipWithIndex,
+                Stream.tap(([{ selected }, count]) =>
+                    Effect.sync(() => {
+                        MutableRef.set(asked, Option.some(selected));
+                        show(selected, count === 0 ? 'instant' : 'auto');
+                    }),
+                ),
+                Stream.drain,
+            ),
+            ...(['pointerdown', 'wheel', 'keydown'] as const).map((type) =>
+                Stream.fromEventListener(node, type, { passive: true }).pipe(
+                    Stream.tap(() => Effect.sync(() => MutableRef.set(asked, Option.none()))),
+                    Stream.drain,
                 ),
             ),
-            Stream.drain,
-        ),
-        Stream.fromEventListener(node, 'scrollend').pipe(
-            Stream.filterMap(() =>
-                Array.match(slides(), {
-                    onEmpty: () => Result.failVoid,
-                    onNonEmpty: (present) => {
-                        const distanceFromTrack = offset();
-                        return Result.succeed(
-                            Message.Rested({
-                                index: Array.min(
-                                    Array.map(present, (element, index) => ({ index, distance: Math.abs(distanceFromTrack(element)) })),
-                                    Order.Struct({ distance: Number.Order, index: Number.Order }),
-                                ).index,
-                            }),
-                        );
-                    },
-                }),
+            Stream.fromEventListener(node, 'scrollend').pipe(
+                Stream.filterMap(() =>
+                    Array.match(slides(), {
+                        onEmpty: () => Result.failVoid,
+                        onNonEmpty: (present) => {
+                            const distanceFromTrack = offset();
+                            const { index } = Array.min(
+                                Array.map(present, (element, at) => ({ index: at, distance: Math.abs(distanceFromTrack(element)) })),
+                                Order.Struct({ distance: Number.Order, index: Number.Order }),
+                            );
+                            const cutShort = Option.exists(MutableRef.getAndSet(asked, Option.none()), (wanted) => wanted !== index && show(wanted, 'instant'));
+                            return cutShort ? Result.failVoid : Result.succeed(Message.Rested({ index }));
+                        },
+                    }),
+                ),
             ),
-        ),
+        ],
+        { concurrency: 'unbounded' },
     );
 });
 
