@@ -22,6 +22,30 @@ struct ContainersTests {
         expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 100)).bounds.height, 100)
     }
 
+    @MainActor @Test func aRowReachesTheEdgesItNamesAndKeepsTheInsetsOfItsStackElsewhere() throws {
+        var frames: [String: CGRect] = [:]
+        func row(_ name: String) -> some View {
+            Color.clear.frame(height: 40).onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("stack"))
+            } action: { frame in
+                frames[name] = frame
+            }
+        }
+        let stack = DividedStack(spacing: 8, insets: EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 20)) {
+            row("inset")
+            row("flush").rowInsets(.all, 0)
+            row("wide").rowInsets(.horizontal, 0)
+        }
+        let host = Offscreen().host(stack.frame(width: 300).coordinateSpace(.named("stack")))
+        let (inset, flush, wide) = try withExtendedLifetime(host) { try (#require(frames["inset"]), #require(frames["flush"]), #require(frames["wide"])) }
+        expectNoDifference([inset, flush, wide].map { [$0.minX, $0.width] }, [[16, 264], [0, 300], [0, 300]])
+        expectNoDifference(inset.minY, 12)
+        expectNoDifference(host.bounds.height - wide.maxY, 10)
+        let (above, below) = (flush.minY - inset.maxY, wide.minY - flush.maxY)
+        expectNoDifference(above, below)
+        #expect(above > 8 && above < 10)
+    }
+
     @Test(arguments: [(0, 0...0), (1, 0...0), (3, 0...1), (12, 0...10), (40, 28...38)]) func longPathHidesPagesFromItsMiddleAndNeverItsEnds(count: Int, hidden: ClosedRange<Int>) {
         #expect(BreadcrumbMetrics(maximumCrumbs: 12).hiddenCounts(for: count) == hidden)
     }
