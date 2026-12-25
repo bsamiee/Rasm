@@ -35,9 +35,13 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers",
+        "types-for-adobe": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "types-for-adobe": {
+            "optional": true
+        },
         "vite": {
             "optional": true
         }

@@ -2,12 +2,11 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
-import type { UxpPlugin } from '@rasm/uxp/plugin';
-import type { Event, Panel } from 'adobe:indesign';
+import type { Panel } from 'adobe:indesign';
 import { Array, Effect, Equal, Formatter, Match, Option, pipe, Predicate, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 import { type DefaultTreeAdapterMap, defaultTreeAdapter, html, parseFragment } from 'parse5';
 import { InDesign } from '#/application';
-import { Properties } from '#/properties';
+import { InDesignObject } from '#/object';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,32 +14,24 @@ const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.
 const rendered = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')) });
 
-const workspace = InterfaceDescription.merge(
+const InDesignInterface = InterfaceDescription.merge(
     InterfaceDescription.fromToolbar({
-        current: InDesign.use(({ app: { toolBoxTools } }) =>
-            Effect.try({
-                try: () => {
-                    const help = String.trim(
-                        parseFragment(toolBoxTools.currentToolHint)
-                            .childNodes.map(rendered)
-                            .join('')
-                            .split('\n')
-                            .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
-                            .join('\n'),
-                    );
-                    return { id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...(String.isNonEmpty(help) && { help }) };
-                },
-                catch: ObjectModelError.refused('current tool'),
-            }),
-        ),
-        listed: InDesign.useSync(({ UITools, members }) => Array.filterMap(members('UITools'), (tool) => (UITools.NONE.equals(tool) ? Result.failVoid : Result.succeed({ id: tool.toString(), label: tool.toString() })))),
-        select: (id: string) => InDesign.use(({ app }) => Effect.flatten(Properties.write(app.toolBoxTools, { currentTool: id }))),
-        changes: Stream.merge<Event, ObjectModelError, InDesign | UxpPlugin, Event, ObjectModelError, InDesign | UxpPlugin>(
-            InDesign.listen(({ app, ToolBox }) => [app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]]),
-            InDesign.listen(({ app, Application, Document, PageItem }) => [app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]]),
-        ),
+        current: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
+            const help = String.trim(
+                parseFragment(hint)
+                    .childNodes.map(rendered)
+                    .join('')
+                    .split('\n')
+                    .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
+                    .join('\n'),
+            );
+            return { ...tool, ...(String.isNonEmpty(help) && { help }) };
+        }),
+        listed: InDesign.tools,
+        select: InDesign.selectTool,
+        changes: InDesign.useSync(({ app, Application, Document, PageItem, ToolBox }) => Stream.merge(InDesign.listen(app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]), InDesign.listen(app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]))).pipe(Stream.unwrap),
         pointer: Effect.gen(function* () {
-            const document = yield* Effect.option(InDesign.current);
+            const document = yield* Effect.option(InDesign.currentDocument);
             return yield* Effect.try({
                 try: () => ({ holding: document.pipe(Option.map(Struct.get('placeGuns')), Option.filter(Struct.get('loaded')), Option.match({ onNone: Array.empty<string>, onSome: ({ pageItems }) => Array.map(pageItems.everyItem().getElements(), (item) => item.toSpecifier()) })) }),
                 catch: ObjectModelError.refused('place gun'),
@@ -97,7 +88,7 @@ const workspace = InterfaceDescription.merge(
                                                 locator: Array.append(areaAt(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',
                                                 label: { text: action.name },
-                                                ...(Option.isNone(Properties.unavailable(action, 'enabled', 'read')) && { enabled: action.enabled, ...(action.checked && { mark: '✓' }) }),
+                                                ...(Option.isNone(new InDesignObject({ object: action }).unavailable('enabled', 'read')) && { enabled: action.enabled, ...(action.checked && { mark: '✓' }) }),
                                             }),
                                         ),
                                     },
@@ -122,15 +113,15 @@ const workspace = InterfaceDescription.merge(
                             ({ isValid }) => isValid,
                             () => SearchError.of({ subject: 'panel', query: Option.some(name) }),
                         ),
-                        Effect.flatMap((panel) => (to === undefined || Predicate.isBoolean(to) ? Effect.flatten(Properties.write(panel, { visible: to ?? !panel.visible } satisfies Partial<Panel>)) : Effect.fail(ObjectModelError.invalid(`${text} takes no value, or a boolean`)()))),
+                        Effect.flatMap((panel) => (to === undefined || Predicate.isBoolean(to) ? new InDesignObject({ object: panel }).write({ visible: to ?? !panel.visible } satisfies Partial<Panel>) : Effect.fail(ObjectModelError.invalid(`${text} takes no value, or a boolean`)()))),
                     ),
                 ),
                 Match.when([menuActions.constructorName, Match.string, Match.string], (identifiers) =>
                     Specifier.parse(Array.lastNonEmpty(identifiers)).pipe(
-                        Effect.flatMap(InDesign.locate),
-                        Effect.filterOrFail(InDesign.owning('invoke'), () => SearchError.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
+                        Effect.flatMap(InDesign.resolve),
+                        Effect.filterOrFail(InDesign.is.MenuAction, () => SearchError.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
                         Effect.filterOrFail(
-                            (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(Properties.unavailable(action, 'checked', 'read'))),
+                            (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(new InDesignObject({ object: action }).unavailable('checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
                         ),
                         Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
@@ -144,4 +135,4 @@ const workspace = InterfaceDescription.merge(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { workspace };
+export { InDesignInterface };

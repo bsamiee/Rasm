@@ -1030,6 +1030,9 @@ catalogs:
     tsrs:
       specifier: ^7.1.0
       version: 7.1.0
+    types-for-adobe:
+      specifier: ^7.2.6
+      version: 7.2.6
   workers:
     vitest:
       specifier: ~5.1.2
@@ -1602,6 +1605,9 @@ importers:
       acorn-walk:
         specifier: 'catalog:'
         version: 8.3.5
+      types-for-adobe:
+        specifier: catalog:peers
+        version: 7.2.6
       unplugin-macros:
         specifier: 'catalog:'
         version: 0.23.6(esbuild@0.28.2)(rolldown@1.6.0)(vite@8.4.6)(vitest@5.2.0-beta.3)

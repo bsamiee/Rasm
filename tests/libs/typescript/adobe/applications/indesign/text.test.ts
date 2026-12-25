@@ -1,6 +1,6 @@
 import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
-import { adjust } from '@rasm/indesign/text/adjust';
+import { InDesignText } from '@rasm/indesign/text';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
@@ -16,17 +16,17 @@ const typeset = (characters: readonly (readonly [string, number])[], gaps: reado
         FakeInDesign.domObject('TextStyleRange', '/story[0]/textStyleRange[1]', { pointSize: 20, tracking: 17, baselineShift: -6, xOffsetDiacritic: -25, yOffsetDiacritic: 300 }),
     ];
     const text = FakeInDesign.domObject('Text', '/story[0]/text[0]', { parentTextFrames: [], textStyleRanges: FakeInDesign.collection(runs), insertionPoints: { lastItem: () => ({ parent: story, index: characters.length }) } });
-    return { text: Option.liftPredicate(text, InDesign.isText).pipe(Option.getOrThrow), runs, insertions };
+    return { text: Option.liftPredicate(text, InDesign.is.Text).pipe(Option.getOrThrow), runs, insertions };
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-FakeInDesign.suite('adjust', (it) => {
+FakeInDesign.suite('InDesignText', (it) => {
     it.effect(
         'adds tracking and mark offsets in thousandths of an em to each run, and baseline shift in points of its size',
         Effect.fnUntraced(function* () {
             const { text, runs } = typeset([], []);
-            assert.sameMembers(yield* adjust(text, { tracking: 0.025, baselineShift: 0.3, marks: { x: -0.075, y: 0.02 } }), ['tracking', 'baselineShift', 'xOffsetDiacritic', 'yOffsetDiacritic']);
+            assert.sameMembers(yield* new InDesignText({ text }).adjust({ tracking: 0.025, baselineShift: 0.3, marks: { x: -0.075, y: 0.02 } }), ['tracking', 'baselineShift', 'xOffsetDiacritic', 'yOffsetDiacritic']);
             assert.deepStrictEqual(
                 runs.map(({ tracking, baselineShift, xOffsetDiacritic, yOffsetDiacritic }) => [tracking, baselineShift, xOffsetDiacritic, yOffsetDiacritic]),
                 [
@@ -94,7 +94,7 @@ FakeInDesign.suite('adjust', (it) => {
                 ['Manual', 0],
                 ['Manual', 25],
             ]);
-            assert.deepStrictEqual(yield* adjust(text, { kerning: 0.04 }), ['kerningValue']);
+            assert.deepStrictEqual(yield* new InDesignText({ text }).adjust({ kerning: 0.04 }), ['kerningValue']);
             assert.deepStrictEqual(
                 insertions.map(({ kerningValue }) => kerningValue),
                 [...kerned],
@@ -123,7 +123,7 @@ FakeInDesign.suite('adjust', (it) => {
         'refuses to kern text ending in $last, where the gap is ambiguous',
         Effect.fnUntraced(function* ({ glyphs }) {
             const { text } = typeset(glyphs, []);
-            assert.include(yield* Effect.flip(adjust(text, { kerning: 0.01 })), { _tag: 'SearchError', subject: 'kerned gap' });
+            assert.include(yield* Effect.flip(new InDesignText({ text }).adjust({ kerning: 0.01 })), { _tag: 'SearchError', subject: 'kerned gap' });
         }),
     );
 
@@ -151,7 +151,7 @@ FakeInDesign.suite('adjust', (it) => {
                 Object.defineProperty(point, 'kerningValue', { get: () => written.mock.lastCall?.[0] ?? held, set: written });
                 return written;
             });
-            yield* adjust(text, { kerning: -0.05 });
+            yield* new InDesignText({ text }).adjust({ kerning: -0.05 });
             assert.deepStrictEqual(
                 writes.map(({ mock }) => mock.calls.flat()),
                 [[], [], [], [-17], [-20]],
@@ -162,9 +162,31 @@ FakeInDesign.suite('adjust', (it) => {
     it.effect(
         'refuses to kern text defaults, and writes no tracking',
         Effect.fnUntraced(function* () {
-            const defaults = Option.liftPredicate(FakeInDesign.domObject('TextDefault', '/', { pointSize: 12, tracking: 8, baselineShift: 0, xOffsetDiacritic: 0, yOffsetDiacritic: 0 }), InDesign.isTextDefault).pipe(Option.getOrThrow);
-            assert.include(yield* Effect.flip(adjust(defaults, { kerning: 0.01, tracking: 0.02 })), { _tag: 'SearchError', subject: 'text range' });
+            const defaults = Option.liftPredicate(FakeInDesign.domObject('TextDefault', '/', { pointSize: 12, tracking: 8, baselineShift: 0, xOffsetDiacritic: 0, yOffsetDiacritic: 0 }), InDesign.is.TextDefault).pipe(Option.getOrThrow);
+            assert.include(yield* Effect.flip(new InDesignText({ text: defaults }).adjust({ kerning: 0.01, tracking: 0.02 })), { _tag: 'SearchError', subject: 'text range' });
             assert.strictEqual(defaults.tracking, 8);
+        }),
+    );
+
+    it.effect(
+        'reads the keyboard increments as em, the baseline shift over the size of the first run',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            Object.assign(app, { textPreferences: { kerningKeyIncrement: 25, baselineShiftKeyIncrement: 3 } });
+            assert.deepStrictEqual(yield* new InDesignText({ text: typeset([], []).text }).increments(), { kerning: 0.025, baselineShift: 0.3 });
+        }),
+    );
+
+    it.effect(
+        'takes the text of the one selected frame, and refuses a selection of two',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            const { text } = typeset([], []);
+            const frame = FakeInDesign.domObject('TextFrame', '/textFrame[0]', { texts: FakeInDesign.collection([text]) });
+            Object.assign(app, { windows: { length: 1 }, selection: [frame] });
+            assert.strictEqual((yield* InDesignText.selected).text, text);
+            Object.assign(app, { selection: [frame, text] });
+            assert.strictEqual((yield* Effect.flip(InDesignText.selected)).reason._tag, 'Ambiguous');
         }),
     );
 });

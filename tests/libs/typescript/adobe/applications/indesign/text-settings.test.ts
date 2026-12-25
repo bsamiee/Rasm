@@ -1,6 +1,6 @@
 import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
-import { TextSettings } from '@rasm/indesign/text/settings';
+import { InDesignText } from '@rasm/indesign/text';
 import { Effect, Option, Record, Schema } from 'effect';
 import { FakeInDesign } from '#/fake-indesign';
 
@@ -54,12 +54,15 @@ const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') =>
             parent: FakeInDesign.domObject('Document', '/document[@id=8]', { createTOC: () => undefined, textPreferences: { smallCap: 67 } }),
             ...fields,
         }),
-        InDesign.isText,
-    ).pipe(Option.getOrThrow);
+        InDesign.is.Text,
+    ).pipe(
+        Option.map((text) => new InDesignText({ text })),
+        Option.getOrThrow,
+    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-FakeInDesign.suite('TextSettings', (it) => {
+FakeInDesign.suite('InDesignText settings', (it) => {
     it.effect.each([
         { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'LEFT_HAND', inside: 'end', outside: 'start' },
         { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'RIGHT_HAND', inside: 'start', outside: 'end' },
@@ -68,8 +71,8 @@ FakeInDesign.suite('TextSettings', (it) => {
     ] as const)(
         'reads alignment toward and away from the binding on a $side page of $direction text as $inside and $outside',
         Effect.fnUntraced(function* ({ direction, side, inside, outside }) {
-            const toward = yield* TextSettings.read(readTarget({ paragraphDirection: direction, justification: 'TO_BINDING_SIDE' }, side));
-            const away = yield* TextSettings.read(readTarget({ paragraphDirection: direction, justification: 'AWAY_FROM_BINDING_SIDE' }, side));
+            const toward = yield* readTarget({ paragraphDirection: direction, justification: 'TO_BINDING_SIDE' }, side).settings();
+            const away = yield* readTarget({ paragraphDirection: direction, justification: 'AWAY_FROM_BINDING_SIDE' }, side).settings();
             assert.deepStrictEqual(
                 [toward.paragraph.alignment, away.paragraph.alignment],
                 [
@@ -86,7 +89,7 @@ FakeInDesign.suite('TextSettings', (it) => {
     ] as const)(
         'reads $justification with single words $singleWordJustification in $direction text as a last line at $last and single words at $single',
         Effect.fnUntraced(function* ({ direction, justification, singleWordJustification, last, single }) {
-            const { paragraph } = yield* TextSettings.read(readTarget({ paragraphDirection: direction, justification, singleWordJustification }));
+            const { paragraph } = yield* readTarget({ paragraphDirection: direction, justification, singleWordJustification }).settings();
             assert.deepStrictEqual(paragraph.alignment, { _tag: 'Justified', last, single });
         }),
     );
@@ -94,7 +97,7 @@ FakeInDesign.suite('TextSettings', (it) => {
     it.effect(
         'reads percentages and thousandths as ratios, points as points, and small caps from the document preference',
         Effect.fnUntraced(function* () {
-            const { paragraph, character } = yield* TextSettings.read(readTarget());
+            const { paragraph, character } = yield* readTarget().settings();
             assert.deepStrictEqual(paragraph.spacing, { word: { min: 0.8, desired: 1.05, max: 1.25 }, letter: { min: -0.04, desired: 0, max: 0.07 }, glyph: { min: 0.95, desired: 1, max: 1.02 } });
             assert.deepStrictEqual(paragraph.space, { before: 3, after: 8 });
             assert.deepStrictEqual(character.marks, { x: -0.125, y: 0.375 });
@@ -112,7 +115,7 @@ FakeInDesign.suite('TextSettings', (it) => {
     ] as const)(
         'reads kashida controls $fields as $kashida',
         Effect.fnUntraced(function* ({ fields, kashida }) {
-            const { paragraph } = yield* TextSettings.read(readTarget(fields));
+            const { paragraph } = yield* readTarget(fields).settings();
             assert.include(paragraph.kashida, kashida);
         }),
     );
@@ -120,19 +123,17 @@ FakeInDesign.suite('TextSettings', (it) => {
     it.effect(
         'combines stylistic set bits, enumerated features and custom features, the custom value winning',
         Effect.fnUntraced(function* () {
-            const { character } = yield* TextSettings.read(
-                readTarget({
-                    otfStylisticSets: 524_289,
-                    capitalization: 'CAP_TO_SMALL_CAP',
-                    otfFigureStyle: 'PROPORTIONAL_OLDSTYLE',
-                    position: 'OT_SUBSCRIPT',
-                    opentypeFeatures: [
-                        ['ss01', 0],
-                        ['cv03', 8],
-                        ['liga', 0],
-                    ],
-                }),
-            );
+            const { character } = yield* readTarget({
+                otfStylisticSets: 524_289,
+                capitalization: 'CAP_TO_SMALL_CAP',
+                otfFigureStyle: 'PROPORTIONAL_OLDSTYLE',
+                position: 'OT_SUBSCRIPT',
+                opentypeFeatures: [
+                    ['ss01', 0],
+                    ['cv03', 8],
+                    ['liga', 0],
+                ],
+            }).settings();
             assert.include(character.features, { ss01: 0, ss20: 1, c2sc: 1, smcp: 1, pnum: 1, onum: 1, subs: 1, liga: 0, cv03: 8 });
         }),
     );
@@ -141,7 +142,7 @@ FakeInDesign.suite('TextSettings', (it) => {
         'reads each set bit of the 20-bit stylistic set mask as its own feature',
         { mask: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_048_575 })) },
         Effect.fnUntraced(function* ({ mask }) {
-            const { character } = yield* TextSettings.read(readTarget({ otfStylisticSets: mask }));
+            const { character } = yield* readTarget({ otfStylisticSets: mask }).settings();
             assert.sameDeepMembers(
                 Record.toEntries(character.features).filter(([tag]) => /^ss\d\d$/v.test(tag)),
                 [...mask.toString(2).padStart(20, '0')].toReversed().flatMap((bit, index) => (bit === '1' ? [[`ss${String(index + 1).padStart(2, '0')}`, 1]] : [])),
@@ -153,9 +154,9 @@ FakeInDesign.suite('TextSettings', (it) => {
         'keeps the stored spelling of an equivalent enumerator when writing back what it read',
         Effect.fnUntraced(function* () {
             const target = readTarget({ paragraphJustification: 'ARABIC_JUSTIFICATION' });
-            const { character, paragraph } = yield* TextSettings.read(target);
-            yield* TextSettings.write(target, { character: { numberingSystem: character.numberingSystem }, paragraph: { kashida: paragraph.kashida } });
-            assert.deepStrictEqual([String(target.digitsType), String(target.paragraphJustification)], ['FULL_FARSI_DIGITS', 'ARABIC_JUSTIFICATION']);
+            const { character, paragraph } = yield* target.settings();
+            yield* target.change({ character: { numberingSystem: character.numberingSystem }, paragraph: { kashida: paragraph.kashida } });
+            assert.deepStrictEqual([String(target.text.digitsType), String(target.text.paragraphJustification)], ['FULL_FARSI_DIGITS', 'ARABIC_JUSTIFICATION']);
         }),
     );
 
@@ -163,10 +164,8 @@ FakeInDesign.suite('TextSettings', (it) => {
         'writes fractional marks, fixed leading and stylistic features to the native fields, and reads them back',
         Effect.fnUntraced(function* () {
             const target = readTarget({ otfStylisticSets: 2, opentypeFeatures: [['cv03', 1]] });
-            const written = yield* TextSettings.write(target, { character: { marks: { x: 0.243, y: -0.092 }, leading: { _tag: 'Fixed', length: 19 }, features: { ss02: null, ss01: 1, ss20: 1, cv03: 5 } } });
-            assert.includeMembers([...written], ['xOffsetDiacritic', 'yOffsetDiacritic', 'leading', 'otfStylisticSets', 'opentypeFeatures']);
-            assert.deepStrictEqual([target.xOffsetDiacritic, target.yOffsetDiacritic, target.leading, target.otfStylisticSets, target.opentypeFeatures], [243, -92, 19, 524_289, [['cv03', 5]]]);
-            const { character } = yield* TextSettings.read(target);
+            const { character } = yield* target.change({ character: { marks: { x: 0.243, y: -0.092 }, leading: { _tag: 'Fixed', length: 19 }, features: { ss02: null, ss01: 1, ss20: 1, cv03: 5 } } });
+            assert.deepInclude<object>(target.text, { xOffsetDiacritic: 243, yOffsetDiacritic: -92, leading: 19, otfStylisticSets: 524_289, opentypeFeatures: [['cv03', 5]] });
             assert.deepStrictEqual([character.marks, character.leading, character.features['cv03']], [{ x: 0.243, y: -0.092 }, { _tag: 'Fixed', length: 19 }, 5]);
             assert.notProperty(character.features, 'ss02');
         }),
@@ -176,8 +175,8 @@ FakeInDesign.suite('TextSettings', (it) => {
         'keeps alignment toward the binding where an equivalent physical edge would also hold',
         Effect.fnUntraced(function* () {
             const target = readTarget({ justification: 'TO_BINDING_SIDE' }, 'LEFT_HAND');
-            assert.deepStrictEqual(yield* TextSettings.write(target, { paragraph: { alignment: { _tag: 'Aligned', side: 'end' } } }), ['justification']);
-            assert.strictEqual(String(target.justification), 'TO_BINDING_SIDE');
+            yield* target.change({ paragraph: { alignment: { _tag: 'Aligned', side: 'end' } } });
+            assert.strictEqual(String(target.text.justification), 'TO_BINDING_SIDE');
         }),
     );
 
@@ -186,7 +185,7 @@ FakeInDesign.suite('TextSettings', (it) => {
         Effect.fnUntraced(function* () {
             const textPreferences = { smallCap: 67 };
             const target = readTarget({ parent: FakeInDesign.domObject('Document', '/document[@id=8]', { createTOC: () => undefined, textPreferences }) });
-            assert.strictEqual((yield* Effect.flip(TextSettings.write(target, { character: { smallCapScale: 0.8 } })))._tag, 'SchemaError');
+            assert.strictEqual((yield* Effect.flip(target.change({ character: { smallCapScale: 0.8 } })))._tag, 'SchemaError');
             assert.strictEqual(textPreferences.smallCap, 67);
         }),
     );

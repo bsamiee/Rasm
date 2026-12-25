@@ -1,7 +1,7 @@
 {
     "name": "@rasm/indesign",
     "private": true,
-    "description": "InDesign object model for UXP plugins and scripts: undo steps, properties, text settings, find/change, preflight, PNG renders, inspection, AI tools, interface, and declarations",
+    "description": "InDesign object model for UXP plugins and scripts: undo steps, objects and their fields, text settings, find/change, preflight, PNG renders, inspection, AI tools, interface, and declarations",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -11,18 +11,18 @@
         "./application": "./application.ts",
         "./declarations.node": "./declarations.node.ts",
         "./find-change": "./find-change.ts",
-        "./inspection/inspect": "./inspection/inspect.ts",
+        "./inspect": "./inspect.ts",
+        "./interface": "./interface.ts",
+        "./object": "./object.ts",
         "./preflight": "./preflight.ts",
-        "./properties": "./properties.ts",
         "./protocol": {
             "types": "./protocol.d.ts"
         },
         "./script.node": "./script.node.ts",
         "./shortcuts.node": "./shortcuts.node.ts",
-        "./text/adjust": "./text/adjust.ts",
-        "./text/settings": "./text/settings.ts",
+        "./text": "./text.ts",
+        "./text-settings": "./text-settings.ts",
         "./tools": "./tools.ts",
-        "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

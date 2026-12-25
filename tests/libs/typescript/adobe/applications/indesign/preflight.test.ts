@@ -31,7 +31,7 @@ FakeInDesign.suite('preflight', (it) => {
                 remove,
             }));
             Object.assign(app, { documents: FakeInDesign.collection([document]), preflightProfiles: FakeInDesign.collection([profile]), preflightProcesses: { add } });
-            assert.deepStrictEqual(yield* PreflightProcess.run({ document: Option.none(), profile: Option.some('Press') }), [
+            assert.deepStrictEqual(yield* PreflightProcess.run({ profile: 'Press' }), [
                 {
                     targetObject: { type: 'Document', specifier: '/document[@id=7]', valid: true, name: Option.none() },
                     appliedProfile: { type: 'PreflightProfile', specifier: '/preflightProfile[0]', valid: true, name: Option.some('Press') },

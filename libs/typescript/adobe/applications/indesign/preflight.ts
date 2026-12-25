@@ -4,7 +4,8 @@ import { SearchError } from '@rasm/search/errors';
 import type indesign from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { InDesign } from '#/application';
-import type { Properties } from '#/properties';
+import type { Fields } from '#/fields';
+import { InDesignObject } from '#/object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,44 +24,42 @@ const nest = (rows: readonly indesign.PreflightAggregatedError[]): readonly Pref
 };
 
 class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
-    Schema.TaggedStruct('PreflightProcess', { targetObject: Specifier.Reference, appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference), aggregatedResults: Schema.Result(Schema.Array(PreflightIssue), Schema.Defect()) } satisfies Properties<indesign.PreflightProcess>),
+    Schema.TaggedStruct('PreflightProcess', { targetObject: Specifier.Reference, appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference), aggregatedResults: Schema.Result(Schema.Array(PreflightIssue), Schema.Defect()) } satisfies Fields<indesign.PreflightProcess>),
 ) {
     static readonly Run = Schema.Struct({ targetObject: Specifier.Reference, appliedProfile: Specifier.Reference, aggregatedResults: Schema.Array(PreflightIssue) });
     static readonly aggregated = (process: indesign.PreflightProcess) => Result.try(() => nest(process.aggregatedResults[2]));
-    static readonly run = Effect.fn('preflight')(function* ({ document, profile }: { readonly document: Option.Option<Specifier>; readonly profile: Option.Option<string> }) {
+    static readonly run = Effect.fn('preflight')(function* ({ document, profile }: { readonly document?: indesign.Document | undefined; readonly profile?: string | undefined } = {}) {
         const { app } = yield* InDesign;
-        const targets = yield* Option.match(document, {
-            onNone: () =>
-                Effect.try({
-                    try: () =>
-                        app.documents
-                            .everyItem()
-                            .getElements()
-                            .filter((each) => !each.preflightOptions.preflightOff),
-                    catch: ObjectModelError.refused('live preflight of open documents'),
-                }),
-            onSome: (specifier) =>
-                InDesign.resolve(specifier).pipe(
-                    Effect.filterOrElse(InDesign.isDocument, () => SearchError.of({ subject: 'open document', query: Option.some(specifier.path), candidates: Array.map(app.documents.everyItem().getElements(), (each) => each.toSpecifier()) })),
-                    Effect.map(Array.of),
-                ),
+        const listed = Effect.try({
+            try: () =>
+                app.documents
+                    .everyItem()
+                    .getElements()
+                    .filter((each) => !each.preflightOptions.preflightOff),
+            catch: ObjectModelError.refused('live preflight of open documents'),
         });
+        const targets = document === undefined ? yield* listed : [document];
         return yield* Effect.forEach(
             targets,
             Effect.fnUntraced(function* (target) {
                 const { preflightOff, preflightWorkingProfile } = target.preflightOptions;
                 const profiles = [...app.preflightProfiles.everyItem().getElements(), ...target.preflightProfiles.everyItem().getElements()];
                 const live = preflightOff ? Option.none() : Option.some(target.activeProcess);
-                const requested = Option.orElse(profile, () => Option.flatMapNullishOr(live, Struct.get('appliedProfile'))).pipe(Option.getOrElse(() => preflightWorkingProfile));
+                const requested =
+                    profile ??
+                    live.pipe(
+                        Option.flatMapNullishOr(Struct.get('appliedProfile')),
+                        Option.getOrElse(() => preflightWorkingProfile),
+                    );
                 const chosen = yield* Predicate.isString(requested) ? SearchError.single(profiles, { subject: 'preflight profile', query: Option.some(requested), names: (each) => [each.name] }) : Effect.succeed(requested);
                 const refused = ObjectModelError.refused(`preflight of ${target.toSpecifier()} under ${chosen.name}`);
-                const finished = Option.isNone(profile) ? Option.flatMap(live, flow(PreflightProcess.aggregated, Result.getSuccess)) : Option.none();
+                const finished = profile === undefined ? Option.flatMap(live, flow(PreflightProcess.aggregated, Result.getSuccess)) : Option.none();
                 const waited = Effect.acquireRelease(Effect.try({ try: () => app.preflightProcesses.add(target, chosen), catch: refused }), (process) => Effect.orDie(Effect.try({ try: () => process.remove(), catch: refused }))).pipe(
                     Effect.tap((process) => Effect.try({ try: () => process.waitForProcess(), catch: refused })),
                     Effect.flatMap(flow(PreflightProcess.aggregated, Result.mapError(refused), Effect.fromResult)),
                     Effect.scoped,
                 );
-                return yield* Effect.all({ targetObject: InDesign.reference(target), appliedProfile: InDesign.reference(chosen), aggregatedResults: Option.match(finished, { onSome: Effect.succeed, onNone: () => waited }) });
+                return yield* Effect.all({ targetObject: new InDesignObject({ object: target }).reference, appliedProfile: new InDesignObject({ object: chosen }).reference, aggregatedResults: Option.match(finished, { onSome: Effect.succeed, onNone: () => waited }) });
             }),
         );
     });

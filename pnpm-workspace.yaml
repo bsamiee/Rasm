@@ -500,6 +500,7 @@ catalogs:
         three: ^0.188.0
         tinybench: ^6.2.6
         tsrs: ^7.1.0
+        types-for-adobe: ^7.2.6
         vite: ^8.4.6
         vitest: ^5.1.2 || ^5.2.0-0
 

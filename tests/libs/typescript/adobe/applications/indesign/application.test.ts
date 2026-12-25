@@ -6,7 +6,8 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { hostValue } from '@rasm/testing-adobe/host-value';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpHost } from '@rasm/uxp/host';
-import { Array, Effect, Option, Path } from 'effect';
+import { Array, Deferred, Effect, Fiber, Option, Path, Stream } from 'effect';
+import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
@@ -45,7 +46,30 @@ FakeInDesign.suite('InDesign', (it) => {
             const pages = [FakeInDesign.domObject('Page', '/document[@id=1]/page[0]', {}), FakeInDesign.domObject('Page', '/document[@id=1]/page[1]', {})];
             const document = FakeInDesign.domObject('Document', '/document[@id=1]', { createTOC: () => undefined, pages: { everyItem: () => ({ toSpecifier: () => '/document[@id=1]/page', getElements: () => pages }) } });
             Object.assign(app, { doScript: (_script: unknown, _language: unknown, [path]: readonly string[]) => (path === document.toSpecifier() ? document : undefined) });
-            assert.deepStrictEqual(yield* InDesign.resolve(yield* Specifier.parse('/document[@id=1]/page')), pages);
+            assert.deepStrictEqual(yield* InDesign.resolveAll(yield* Specifier.parse('/document[@id=1]/page')), pages);
+        }),
+    );
+
+    it.effect(
+        'refuses one object for a path naming two, and lists both',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            Object.assign(app, { doScript: () => [FakeInDesign.domObject('Page', '/document[@id=1]/page[@id=7]', {}), FakeInDesign.domObject('Page', '/document[@id=1]/page[@id=9]', {})] });
+            const failed = yield* Effect.flip(InDesign.resolve(yield* Specifier.parse('/document[@id=1]/page')));
+            assert.deepStrictEqual([failed.reason._tag, failed.candidates], ['Ambiguous', ['/document[@id=1]/page[@id=7]', '/document[@id=1]/page[@id=9]']]);
+        }),
+    );
+
+    it.effect(
+        'selects a tool by its member name, and refuses a name InDesign has no tool for',
+        Effect.fnUntraced(function* () {
+            const [{ app }, { UITools }] = yield* Effect.all([FakeInDesign, InDesign]);
+            const toolBoxTools = { currentTool: UITools.SELECTION_TOOL };
+            Object.assign(app, { toolBoxTools });
+            assert.strictEqual((yield* Effect.flip(InDesign.selectTool('LASSO_TOOL')))._tag, 'SearchError');
+            assert.isTrue(toolBoxTools.currentTool.equals(UITools.SELECTION_TOOL));
+            yield* InDesign.selectTool('HAND_TOOL');
+            assert.isTrue(toolBoxTools.currentTool.equals(UITools.HAND_TOOL));
         }),
     );
 
@@ -80,13 +104,30 @@ FakeInDesign.suite('InDesign', (it) => {
     );
 
     it.effect(
-        'replaces a stale listener of the same name once, and adds one listener per target and event however often it listens',
+        'refuses a body that awaits, and makes none of the edits that follow its wait',
         Effect.fnUntraced(function* () {
-            const host = yield* InDesign;
+            const edit = vi.fn<() => void>();
+            const loaded = yield* Deferred.make<void>();
+            assert.include(yield* Effect.flip(InDesign.commit('Late edit', Effect.andThen(Deferred.await(loaded), Effect.sync(edit)))), { _tag: 'ObjectModelError', subject: 'Late edit' });
+            yield* Deferred.succeed(loaded, undefined);
+            yield* TestClock.withLive(Effect.sleep('5 millis'));
+            assert.isEmpty(edit.mock.calls);
+        }),
+    );
+
+    it.effect(
+        'replaces a stale listener of its own name once, adds one listener per target and event however often it is asked, and hands each stream the events of its own target and types',
+        Effect.fnUntraced(function* () {
             const remove = vi.fn<() => void>();
-            const add = vi.fn<(type: string, listener: unknown, captures: boolean, options: { readonly name: string }) => void>();
-            const document = Option.liftPredicate(FakeInDesign.domObject('Document', '/document[@id=7]', { createTOC: () => undefined, eventListeners: { itemByName: () => ({ isValid: true, remove }), add } }), InDesign.isDocument).pipe(Option.getOrThrow);
-            yield* Effect.forEach(['afterOpen', 'afterOpen', 'afterClose'] as const, (type) => host.attach(document, type, 'proof'), { discard: true });
+            const add = vi.fn<(type: string, listener: (event: unknown) => void, captures: boolean, options: { readonly name: string }) => void>();
+            const document = Option.liftPredicate(FakeInDesign.domObject('Document', '/document[@id=7]', { createTOC: () => undefined, eventListeners: { itemByName: () => ({ isValid: true, remove }), add } }), InDesign.is.Document).pipe(Option.getOrThrow);
+            const takeFirst = (types: Parameters<typeof InDesign.listen>[1]) => InDesign.listen(document, types).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+            const opened = yield* takeFirst(['afterOpen']);
+            const closed = yield* takeFirst(['afterOpen', 'afterClose']);
+            const fire = (at: number, event: string) => add.mock.calls[at]?.[1](event);
+            fire(1, 'closed');
+            fire(0, 'opened');
+            assert.deepStrictEqual<readonly unknown[]>([yield* Fiber.join(opened), yield* Fiber.join(closed)], [['opened'], ['closed']]);
             assert.strictEqual(remove.mock.calls.length, 2);
             assert.deepStrictEqual(
                 Array.map(add.mock.calls, (call) => [call[0], call[3].name]),

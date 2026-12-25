@@ -6,7 +6,7 @@ import { assert, it as test, layer } from '@effect/vitest';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Context, Effect, FileSystem, Layer, Option, Struct } from 'effect';
+import { Context, Effect, FileSystem, Layer, Option, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -136,6 +136,17 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
                 model.classes['Document']?.methods[method]?.map((classes) => new Set(classes)),
                 expected,
             );
+        }),
+    );
+
+    it.effect(
+        'packs a member that classes share once, and unpacks the same model',
+        Effect.fnUntraced(function* () {
+            const { model } = yield* Press;
+            const twice = { ...model, classes: { ...model.classes, Copy: model.classes['Document'] ?? { fields: {}, methods: {} } } };
+            const [once, packed] = yield* Effect.forEach([model, twice], (each) => Schema.encodeEffect(Declaration.ModelJson)(each));
+            assert.isBelow((packed ?? '').length - (once ?? '').length, 200);
+            assert.deepStrictEqual(yield* Schema.decodeEffect(Declaration.ModelJson)(packed ?? ''), twice);
         }),
     );
 

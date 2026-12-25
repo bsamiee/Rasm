@@ -65,6 +65,9 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
     get withoutSelector(): string {
         return formatSteps(Array.isReadonlyArrayNonEmpty(this.steps) ? Array.modifyLastNonEmpty(this.steps, Struct.omit(['selector'])) : this.steps);
     }
+    get isCollection(): boolean {
+        return this.end === undefined && Option.exists(Array.last(this.steps), ({ kind, selector }) => selector === undefined && !kind.startsWith('@'));
+    }
     get isProperty(): boolean {
         return Option.exists(Array.last(this.steps), ({ kind }) => kind.startsWith('@'));
     }
