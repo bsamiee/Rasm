@@ -38,12 +38,22 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
 }
 
 @MemberwiseInit(.public) public struct CornerRadii: Codable, Hashable, Sendable {
-    public enum Tier: Hashable, Sendable {
+    public enum Tier: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case control
         case card
         case panel
         case sheet
         case pill
+
+        fileprivate var path: WritableKeyPath<CornerRadii, CGFloat> {
+            switch self {
+            case .control: \.control
+            case .card: \.card
+            case .panel: \.panel
+            case .sheet: \.sheet
+            case .pill: \.pill
+            }
+        }
     }
 
     public enum Style: Hashable, Sendable {
@@ -82,13 +92,8 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     public var pill: CGFloat = 999
 
     public subscript(tier: Tier) -> CGFloat {
-        switch tier {
-        case .control: control
-        case .card: card
-        case .panel: panel
-        case .sheet: sheet
-        case .pill: pill
-        }
+        get { self[keyPath: tier.path] }
+        set { self[keyPath: tier.path] = newValue }
     }
 }
 
@@ -144,6 +149,8 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         public var xOffset: CGFloat = 0
         public var yOffset: CGFloat = 0
         public var opacity: Double = 0
+
+        fileprivate var isReadable: Bool { radius >= 0 && opacity.isFinite && [radius, xOffset, yOffset].allSatisfy(\.isFinite) }
     }
 
     public var shadows: [Level: [Shadow]] = [
@@ -165,13 +172,15 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         case density
         case itemSpacing
         case contentPadding
-        case cornerRadius
+        case radii
+        case shadows
     }
 
     public var density: Density?
     public var itemSpacing: CGFloat?
     public var contentPadding: CGFloat?
-    public var cornerRadius: CGFloat?
+    public var radii: [CornerRadii.Tier: CGFloat] = [:]
+    public var shadows: [Elevation.Level: [Elevation.Shadow]] = [:]
 
     public init(from decoder: any Decoder) throws(any Error) {
         try decoder.rejectUnknownKeys(CodingKeys.self)
@@ -182,7 +191,15 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
             case let value: value
             }
         }
-        try self.init(density: fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: length(.itemSpacing), contentPadding: length(.contentPadding), cornerRadius: length(.cornerRadius))
+        let radii = try fields.decodeIfPresent([CornerRadii.Tier: CGFloat].self, forKey: .radii) ?? [:]
+        let shadows = try fields.decodeIfPresent([Elevation.Level: [Elevation.Shadow]].self, forKey: .shadows) ?? [:]
+        let hasReadableShadows = shadows.values.joined().allSatisfy(\.isReadable)
+        switch (radii.values.allSatisfy { radius in radius >= 0 }, hasReadableShadows) {
+        case (false, _): throw DecodingError.dataCorruptedError(forKey: .radii, in: fields, debugDescription: "Negative length")
+        case (true, false): throw DecodingError.dataCorruptedError(forKey: .shadows, in: fields, debugDescription: "Negative length")
+        case (true, true):
+            try self.init(density: fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: length(.itemSpacing), contentPadding: length(.contentPadding), radii: radii, shadows: shadows)
+        }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -191,13 +208,16 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         try fields.encodeIfPresent(density, forKey: .density)
         try fields.encodeIfPresent(readable(itemSpacing), forKey: .itemSpacing)
         try fields.encodeIfPresent(readable(contentPadding), forKey: .contentPadding)
-        try fields.encodeIfPresent(readable(cornerRadius), forKey: .cornerRadius)
+        let radii = radii.compactMapValues(readable)
+        let shadows = shadows.mapValues { shadows in shadows.filter(\.isReadable) }
+        try fields.encodeIfPresent(radii.isEmpty ? nil : radii, forKey: .radii)
+        try fields.encodeIfPresent(shadows.isEmpty ? nil : shadows, forKey: .shadows)
     }
 
     public func merging(over inherited: Self?) -> Self {
         Self(
             density: density ?? inherited?.density, itemSpacing: itemSpacing ?? inherited?.itemSpacing, contentPadding: contentPadding ?? inherited?.contentPadding,
-            cornerRadius: cornerRadius ?? inherited?.cornerRadius)
+            radii: (inherited?.radii ?? [:]).merging(radii) { _, own in own }, shadows: (inherited?.shadows ?? [:]).merging(shadows) { _, own in own })
     }
 }
 

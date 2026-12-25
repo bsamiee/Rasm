@@ -172,6 +172,10 @@ public struct ThemeEditor<Preview: View>: View {
             ForEach(Self.metricFields, id: \.1) { title, field, resolved in
                 number(title, selection: metrics[dynamicMember: field], inherited: Double(theme[keyPath: resolved]), number: { Double($0) }, value: { $0 < 0 ? nil : CGFloat($0) })
             }
+            ForEach(CornerRadii.Tier.allCases, id: \.self) { tier in
+                let radius = Binding(get: { metrics.wrappedValue.radii[tier] }, set: { metrics.wrappedValue.radii[tier] = $0 })
+                number(tier.title, selection: radius, inherited: Double(theme.radii[tier]), number: { Double($0) }, value: { $0 < 0 ? nil : CGFloat($0) })
+            }
         } header: {
             Text("Layout", bundle: .module)
         }
@@ -195,8 +199,7 @@ public struct ThemeEditor<Preview: View>: View {
     private static var metricFields: [(LocalizedStringResource, WritableKeyPath<MetricsOverride, CGFloat?>, KeyPath<Theme, CGFloat>)] {
         [
             (LocalizedStringResource("Item Spacing", bundle: .module), \.itemSpacing, \.spacing.item),
-            (LocalizedStringResource("Content Padding", bundle: .module), \.contentPadding, \.spacing.contentPadding),
-            (LocalizedStringResource("Corner Radius", bundle: .module), \.cornerRadius, \.radii.panel)
+            (LocalizedStringResource("Content Padding", bundle: .module), \.contentPadding, \.spacing.contentPadding)
         ]
     }
 
@@ -301,6 +304,20 @@ extension Density {
             case .compact: "Compact"
             case .regular: "Regular"
             case .comfortable: "Comfortable"
+            }
+        return LocalizedStringResource(title, bundle: .module)
+    }
+}
+
+extension CornerRadii.Tier {
+    fileprivate var title: LocalizedStringResource {
+        let title: String.LocalizationValue =
+            switch self {
+            case .control: "Control Corners"
+            case .card: "Card Corners"
+            case .panel: "Panel Corners"
+            case .sheet: "Sheet Corners"
+            case .pill: "Pill Corners"
             }
         return LocalizedStringResource(title, bundle: .module)
     }

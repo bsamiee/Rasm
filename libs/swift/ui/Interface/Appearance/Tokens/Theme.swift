@@ -47,8 +47,8 @@ public import SwiftUI
         (spacing, radii) = metrics.density?.metrics ?? (spacing, radii)
         spacing.item = metrics.itemSpacing ?? spacing.item
         spacing.contentPadding = metrics.contentPadding ?? spacing.contentPadding
-        radii = metrics.cornerRadius.map { radius in CornerRadii(control: radius, card: radius, panel: radius, sheet: radii.sheet, pill: radii.pill) } ?? radii
-        surface.isConcentric = surface.isConcentric && metrics.cornerRadius == nil
+        radii = metrics.radii.reduce(into: radii) { radii, stated in radii[stated.key] = stated.value }
+        elevation.shadows.merge(metrics.shadows) { _, own in own }
     }
 
     public func surfaceShape(_ tier: CornerRadii.Tier) -> ConcentricRectangle { ConcentricRectangle(corners: cornerStyle(for: tier).edgeCornerStyle, isUniform: true) }

@@ -40,7 +40,7 @@ struct TokensTests {
         expectNoDifference(typography.font(for: .body), customBody)
     }
 
-    @Test(arguments: [#"{"itemSpacing":-4}"#, #"{"density":"compact","bogus":12}"#, #"{"density":"tight"}"#]) func storedMetricsRefuseWhatNoThemeCanUse(json: String) {
+    @Test(arguments: [#"{"itemSpacing":-4}"#, #"{"radii":{"card":-1}}"#, #"{"density":"compact","bogus":12}"#, #"{"density":"tight"}"#]) func storedMetricsRefuseWhatNoThemeCanUse(json: String) {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: Data(json.utf8)) }
     }
 
@@ -54,12 +54,12 @@ struct TokensTests {
         expectNoDifference(Set(revisions).count, 1)
     }
 
-    @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengths() {
+    @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengthsAndShadows() {
         var theme = Theme(spacing: .comfortable, radii: .comfortable)
-        theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, cornerRadius: 3))
+        theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, radii: [.control: 3], shadows: [.modal: []]))
         expectNoDifference(theme.spacing, SpacingScale(sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 7, section: 12, contentPadding: 8))
-        expectNoDifference(theme.radii, CornerRadii(control: 3, card: 3, panel: 3, sheet: 14))
-        #expect(!theme.surface.isConcentric)
+        expectNoDifference(theme.radii, CornerRadii(control: 3, card: 8, panel: 10, sheet: 14))
+        expectNoDifference(theme.elevation.shadows, Elevation().shadows.merging([.modal: []]) { _, own in own })
     }
 
     @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
