@@ -63,7 +63,7 @@ const OverlayPopover = <Msg, R = never>(h: Html.H<Msg>, options: SharedOptions<M
                                                 title === undefined ? undefined : popover.title(heading).children(title),
                                                 description === undefined ? undefined : popover.description(h.p).children(description),
                                                 triggers.length > 1 ? popover.viewport(h.div).children(content) : content,
-                                                blocked === undefined && !confirmsEscape ? undefined : popover.cue(h.output),
+                                                blocked === undefined && !confirmsEscape ? undefined : popover.status(h.output),
                                             ),
                                     ),
                             ),
