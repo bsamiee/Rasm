@@ -32,7 +32,7 @@ const items = [
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ClipboardCases = Case.make(SheetRows, { editable: { props: { items, accepts: ['text/plain'], cuts: true } }, readOnly: { props: { items } } } as const);
+const ClipboardCases = Case.make(SheetRows, { editable: { props: { items, accept: ['text/plain'], allowCut: true } }, readOnly: { props: { items } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
