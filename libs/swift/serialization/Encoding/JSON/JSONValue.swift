@@ -50,3 +50,31 @@ public enum JSONValue: Codable, Hashable, Sendable {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [MERGE_PATCH]
+
+extension JSONValue {
+    public func applying(_ patch: Self) -> Self {
+        switch (self, patch) {
+        case (.object(let fields), .object(let edits)):
+            .object(
+                edits.reduce(into: fields) { merged, edit in
+                    let value = (merged[edit.key] ?? .null).applying(edit.value)
+                    merged[edit.key] = value == .null ? nil : value
+                })
+        case (_, .object): Self.object([:]).applying(patch)
+        default: patch
+        }
+    }
+
+    public func patch(to target: Self) -> Self? {
+        switch (self, target) {
+        case _ where self == target: nil
+        case (.object(let fields), .object(let edited)):
+            .object(Dictionary(uniqueKeysWithValues: Set(fields.keys).union(edited.keys).compactMap { key in (fields[key] ?? .null).patch(to: edited[key] ?? .null).map { change in (key, change) } }))
+        default: target
+        }
+    }
+}
