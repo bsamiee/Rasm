@@ -8,14 +8,15 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
-import { Context, DateTime, Effect, FileSystem, Layer, Record, Schedule, String, Struct } from 'effect';
+import { Context, DateTime, Effect, FileSystem, Layer, Queue, Record, Schedule, Schema, String, Struct } from 'effect';
 import { HttpClient, type HttpClientResponse } from 'effect/http';
-import { createBuilder, createServer } from 'vite';
+import { createBuilder, createServer, type Plugin } from 'vite';
 import { vi } from 'vitest';
 import { hosting } from '#/drawing/hosting';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeAddress = Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }));
 const read = Effect.flatMap(({ text }: HttpClientResponse.HttpClientResponse) => text);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -28,7 +29,9 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
         Effect.gen(function* () {
             vi.stubEnv('NODE_ENV', 'production');
             const outDir = yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
-            const builder = yield* Effect.promise(() => createBuilder({ root, configFile: false, logLevel: 'warn', build: { outDir, emptyOutDir: true }, plugins: [hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27' } })] }));
+            const builder = yield* Effect.promise(() =>
+                createBuilder({ root, configFile: false, logLevel: 'warn', build: { outDir, emptyOutDir: true }, plugins: [hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } })] }),
+            );
             yield* Effect.promise(() => builder.buildApp());
             return join(outDir, App.bundle.environment, `${App.bundle.entry}.js`);
         }),
@@ -81,7 +84,7 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         Effect.fnUntraced(function* (host) {
             const state = yield* folder;
             const first = yield* start(host, state).pipe(
-                Effect.tap((client) => Effect.andThen(client.post('/notes'), read(client.get('/notes')).pipe(Effect.repeat({ until: String.isNonEmpty, schedule: Schedule.spaced('20 millis') }), Effect.timeout('5 seconds')))),
+                Effect.tap((client) => Effect.andThen(client.post('/notes'), read(client.get('/notes')).pipe(Effect.repeat({ until: String.isNonEmpty, schedule: Schedule.spaced('20 millis') })))),
                 Effect.flatMap((client) => read(client.post('/exports'))),
                 Effect.scoped,
             );
@@ -104,6 +107,14 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
     );
 
     methods.effect(
+        'names the shared secret that has no value on workerd, in place of calling it missing',
+        Effect.fnUntraced(function* () {
+            const client = yield* Effect.flatMap(folder, (state) => start('workerd', state));
+            assert.include(yield* read(client.get('/token')), 'Failed to read Secrets Store binding TOKEN');
+        }),
+    );
+
+    methods.effect(
         'stops on Node only once work a response left behind is done',
         Effect.fnUntraced(function* () {
             const state = yield* folder;
@@ -121,7 +132,16 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
         'answers a secured page and its sign-in form, before and after an edit of a server file',
         Effect.fnUntraced(function* () {
             const state = yield* folder;
-            const server = yield* Effect.acquireRelease(
+            const listening = yield* Queue.unbounded<unknown>();
+            const reportAddress: Plugin = {
+                name: 'report-address',
+                configureServer: ({ httpServer }) => {
+                    httpServer?.once('listening', () => {
+                        Queue.offerUnsafe(listening, httpServer.address());
+                    });
+                },
+            };
+            yield* Effect.acquireRelease(
                 Effect.promise(() =>
                     createServer({
                         root,
@@ -129,25 +149,21 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
                         logLevel: 'warn',
                         cacheDir: join(state, 'cache'),
                         server: { host: '127.0.0.1', port: 0 },
-                        plugins: [hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', vite: { persistState: { path: join(state, 'storage') }, inspectorPort: false, remoteBindings: false } } })],
+                        plugins: [reportAddress, hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', vite: { persistState: { path: join(state, 'storage') }, inspectorPort: false, remoteBindings: false } } })],
                     }).then((created) => created.listen()),
                 ),
                 (held) => Effect.promise(() => held.close()),
             );
-            const answers = Effect.forEach(['', 'signin'], (path) =>
-                Effect.suspend(() => HttpClient.get(`${server.resolvedUrls?.local[0]}${path}`)).pipe(
-                    Effect.retry({ schedule: Schedule.spaced('100 millis'), times: 50 }),
-                    Effect.flatMap(({ status, text }) => Effect.map(text, (html) => [status, /<h1>Drawings<\/h1>|<form method="post">/v.exec(html)?.[0]])),
-                ),
+            const answers = Queue.take(listening).pipe(
+                Effect.flatMap(decodeAddress),
+                Effect.flatMap(({ port }) => Effect.forEach(['', 'signin'], (path) => Effect.flatMap(HttpClient.get(`http://127.0.0.1:${port}/${path}`), ({ status, text }) => Effect.map(text, (html) => [status, /<h1>Drawings<\/h1>|<form method="post">/v.exec(html)?.[0]])))),
             );
             const expected = [
                 [200, '<h1>Drawings</h1>'],
                 [200, '<form method="post">'],
             ];
             assert.deepStrictEqual(yield* answers, expected);
-            const { resolvedUrls } = server;
             yield* FileSystem.FileSystem.use((files) => Effect.flatMap(DateTime.now, (now) => files.utimes(join(root, 'server/main.ts'), DateTime.toDateUtc(now), DateTime.toDateUtc(now))));
-            yield* Effect.sync(() => server.resolvedUrls).pipe(Effect.repeat({ until: (urls) => urls !== null && urls !== resolvedUrls, schedule: Schedule.spaced('50 millis') }), Effect.timeout('20 seconds'));
             assert.deepStrictEqual(yield* answers, expected);
         }),
     );

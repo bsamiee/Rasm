@@ -6,7 +6,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { htmlRoutes } from '@rasm/web-hosting/html/routes';
-import { Array, Deferred, Duration, Effect, Layer, Option, pipe, Record, Schema, String, UndefinedOr } from 'effect';
+import { Array, Deferred, Duration, Effect, Layer, Number, Option, pipe, Record, Ref, Schema, String, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, HttpRouter, HttpServerResponse } from 'effect/http';
 import { AsyncResult } from 'effect/reactivity';
@@ -127,6 +127,17 @@ it.effect(
         const shown = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
         assert.deepStrictEqual((yield* Effect.flip(cached.template('/plans/'))).reason, { _tag: 'Unavailable', status: 503 });
         assert.deepStrictEqual(yield* Effect.all([shown(cached), shown(cached), shown(uncached)]), ['first revision', 'first revision', 'second revision']);
+    }),
+);
+
+it.effect(
+    'reads each template once, however many a site has',
+    Effect.fnUntraced(function* () {
+        const reads = yield* Ref.make(0);
+        const { template } = yield* HtmlRenderer.make(() => Effect.as(Ref.update(reads, Number.increment), SHELL));
+        const paths = Array.makeBy(100, (sheet) => `/sheets/${sheet}/`);
+        yield* Effect.forEach([...paths, ...paths], (path) => template(path));
+        assert.strictEqual(yield* Ref.get(reads), paths.length);
     }),
 );
 

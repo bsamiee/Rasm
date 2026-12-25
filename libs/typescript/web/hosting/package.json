@@ -27,6 +27,7 @@
         "./deploy/create-r2-bucket-rules.node": "./deploy/create-r2-bucket-rules.node.ts",
         "./deploy/create-r2-credentials.node": "./deploy/create-r2-credentials.node.ts",
         "./deploy/docker.node": "./deploy/docker.node.ts",
+        "./drain-queue": "./drain-queue.ts",
         "./errors": "./errors.ts",
         "./host": "./host.ts",
         "./html/hydrate": "./html/hydrate.ts",

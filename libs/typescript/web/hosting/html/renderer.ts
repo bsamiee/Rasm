@@ -17,7 +17,7 @@ interface PageOptions {
 
 class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/html/renderer/HtmlRenderer', {
     make: Effect.fnUntraced(function* (read: (template: string) => Effect.Effect<string, HostingError>, { cache = true, cacheControl, ...page }: PageOptions & { readonly cache?: boolean | undefined; readonly cacheControl?: CacheControl | undefined } = {}) {
-        const cached = yield* Cache.makeWith(read, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+        const cached = yield* Cache.makeWith(read, { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         const document = Record.getSomes({ 'Cache-Control': Option.map(Option.fromUndefinedOr(cacheControl), ({ header }) => header) });
         return {
             document,

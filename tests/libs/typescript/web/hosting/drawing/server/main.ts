@@ -4,7 +4,7 @@ import { WebHost } from '@rasm/web-hosting/host';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { htmlRoutes } from '@rasm/web-hosting/html/routes';
 import { serveApp } from '@rasm/web-hosting/serve';
-import { Effect, Layer, Schema } from 'effect';
+import { Config, Effect, Layer, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
@@ -42,6 +42,7 @@ export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
         Layer.effectDiscard(archive(Effect.void)),
         HttpRouter.add('GET', '/', HtmlRenderer.render(DrawingsPage, {}, { responses })),
         HttpRouter.add('GET', '/session', Effect.map(Identity.session, HttpServerResponse.text)),
+        HttpRouter.add('GET', '/token', Config.NonEmptyString('TOKEN').pipe(Effect.match({ onSuccess: () => 'set', onFailure: ({ message }) => message }), Effect.map(HttpServerResponse.text))),
         htmlRoutes(SheetPage, { routes: SheetRoute, responses }),
         HttpRouter.addAll(
             Effect.gen(function* () {
