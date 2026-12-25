@@ -168,6 +168,14 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
+        "identifier": "DisksTests",
+        "name": "DisksTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "FilesTests",
         "name": "FilesTests"
       }

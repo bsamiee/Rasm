@@ -278,6 +278,10 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "Clocks", "MemberwiseInit"]),
     (
+        library("Disks", "libs/swift/system/Disks", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "CasePaths", "IdentifiedCollections", "MemberwiseInit"]),
+        ["Concurrency", "Files", "Processes"]
+    ),
+    (
         library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]),
         ["Concurrency", "Encoding", "CasePathsCore", "Clocks"]
     ),

@@ -28,7 +28,7 @@ public import System
         case user(uid_t = geteuid())
         case children(of: ProcessInstance)
         case group(of: ProcessInstance)
-        case opening(FilePath, isVolume: Bool = false)
+        case opening(FilePath, isVolume: Bool = false, countingWatchers: Bool = true)
     }
 
     fileprivate struct Record {
@@ -204,10 +204,11 @@ extension ProcessInstance {
                     let group = try information(of: member.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid
                     return try listed { () throws(Errno) in try pids(PROC_PGRP_ONLY, of: group) }
                 }
-            case .opening(let path, let isVolume):
+            case .opening(let path, let isVolume, let countsWatchers):
                 try listed { () throws(Errno) in
-                    try unsafe listKernel(of: pid_t.self) { buffer, size in
-                        unsafe path.withPlatformString { path in unsafe proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, isVolume ? UInt32(PROC_LISTPIDSPATH_PATH_IS_VOLUME) : 0, buffer, size) }
+                    let options = (isVolume ? PROC_LISTPIDSPATH_PATH_IS_VOLUME : 0) | (countsWatchers ? 0 : PROC_LISTPIDSPATH_EXCLUDE_EVTONLY)
+                    return try unsafe listKernel(of: pid_t.self) { buffer, size in
+                        unsafe path.withPlatformString { path in unsafe proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, UInt32(options), buffer, size) }
                     }
                 }
             }
