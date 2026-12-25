@@ -254,7 +254,7 @@ extension ProcessInstance {
     public static func name(of pid: pid_t) -> String? {
         do throws(Errno) { return try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) }.lastComponent?.string } catch {
             return switch Result(catching: { () throws(Errno) in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self) }) {
-            case .success(let process): withUnsafeBytes(of: process.pbsi_comm) { name in String(decoding: unsafe name.prefix { byte in byte != 0 }, as: UTF8.self) }
+            case .success(let process): withUnsafeBytes(of: process.pbsi_comm) { name in unsafe String(decoding: name.prefix { byte in byte != 0 }, as: UTF8.self) }
             case .failure: nil
             }
         }
@@ -482,7 +482,7 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _
 
 func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] { try unsafe listKernel(of: proc_fdinfo.self) { buffer, size in unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
 
-func listKernel<Element: BitwiseCopyable>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
+func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
     let (listed, written) = try withUnsafeTemporaryAllocation(of: Element.self, capacity: capacity) { buffer throws(Errno) -> ([Element], Int) in
         let bytes = UnsafeMutableRawBufferPointer(buffer)
