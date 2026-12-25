@@ -33,10 +33,11 @@ public enum ResourceAccess: Sendable {
 public struct PassResourceUsage: Sendable {
     public let resource: any MTLAllocation
     public let access: ResourceAccess
-    private let subresources: StorageIdentity.Subresources?
-    private let bytes: Range<Int>?
+    let storageRegions: [StorageIdentity.Region]
+}
 
-    public init(resource: any MTLAllocation, access: ResourceAccess) { self.init(resource: resource, access: access, subresources: nil, bytes: nil) }
+extension PassResourceUsage {
+    public init(resource: any MTLAllocation, access: ResourceAccess) { self.init(resource: resource, access: access, storageRegions: StorageIdentity.regions(of: resource)) }
 
     public init(buffer: any MTLBuffer, offset: Int, length: Int, access: ResourceAccess, alignment: Int = 1) throws(RenderingError) {
         switch (offset, length, alignment) {
@@ -46,7 +47,7 @@ public struct PassResourceUsage: Sendable {
         }
     }
 
-    init(buffer: any MTLBuffer, bytes: Range<Int>, access: ResourceAccess) { self.init(resource: buffer, access: access, subresources: nil, bytes: bytes) }
+    init(buffer: any MTLBuffer, bytes: Range<Int>, access: ResourceAccess) { self.init(resource: buffer, access: access, storageRegions: StorageIdentity.regions(of: buffer, bytes: bytes)) }
 
     init(attachment texture: any MTLTexture, access: ResourceAccess, level: Int, slice: Int, depthPlane: Int, layers: Int) throws(RenderingError) {
         var region = StorageIdentity.Subresources(texture)
@@ -64,25 +65,15 @@ public struct PassResourceUsage: Sendable {
             let baseSlice = region.slices.lowerBound + slice
             region.slices = baseSlice..<(baseSlice + layers)
         }
-        self.init(resource: texture, access: access, subresources: region, bytes: nil)
+        self.init(resource: texture, access: access, storageRegions: StorageIdentity.regions(of: texture, subresources: region))
     }
 
-    private init(resource: any MTLAllocation, access: ResourceAccess, subresources: StorageIdentity.Subresources?, bytes: Range<Int>?) {
-        self.resource = resource
-        self.access = access
-        self.subresources = subresources
-        self.bytes = bytes
-    }
-
-    var storageRegions: [(StorageIdentity, StorageIdentity.Region)] { StorageIdentity.regions(of: resource, subresources: subresources, bytes: bytes) }
-
-    func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), subresources: subresources, bytes: bytes) }
+    func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), storageRegions: storageRegions) }
 
     package static func validateTextureBindings(_ usages: [Self]) throws(RenderingError) {
-        let regions = usages.map(\.storageRegions)
         let conflicts = usages.indices.contains { index in
             usages[index].resource is any MTLTexture && !usages[index].access.writeStages.isEmpty
-                && regions.indices.contains { other in other != index && StorageIdentity.overlaps(regions[index], regions[other]) }
+                && usages.indices.contains { other in other != index && StorageIdentity.overlaps(usages[index].storageRegions, usages[other].storageRegions) }
         }
         try RenderingError.require(!conflicts, .disjointStorage)
     }

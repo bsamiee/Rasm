@@ -179,7 +179,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Rendering", "libs/swift/graphics/Rendering",
             [
                 "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
-                "MemberwiseInit", "OrderedCollections", "Tagged"
+                "HashTreeCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
         Suite(["Concurrency", "ImagingLayout", "VectorLayout", "PropertyBased", "Tagged"], metal: ["Concurrency", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "AsyncAlgorithms", "Tagged"])
     ),

@@ -14,13 +14,13 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     public let encoder: any MTL4RenderCommandEncoder
     var residency: RecordingResidency
     private let queue: BarrierTracker
-    private let attachments: [(StorageIdentity, StorageIdentity.Region)]
+    private let attachments: [StorageIdentity.Region]
     private var commands = BarrierTracker()
     private(set) var accesses: BarrierTracker.Accesses
 
     init(
         encoder: any MTL4RenderCommandEncoder, residency: consuming RecordingResidency, queue: BarrierTracker, accesses: BarrierTracker.Accesses,
-        attachments: [(StorageIdentity, StorageIdentity.Region)]
+        attachments: [StorageIdentity.Region]
     ) {
         self.encoder = encoder
         self.residency = residency
@@ -51,9 +51,7 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     package mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) {
         switch usages.first(where: { StorageIdentity.overlaps($0.storageRegions, attachments) }) {
         case .some: throw .unmet(.disjointStorage)
-        case nil:
-            let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
-            commands.record(access, source: .encoder)
+        case nil: try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
         }
     }
 
@@ -178,9 +176,8 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     private mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
-        let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
+        try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
         command(&self)
-        commands.record(access, source: .encoder)
     }
 
     public mutating func copy(from sourceBuffer: any MTLBuffer, sourceOffset: Int, to destinationBuffer: any MTLBuffer, destinationOffset: Int, size: Int) {
