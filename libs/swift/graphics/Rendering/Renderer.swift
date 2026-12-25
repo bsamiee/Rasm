@@ -316,6 +316,10 @@ public final class Renderer: Sendable {
         }
     }
 
+    private func pipelineLibrary(for source: Pass.Library?, bundle: ShaderBundle?) throws(RenderingError) -> PipelineLibrary {
+        try Self.pipelineLibrary(source, device: device, bundle: bundle, load: pipelineLibrary(bundle:))
+    }
+
     private static func pipelineLibrary(
         _ source: Pass.Library?, device: any MTLDevice, bundle: ShaderBundle?, fallback: PipelineLibrary? = nil, load: (ShaderBundle?) throws(RenderingError) -> PipelineLibrary
     ) throws(RenderingError) -> PipelineLibrary {
@@ -400,10 +404,14 @@ public final class Renderer: Sendable {
         _ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle? = nil, drawable: any CAMetalDrawable, label: String? = nil, validate: () throws(RenderingError) -> Void
     ) throws(RenderingError) -> FrameAttempt {
         try RenderingError.require(ring.device === device, .sameDevice)
-        let attempts = try placed(passes).map { pass in Result { () throws(RenderingError) in try Self.prepare(pass.operation, device: device, history: ring.history, library: nil, bundle: bundle) } }
+        func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary { try pipelineLibrary(for: source, bundle: bundle) }
+        let attempts = try placed(passes).map { pass in Result { () throws(RenderingError) in try Self.prepare(pass.operation, device: device, history: ring.history, load: load) } }
         let ready = try attempts.map { attempt throws(RenderingError) in try attempt.get() }
         let ordered = ready.compactMap(\.self)
-        return try ordered.count == ready.count && pacer.sendsAtOnce(ordered.map(\.work)) ? submit(ordered, on: ring, drawable: drawable, label: label, validate: validate) : .mustWait
+        return switch ordered.count == ready.count && pacer.sendsAtOnce(ordered.map(\.work)) {
+        case true: try submit(ordered, on: ring, drawable: drawable, label: label, validate: validate)
+        case false: .mustWait
+        }
     }
 
     private func submit(_ passes: [PreparedPass], on ring: FrameRing, drawable: any CAMetalDrawable, label: String?, validate: () throws(RenderingError) -> Void) throws(RenderingError) -> FrameAttempt
@@ -473,7 +481,7 @@ public final class Renderer: Sendable {
     public func prepare(_ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil) async throws(RenderingError) { _ = try await prepared(passes, on: ring ?? offscreen, bundle: bundle) }
 
     private func prepared(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?) async throws(RenderingError) -> [PreparedPass] {
-        func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary { try Self.pipelineLibrary(source, device: device, bundle: bundle, load: pipelineLibrary(bundle:)) }
+        func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary { try pipelineLibrary(for: source, bundle: bundle) }
         let ready = try await PipelineWaits.retrying { [device] compiling async throws(RenderingError) in
             try RenderingError.checkCancellation()
             let attempts = try compiling.collecting { () throws(RenderingError) in
@@ -546,7 +554,7 @@ public final class Renderer: Sendable {
     private func prepareAwaited(_ operation: Pass.Operation, ring: FrameRing, bundle: ShaderBundle?) async throws(RenderingError) -> PreparedPass {
         switch operation {
         case .model(let name, let arguments, let dimensions, let source):
-            let library = try Self.pipelineLibrary(source, device: device, bundle: bundle, load: pipelineLibrary(bundle:))
+            let library = try pipelineLibrary(for: source, bundle: bundle)
             let bindings: [any MTLBinding] =
                 switch library.library.reflection(functionName: name) {
                 case let reflection?: reflection.bindings
