@@ -98,10 +98,18 @@ struct SelectionTests {
 
     @Test(
         arguments: [
-            (InteractionState<String>(isEnabled: false, pointer: .pressed, execution: .running(progress: 0.5)), .disabled),
-            (.init(pointer: .pressed, focus: .keyboard, execution: .running(progress: 0.25)), .loading), (.init(pointer: .hovered, execution: .failed("timeout")), .failed),
-            (.init(pointer: .dragging, focus: .keyboard, selection: .selected), .dragging), (.init(pointer: .hovered, focus: .keyboard, selection: .selected, execution: .succeeded), .hovered),
-            (.init(focus: .accessibility, selection: .selected), .focused), (.init(focus: .pointer, selection: .selected), .selected), (.init(focus: .pointer, selection: .mixed), .idle)
-        ] as [(InteractionState<String>, VisualPhase)]) func theStateAPersonHasToKnowFirstIsDrawn(state: InteractionState<String>, phase: VisualPhase)
-    { expectNoDifference(state.visualPhase, phase) }
+            (InteractionState<String>(isEnabled: false, pointer: .pressed, execution: .running(progress: 0.5)), "disabled"),
+            (.init(pointer: .pressed, focus: .keyboard, execution: .running(progress: 0.25)), "running"), (.init(pointer: .hovered, execution: .failed("timeout")), "failed"),
+            (.init(pointer: .pressed, selection: .selected), "pressed"), (.init(pointer: .hovered, focus: .keyboard, selection: .selected), "selected and hovered"),
+            (.init(focus: .accessibility), "focused"), (.init(focus: .pointer, selection: .selected), "selected"), (.init(focus: .pointer), "rest")
+        ] as [(InteractionState<String>, String)]) func theLastLookWhoseStatesAllHoldIsDrawn(state: InteractionState<String>, look: String)
+    {
+        let looks = StateValue(
+            "rest",
+            [
+                .focused: "focused", .hovered: "hovered", .selected: "selected", [.selected, .hovered]: "selected and hovered", .pressed: "pressed", .failed: "failed", .running: "running",
+                .disabled: "disabled"
+            ])
+        #expect(looks[state.controlState] == look)
+    }
 }

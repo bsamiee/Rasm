@@ -26,18 +26,6 @@ public enum ValidationStatus: Hashable, CaseIterable, Sendable {
     case invalid
 }
 
-@CasePathable public enum VisualPhase: Hashable, CaseIterable, Sendable {
-    case disabled
-    case loading
-    case failed
-    case dragging
-    case pressed
-    case hovered
-    case focused
-    case selected
-    case idle
-}
-
 @MemberwiseInit(.public) public struct InteractionState<Failure: Sendable>: Sendable {
     public var isEnabled: Bool = true
     public var appearsActive: Bool = true
@@ -47,18 +35,28 @@ public enum ValidationStatus: Hashable, CaseIterable, Sendable {
     public var execution: ExecutionState<Failure> = .idle
     public var validation: ValidationStatus = .valid
 
-    public var visualPhase: VisualPhase {
-        switch (isEnabled, pointer, execution, focus, selection) {
-        case (false, _, _, _, _): .disabled
-        case (true, _, .running, _, _): .loading
-        case (true, _, .failed, _, _): .failed
-        case (true, .dragging, _, _, _): .dragging
-        case (true, .pressed, _, _, _): .pressed
-        case (true, .hovered, _, _, _): .hovered
-        case (true, .idle, _, .keyboard, _), (true, .idle, _, .accessibility, _): .focused
-        case (true, .idle, _, _, .selected): .selected
-        case (true, .idle, _, _, _): .idle
-        }
+    public var controlState: ControlState {
+        let pointer: ControlState =
+            switch self.pointer {
+            case .idle: []
+            case .hovered: .hovered
+            case .pressed: [.hovered, .pressed]
+            case .dragging: [.hovered, .pressed, .dragged]
+            }
+        let selection: ControlState =
+            switch self.selection {
+            case .unselected: []
+            case .mixed: .mixed
+            case .selected: .selected
+            }
+        let execution: ControlState =
+            switch self.execution {
+            case .idle, .succeeded: []
+            case .running: .running
+            case .failed: .failed
+            }
+        let focus: ControlState = self.focus == .keyboard || self.focus == .accessibility ? .focused : []
+        return [pointer, focus, selection, execution, isEnabled ? [] : .disabled]
     }
 }
 
