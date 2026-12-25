@@ -668,7 +668,6 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
     let motion: Motion
     let metrics: WorkbenchMetrics
     let initialSize: CGSize
-    let animated: Bool
     let sizes: [Pane: PanelSize]
     let top: [NSViewController]
     let bottom: [NSViewController]
@@ -692,7 +691,7 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         controller.onFocusChanged = onFocusChanged
         controller.updateActivity(renderActivity)
         controller.contentBuilder = { pane in ScopedHostedContent(content: content(pane), environment: environment) }
-        controller.applyTree(tree, motionPolicy: motionPolicy, animated: animated)
+        controller.applyTree(tree, motionPolicy: motionPolicy, animated: context.transaction.animation != nil && !context.transaction.disablesAnimations)
         controller.configure(sizes: sizes, top: top, bottom: bottom, motion: motion, metrics: metrics)
         controller.refreshVisibleHosts()
         (activePane == controller.requestedFocus ? nil : controller)?.requestFocus(activePane)
