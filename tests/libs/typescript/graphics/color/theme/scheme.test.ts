@@ -94,7 +94,7 @@ describe(ColorScheme, () => {
             ],
         );
         assert.isAtLeast(muted.contrast(canvas), 7);
-        assert.isAtLeast(Math.abs(muted.contrast(canvas, 'APCA')), 75);
+        assert.isAtLeast(Math.abs(muted.contrast(canvas, { algorithm: 'APCA' })), 75);
     });
 
     it('lightens a middle gray canvas until text reads on it', () => {

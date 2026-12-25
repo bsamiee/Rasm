@@ -9,7 +9,7 @@ const theme = Theme.make({
     radius: 0,
     motion: MotionScheme.scaled({ visualDuration: '75 millis', ratio: 1.5, bounce: 0.2 }),
     containers: { measure: 66, columns: 3 },
-    material: { backdrops: [Color.of(Color.gamuts.sRGB.space, [0, 0, 0]), Color.of(Color.gamuts.sRGB.space, [1, 1, 1])] },
+    material: { backdrops: [Color.black, Color.white] },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

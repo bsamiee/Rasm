@@ -36,7 +36,7 @@ describe(Color, () => {
     it.each(['not-a-color', '', 'oklch(65% 0.15)'])('refuses CSS text %j without reporting it as a fault', (input) => {
         const error = Color.parse(input).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([error.reason._tag, error.subject, error[ErrorReporter.severity], error[ErrorReporter.ignore]], ['Parse', input, 'Info', true]);
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Color.FromInput)(input)));
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Color.Input)(input)));
     });
 
     it.each([
@@ -88,7 +88,7 @@ describe(Color, () => {
         { algorithm: 'Lstar', name: 'black on white', text: Color.black, background: Color.white, expected: 100 },
         { algorithm: 'DeltaPhi', name: 'black on white', text: Color.black, background: Color.white, expected: 100 * Math.SQRT2 - 40 },
     ] as const)('measures $algorithm contrast of $name as $expected', ({ algorithm, text, background, expected }) => {
-        assert.closeTo(text.contrast(background, algorithm), expected, 1e-3);
+        assert.closeTo(text.contrast(background, { algorithm }), expected, 1e-3);
     });
 
     it('moves a color to the lightness where it first meets a contrast level, keeping it chromatic and in gamut', () => {

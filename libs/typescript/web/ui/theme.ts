@@ -71,7 +71,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     containers: Schema.Struct({ measure: Count(1), columns: Count(2) }).pipe(Schema.withConstructorDefault(Effect.succeed({ measure: 65, columns: 3 }))),
     material: Schema.optionalKey(
         Schema.Struct({
-            backdrops: Schema.NonEmptyArray(Color.FromInput),
+            backdrops: Schema.NonEmptyArray(Color.Input),
             level: Schema.optionalKey(Color.Contrast),
             tints: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })).pipe(Schema.NonEmptyArray, Schema.optionalKey),
             saturate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1.75))),

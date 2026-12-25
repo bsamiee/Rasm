@@ -112,7 +112,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         }),
     );
 
-    static readonly FromInput = Schema.Union([Schema.toType(Color), Color.Css]);
+    static readonly Input = Schema.Union([Schema.toType(Color), Color.Css]);
 
     static readonly Adaptation = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'registered chromatic adaptation transform id' })).pipe(Schema.brand('Adaptation'));
 
@@ -252,7 +252,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return readings(this).light;
     }
 
-    contrast(background: Color, algorithm: Algorithms = 'WCAG21', view: NonNullable<Reading['view']> = Function.identity): number {
+    contrast(background: Color, { algorithm = 'WCAG21', view = Function.identity }: Pick<Reading, 'view'> & { readonly algorithm?: Algorithms | undefined } = {}): number {
         return CONTRAST_ALGORITHMS[algorithm](view(background.withAlpha(1)), view(this.compositeOver(background)));
     }
 

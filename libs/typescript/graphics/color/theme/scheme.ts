@@ -39,11 +39,11 @@ const Channel = Schema.Literals(Struct.keys(CHANNELS));
 
 const ScaleName = Schema.Literals(['categorical', 'sequential', 'diverging']);
 
-const Variant = Schema.TaggedUnion({ Fidelity: {}, Tonal: { source: Schema.optionalKey(Color.FromInput) }, Vibrant: {}, Monochrome: {} });
+const Variant = Schema.TaggedUnion({ Fidelity: {}, Tonal: { source: Schema.optionalKey(Color.Input) }, Vibrant: {}, Monochrome: {} });
 
 const Contrast = Schema.TaggedUnion({ Standard: {}, High: {} });
 
-const seed = (lightness: number, chroma: number, hue: number) => Color.FromInput.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Color.of(spaces.OKLCH, [lightness, chroma, hue]))));
+const seed = (lightness: number, chroma: number, hue: number) => Color.Input.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Color.of(spaces.OKLCH, [lightness, chroma, hue]))));
 
 const amount = (schema: typeof Schema.Finite, value: number) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
 
@@ -57,7 +57,7 @@ const Token = Schema.Literals([...Ground.literals, ...Struct.keys(ROLES), ...Arr
 
 const Settings = Schema.Struct({
     canvas: Schema.Struct({ light: seed(0.96, 0.008, 260), dark: seed(0.15, 0.008, 260) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    tones: Schema.StructWithRest(Tones, [Schema.Record(Schema.String.check(Schema.isPattern(/^(?!neutral$)[a-z][\da-z]*(?:-[\da-z]+)*$/v, { expected: 'kebab-case tone name other than neutral, which the canvases give' })), Color.FromInput)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    tones: Schema.StructWithRest(Tones, [Schema.Record(Schema.String.check(Schema.isPattern(/^(?!neutral$)[a-z][\da-z]*(?:-[\da-z]+)*$/v, { expected: 'kebab-case tone name other than neutral, which the canvases give' })), Color.Input)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     variant: Variant.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Fidelity' }))),
     contrast: Contrast.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Standard' }))),
     gamut: Color.Gamut.pipe(Schema.withDecodingDefaultKey(Effect.succeed('sRGB'))),

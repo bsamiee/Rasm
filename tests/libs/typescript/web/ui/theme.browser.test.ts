@@ -69,7 +69,7 @@ it.effect(
 it.effect(
     'paints glass in a different translucent color for each color scheme',
     Effect.fnUntraced(function* () {
-        const decodeColor = Schema.decodeEffect(Color.FromInput);
+        const decodeColor = Schema.decodeEffect(Color.Input);
         yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ material: { backdrops: [yield* decodeColor('#000000'), yield* decodeColor('#ffffff')] } }).toCss()) });
         const element = yield* attachElement('div');
         element.style.backgroundImage = 'var(--glass-fill)';

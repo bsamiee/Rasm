@@ -23,7 +23,7 @@ import surfaceCss from '#/overlay/surface.css?inline';
 const DIRECTIONS = { 'cycle-forward': 1, 'cycle-backward': -1 } as const satisfies Record<keyof typeof manifest.commands, number>;
 const PAGE = 'switcher/page.html';
 const PORT_MODES: Record.ReadonlyRecord<string, typeof Message.Mode.Type> = Record.mapEntries(Defaults.ports, (port, mode) => [port, mode]);
-const BACKDROPS = [Color.of(Color.gamuts.sRGB.space, [0, 0, 0]), Color.of(Color.gamuts.sRGB.space, [1, 1, 1])] as const;
+const BACKDROPS = [Color.black, Color.white] as const;
 const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
 
 const colors = new ExtensionStorage({ area: 'sync', schema: Defaults.Colors });
