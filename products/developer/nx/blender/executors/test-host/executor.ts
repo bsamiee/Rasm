@@ -7,7 +7,7 @@ import { runProcess } from '@rasm/process/run';
 import { Array, Config, Effect, FileSystem, Function, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode-benchmark';
-import { Manifest } from '#/manifest';
+import { BlenderManifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,7 +56,7 @@ const testHost = benchmarkExecutor(
         const benchmark = group === 'bench';
         const resolvedGpu = yield* gpuBackend === 'auto' ? Effect.fromNullishOr(GPU_BACKENDS[platform]).pipe(Effect.mapError(() => NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject))) : Effect.succeed(gpuBackend);
         const [built, declared] = yield* Effect.all(
-            [files, NxWorkspace.decodeFile(Manifest, manifest, { root, ...Manifest.decoding }), fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject)))],
+            [files, NxWorkspace.decodeFile(BlenderManifest, manifest, { root, ...BlenderManifest.decoding }), fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject)))],
             { concurrency: 'unbounded' },
         );
         const archive = yield* declared.archive(root, built, subject);
@@ -142,7 +142,7 @@ const testHost = benchmarkExecutor(
                             ),
                         { concurrency: 'unbounded' },
                     ),
-                    NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding }),
+                    NxWorkspace.decodeFile(BlenderManifest, manifest, { root: tree, ...BlenderManifest.decoding }),
                 ],
                 { concurrency: 'unbounded' },
             );

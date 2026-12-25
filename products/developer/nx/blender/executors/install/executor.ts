@@ -3,7 +3,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Config, Console, Effect, Option, Path, Schema, String } from 'effect';
-import { Manifest } from '#/manifest';
+import { BlenderManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const install = executor(
     }),
     function* ({ blenderBin, __unparsed__ }, { files, host, project, root, targetName = 'install' }) {
         const [path, environment] = yield* Effect.all([Path.Path, Config.option(Config.NonEmptyString('BLENDER_BIN'))]);
-        const [declared, built] = yield* Effect.all([NxWorkspace.decodeFile(Manifest, path.join(project.data.root, Manifest.file), { root, ...Manifest.decoding }), files], { concurrency: 'unbounded' });
+        const [declared, built] = yield* Effect.all([NxWorkspace.decodeFile(BlenderManifest, path.join(project.data.root, BlenderManifest.file), { root, ...BlenderManifest.decoding }), files], { concurrency: 'unbounded' });
         const binary = blenderBin ?? Option.getOrElse(environment, () => 'blender');
         const installed = Schema.is(Schema.TemplateLiteral(['STATUS ', Status, ' "', declared.id, '"']));
         const archive = yield* declared.archive(root, built, `${project.name}:${targetName}`);
