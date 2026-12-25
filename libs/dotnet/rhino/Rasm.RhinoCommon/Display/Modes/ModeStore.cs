@@ -146,7 +146,7 @@ internal static class ModeStore {
     internal static IO<Guid> Temporary(DisplayModeDefinition mode)
         => Configured(mode, None, None, (source, rows, _, patch) =>
             from id in IO.lift(Guid.NewGuid)
-            from registration in IO.lift(ModePatch.Of(mode.Registration))
+            from registration in IO.lift(ModePatch.Of((mode with { InMenu = false }).Registration))
             from written in Native.Available
                 ? Installed(id, mode.Base, exists: false, persistent: false, target => Adopt(target, source) >> Overlay(target, registration.Table) >> Publish(target))
                 : Imported(id, None, (patch with { Table = rows }).With(registration)).Map(_ => Some(id))

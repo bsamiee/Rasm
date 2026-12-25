@@ -12,49 +12,49 @@
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
         "resolved": "0.9.0-beta.4",
-        "contentHash": "YTYfAB8r5VuAJLuQF/sgTy+iRVM5AW0vXyVWp+BRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
+        "contentHash": "YTYfAB8r5VuAJLuQF/sgTy\u002BiRVM5AW0vXyVWp\u002BBRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
       "Highs.Native": {
         "type": "Direct",
         "requested": "[1.16.1, )",
         "resolved": "1.16.1",
-        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
+        "contentHash": "hWK\u002BSqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
       },
       "HyperJet": {
         "type": "Direct",
         "requested": "[0.4.0, )",
         "resolved": "0.4.0",
-        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA+pgfWLpSfNhDs8CY1r+N484V/Wi0zXoQcQmPi+Js0h3DQ=="
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA\u002BpgfWLpSfNhDs8CY1r\u002BN484V/Wi0zXoQcQmPi\u002BJs0h3DQ=="
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78.p14f2b57d, )",
-        "resolved": "5.0.0-beta-78.p14f2b57d",
-        "contentHash": "UsSGgODFxmnn+7XM4VnoLj/aK+bkGXjA50tLwgsAp+/6BFPlHtzH5djdBjneYK46stewOusSXOsZrOuC+4Wo8g=="
+        "requested": "[5.0.0-beta-78.p82dd95e2, )",
+        "resolved": "5.0.0-beta-78.p82dd95e2",
+        "contentHash": "SYnSDxVMV1MAXzMCe9598BP8V89Rnj5lvrtrQOGbctVrTcS22FKVQFW8L2TEfhdzE3lp7H8vwaRdSxsohsyO3A=="
       },
       "MathNet.Numerics": {
         "type": "Direct",
         "requested": "[6.0.0-beta2, )",
         "resolved": "6.0.0-beta2",
-        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN+BBo75yrdKOrQ=="
+        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN\u002BBBo75yrdKOrQ=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
         "requested": "[3.0.362, )",
         "resolved": "3.0.362",
-        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv+4wK6NfB+HPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
+        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv\u002B4wK6NfB\u002BHPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
       "Meziantou.Polyfill": {
         "type": "Direct",
         "requested": "[1.0.177, )",
         "resolved": "1.0.177",
-        "contentHash": "TAyxkkuL9TQKKnGj3U3eghSXQkHnZ/cRAMbVb3d7LZnhyty3R3vij+vzBpZkBA5yi8/VJgpt2Qs0toEf017SDQ=="
+        "contentHash": "TAyxkkuL9TQKKnGj3U3eghSXQkHnZ/cRAMbVb3d7LZnhyty3R3vij\u002BvzBpZkBA5yi8/VJgpt2Qs0toEf017SDQ=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",
         "resolved": "5.6.0",
-        "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
+        "contentHash": "Kcobt3pnOdO0A\u002B6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -72,25 +72,25 @@
         "type": "Direct",
         "requested": "[2.0.0-rc.4, )",
         "resolved": "2.0.0-rc.4",
-        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI\u002ByOHDCianZBBewVZ3tDhZQ=="
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",
         "resolved": "5.1.0",
-        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth+tmefQ=="
+        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth\u002BtmefQ=="
       },
       "System.Numerics.Tensors": {
         "type": "Direct",
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
-        "contentHash": "uPSmX+cg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq+apW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
-        "contentHash": "F7c3yYBqQerQ+dsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
+        "contentHash": "F7c3yYBqQerQ\u002BdsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
         "dependencies": {
           "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
           "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
@@ -100,7 +100,7 @@
       "Thinktecture.Runtime.Extensions.Analyzers": {
         "type": "Transitive",
         "resolved": "11.0.0-beta02",
-        "contentHash": "1V4XLO6yBOT8M9KfxMJUo+hsM4NKr21gWtbqbgdPx4wY7brLhAs1aLsCXQQ6k+hHpoVIbTkqbq3B6ANoNraMSA=="
+        "contentHash": "1V4XLO6yBOT8M9KfxMJUo\u002BhsM4NKr21gWtbqbgdPx4wY7brLhAs1aLsCXQQ6k\u002BhHpoVIbTkqbq3B6ANoNraMSA=="
       },
       "Thinktecture.Runtime.Extensions.Refactorings": {
         "type": "Transitive",

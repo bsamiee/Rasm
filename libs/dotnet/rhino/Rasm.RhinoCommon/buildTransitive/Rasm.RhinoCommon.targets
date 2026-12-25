@@ -100,9 +100,10 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="GetPlugInBody" Condition="'$(PlugInBody)' != ''" Returns="@(_PlugInBodyOutput)">
+    <Target Name="GetPlugInBody" Condition="'$(PlugInBody)' != ''" DependsOnTargets="ResolvePackageAssets" Returns="@(_PlugInBodyOutput)">
         <ItemGroup>
             <_PlugInBodyOutput Include="$(TargetDir)$(PlugInBody)" />
+            <_PlugInBodyOutput Include="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" />
         </ItemGroup>
     </Target>
 

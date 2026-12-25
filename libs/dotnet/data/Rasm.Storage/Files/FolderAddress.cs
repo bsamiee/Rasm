@@ -6,7 +6,12 @@ namespace Rasm.Storage.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record FolderAddress(FolderPath Root, Durability Durability = Durability.ContentAndDirectory) : StoreAddress {
+public enum FolderOwner {
+    Store,
+    Caller,
+}
+
+public sealed record FolderAddress(FolderPath Root, Durability Durability = Durability.ContentAndDirectory, FolderOwner Owner = FolderOwner.Store) : StoreAddress {
     internal const string Meta = ".meta";
     internal const string Manifest = ".manifest";
     internal const string Lock = ".lock";
