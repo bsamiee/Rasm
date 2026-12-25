@@ -7,6 +7,8 @@ private struct WindowAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         var changed: (@MainActor (NSView, NSWindow?) -> Void)?
 
+        override var isFlipped: Bool { true }
+
         override func hitTest(_: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
@@ -21,6 +23,11 @@ private struct WindowAnchor: NSViewRepresentable {
 
         override func viewDidUnhide() {
             super.viewDidUnhide()
+            report()
+        }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
             report()
         }
 
