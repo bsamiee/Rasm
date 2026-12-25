@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CasePaths
 internal import Color
+internal import Concurrency
 public import Foundation
 public import SwiftUI
 
@@ -148,6 +149,7 @@ public struct DateControl: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.isEnabled) private var isEnabled
+    @State private var dayChanges = 0
     @State private var displayedMonth: CalendarMonth?
     @State private var pendingDayFocus: Date?
     @State private var rangeAnchor: Date?
@@ -245,13 +247,14 @@ public struct DateControl: View {
     }
 
     private var calendarBody: some View {
+        _ = dayChanges
         let month = currentMonth
         let weeks = month.weeks(in: selectionCalendar, referenceToday: resolvedToday, bounds: bounds)
         let weekdays = month.weekdaySymbols(in: selectionCalendar)
         let shape = theme.surfaceShape(.card)
 
         return VStack(alignment: .leading, spacing: metrics.sectionSpacing ?? theme.spacing.sm) {
-            headerBar(month: month)
+            headerBar(month: month).task { await NotificationCenter.default.messages(of: Calendar.self, for: .calendarDayChanged).forEach { _ in dayChanges &+= 1 } }
 
             Grid(horizontalSpacing: metrics.gridHorizontalSpacing ?? theme.spacing.xxs, verticalSpacing: metrics.gridVerticalSpacing ?? theme.spacing.xxs) {
                 GridRow {
