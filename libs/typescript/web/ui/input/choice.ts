@@ -66,14 +66,14 @@ const InputChoice = <Value, Msg, R = never>(
                                       const { item, shortcut } = describeRow(row, index);
                                       return Box(h, {
                                           key: row.id,
-                                          props: { value: row.id, disabled: row.disabled !== undefined && row.disabled !== false },
+                                          props: { value: row.id, disabled: row.disabled !== undefined && row.disabled !== false, readOnly: frame.busy },
                                           view: (checkbox) => ListItem(h, { ...item, leading: joinSlots(h, presentation === 'segments' ? undefined : checkbox.indicator(h.span), row.leading) }, checkbox.root(field.member(h.button)).attr('aria-keyshortcuts', shortcut)),
                                       });
                                   }),
                               ),
                   })
                 : Radios(h, {
-                      props: { value: selectedIds[0] ?? null, items: rows.map(({ id, disabled: rowDisabled = false }) => ({ value: id, disabled: rowDisabled !== false })), disabled, required: frame.required, invalid: field.invalid },
+                      props: { value: selectedIds[0] ?? null, items: rows.map(({ id, disabled: rowDisabled = false }) => ({ value: id, disabled: rowDisabled !== false })), disabled, readOnly: frame.busy, required: frame.required, invalid: field.invalid },
                       onEmit: ({ value }) => select([value]),
                       view: (group) =>
                           group

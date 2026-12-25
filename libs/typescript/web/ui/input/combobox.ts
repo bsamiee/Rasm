@@ -109,11 +109,11 @@ const describeStatus = (locale: Intl.Locale | undefined, result: AsyncResult.Asy
 
 const drawAutocomplete = <Msg, R>(h: Localized<Msg>, { allowsCustomValue: _allowsCustomValue, options, placeholder, autocomplete = 'list', value, onUpdate, onCommit, onClear, key, size, tone, variant, density, scheme, ...frame }: SuggestedInput<Msg, R>) => {
     const { available, search } = readOptions(options);
-    const selection = new OptionSelection<string, Msg, R>({ label: frame.label, disabled: frame.disabled, value: value === '' ? null : value, onClear }, available, h.reads.locale);
+    const selection = new OptionSelection<string, Msg, R>({ label: frame.label, disabled: frame.disabled, busy: frame.busy, value: value === '' ? null : value, onClear }, available, h.reads.locale);
     const text = value ?? '';
     return Suggested(h, {
         ...(key !== undefined && { key }),
-        props: { value: text, items: selection.items, mode: autocomplete, autoHighlight: autocomplete === 'both', filter: search === undefined ? 'contains' : 'none', locale: h.reads.locale?.baseName, disabled: (frame.disabled ?? false) !== false, required: frame.required, openOnInputClick: true },
+        props: { value: text, items: selection.items, mode: autocomplete, autoHighlight: autocomplete === 'both', filter: search === undefined ? 'contains' : 'none', locale: h.reads.locale?.baseName, disabled: (frame.disabled ?? false) !== false, readOnly: frame.busy, required: frame.required, openOnInputClick: true },
         onEmit: (event) => (event._tag === 'Updated' ? (search?.onSearch(event.value) ?? onUpdate?.(event.value)) : undefined),
         view: (field) =>
             InputField(h, { ...frame, named: 'label', filled: text !== '', onLeave: value === null ? undefined : onCommit?.(value) }, (parts) =>
@@ -158,6 +158,7 @@ const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: OptionInput<Value
             creatable: creatable !== undefined,
             autoHighlight: true,
             disabled: (frame.disabled ?? false) !== false,
+            readOnly: frame.busy,
             required: frame.required,
             removedLabel: text.removed,
             dismissLabel: LocaleProvider.text(h.reads.locale).close,

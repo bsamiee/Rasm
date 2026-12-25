@@ -70,7 +70,7 @@ it.live(
     }),
 );
 
-it.live.each(['clearedSelect', 'clearedCombobox', 'clearedChoice'] as const)('takes an answer back by its button (%s)', (state) =>
+it.live.each(['clearedSelect', 'clearedCombobox', 'clearedChoice'] as const)('takes an answer back by its button, and gives the focus to the field (%s)', (state) =>
     Effect.gen(function* () {
         const { reads } = yield* openCase(OptionsCases[state]);
         const role = state === 'clearedChoice' ? 'radio' : 'option';
@@ -78,6 +78,16 @@ it.live.each(['clearedSelect', 'clearedCombobox', 'clearedChoice'] as const)('ta
         yield* press(page.getByRole(role, { name: 'Steel' }));
         yield* reads('Value', 'brushed');
         yield* press(page.getByRole('button', { name: 'Clear Material' }));
+        yield* reads('Value', 'none');
+        yield* Effect.promise(() => expect.poll(() => document.activeElement?.matches('[part~="Field-member"], [part~="Field-control"]')).toBe(true));
+    }),
+);
+
+it.live.each(['busySelect', 'busyCombobox', 'busyChoice'] as const)('keeps its answer while it is being saved (%s)', (state) =>
+    Effect.gen(function* () {
+        const { keys, reads } = yield* openCase(OptionsCases[state]);
+        yield* state === 'busyChoice' ? press(page.getByRole('radio', { name: 'Steel' })) : press(material);
+        yield* keys('{ArrowDown}{Enter}');
         yield* reads('Value', 'none');
     }),
 );

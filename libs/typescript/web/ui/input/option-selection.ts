@@ -1,6 +1,6 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Equal, Formatter, Option, Predicate, Record } from 'effect';
-import type { View } from 'effect/ui';
+import { Array, Effect, Equal, Formatter, MutableRef, Option, Predicate, Record, Stream } from 'effect';
+import { Mount, Renderer, type View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { decorate } from '#/decorate';
 import type { ListItem } from '#/display/list-item';
@@ -39,10 +39,32 @@ const formatValue = (value: unknown) => (Predicate.isString(value) || Predicate.
 
 const isDisabled = ({ disabled = false }: Pick<ListItem<never>, 'disabled'>) => disabled !== false;
 
+const isLocked = ({ disabled, busy = false }: Pick<InputField<unknown, never>, 'disabled' | 'busy'>) => busy || isDisabled({ disabled });
+
 function toRows<Value, Msg, R>(options: Options<Value, Msg, R>): readonly OptionRow<Value, Msg, R>[];
 function toRows(options: readonly (Omit<OptionRow<unknown, unknown, unknown>, 'id'> & { readonly id?: string | undefined })[] | Readonly<Record<string, string>>): readonly OptionRow<unknown, unknown, unknown>[] {
     return Predicate.isIterable(options) ? Array.map(options, (option) => ({ ...option, id: option.id ?? formatValue(option.value) })) : Record.toEntries(options).map(([value, label]) => ({ id: value, value, label }));
 }
+
+const FocusField = Mount.makeStream('OptionSelection.focusField', {}, (button: HTMLElement) =>
+    Stream.callback<never>(
+        Effect.fnUntraced(function* () {
+            const wasFocused = MutableRef.make(false);
+            const field = button.closest('[part~="Field-root"]');
+            yield* Renderer.onFlush({
+                before: () => {
+                    MutableRef.set(wasFocused, button.ownerDocument.activeElement === button);
+                },
+            });
+            yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                    const control = MutableRef.get(wasFocused) ? field?.querySelector<HTMLElement>(':is([part~="Field-control"], [part~="Field-member"]):not([tabindex="-1"])') : undefined;
+                    control?.focus({ preventScroll: true });
+                }),
+            );
+        }),
+    ),
+);
 
 class OptionSelection<Value, Msg, R> {
     readonly #input: OptionInput<Value, Msg, R>;
@@ -103,21 +125,22 @@ class OptionSelection<Value, Msg, R> {
     }
     drawClearButton(h: Localized<Msg>): View.Content<Msg> | undefined {
         const { onClear, label } = this.#input;
-        return onClear === undefined || this.selectedRows.length === 0 || isDisabled(this.#input)
+        return onClear === undefined || this.selectedRows.length === 0 || isLocked(this.#input)
             ? undefined
             : decorate(h.button.key('clear'), 'button', { variant: 'ghost', size: 'xs', shape: 'square' })
                   .attrs({ type: 'button', 'aria-label': this.#text.clear(label) })
                   .on('click', onClear)
+                  .onMount(FocusField())
                   .children(h.span.attrs({ part: 'cross', 'aria-hidden': 'true' }));
     }
-    clearOnKey = ({ key }: Pick<Html.KeyPayload, 'key'>): Msg | undefined => (this.selectedRows.length > 0 && !isDisabled(this.#input) && (key === 'Backspace' || key === 'Delete') ? this.#input.onClear : undefined);
+    clearOnKey = ({ key }: Pick<Html.KeyPayload, 'key'>): Msg | undefined => (this.selectedRows.length > 0 && !isLocked(this.#input) && (key === 'Backspace' || key === 'Delete') ? this.#input.onClear : undefined);
     drawSelectAll(h: Localized<Msg>, visibleIds: readonly string[]): View.Content<Msg> | undefined {
         const input = this.#input;
         const enabledRows = visibleIds.flatMap((id) => Array.fromOption(this.get(id))).filter((row) => !isDisabled(row));
         const unselectedRows = enabledRows.filter(({ id }) => !this.selectedIds.includes(id));
         const exceedsLimit = input.multiple === true && this.selectedRows.length + unselectedRows.length > (input.limit ?? Number.POSITIVE_INFINITY);
         const visible = new Set(visibleIds);
-        return input.multiple !== true || enabledRows.length < 2 || exceedsLimit
+        return input.multiple !== true || isLocked(input) || enabledRows.length < 2 || exceedsLimit
             ? undefined
             : decorate(h.button.key('select-all'), 'button', { variant: 'ghost', size: 's' })
                   .attr('type', 'button')

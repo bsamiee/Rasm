@@ -25,7 +25,7 @@ const materials = [
 
 const MaterialForm = Html.component({
     name: 'MaterialForm',
-    props: Schema.Struct({ control: Schema.Literals(['choice', 'select', 'combobox']), presentation: Schema.optional(Schema.Literals(['list', 'segments', 'cards'])), tags: Schema.optional(Schema.Boolean), clearable: Schema.optional(Schema.Boolean) }),
+    props: Schema.Struct({ control: Schema.Literals(['choice', 'select', 'combobox']), presentation: Schema.optional(Schema.Literals(['list', 'segments', 'cards'])), tags: Schema.optional(Schema.Boolean), clearable: Schema.optional(Schema.Boolean), busy: Schema.optional(Schema.Boolean) }),
     model: Schema.Struct({ value: Schema.NullOr(Material), highlighted: Schema.NullOr(Material), tags: Schema.Array(Schema.String), tagOptions: Schema.Array(Schema.String) }),
     message: Message,
     reads: { locale: { provider: LocaleProvider, optional: true } },
@@ -39,11 +39,12 @@ const MaterialForm = Html.component({
         Highlighted: ($, { value }) => $.evolve({ highlighted: value }),
     },
     view: (h, { value, highlighted, tags, tagOptions }) => {
-        const { control, presentation, tags: isMultiple = false, clearable = false } = h.props;
+        const { control, presentation, tags: isMultiple = false, clearable = false, busy = false } = h.props;
         const field = {
             label: 'Material',
             description: 'Choose surface finish',
             required: !clearable,
+            busy,
             value,
             options: materials,
             errors: value === null && !clearable ? ['Selection required'] : [],
@@ -86,6 +87,9 @@ const OptionsCases = {
         clearedChoice: { props: { control: 'choice', clearable: true } },
         clearedSelect: { props: { control: 'select', clearable: true } },
         clearedCombobox: { props: { control: 'combobox', clearable: true } },
+        busyChoice: { props: { control: 'choice', busy: true } },
+        busySelect: { props: { control: 'select', busy: true } },
+        busyCombobox: { props: { control: 'combobox', busy: true } },
         tagBoxes: { props: { control: 'choice', tags: true } },
         tagSelect: { props: { control: 'select', tags: true } },
         tagSearch: { props: { control: 'combobox', tags: true } },

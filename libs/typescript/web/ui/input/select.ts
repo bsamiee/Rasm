@@ -26,7 +26,7 @@ const InputSelect = <Value, Msg, R = never>(h: Localized<Msg>, input: OptionInpu
     const leading = multiple === true ? undefined : selectedRows[0]?.leading;
     return SelectPopup(h, {
         ...(key !== undefined && { key }),
-        props: { items: selection.items, value: multiple === true ? selectedIds : (selectedIds[0] ?? null), multiple: multiple === true, placeholder: placeholder ?? texts(h.reads.locale).select(frame.label), disabled, required: frame.required },
+        props: { items: selection.items, value: multiple === true ? selectedIds : (selectedIds[0] ?? null), multiple: multiple === true, placeholder: placeholder ?? texts(h.reads.locale).select(frame.label), disabled, readOnly: frame.busy, required: frame.required },
         onEmit: (event) => selection.respond(event, onHighlight),
         view: (select) =>
             InputField(h, { ...frame, named: (element) => select.label(element), filled: selectedRows.length > 0 }, (field) =>
