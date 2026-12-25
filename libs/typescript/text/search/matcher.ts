@@ -7,6 +7,7 @@ import { Grammar } from '#/grammar';
 
 const SCORES = { match: 16, exact: 20, prefix: 12, word: 8, left: 6, right: 4, together: 10, near: 16, gap: -2, ordered: 4 } as const;
 const UNPARSED = Grammar.empty.parse('');
+const LONGEST_WORD = 32;
 const MISSED = Number.Number.NEGATIVE_INFINITY;
 const WORD_CHARS = String.String.raw`[\p{L}\p{Nd}]`;
 const WORD_SHAPE = String.String.raw`\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu}`;
@@ -144,19 +145,14 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
     };
 
     readonly #misspelled = (needle: string, texts: () => readonly Text[]): Finder => {
-        const letters = needle.replaceAll(/[^\p{L}\p{Nd}']+/gv, ' ').trim();
-        const searched = letters.length < 3 ? [] : texts();
+        const words = Array.filter(this.#fuzzy.split(needle.replaceAll('"', ' ')), Predicate.isNotUndefined);
+        const searched = needle.length < 3 || words.length === 0 || words.some(({ length }) => length > LONGEST_WORD) ? [] : texts();
         const haystack = searched.map(({ folded }) => folded);
-        const near = this.#fuzzy.filter(haystack, letters) ?? [];
-        const { idx, ranges } = near.length === 0 ? { idx: [], ranges: [] } : this.#fuzzy.info(near, haystack, letters);
-        const found = new Map(Array.zipWith(idx, ranges, (at, cuts) => [Array.getUnsafe(searched, at), { span: [cuts[0] ?? 0, cuts.at(-1) ?? 0] as const, cuts: Array.chunksOf(cuts, 2).map(([start, end = start]) => [start, end] as const) }] as const));
-        return {
-            tier: 1,
-            within: () => found.size > 0,
-            score: (text) => UndefinedOr.match(found.get(text), { onUndefined: () => MISSED, onDefined: ({ span }) => this.#rate(text, span) }),
-            places: (text) => UndefinedOr.match(found.get(text), { onUndefined: Array.empty, onDefined: ({ span }) => [span] }),
-            ranges: (text) => this.#toSource(text, found.get(text)?.cuts ?? []),
-        };
+        const near = Array.reduce(words, Array.fromIterable(haystack.keys()), (held, word) => (held.length === 0 ? held : (this.#fuzzy.filter(haystack, word, held) ?? [])));
+        const cuts = near.length === 0 ? [] : words.map((word) => this.#fuzzy.info(near, haystack, word).ranges);
+        const found = new Map(near.map((at, order) => [Array.getUnsafe(searched, at), cuts.flatMap((ranges) => Array.chunksOf(ranges[order] ?? [], 2)).map(([start, end = start]): Range => [start, end])] as const));
+        const span = (text: Text): readonly Range[] => UndefinedOr.match(found.get(text), { onUndefined: Array.empty, onDefined: (held) => [[Number.ReducerMin.combineAll(held.map(([start]) => start)), Number.ReducerMax.combineAll(held.map(([, end]) => end))]] });
+        return { tier: 1, within: () => found.size > 0, score: (text) => span(text).map((place) => this.#rate(text, place))[0] ?? MISSED, places: span, ranges: (text) => this.#toSource(text, found.get(text) ?? []) };
     };
 
     readonly #abbreviated = (needle: string): Finder => {

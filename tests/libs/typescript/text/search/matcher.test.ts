@@ -73,6 +73,18 @@ it.each([
     );
 });
 
+it.each([
+    { rule: 'a word of 2,000 letters', query: 'x'.repeat(2000), names: ['Publish'], found: [] },
+    { rule: 'a word of 2,000 letters some name holds', query: 'x'.repeat(2000), names: ['Publish', 'x'.repeat(2001)], found: ['x'.repeat(2001)] },
+    { rule: 'letters a sentence repeats, joined by dashes', query: `${'e-'.repeat(10)}q`, names: ['Returns the element whose reference the reader selected, or every element between the references where the event started and ended'], found: [] },
+    { rule: 'the word the engine marks a quote with', query: 'eexxaacctt', names: ['Publish'], found: [] },
+])('answers $rule within a second', { timeout: 1000 }, ({ query, names, found }) => {
+    assert.deepStrictEqual(
+        rankNames(names, query).map(({ item }) => item),
+        found,
+    );
+});
+
 it('reads no initials of a field that opts out', () => {
     const rank = SearchMatcher.default.rank({ fields: { path: { value: (path: string) => path, initials: false } } });
     assert.deepStrictEqual(rank(['/save/draft'], 'sd'), []);
