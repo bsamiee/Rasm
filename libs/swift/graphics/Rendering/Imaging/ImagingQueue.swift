@@ -3,6 +3,7 @@ public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 @unsafe @preconcurrency public import CoreVideo
+internal import Dispatch
 internal import Foundation
 public import Host
 @unsafe @preconcurrency public import IOSurface
@@ -177,7 +178,17 @@ public final class ImagingQueue: Sendable {
     ) async throws(RenderingError) {
         try await waitForInput(producer, gpuWaits: gpuWaits)
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
-        try await commit(renderCommandBuffer(output, to: destinationTexture, bounds: bounds, role: role, dithered: dithered))
+        try RenderingError.checkCancellation()
+        try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+            let commandBuffer = try renderCommandBuffer(output, to: destinationTexture, bounds: bounds, role: role, dithered: dithered)
+            commandBuffer.commit()
+            commandBuffer.waitUntilCompleted()
+            switch commandBuffer.status {
+            case .completed: ()
+            default: throw .renderFailed(commandBuffer.error as NSError?)
+            }
+        }
+        try RenderingError.checkCancellation()
     }
 
     fileprivate func waitForInput(_ producer: GPUSubmission?, gpuWaits: [QueueEventWait]) async throws(RenderingError) {
@@ -186,7 +197,6 @@ public final class ImagingQueue: Sendable {
     }
 
     private func renderCommandBuffer(_ image: CIImage, to destinationTexture: any MTLTexture, bounds: CGRect?, role: ColorRole, dithered: Bool) throws(RenderingError) -> any MTLCommandBuffer {
-        try RenderingError.checkCancellation()
         try RenderingError.require(destinationTexture.device === device, .sameDevice)
         try RenderingError.require(destinationTexture.textureType == .type2D, .textureType(.type2D))
         try RenderingError.require(!destinationTexture.isFramebufferOnly && destinationTexture.storageMode != .memoryless, .parameters)
@@ -205,30 +215,14 @@ public final class ImagingQueue: Sendable {
         return commandBuffer
     }
 
-    private func commit(_ commandBuffer: any MTLCommandBuffer) async throws(RenderingError) {
-        let result: Result<Void, RenderingError> = await withCheckedContinuation { continuation in
-            commandBuffer.addCompletedHandler { completed in
-                let result: Result<Void, RenderingError> =
-                    switch completed.status {
-                    case .completed: .success(())
-                    default: .failure(.renderFailed(completed.error as NSError?))
-                    }
-                continuation.resume(returning: result)
-            }
-            commandBuffer.commit()
-        }
-        try result.get()
-        try RenderingError.checkCancellation()
-    }
-
-    public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) throws(RenderingError) -> CIImage {
+    public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) async throws(RenderingError) -> CIImage {
         let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
         let supported: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
         try RenderingError.require(supported.contains(headroom), .headroom(supported))
         let measured: CIImage? =
             switch (image.contentHeadroom, image.contentAverageLightLevel) {
             case (supported, let mean) where mean > 0 && mean.isFinite: image
-            default: ciContext.calculateHDRStats(for: image)
+            default: try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [ciContext] in ciContext.calculateHDRStats(for: image) }
             }
         let filter = CIFilter.systemToneMap()
         filter.inputImage =
@@ -244,43 +238,25 @@ public final class ImagingQueue: Sendable {
         }
     }
 
-    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil) throws(RenderingError) -> CGImage {
+    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil) async throws(RenderingError) -> CGImage {
         let extent = try (bounds ?? image.extent).finitePixelExtent()
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         switch role {
-        case .mask: return try maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height)
+        case .mask: return try await maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height)
         case .working, .intermediate, .drawable:
             let space = try colorContract.colorSpace(for: role)
             let format = colorContract.ciFormat(for: role)
             let bitmapFormat = format == .RGB10 && colorContract.alphaMode(for: role) != .none ? CIFormat.RGBA16 : format
             let hdr = role == .drawable ? colorContract.dynamicRange.isExtended : colorContract.dynamicRange.isExtended || image.contentHeadroom > 1
-            return switch ciContext.createCGImage(output, from: extent.integral, format: bitmapFormat, colorSpace: space, deferred: false, calculateHDRStats: hdr) {
-            case let image?: image
-            case nil: throw .renderFailed(nil)
-            }
+            return try await ciContext.cgImage(of: output, in: extent.integral, format: bitmapFormat, colorSpace: space, calculatesHDRStats: hdr)
         }
     }
 
-    private func maskImage(_ image: CIImage, bounds: CGRect, width: Int, height: Int) throws(RenderingError) -> CGImage {
-        let length: Int =
-            switch width.multipliedFullWidth(by: height) {
-            case (0, let bytes) where bytes <= UInt(Int.max): Int(bytes)
-            default: throw .unavailable(.bitmapContext(width: width, height: height))
-            }
-        var bytes = Data(count: length)
-        try RenderingError.bridging(
-            as: RenderingError.renderFailed,
-            {
-                try unsafe bytes.withUnsafeMutableBytes { storage in
-                    switch storage.baseAddress {
-                    case let base?:
-                        let destination = unsafe CIRenderDestination(bitmapData: base, width: width, height: height, bytesPerRow: width, format: colorContract.ciFormat(for: .mask))
-                        try colorContract.configureDestination(destination, for: .mask)
-                        _ = try ciContext.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
-                    case nil: throw RenderingError.unavailable(.bitmapContext(width: width, height: height))
-                    }
-                }
-            })
+    private func maskImage(_ image: CIImage, bounds: CGRect, width: Int, height: Int) async throws(RenderingError) -> CGImage {
+        let samples = try await ciContext.samples(UInt8.self, of: image, in: bounds, format: colorContract.ciFormat(for: .mask)) { [colorContract] destination throws(RenderingError) in
+            try colorContract.configureDestination(destination, for: .mask)
+        }
+        let bytes = Data(samples)
         let bitmap = CGDataProvider(data: bytes as CFData).flatMap { provider in
             unsafe CGImage(
                 width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none),
@@ -397,13 +373,6 @@ public final class ImagingQueue: Sendable {
     public func stopObservingPressure() { pressure.stop() }
 }
 
-extension ImagingQueue {
-    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, highlights: HighlightMapping?, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
-        try RenderingError.checkCancellation()
-        return try createCGImage(from: image, bounds: bounds, role: role, highlights: highlights)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Renderer {
@@ -414,7 +383,7 @@ extension Renderer {
         let queue = try imageContext(color: color)
         let extent = try (bounds ?? image.extent).finitePixelExtent()
         switch program {
-        case nil: return try await queue.materialize(image, role: outputRole, highlights: highlights, bounds: extent.integral)
+        case nil: return try await queue.createCGImage(from: image, bounds: extent.integral, role: outputRole, highlights: highlights)
         case let program?:
             let texture = try queue.makeTexture(width: extent.width, height: extent.height, role: .working)
             let source = ImageTexture(texture, colorSpace: try color.colorSpace(for: .working), orientation: .downMirrored, alpha: .premultiplied)
@@ -467,7 +436,7 @@ extension Renderer {
             default: throw .unmet(.sameDevice)
             }
         _ = try await program.passes.isEmpty ? nil : submit(program.passes, bundle: bundle).completion()
-        return try await queue.materialize(result, role: outputRole, highlights: highlights)
+        return try await queue.createCGImage(from: result, role: outputRole, highlights: highlights)
     }
 }
 

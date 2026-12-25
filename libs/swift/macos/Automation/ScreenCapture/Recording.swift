@@ -10,6 +10,7 @@ internal import Desktop
 internal import Encoding
 public import Foundation
 internal import Processes
+internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
 internal import UniformTypeIdentifiers
@@ -253,18 +254,14 @@ private struct RecordedFrame: Sendable {
     let bounds: CGRect
     let changed: CGRect?
 
-    init(_ sample: CaptureStreamDelegate.Sample) throws(AutomationError) {
+    init(_ sample: CaptureStreamDelegate.Sample) async throws(AutomationError) {
         let raster = sample.frame.image
         let space = raster.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
-        switch CapturePlan.imageContext.createCGImage(raster, from: raster.extent, format: .RGBA8, colorSpace: space, deferred: false) {
-        case let image?:
-            self.image = image
-            at = sample.at
-            bounds = sample.bounds
-            let region = sample.changed.intersection(sample.bounds)
-            changed = region.isEmpty ? nil : region
-        case nil: throw .absent
-        }
+        let region = sample.changed.intersection(sample.bounds)
+        image = try await AutomationError.catching { try await CapturePlan.imageContext.cgImage(of: raster, in: raster.extent, format: .RGBA8, colorSpace: space) }
+        at = sample.at
+        bounds = sample.bounds
+        changed = region.isEmpty ? nil : region
     }
 
     init(image: CGImage, at: Date, bounds: CGRect, changed: CGRect?) { (self.image, self.at, self.bounds, self.changed) = (image, at, bounds, changed) }
@@ -278,7 +275,7 @@ private struct Selection: Sendable {
     var pending: CaptureStreamDelegate.Sample?
     var markers: [Recording.KeyFrame.Marker] = []
 
-    mutating func take(_ arrival: CaptureStreamDelegate.Arrival) throws(AutomationError) {
+    mutating func take(_ arrival: CaptureStreamDelegate.Arrival) async throws(AutomationError) {
         switch arrival.sample {
         case var sample?:
             sample.changed = pending.map { previous in previous.bounds == sample.bounds ? sample.changed.union(previous.changed).intersection(sample.bounds) : sample.bounds } ?? sample.changed
@@ -286,11 +283,16 @@ private struct Selection: Sendable {
         case nil: ()
         }
         let settled = arrival.settled ? pending.take() : nil
-        try retain(settled)
+        try await retain(settled)
     }
 
-    mutating func retain(_ sample: CaptureStreamDelegate.Sample?) throws(AutomationError) {
-        switch try sample.map(RecordedFrame.init) {
+    mutating func retain(_ sample: CaptureStreamDelegate.Sample?) async throws(AutomationError) {
+        let shown: RecordedFrame? =
+            switch sample {
+            case let sample?: try await RecordedFrame(sample)
+            case nil: nil
+            }
+        switch shown {
         case nil: ()
         case let frame? where kept.count < limit: kept.append(frame)
         case let frame?:
@@ -412,12 +414,10 @@ extension ApplicationSession {
                                         let first = RecordedFrame(image: opening.image, at: opening.at, bounds: opening.bounds, changed: nil)
                                         let initial = Selection(windows: windows, document: windows.firstNonNil { documents[$0] }, limit: options.keyFrameLimit.rawValue, kept: [first])
                                         let folded = await output.arrivals.reduce(into: Result<Selection, AutomationError>.success(initial)) { held, arrival in
-                                            held = held.flatMap { selection in
-                                                Result { () throws(AutomationError) -> Selection in
-                                                    var next = selection
-                                                    try next.take(arrival)
-                                                    return next
-                                                }
+                                            held = await Result { [held] () async throws(AutomationError) -> Selection in
+                                                var next = try held.get()
+                                                try await next.take(arrival)
+                                                return next
                                             }
                                             switch held {
                                             case .success: ()
@@ -435,7 +435,7 @@ extension ApplicationSession {
                                     var selection = try await selected.get()
                                     selection.markers = output.markers
                                     let pending = selection.pending.take()
-                                    try selection.retain(pending)
+                                    try await selection.retain(pending)
                                     return selection
                                 }, against: { await output.waitForFailure().map(Result.failure) })
                         }
@@ -487,7 +487,7 @@ extension SCStream {
             try AutomationError.checkCancellation()
             let opening = try await Task.withDeadline(in: bound) { () async throws(AutomationError) -> RecordedFrame? in
                 switch await output.arrivals.compactMap(\.sample).first(where: { _ in true }) {
-                case let sample?: try RecordedFrame(sample)
+                case let sample?: try await RecordedFrame(sample)
                 case nil: nil
                 }
             }

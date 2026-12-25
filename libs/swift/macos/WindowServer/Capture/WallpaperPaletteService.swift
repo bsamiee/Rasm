@@ -57,9 +57,12 @@ internal import Tagged
                 case (nil, let missing?): throw WindowServerError.privacy(missing)
                 case (nil, nil):
                     let shot = try await capture.captureWallpaper(over: display?.bounds)
-                    let palette = try shot.flatMap { shot throws(WindowServerError) in
-                        try WindowServerError.catching { try ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: capture.imagingQueue?.ciContext) }
-                    }
+                    let palette: ImagePalette? =
+                        switch shot {
+                        case let shot?:
+                            try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: capture.imagingQueue?.ciContext) }
+                        case nil: nil
+                        }
                     return (shot?.windowID, palette)
                 }
             })

@@ -194,7 +194,7 @@ extension ActionStep.Delivery {
 
     private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
         let image = try await session.still(shot.source)
-        return try AutomationError.catching { try image.drew(after: shot.first, shot.second) } ? ActionStep.StepOutcome.Evidence(ref: shot.source[case: \.element], change: .drawn) : nil
+        return try await AutomationError.catching { try await image.drew(after: shot.first, shot.second) } ? ActionStep.StepOutcome.Evidence(ref: shot.source[case: \.element], change: .drawn) : nil
     }
 
     func textState() async -> TextState? {

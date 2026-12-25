@@ -8,6 +8,7 @@ public import ShadingLayout
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum ImagingContextCache {
+    static let renders = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
     private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
     static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
     static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))

@@ -1,7 +1,10 @@
 internal import Accelerate
+internal import AsyncAlgorithms
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+internal import Dispatch
 internal import Foundation
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -76,7 +79,7 @@ extension CGImage {
 
     // --- [SCALING]
 
-    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(RenderingError) -> CGImage {
+    public func scaled(longestSide: Int, using context: CIContext? = nil) async throws(RenderingError) -> CGImage {
         let longest = max(width, height)
         switch (min(width, height), longestSide) {
         case (...0, _), (_, ...0): throw .unmet(.parameters)
@@ -98,22 +101,19 @@ extension CGImage {
                 case .rgb, .monochrome: colorSpace
                 default: nil
                 }
-            return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: scaled.extent, format: format, colorSpace: outputSpace) {
-            case let output?: output
-            case nil: throw .renderFailed(nil)
-            }
+            return try await (context ?? ImagingContextCache.displayP3).cgImage(of: scaled, in: scaled.extent, format: format, colorSpace: outputSpace)
         default: return self
         }
     }
 
     // --- [COMPARISON]
 
-    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(RenderingError) -> Bool {
+    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) async throws(RenderingError) -> Bool {
         switch (first.width, first.height, second.width, second.height, self === second) {
         case (width, height, width, height, false) where width > 0 && height > 0:
             switch drewInProvider(after: first, second) {
             case let result?: return result
-            case nil: return try drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
+            case nil: return try await drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
             }
         case (width, height, width, height, _): return false
         default: return true
@@ -166,47 +166,29 @@ extension CGImage {
         }
     }
 
-    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(RenderingError) -> Bool {
-        let stripHeight = min(height, 32)
-        let bytesPerColumn = stripHeight * 3 * MemoryLayout<SIMD4<Float>>.stride
-        try RenderingError.require(width <= Int.max / bytesPerColumn, .capacity(width, limit: Int.max / bytesPerColumn))
-        let a = CIImage(cgImage: first)
-        let b = CIImage(cgImage: second)
-        let c = CIImage(cgImage: self)
-        let stripPixels = width * stripHeight
-        return try RenderingError.bridging(as: RenderingError.renderFailed) {
-            try withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: stripPixels * 3) { pixels in
-                let before = unsafe pixels.baseAddress.unsafelyUnwrapped
-                let reference = unsafe before + stripPixels
-                let current = unsafe reference + stripPixels
-                return try stride(from: 0, to: height, by: stripHeight).contains { y in
-                    let rows = min(stripHeight, height - y)
-                    let bounds = CGRect(x: 0, y: y, width: width, height: rows)
-                    let count = width * rows
-                    try unsafe context.renderFloatRGBA(b, into: reference, bounds: bounds)
-                    try unsafe context.renderFloatRGBA(c, into: current, bounds: bounds)
-                    switch (0..<count).first(where: { index in unsafe any(reference[index] .!= current[index]) }) {
-                    case nil: return false
-                    case let firstChange?:
-                        try unsafe context.renderFloatRGBA(a, into: before, bounds: bounds)
-                        return (firstChange..<count).contains { index in unsafe all(before[index] .== reference[index]) && any(reference[index] .!= current[index]) }
-                    }
-                }
+    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) async throws(RenderingError) -> Bool {
+        let (before, reference, current) = (CIImage(cgImage: first), CIImage(cgImage: second), CIImage(cgImage: self))
+        let stripHeight = 32
+        return try await RenderingError.bridging(as: RenderingError.renderFailed) {
+            try await stride(from: 0, to: height, by: stripHeight).async.contains { y in
+                let bounds = CGRect(x: 0, y: y, width: width, height: min(stripHeight, height - y))
+                let (kept, shown) = try await (context.floatPixels(of: reference, in: bounds), context.floatPixels(of: current, in: bounds))
+                return try await kept == shown ? false : zip(context.floatPixels(of: before, in: bounds), zip(kept, shown)).contains { old, pair in old == pair.0 && pair.0 != pair.1 }
             }
         }
     }
 
     // --- [CONTRAST]
 
-    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(RenderingError) -> [Float] {
+    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) async throws(RenderingError) -> [Float] {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let clipped = regions.lazy.map { bounds.intersection($0).integral }
+        let clipped = regions.map { bounds.intersection($0).integral }
         switch clipped.first(where: \.hasFinitePixels) {
         case nil: return Array(repeating: 0, count: regions.count)
         case _?:
             switch RGBByteLayout(image: self).flatMap({ layout in withPixelBytes { pixels in contrasts(in: clipped, pixels: pixels, weights: layout.weights) } }) {
             case let contrasts?: return contrasts
-            case nil: return try contrastsWithCoreImage(in: clipped, context: context ?? ImagingContextCache.displayP3)
+            case nil: return try await contrastsWithCoreImage(in: clipped, context: context ?? ImagingContextCache.displayP3)
             }
         }
     }
@@ -246,41 +228,62 @@ extension CGImage {
         }
     }
 
-    private func contrastsWithCoreImage(in regions: some Sequence<CGRect>, context: CIContext) throws(RenderingError) -> [Float] {
+    private func contrastsWithCoreImage(in regions: [CGRect], context: CIContext) async throws(RenderingError) -> [Float] {
         let weights = CIVector(x: CGFloat(rec709.R_Yp), y: CGFloat(rec709.G_Yp), z: CGFloat(rec709.B_Yp), w: 0)
         let matrix = CIFilter.colorMatrix()
         let options: [CIImageOption: Any] = colorSpace?.model == .rgb ? [.colorSpace: NSNull()] : [:]
         matrix.inputImage = CIImage(cgImage: self, options: options)
         matrix.rVector = weights
-        let range = CIFilter.areaMinMaxRed()
-        range.inputImage = matrix.outputImage
-        return try regions.map { region throws(RenderingError) in
-            switch region {
-            case let region where region.hasFinitePixels:
-                range.extent = region
-                switch range.outputImage {
-                case let output?:
-                    var pixel = SIMD4<Float>.zero
-                    try unsafe context.renderFloatRGBA(output, into: &pixel, bounds: output.extent)
-                    return pixel.y - pixel.x
-                case nil: throw .renderFailed(nil)
-                }
-            default: return 0
+        let luminance = matrix.outputImage
+        return try await regions.concurrentMap { region throws(RenderingError) in
+            let range = CIFilter.areaMinMaxRed()
+            range.inputImage = luminance
+            range.extent = region
+            switch (region.hasFinitePixels, range.outputImage) {
+            case (true, let output?): return try await context.floatPixels(of: output, in: output.extent).first.map { pixel in pixel.y - pixel.x } ?? 0
+            case (true, nil): throw .renderFailed(nil)
+            case (false, _): return 0
             }
         }
     }
 }
 
 extension CIContext {
-    func renderFloatRGBA(
-        _ image: CIImage, into pixels: UnsafeMutablePointer<SIMD4<Float>>, bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
-    ) throws(RenderingError) {
-        let width = Int(bounds.width)
-        let destination = unsafe CIRenderDestination(
-            bitmapData: UnsafeMutableRawPointer(pixels), width: width, height: Int(bounds.height), bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, format: .RGBAf)
-        destination.alphaMode = alphaMode
-        destination.colorSpace = colorSpace
-        destination.isFlipped = true
-        _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
+    func samples<Sample: BitwiseCopyable & Sendable>(
+        _: Sample.Type, perPixel count: Int = 1, of image: CIImage, in bounds: CGRect, format: CIFormat, configure: @escaping @Sendable (CIRenderDestination) throws(RenderingError) -> Void
+    ) async throws(RenderingError) -> [Sample] {
+        let (region, width, height) = try bounds.finitePixelExtent()
+        let stride = count * MemoryLayout<Sample>.stride
+        try RenderingError.require(width <= Int.max / stride / height, .capacity(width, limit: Int.max / stride / height))
+        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+            try RenderingError.bridging(as: RenderingError.renderFailed) {
+                try unsafe [Sample](unsafeUninitializedCapacity: width * height * count) { samples, initialized in
+                    let destination = unsafe CIRenderDestination(
+                        bitmapData: UnsafeMutableRawPointer(samples.baseAddress.unsafelyUnwrapped), width: width, height: height, bytesPerRow: width * stride, format: format)
+                    try configure(destination)
+                    _ = try startTask(toRender: image, from: region, to: destination, at: .zero).waitUntilCompleted()
+                    initialized = width * height * count
+                }
+            }
+        }
+    }
+
+    package func floatPixels(
+        of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
+    ) async throws(RenderingError) -> [SIMD4<Float>] {
+        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in
+            destination.alphaMode = alphaMode
+            destination.colorSpace = colorSpace
+            destination.isFlipped = true
+        }
+    }
+
+    package func cgImage(of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false) async throws(RenderingError) -> CGImage {
+        try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+            switch createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats) {
+            case let rendered?: rendered
+            case nil: throw .renderFailed(nil)
+            }
+        }
     }
 }

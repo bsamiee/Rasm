@@ -153,7 +153,7 @@ struct CaptureTests {
             currentInstant: { clock.now },
             read: { _ throws(WindowServerError) in
                 captureCount.withLock { count in count += 1 }
-                return (700, try WindowServerError.catching { try ImagePalette.extract(from: CIImage(cgImage: wallpaper), count: 4) })
+                return (700, try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: wallpaper), count: 4) })
             })
 
         let first = try await service.palette(maximumAge: maximumAge)

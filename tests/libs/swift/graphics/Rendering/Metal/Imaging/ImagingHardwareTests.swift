@@ -73,11 +73,11 @@ internal import Testing
         expectNoDifference(try counts.raster(.rgba32UInt)[0, 0], SIMD4(repeating: UInt32(side * side)))
     }
 
-    @Test func preservesDrawableComponentPrecision() throws {
+    @Test func preservesDrawableComponentPrecision() async throws {
         let contract = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearSRGB, dynamicRange: .edr(headroom: 4))
         let queue = try ImagingQueue(device: GPU.current.device, depth: .double, colorContract: contract)
         let patch = CIImage(color: CIColor(red: 2, green: 0.75, blue: 0.25)).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
-        let image = try queue.createCGImage(from: patch, role: .drawable)
+        let image = try await queue.createCGImage(from: patch, role: .drawable)
         expectNoDifference(image.bitsPerComponent, 32)
     }
 
@@ -102,7 +102,7 @@ internal import Testing
         #expect(top.x > 0.8 && top.z < 0.1)
         #expect(bottom.z > 0.8 && bottom.x < 0.1)
 
-        let flippedBack = try queue.createCGImage(from: scene, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
+        let flippedBack = try await queue.createCGImage(from: scene, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
         try #require(flippedBack.width == 16 && flippedBack.height == 16)
         let cgPixels = try Raster(flippedBack, in: CGColorSpace.displayP3)
         let cgTop = cgPixels[2, 2]

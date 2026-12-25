@@ -126,10 +126,10 @@ struct ImagingUnitTests {
         let rightStrip = CIImage(color: CIColor(red: 0.05, green: 0.3, blue: 0.95, alpha: 1.0)).cropped(to: CGRect(x: 24, y: 0, width: 8, height: 32))
         let composed = rightStrip.composited(over: leftHalf).cropped(to: extent)
 
-        let single = try #require(try ImagePalette.extract(from: composed, count: 1))
+        let single = try #require(try await ImagePalette.extract(from: composed, count: 1))
         expectNoDifference(single.swatches.count, 1)
 
-        let extractedMulti = try ImagePalette.extract(from: composed, count: 4)
+        let extractedMulti = try await ImagePalette.extract(from: composed, count: 4)
         let multi = try #require(extractedMulti)
         let swatchCount = multi.swatches.count
         let minimumSwatches = 2
@@ -141,24 +141,24 @@ struct ImagingUnitTests {
 
         let partial = CIImage(color: CIColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16)).composited(
             over: CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent))
-        let partialPalette = try #require(try ImagePalette.extract(from: partial, count: 3))
+        let partialPalette = try #require(try await ImagePalette.extract(from: partial, count: 3))
         #expect(partialPalette.dominant.linearRGB.y > partialPalette.dominant.linearRGB.x)
 
         let linearSpace = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
         let translucentColor = try #require(CIColor(red: 0.2, green: 0.8, blue: 0.4, alpha: 0.5, colorSpace: linearSpace))
         let translucent = CIImage(color: translucentColor).cropped(to: extent)
-        let straightPalette = try #require(try ImagePalette.extract(from: translucent, count: 3))
+        let straightPalette = try #require(try await ImagePalette.extract(from: translucent, count: 3))
         let premultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearSpace])
-        let customPalette = try #require(try ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
+        let customPalette = try #require(try await ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
         let straightMatches = abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03
         let customMatches = abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03
         #expect(straightMatches)
         #expect(customMatches)
 
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
-        expectNoDifference(try ImagePalette.extract(from: transparent), nil)
-        expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
-        #expect(throws: RenderingError.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
+        expectNoDifference(try await ImagePalette.extract(from: transparent), nil)
+        expectNoDifference(try await ImagePalette.extract(from: CIImage.empty()), nil)
+        await #expect(throws: RenderingError.self) { _ = try await ImagePalette.extract(from: CIImage(color: CIColor.red)) }
 
         let bandData = try CGImage.drawn(width: 32, height: 32) { context in
             (0..<4).forEach { band in
@@ -186,7 +186,7 @@ struct ImagingUnitTests {
 
         let directory = try TemporaryFolder.current.url
         let pngURL = directory.appending(path: "streamed.png")
-        try ImageStreamExporter.export(revision, to: pngURL, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
+        try await ImageStreamExporter.export(revision, to: pngURL, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
         let pngProps = try ImageThumbnail.file(pngURL).properties()
         expectNoDifference(pngProps.pixelWidth, width)
         expectNoDifference(pngProps.pixelHeight, height)
@@ -208,8 +208,8 @@ struct ImagingUnitTests {
         let customURL = directory.appending(path: "unpremultiplied-context.png")
         let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
         let unpremultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearP3, .outputPremultiplied: false])
-        try ImageStreamExporter.export(translucentRevision, to: defaultURL)
-        try ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
+        try await ImageStreamExporter.export(translucentRevision, to: defaultURL)
+        try await ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
         let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
         let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
         let defaultPixels = try Raster(defaultImage, in: CGColorSpace.displayP3)
@@ -217,19 +217,19 @@ struct ImagingUnitTests {
         expectNoDifference(customPixels.snapped(to: defaultPixels, within: 2), defaultPixels)
 
         let tiffURL = directory.appending(path: "streamed-hdr.tiff")
-        try ImageStreamExporter.export(revision, to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)
+        try await ImageStreamExporter.export(revision, to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)
         let tiffProps = try ImageThumbnail.file(tiffURL).properties()
         expectNoDifference(tiffProps.pixelWidth, 32)
         expectNoDifference(tiffProps.pixelHeight, 300)
 
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(RasterRevision(CIImage.empty()), to: directory.appending(path: "empty.png")) }
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
+        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(RasterRevision(CIImage.empty()), to: directory.appending(path: "empty.png")) }
+        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
+        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
+        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
         #expect(throws: RenderingError.self) { _ = try decodedPNG.encodedData(as: .plainText) }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
-        #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: remoteURL) }
+        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: remoteURL) }
 
         let outputs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         expectNoDifference(Set(outputs.map(\.lastPathComponent)), Set([pngURL, defaultURL, customURL, tiffURL].map(\.lastPathComponent)))

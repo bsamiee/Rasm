@@ -343,12 +343,17 @@ package struct WindowCaptureSource: Sendable {
         let shot = Shot(options: options, includeChildWindows: includesChildWindows && children.isEmpty, catalog: catalog?.screen, family: family)
         let captured: (image: CGImage, bounds: CGRect, children: [CGWindowID]) =
             switch method {
-            case .backingStore: try backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)
+            case .backingStore: try await backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)
             case .screenCaptureKit, .automatic:
                 switch (await Result { () async throws(WindowServerError) in try await source.screenCaptureKit([windowID] + children, region, shot) }, method) {
                 case (.success(let screenshot), _): (screenshot.image, screenshot.bounds, children)
                 case (.failure(let error), .automatic) where !Task.isCancelled && options.ignoresShadows && options.dynamicRange == .sdr && error.canRetryBackingStore:
-                    try WindowServerError.catching(backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)) { fallback in error.adding([fallback]) }
+                    switch await Result(catching: { () async throws(WindowServerError) in try await backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)
+                        })
+                    {
+                    case .success(let stored): stored
+                    case .failure(let fallback): throw error.adding([fallback])
+                    }
                 case (.failure, _) where Task.isCancelled: throw .cancelled
                 case (.failure(let error), _): throw error
                 }
@@ -359,7 +364,7 @@ package struct WindowCaptureSource: Sendable {
 
     private func backingStore(
         _ ids: [CGWindowID], family: [WindowRecord], bounds: CGRect, viewport: CGRect, shot: Shot
-    ) throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
+    ) async throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
         switch (shot.ignoresShadows, shot.dynamicRange) {
         case (true, .sdr): ()
         default: throw .refused
@@ -397,7 +402,7 @@ package struct WindowCaptureSource: Sendable {
             case let image?: image
             case nil: throw .rendering(RenderingError.renderFailed(nil))
             }
-        let alpha = try (rejectsTransparentBackingStore ? maximumAlpha(of: composed, using: imaging.ciContext) : 1)
+        let alpha = try await rejectsTransparentBackingStore ? maximumAlpha(of: composed, using: imaging.ciContext) : 1
         return switch alpha {
         case let alpha where alpha > 0: (composed, viewport, shots.dropFirst().map(\.id))
         case _: throw .noBackingStore
@@ -514,9 +519,9 @@ package struct WindowCaptureSource: Sendable {
         }
     }
 
-    public func makeImage(from frame: StreamedWindowFrame) throws(WindowServerError) -> CGImage {
+    public func makeImage(from frame: StreamedWindowFrame) async throws(WindowServerError) -> CGImage {
         let queue = try imaging
-        return marking(try WindowServerError.catching { () throws(any Error) -> CGImage in try queue.createCGImage(from: frame.image) })
+        return marking(try await WindowServerError.catching { () async throws(any Error) -> CGImage in try await queue.createCGImage(from: frame.image) })
     }
 }
 
@@ -547,16 +552,14 @@ public func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: I
     }
 }
 
-private func maximumAlpha(of image: CGImage, using context: CIContext) -> Float {
+private func maximumAlpha(of image: CGImage, using context: CIContext) async throws(WindowServerError) -> Float {
     let probe = CIFilter.areaMaximumAlpha()
     probe.inputImage = CIImage(cgImage: image)
     probe.extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-    var peak = SIMD4<Float>.zero
-    switch probe.outputImage {
-    case let output?: unsafe context.render(output, toBitmap: &peak, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
-    case nil: ()
+    return switch probe.outputImage {
+    case let output?: try await WindowServerError.catching { try await context.floatPixels(of: output, in: output.extent).first?.w ?? 0 }
+    case nil: 0
     }
-    return peak.w
 }
 
 private func screenRegions(of frame: CGRect, on displays: [SCDisplay], filter: (SCDisplay) -> SCContentFilter) -> [(filter: SCContentFilter, frame: CGRect)] {

@@ -143,7 +143,7 @@ extension ApplicationSession {
                     let raw = captured.image
                     let sized: CGImage =
                         switch (reading, longestSide) {
-                        case (.some, let side?): try AutomationError.catching { try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                        case (.some, let side?): try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
                         case (nil, _), (.some, nil): raw
                         }
                     let recognized: Recognition? =

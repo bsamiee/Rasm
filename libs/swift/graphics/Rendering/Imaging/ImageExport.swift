@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
@@ -49,73 +50,6 @@ public enum ImageEncodingRange: Sendable {
     fileprivate var requiresFloat: Bool { self == .isoHDR || self == .isoGainMap }
 }
 
-@safe private final class MappedStagingRegion {
-    @unsafe private let baseAddress: UnsafeMutableRawPointer
-    private let byteCount: Int
-
-    private init(baseAddress: UnsafeMutableRawPointer, byteCount: Int) {
-        unsafe self.baseAddress = baseAddress
-        self.byteCount = byteCount
-    }
-
-    static func make(byteCount: Int) throws(RenderingError) -> MappedStagingRegion {
-        try RenderingError.bridging(
-            as: RenderingError.exportFailed,
-            {
-                switch unsafe Darwin.tmpfile() {
-                case nil: throw Errno(rawValue: errno)
-                case let file?:
-                    defer { unsafe Darwin.fclose(file) }
-                    let descriptor = unsafe Darwin.fileno(file)
-                    var allocation = fstore_t(fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0, fst_length: Int64(byteCount), fst_bytesalloc: 0)
-                    let reserved = descriptor >= 0 && Darwin.fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 && (unsafe Darwin.fcntl(descriptor, F_PREALLOCATE, &allocation)) == 0
-                    let handle: FileDescriptor =
-                        switch reserved {
-                        case true: FileDescriptor(rawValue: descriptor)
-                        case false: throw Errno(rawValue: errno)
-                        }
-                    try handle.resize(to: Int64(byteCount))
-                    switch unsafe mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_SHARED, handle.rawValue, 0) {
-                    case let address? where unsafe address != MAP_FAILED: return unsafe MappedStagingRegion(baseAddress: address, byteCount: byteCount)
-                    default: throw Errno(rawValue: errno)
-                    }
-                }
-            })
-    }
-
-    deinit { unsafe munmap(baseAddress, byteCount) }
-
-    func renderStrip(_ image: CIImage, using context: CIContext, byteOffset: Int, bytesPerRow: Int, bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace) throws(RenderingError) {
-        let destinationPointer = unsafe baseAddress.advanced(by: byteOffset)
-        let destination = unsafe CIRenderDestination(bitmapData: destinationPointer, width: Int(bounds.width), height: Int(bounds.height), bytesPerRow: bytesPerRow, format: format)
-        destination.colorSpace = colorSpace
-        destination.alphaMode = .premultiplied
-        destination.isFlipped = true
-        _ = try RenderingError.bridging(as: RenderingError.renderFailed, { try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() })
-    }
-
-    func makeCGImage(width: Int, height: Int, bytesPerRow: Int, layout: StreamingPixelLayout, colorSpace: CGColorSpace) -> CGImage? {
-        let retained = unsafe Unmanaged.passRetained(self)
-        let provider = unsafe CGDataProvider(
-            dataInfo: retained.toOpaque(), data: baseAddress, size: byteCount,
-            releaseData: { info, _, _ in
-                switch unsafe info {
-                case let pointer?: unsafe Unmanaged<MappedStagingRegion>.fromOpaque(pointer).release()
-                case nil: ()
-                }
-            })
-        switch provider {
-        case let provider?:
-            return unsafe CGImage(
-                width: width, height: height, bitsPerComponent: layout.bitsPerComponent, bitsPerPixel: layout.bytesPerPixel * 8, bytesPerRow: bytesPerRow, space: colorSpace,
-                bitmapInfo: layout.bitmapInfo, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        case nil:
-            unsafe retained.release()
-            return nil
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RASTER_REVISIONS]
@@ -131,8 +65,9 @@ public enum ImageStreamExporter: Sendable {
         _ revision: RasterRevision, to destinationURL: URL, as type: UTType? = nil, region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil,
         context: CIContext? = nil, compressionQuality: Double = 0.92, maximumStripBytes: Int = 4_194_304, range: ImageEncodingRange = .preserve, metadata: Metadata = .preserve,
         optimizeColorForSharing: Bool = true, embedThumbnail: Bool = false, auxiliaryData: [AuxiliaryImageKind: CFDictionary] = [:]
-    ) throws(RenderingError) {
+    ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
+        try requireDestination(destinationURL, as: type ?? UTType(filenameExtension: destinationURL.pathExtension) ?? .png, count: 1)
         let (extent, width, height) = try revision.pixelBounds(in: region).finitePixelExtent()
         let layout = layout ?? (range.requiresFloat ? .rgba16Float : revision.layout)
         let (bytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: layout.bytesPerPixel)
@@ -153,25 +88,39 @@ public enum ImageStreamExporter: Sendable {
         let resolvedSpace = colorSpace ?? revision.outputColorSpace(for: layout)
         let renderContext = context ?? ImagingContextCache.displayP3
         let stripRows = min(height, maximumStripBytes / bytesPerRow)
-        try withImageDestination(to: destinationURL, as: targetType, count: 1) { destination, file throws(RenderingError) in
-            let staging = try MappedStagingRegion.make(byteCount: totalBytes)
-            _ = try stride(from: 0, to: height, by: stripRows).map { stripStart throws(RenderingError) in
-                try RenderingError.checkCancellation()
-                let rowCount = min(stripRows, height - stripStart)
-                let yOrigin = extent.maxY - CGFloat(stripStart + rowCount)
-                let strip = CGRect(x: extent.minX, y: yOrigin, width: CGFloat(width), height: CGFloat(rowCount))
-                try staging.renderStrip(
-                    revision.image(in: strip), using: renderContext, byteOffset: stripStart * bytesPerRow, bytesPerRow: bytesPerRow, bounds: strip, format: layout.ciFormat, colorSpace: resolvedSpace)
+        let staging = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { _ = Result { try FileManager.default.removeItem(at: staging) } }
+        let file = try RenderingError.bridging(as: RenderingError.exportFailed) {
+            try Data().write(to: staging, options: .withoutOverwriting)
+            return try FileHandle(forWritingTo: staging)
+        }
+        defer { _ = Result { try file.close() } }
+        try await stride(from: 0, to: height, by: stripRows).async.forEach { stripStart async throws(RenderingError) in
+            let rowCount = min(stripRows, height - stripStart)
+            let strip = CGRect(x: extent.minX, y: extent.maxY - CGFloat(stripStart + rowCount), width: CGFloat(width), height: CGFloat(rowCount))
+            let samples = try await renderContext.samples(UInt8.self, perPixel: layout.bytesPerPixel, of: revision.image(in: strip), in: strip, format: layout.ciFormat) { destination in
+                destination.colorSpace = resolvedSpace
+                destination.alphaMode = .premultiplied
+                destination.isFlipped = true
             }
-            try RenderingError.checkCancellation()
-            switch staging.makeCGImage(width: width, height: height, bytesPerRow: bytesPerRow, layout: layout, colorSpace: resolvedSpace) {
-            case let cgImage?:
-                try destination.write(
-                    cgImage, compressionQuality: compressionQuality, range: range, metadata: sourceMetadata, orientation: .up, optimizeColorForSharing: optimizeColorForSharing,
-                    embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
-                ) { CGImageSourceCreateWithURL(file as CFURL, nil) }
+            try RenderingError.bridging(as: RenderingError.exportFailed) { try file.write(contentsOf: samples) }
+        }
+        let pixels = try RenderingError.bridging(as: RenderingError.exportFailed) { try Data(contentsOf: staging, options: .alwaysMapped) }
+        let image = CGDataProvider(data: pixels as CFData).flatMap { provider in
+            unsafe CGImage(
+                width: width, height: height, bitsPerComponent: layout.bitsPerComponent, bitsPerPixel: layout.bytesPerPixel * 8, bytesPerRow: bytesPerRow, space: resolvedSpace,
+                bitmapInfo: layout.bitmapInfo, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        }
+        let rendered: CGImage =
+            switch image {
+            case let image?: image
             case nil: throw .exportFailed(nil)
             }
+        try withImageDestination(to: destinationURL, as: targetType, count: 1) { destination, file throws(RenderingError) in
+            try destination.write(
+                rendered, compressionQuality: compressionQuality, range: range, metadata: sourceMetadata, orientation: .up, optimizeColorForSharing: optimizeColorForSharing,
+                embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
+            ) { CGImageSourceCreateWithURL(file as CFURL, nil) }
         }
     }
 }
@@ -182,13 +131,8 @@ extension RasterRevision {
         try RenderingError.checkCancellation()
         let (image, _, _) = try image(in: region).fitted(longestSide: maximumPixelDimension)
         let layout = layout ?? self.layout
-        let rendered = ImagingContextCache.displayP3.createCGImage(
-            image, from: image.extent, format: layout.ciFormat, colorSpace: colorSpace ?? outputColorSpace(for: layout), deferred: false, calculateHDRStats: layout == .rgba16Float)
-        try RenderingError.checkCancellation()
-        return switch rendered {
-        case let preview?: preview
-        case nil: throw .renderFailed(nil)
-        }
+        return try await ImagingContextCache.displayP3.cgImage(
+            of: image, in: image.extent, format: layout.ciFormat, colorSpace: colorSpace ?? outputColorSpace(for: layout), calculatesHDRStats: layout == .rgba16Float)
     }
 
     fileprivate func outputColorSpace(for layout: StreamingPixelLayout) -> CGColorSpace {
@@ -202,13 +146,17 @@ extension RasterRevision {
 
 // --- [IMAGE_DESTINATIONS]
 
-func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL) throws(RenderingError) -> Void) throws(RenderingError) {
-    let manager = FileManager.default
-    try RenderingError.checkCancellation()
+private func requireDestination(_ url: URL, as type: UTType, count: Int) throws(RenderingError) {
     switch (url.isFileURL, count > 0, supportedImageTypes.contains(type.identifier)) {
     case (true, true, true): ()
     default: throw .exportFailed(nil)
     }
+}
+
+func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL) throws(RenderingError) -> Void) throws(RenderingError) {
+    let manager = FileManager.default
+    try RenderingError.checkCancellation()
+    try requireDestination(url, as: type, count: count)
     let staging = try RenderingError.bridging(as: RenderingError.exportFailed, { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) })
     defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)

@@ -109,7 +109,7 @@ extension Recognition {
             case nil: [(text: line.transcript, box: line.boundingBox, trailing: marked)]
             }
         }
-        let contrasts: [Float] = try AutomationError.catching { try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
+        let contrasts: [Float] = try await AutomationError.catching { try await image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
         let threshold: Float = max(policy.minimumEnabledContrast, (contrasts.max() ?? 0) * policy.enabledContrastRatio)
         return Self(
             text: zip(lines, contrasts).map { line, contrast in
