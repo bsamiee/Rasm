@@ -108,12 +108,14 @@ public struct LaunchdService: Sendable {
             switch initial {
             case .requiresApproval: nil
             case .enabled, .notRegistered, .notFound:
-                try declaration.map { declared throws(HostingError) in
-                    try HostingError.catching(at: declared.file) {
+                switch declaration {
+                case let declared?:
+                    try await HostingError.catching(at: declared.file) {
                         let executable = try declared.executable.url.canonical()
-                        let code = try CodeSignature.of(executable.filePath)?.uniqueHash ?? Data(SHA256.hash(data: Data(contentsOf: executable, options: .mappedIfSafe)))
+                        let code = try await CodeSignature(of: executable.filePath)?.uniqueHash ?? Data(SHA256.hash(data: Data(contentsOf: executable, options: .mappedIfSafe)))
                         return try PropertyListEncoder().encode([Data(contentsOf: declared.file), code])
                     }
+                case nil: nil
                 }
             @unknown default: throw refusal(initial)
             }

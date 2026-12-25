@@ -80,8 +80,8 @@ extension SessionRegistry {
                     let created = !before.contains(instance.process)
                     let attached = await Result { () async throws(AutomationError) -> ApplicationSession in
                         try AutomationError.checkCancellation()
-                        let replacedOnDisk: Bool = !created && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
-                        emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
+                        let runsInstalledCode = created ? nil : await Result { () async throws(ApplicationError) in try await instance.process.runsInstalledCode() }[case: \.success]
+                        emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: runsInstalledCode == false))
                         return try await self.session(for: instance)
                     }
                     switch (attached, created && instance.isHidden) {

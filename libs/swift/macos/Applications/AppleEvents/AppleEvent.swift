@@ -7,10 +7,6 @@ public import Foundation
 public import Privacy
 internal import Processes
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-let appleEventQueue = DispatchConcurrentQueue(label: "Applications.AppleEvents")
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FixedWidthInteger where Self: UnsignedInteger {
@@ -69,7 +65,7 @@ extension NSAppleEventDescriptor {
         let expires = deadline.map { duration in ContinuousClock.now.advanced(by: duration) }
         try ApplicationError.checkCancellation()
         let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, ApplicationError>.self, bufferingPolicy: .bufferingOldest(1))
-        let worker = Task(executorPreference: appleEventQueue) {
+        let worker = Task(executorPreference: blockingCalls) {
             defer { outcome.finish() }
             outcome.yield(
                 Result { () throws(ApplicationError) -> Value in
@@ -98,7 +94,7 @@ extension NSAppleEventDescriptor {
     @concurrent public func automationStatus(
         eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
     ) async throws(ApplicationError) -> Permission.Status {
-        try await withTaskExecutorPreference(appleEventQueue) { () throws(ApplicationError) -> Permission.Status in
+        try await withTaskExecutorPreference(blockingCalls) { () throws(ApplicationError) -> Permission.Status in
             try ApplicationError.checkCancellation()
             let access: Permission.Status =
                 switch unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, prompting) {

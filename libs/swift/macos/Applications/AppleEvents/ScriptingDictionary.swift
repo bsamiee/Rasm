@@ -326,8 +326,8 @@ extension ScriptingDictionary {
         }
     }
 
-    @concurrent static func definition(terminology bundle: URL) async throws(ApplicationError) -> Data? {
-        try await withTaskExecutorPreference(appleEventQueue) { () throws(ApplicationError) -> Data? in
+    static func definition(terminology bundle: URL) async throws(ApplicationError) -> Data? {
+        try await blocking { () throws(ApplicationError) in
             var copied: Unmanaged<CFData>?
             let status = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
             let definition = unsafe copied?.takeRetainedValue() as Data?

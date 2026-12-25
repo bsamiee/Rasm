@@ -37,33 +37,31 @@ public struct SoftwareUpdate: Service {
         var supportsGentleScheduledUpdateReminders: Bool { NSApplication.shared.activationPolicy() == .accessory || restore != nil }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) {
-            let runningBundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
-            let eligible = configuration.reopenReplacedBundleInBackground && error == nil && !reopenRequested && bundle.bundleURL.resolvingSymlinksInPath() == runningBundle
-            let action: (@MainActor () -> Void)? =
-                switch Result(catching: { try eligible && !CodeSignature.runsInstalledCode(ProcessInstance.current()) ? runningBundle : nil }) {
-                case .success(let bundle?):
-                    { [self] in
-                        let background = NSWorkspace.OpenConfiguration()
-                        background.activates = false
-                        reopenRequested = true
-                        Task { @MainActor [weak self, logger] in
-                            let outcome = await Result { try await NSWorkspace.shared.openApplication(at: bundle, configuration: background) }
-                            let report: (@MainActor () -> Void)? =
-                                switch outcome {
-                                case .success: nil
-                                case .failure(let error):
-                                    {
-                                        self?.reopenRequested = false
-                                        logger.error("Installed bundle could not be opened over the running process", error: error)
-                                    }
-                                }
-                            report?()
-                        }
-                    }
-                case .success(nil): nil
-                case .failure(let error): { [logger] in logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error) }
+            let installed = Bundle.main.bundleURL.resolvingSymlinksInPath()
+            let eligible = configuration.reopenReplacedBundleInBackground && error == nil && !reopenRequested && bundle.bundleURL.resolvingSymlinksInPath() == installed
+            switch eligible {
+            case true:
+                reopenRequested = true
+                Task { reopenRequested = await reopenIfReplaced(installed) }
+            case false: ()
+            }
+        }
+
+        private func reopenIfReplaced(_ installed: URL) async -> Bool {
+            switch await Result(catching: { try await ProcessInstance.current().runsInstalledCode() }) {
+            case .success(true): return false
+            case .success(false):
+                let background = NSWorkspace.OpenConfiguration()
+                background.activates = false
+                do { _ = try await NSWorkspace.shared.openApplication(at: installed, configuration: background) } catch {
+                    logger.error("Installed bundle could not be opened over the running process", error: error)
+                    return false
                 }
-            action?()
+                return true
+            case .failure(let error):
+                logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
+                return false
+            }
         }
 
         func standardUserDriverWillHandleShowingUpdate(_ driverWillShow: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
