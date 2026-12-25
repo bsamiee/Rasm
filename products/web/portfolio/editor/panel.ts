@@ -443,6 +443,7 @@ const Panel = Html.component({ name: 'EditorPanel', props: EditorProps, model: E
             title: 'Portfolio editor',
             side: 'end',
             variant: 'glass',
+            initialFocus: 'close',
             blockedReason: model.busy === null ? undefined : ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<(typeof EditorModel.Type)['busy']>, string>)[model.busy],
             description: EditorState.DraftLoad.match(model.document, { Loading: () => 'Loading draft…', Failed: () => 'Draft failed to load', Loaded: () => undefined }),
             onOpen: () => EditorMessage.RequestedClose(),

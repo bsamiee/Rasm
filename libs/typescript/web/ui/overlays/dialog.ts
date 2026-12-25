@@ -24,6 +24,7 @@ interface PopupOptions<Msg, R = never, Reason extends string = DialogDismissReas
     readonly trigger?: Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'> | undefined;
     readonly blockedReason?: string | undefined;
     readonly confirmBeforeClose?: boolean | undefined;
+    readonly initialFocus?: 'content' | 'close' | undefined;
     readonly open?: boolean | undefined;
     readonly onOpen?: ((open: boolean, reason: Reason) => Msg | undefined) | undefined;
     readonly onSettled?: ((open: boolean) => Msg | undefined) | undefined;
@@ -63,11 +64,11 @@ const KeyboardScroll = Mount.makeStream('OverlayKeyboardScroll', { args: { label
     ),
 );
 
-const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'dismissalStatus'>>(
+const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'initialFocus' | 'dismissalStatus'>>(
     h: Localized<Msg>,
     parts: ContentParts,
     heading: Component.Headless.Parts<typeof HeadingLevel>['heading'],
-    { title, titleHidden = false, description, blockedReason, children, footer, hasClose = true }: Pick<PopupOptions<Msg, R, string, ContentParts>, 'title' | 'titleHidden' | 'description' | 'blockedReason' | 'children' | 'footer'> & { readonly hasClose?: boolean | undefined },
+    { title, titleHidden = false, description, blockedReason, initialFocus = 'content', children, footer, hasClose = true }: Pick<PopupOptions<Msg, R, string, ContentParts>, 'title' | 'titleHidden' | 'description' | 'blockedReason' | 'initialFocus' | 'children' | 'footer'> & { readonly hasClose?: boolean | undefined },
 ): View.Input<Msg, R> => [
     parts.title(titleHidden ? heading.attr('data-visually-hidden', '') : heading).children(title),
     description === undefined ? undefined : parts.description(h.p).children(description),
@@ -78,7 +79,7 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
     parts.dismissalStatus(h.output),
     footer === undefined ? undefined : h.footer.attr('part', 'overlay-footer').children(footer(parts)),
     hasClose
-        ? decorate(parts.close(h.button), 'button', { variant: 'ghost', size: 's' })
+        ? decorate(parts.close(initialFocus === 'close' ? parts.initialFocus(h.button) : h.button), 'button', { variant: 'ghost', size: 's' })
               .attr('aria-disabled', blockedReason === undefined ? undefined : 'true')
               .children(LocaleProvider.text(h.reads.locale).close)
         : undefined,

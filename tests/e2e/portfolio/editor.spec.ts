@@ -122,6 +122,38 @@ it('answers the draft only to the owner, and refuses the owner a write another s
     expect({ visitor: await read({}), signedIn: await read(headers.signedIn), owner: await read(headers.owner), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(headers.sameOrigin) }).toStrictEqual({ visitor: 401, signedIn: 403, owner: 200, crossSite: 403, sameOrigin: 204 });
 });
 
+(
+    [
+        {
+            draft: 'is there at once',
+            open: async (owner) => {
+                await edit(owner);
+                await editing(owner).getByRole('button', { name: 'Close', exact: true }).click();
+                await owner.getByRole('button', { name: 'Edit portfolio' }).click();
+                return () => undefined;
+            },
+        },
+        {
+            draft: 'comes late',
+            open: async (owner) => {
+                const { promise, resolve } = Promise.withResolvers<void>();
+                await owner.route('**/api/draft', (route) => promise.then(() => route.continue()));
+                await owner.goto('/?edit=true');
+                return resolve;
+            },
+        },
+    ] satisfies readonly { readonly draft: string; readonly open: (owner: Page) => Promise<() => void> }[]
+).forEach(({ draft, open }) =>
+    it(`begins on Close where the draft ${draft}, and stays there`, ENGINES, async ({ owner }) => {
+        const release = await open(owner);
+        const close = editing(owner).getByRole('button', { name: 'Close', exact: true });
+        await expect(close).toBeFocused();
+        release();
+        await expect(editing(owner).getByRole('button', { name: 'New project' })).toBeVisible();
+        await expect(close).toBeFocused();
+    }),
+);
+
 // --- [LAYOUT]
 
 (
