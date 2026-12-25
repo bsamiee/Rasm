@@ -138,6 +138,20 @@ struct EffectsOracleTests {
         #expect(cut.y > smooth.y)
     }
 
+    @Test(.gpu, arguments: [Float(0.2), 0.5, 0.8]) func aPatinaCoversTheShareItsAgeStates(_ age: Float) async throws {
+        let device = try GPU.current.device
+        let renderer = try Renderer.shared(for: device)
+        let side = 128
+        func plane() throws -> any MTLTexture { try device.output(.rgba32, side, side) }
+        let (base, properties, direction, features) = try (plane(), plane(), plane(), plane())
+        let patch: Float = 0.06
+        let pass = try MaterialEffect(pattern: .patina(age: age, patchSize: patch, margin: 0)).bake(metersPerTexel: patch / 8, into: (base, properties, direction, features))
+        _ = try await renderer.run([pass])
+        let crust: [Float] = try features.raster(.rgba32).values.map(\.x)
+        let covered = crust.reduce(0) { total, share in total + share } / Float(crust.count)
+        #expect(abs(covered - age) < 0.1)
+    }
+
     // --- [TRANSITIONS]
 
     @Test(.gpu, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(

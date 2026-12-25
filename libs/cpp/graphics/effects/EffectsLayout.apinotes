@@ -359,6 +359,7 @@ Tags:
           - { Name: embed_depth, SwiftName: embedDepth }
           - { Name: center_jitter, SwiftName: centerJitter }
           - { Name: radius_variation, SwiftName: radiusVariation }
+    - { Name: shader_patina, SwiftName: PatinaRecord }
     - Name: shader_ceramic
       SwiftName: CeramicRecord
       Fields:

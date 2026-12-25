@@ -313,6 +313,20 @@ typedef struct shader_machined {
     simd_float2 cross_frequencies;
 } shader_machined;
 
+typedef struct shader_patina {
+    shader_surface_finish finish;
+    simd_float4 metal;
+    simd_float4 tarnish;
+    simd_float4 crust;
+    float age;
+    float patch;
+    float margin;
+    float bloom;
+    float thickness;
+    float roughness;
+    uint32_t sourced;
+} shader_patina;
+
 typedef struct shader_lit {
     shader_surface_finish finish;
     simd_float4 base;
@@ -341,6 +355,7 @@ static_assert(sizeof(shader_metal_flake) == 208U && alignof(shader_metal_flake) 
 static_assert(sizeof(shader_ceramic) == 240U && alignof(shader_ceramic) == 16U);
 static_assert(sizeof(shader_terrazzo) == 176U && alignof(shader_terrazzo) == 16U);
 static_assert(sizeof(shader_machined) == 176U && alignof(shader_machined) == 16U);
+static_assert(sizeof(shader_patina) == 192U && alignof(shader_patina) == 16U);
 static_assert(sizeof(shader_lit) == 144U && alignof(shader_lit) == 16U);
 static_assert(sizeof(shader_thin_film) == 144U && alignof(shader_thin_film) == 16U);
 

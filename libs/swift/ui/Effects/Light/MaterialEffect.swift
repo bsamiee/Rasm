@@ -28,7 +28,7 @@ public import simd
     public var drivers: EffectDriver {
         switch pattern {
         case .liquidMetal(let speed, _, _, _, _, _): speed == 0 ? [] : .clock
-        case .paper, .timber, .stone, .concrete, .masonry, .fabric, .metalFlake, .ceramic, .terrazzo, .machined, .lit, .thinFilm: []
+        case .paper, .timber, .stone, .concrete, .masonry, .fabric, .metalFlake, .ceramic, .terrazzo, .machined, .patina, .lit, .thinFilm: []
         }
     }
 

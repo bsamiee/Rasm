@@ -13,6 +13,7 @@
 #include "graphics/effects/materials/paper.h"
 #include "graphics/effects/materials/stone.h"
 #include "graphics/effects/materials/timber.h"
+#include "graphics/effects/materials/weathering.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -33,6 +34,7 @@
     form("machined_linear", Machined<Machining::linear>); \
     form("machined_circular", Machined<Machining::circular>); \
     form("machined_crossed", Machined<Machining::crossed>); \
+    form("patina", Patina); \
     form("lit", Lit); \
     form("thin_film", Thin_film)
 

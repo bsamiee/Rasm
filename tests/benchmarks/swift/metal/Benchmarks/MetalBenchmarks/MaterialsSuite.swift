@@ -28,7 +28,7 @@ private let catalogPatterns: KeyValuePairs<String, MaterialEffect.Pattern> = [
     "ceramic": .ceramic(
         tileSize: SIMD2(0.15, 0.15), joint: 0.005, depth: 0.003, crackleScale: 0.006, crackleWidth: 0.00005, pooling: 0.4, crackle: 0.35, glaze: .teal, absorption: .blue, mortar: .gray),
     "terrazzo": .terrazzo(chipSize: 0.006...0.025, density: 0.6, chipRelief: 0.0002, binder: .white, chips: [.black, .orange, .blue, .green, .yellow, .red]),
-    "lit": .lit(base: .gray, colorReliefMeters: 0.0003),
+    "patina": .patina(), "lit": .lit(base: .gray, colorReliefMeters: 0.0003),
     "thinFilm": .thinFilm(MaterialLighting.Film(thicknessMicrometers: 0.420, refractiveIndex: 1.33, substrateIndex: 1.5), base: .gray, thicknessVariationMicrometers: 0.4)
 ]
 

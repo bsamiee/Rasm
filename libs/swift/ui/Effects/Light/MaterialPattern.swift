@@ -23,6 +23,7 @@ internal enum MaterialFunction: String, EffectFunction {
     case linearMachining = "machined_linear"
     case circularMachining = "machined_circular"
     case crossedMachining = "machined_crossed"
+    case patina
     case lit
     case thinFilm = "thin_film"
 
@@ -166,6 +167,9 @@ extension MaterialEffect {
         case machined(
             direction: Machining, center: SIMD2<Float>, angle: Float, grooveSpacing: Float, grooveDepth: Float, tint: Color, jitter: Float = 0.08, jitterScale: SIMD2<Float> = SIMD2(0.2, 0.63),
             crossFrequencies: SIMD2<Float> = SIMD2(2, 1.26))
+        case patina(
+            metal: Color? = Color(.sRGBLinear, red: 0.955, green: 0.638, blue: 0.538), age: Float = 0.4, patchSize: Float = 0.06, margin: Float = 1, bloom: Float = 0.5, thickness: Float = 0.00004,
+            crustRoughness: Float = 0.85, tarnish: Color = Color(.sRGBLinear, red: 0.10, green: 0.045, blue: 0.03), crust: Color = Color(.sRGBLinear, red: 0.10, green: 0.36, blue: 0.29))
         case lit(base: Color? = nil, colorReliefMeters: Float = 0)
         case thinFilm(MaterialLighting.Film, base: Color? = nil, angleRadians: Float = 0, thicknessVariationMicrometers: Float = 0)
 
@@ -174,8 +178,9 @@ extension MaterialEffect {
         internal func requiresSource(allowsDefaultBase: Bool) -> Bool {
             switch self {
             case .lit(let base, let influence), .thinFilm(_, let base, _, let influence): influence != 0 || (!allowsDefaultBase && base == nil)
+            case .patina(nil, _, _, _, _, _, _, _, _): !allowsDefaultBase
             case .liquidMetal(_, _, _, _, .alphaMask, _): true
-            case .paper, .timber, .stone, .concrete, .masonry, .fabric, .liquidMetal, .metalFlake, .ceramic, .terrazzo, .machined: false
+            case .paper, .timber, .stone, .concrete, .masonry, .fabric, .liquidMetal, .metalFlake, .ceramic, .terrazzo, .machined, .patina: false
             }
         }
     }
@@ -187,7 +192,7 @@ extension MaterialEffect.Pattern {
         case .thinFilm(let film, _, _, _): (film, 0, 0)
         case .ceramic: (nil, 1, 0)
         case .liquidMetal, .machined: (nil, 0, 1)
-        case .paper, .timber, .stone, .concrete, .masonry, .fabric, .metalFlake, .terrazzo, .lit: (nil, 0, 0)
+        case .paper, .timber, .stone, .concrete, .masonry, .fabric, .metalFlake, .terrazzo, .patina, .lit: (nil, 0, 0)
         }
     }
 
@@ -318,6 +323,12 @@ extension MaterialEffect.Pattern {
                 MachinedRecord(
                     finish: finish, tint: color(tint), center: center, angle: angle, grooveSpacing: max(groove, least), grooveDepth: max(depth, 0), jitter: max(0, jitter), jitterScale: jitterScale,
                     crossFrequencies: positive(crossFrequencies))
+            }
+        case .patina(let metal, let age, let patch, let margin, let bloom, let thickness, let roughness, let tarnish, let crust):
+            return MaterialShader(.patina, colors: .stated(metal, tarnish, crust)) { finish, color, sourced in
+                PatinaRecord(
+                    finish: finish, metal: color(metal ?? .white), tarnish: color(tarnish), crust: color(crust), age: unit(age), patch: max(patch, least), margin: max(margin, 0),
+                    bloom: max(bloom, 0), thickness: max(thickness, 0), roughness: unit(roughness), sourced: sourced(metal))
             }
         case .lit(let base, let relief):
             return MaterialShader(.lit, colors: Set([base].compactMap(\.self))) { finish, color, sourced in
