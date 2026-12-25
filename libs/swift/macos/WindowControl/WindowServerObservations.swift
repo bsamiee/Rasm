@@ -110,23 +110,29 @@ extension WindowServerSession {
         let managed = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: processName)
         let display = managed ? state.displays.display(holding: record.bounds) ?? state.activeDisplay : nil
         return display.map { display in
-            let id = WindowSnapshot.ID(rawValue: record.id)
-            let prior = state.windows[id].flatMap { known in known.pid == record.ownerPID && (known.process == nil || identity?.process == nil || known.process == identity?.process) ? known : nil }
-            let spaceID = record.spaceIDs.first.map(Tagged<Space, UInt64>.init(rawValue:)) ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0
-            return WindowSnapshot(
-                id: id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? prior?.appName ?? "",
-                title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, nativeMembershipConfirmed: !record.spaceIDs.isEmpty,
-                role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole,
-                cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii, isMinimized: record.tags.contains(.minimized),
-                isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen), isSticky: record.tags.contains(.sticky),
-                opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
-                creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: identity?.process ?? prior?.process,
-                documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
+            WindowSnapshot(record, owned: (application?.localizedName, application?.bundleIdentifier, application?.isHidden == true), known: identity, on: display, at: rank, in: state)
         }
     }
 }
 
 extension WindowSnapshot {
+    init(
+        _ record: WindowRecord, owned application: (name: String?, bundleID: String?, isHidden: Bool), known identity: WindowIdentity?, on display: Display, at rank: Int? = nil, in state: DesktopState
+    ) {
+        let id = ID(rawValue: record.id)
+        let prior = state.windows[id].flatMap { known in known.pid == record.ownerPID && (known.process == nil || identity?.process == nil || known.process == identity?.process) ? known : nil }
+        self.init(
+            id: id, pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "", appName: application.name ?? prior?.appName ?? "",
+            title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id,
+            spaceID: record.spaceIDs.first.map(Tagged<Space, UInt64>.init(rawValue:)) ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0,
+            nativeMembershipConfirmed: !record.spaceIDs.isEmpty, role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole,
+            cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii, isMinimized: record.isMinimized ?? (!record.isOrderedIn && prior?.isMinimized == true),
+            isHidden: application.isHidden || record.isHidden ?? (!record.isOrderedIn && prior?.isHidden == true), isFullscreen: record.isFullscreen ?? prior?.isFullscreen ?? false,
+            isSticky: record.isSticky ?? prior?.isSticky ?? false, opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
+            creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: identity?.process ?? prior?.process,
+            documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
+    }
+
     fileprivate var identity: WindowIdentity {
         WindowIdentity(
             ownerPID: pid, process: process, title: title, role: role.map(NSAccessibility.Role.init(rawValue:)), subrole: subrole.map(NSAccessibility.Subrole.init(rawValue:)), tabGroupID: tabGroupID,
@@ -134,8 +140,4 @@ extension WindowSnapshot {
     }
 }
 
-extension WindowRecord {
-    func matches(visibleSpaces spaces: some Collection<UInt64>) -> Bool {
-        spaces.isEmpty || spaceIDs.isEmpty || spaceIDs.contains(where: spaces.contains) || !tags.isDisjoint(with: [.sticky, .superSticky])
-    }
-}
+extension WindowRecord { func matches(visibleSpaces spaces: some Collection<UInt64>) -> Bool { spaces.isEmpty || spaceIDs.isEmpty || spaceIDs.contains(where: spaces.contains) || isSticky == true } }
