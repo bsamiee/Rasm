@@ -44,14 +44,14 @@ async fn positional_csv_has_no_synthetic_header() -> Result<(), Failure> {
 
 #[tokio::test]
 async fn grid_displays_isolated_control_code_as_visible_text() -> Result<(), Failure> {
-    let got = stdout(&["--format", "grid", "rows", "--text=\u{7}"], ExitCode::Ok).await?;
+    let got = stdout(&["--format", "text", "rows", "--text=\u{7}"], ExitCode::Ok).await?;
     assert_eq!(str::from_utf8(&got)?.lines().nth(3), Some(r"│  0 ┆ \u{7} │"));
     Ok(())
 }
 
 #[tokio::test]
 async fn grid_keeps_line_breaks_but_represents_tabs_as_text() -> Result<(), Failure> {
-    let got = stdout(&["--format", "grid", "rows", "--text=a\tb\nc"], ExitCode::Ok).await?;
+    let got = stdout(&["--format", "text", "rows", "--text=a\tb\nc"], ExitCode::Ok).await?;
     insta::assert_snapshot!(str::from_utf8(&got)?, @r"
     ┌────┬───────┐
     │ id ┆ label │
@@ -65,7 +65,7 @@ async fn grid_keeps_line_breaks_but_represents_tabs_as_text() -> Result<(), Fail
 
 #[tokio::test]
 async fn positional_grid_preserves_columns_and_aligns_numbers() -> Result<(), Failure> {
-    let got = stdout(&["--format", "grid", "tuple"], ExitCode::Ok).await?;
+    let got = stdout(&["--format", "text", "tuple"], ExitCode::Ok).await?;
     insta::assert_snapshot!(str::from_utf8(&got)?, @"
     ┌────┬──────┐
     │  2 ┆ beam │

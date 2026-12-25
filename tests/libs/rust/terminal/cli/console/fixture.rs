@@ -135,6 +135,6 @@ fn main() -> ExitCode {
         Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |invocation| Ok(records(invocation.args)),
+        async |invocation, output, stop| output.rows(&invocation.styles, records(invocation.args), stop).await,
     )
 }

@@ -1,13 +1,15 @@
+use core::fmt::{self, Display};
+use core::pin::pin;
 use core::task::Poll;
 use std::borrow::Cow;
 use std::io::{self, IsTerminal as _, Write as _};
 
 use anstream::{AutoStream, ColorChoice};
 use anstyle::Style;
+use clap::builder::Styles;
 use clap::{Args, ValueEnum};
 use comfy_table::{Cell, CellAlignment, ContentArrangement, Table, presets};
-use futures::stream::TakeUntil;
-use futures::{Stream, StreamExt as _, TryStreamExt as _, executor, stream};
+use futures::{Stream, StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
 use minus::Pager;
 use minus::hooks::Hook;
@@ -15,7 +17,6 @@ use nonempty_collections::NEVec;
 use serde::Serialize;
 use serde_json::Serializer;
 use serde_json::ser::{Formatter as _, PrettyFormatter};
-use sysexits::ExitCode;
 use tracing_indicatif::{IndicatifWriter, suspend_tracing_indicatif, writer};
 use tracing_subscriber::fmt::writer::EitherWriter;
 
@@ -26,37 +27,94 @@ use super::{OutputError, theme};
 
 // --- [OPTIONS]
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Format {
-    #[value(help = "Table sized to the terminal, paged when taller")]
-    Grid,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    #[value(help = "Text for a person, rows as a table sized to the terminal")]
+    Text,
     #[value(help = "Comma-separated records with a header")]
     Csv,
-    #[value(help = "One JSON array")]
+    #[value(help = "One JSON document, rows as an array")]
     Json,
     #[value(help = "One JSON value per line")]
     Jsonl,
 }
 
-#[derive(Clone, Copy, Default, ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum Paging {
     #[default]
-    #[value(help = "Page when the grid is taller than the terminal")]
+    #[value(help = "Page text taller than the terminal")]
     Auto,
-    #[value(help = "Page every grid")]
+    #[value(help = "Page all text")]
     Always,
-    #[value(help = "Write the grid without paging")]
+    #[value(help = "Write text without paging")]
     Never,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone, Copy, Debug)]
 #[group(skip)]
 #[command(next_help_heading = "Output")]
-pub(super) struct Options {
-    #[arg(long, global = true, value_enum, help = "Row format, grid on a terminal and JSON lines elsewhere")]
+pub struct Output {
+    #[arg(long, global = true, value_enum, help = "Output format, text on a terminal and JSON lines elsewhere")]
     format: Option<Format>,
-    #[arg(long, global = true, value_name = "WHEN", value_enum, default_value_t, help = "Page the grid on a terminal through the in-process pager")]
+    #[arg(long, global = true, value_name = "WHEN", value_enum, default_value_t, help = "Page text on a terminal through the in-process pager")]
     paging: Paging,
+}
+
+impl Output {
+    #[must_use]
+    pub fn format(self) -> Format { self.format.unwrap_or_else(|| if io::stdout().is_terminal() { Format::Text } else { Format::Jsonl }) }
+
+    pub fn document(self, document: &(impl Serialize + Display)) -> Result<(), OutputError> {
+        let terminal = io::stdout().is_terminal();
+        let mut output = destination(terminal);
+        delivered(match self.format() {
+            Format::Text => shown(document, self.paging, terminal),
+            Format::Json => {
+                let encoded = serde_json::to_vec_pretty(document).map_err(|source| OutputError::Document(source.into()))?;
+                [encoded.as_slice(), b"\n"].into_iter().try_for_each(|part| output.write_all(part)).and_then(|()| output.flush()).map_err(OutputError::from)
+            }
+            format @ (Format::Csv | Format::Jsonl) => {
+                let mut sink = Sink::new(format, output);
+                sink.record(0, document).and_then(|()| sink.flush().map_err(OutputError::from)).map_err(|error| match error {
+                    OutputError::Encode { source, .. } => OutputError::Document(source),
+                    other => other,
+                })
+            }
+        })
+    }
+
+    pub async fn rows<R, E>(self, styles: &Styles, items: impl Stream<Item = Result<R, E>>, stop: impl Future) -> Result<(), NEVec<E>>
+    where
+        R: Serialize,
+        E: From<OutputError>,
+    {
+        let terminal = io::stdout().is_terminal();
+        let header = match AutoStream::choice(&io::stdout()) {
+            ColorChoice::Never => Style::new(),
+            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => *styles.get_header(),
+        };
+        let mut sink = Sink::new(self.format(), destination(terminal));
+        let mut items = pin!(items.take_until(stop));
+        let mut numbered = items.as_mut().enumerate();
+        let mut failures = Vec::new();
+        let flow = match sink.start() {
+            Ok(()) =>
+                stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
+                    Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
+                    Poll::Ready(None) => Poll::Ready(None),
+                    Poll::Pending => {
+                        sink.flush().map_err(OutputError::from)?;
+                        Poll::Pending
+                    }
+                })
+                .try_collect::<()>()
+                .await,
+            Err(source) => Err(OutputError::from(source)),
+        };
+        let paged = terminal && !items.is_stopped();
+        failures.extend(delivered(flow.and_then(|()| sink.finish(self.paging, paged, &header))).err().map(E::from));
+        NEVec::try_from_vec(failures).map_or(Ok(()), Err)
+    }
 }
 
 // --- [SINKS]
@@ -73,6 +131,19 @@ enum Sink<W: io::Write> {
 }
 
 impl<W: io::Write> Sink<W> {
+    fn new(format: Format, output: W) -> Self {
+        match format {
+            Format::Text => {
+                let mut table = Box::new(Table::new());
+                table.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic).enforce_styling();
+                Self::Grid { table, columns: Columns::default() }
+            }
+            Format::Csv => Self::Csv { writer: Box::new(csv::WriterBuilder::new().has_headers(false).from_writer(output)), columns: Columns::default(), header: Header::Pending },
+            Format::Json => Self::Json { output, array: Some((PrettyFormatter::new(), true)), scratch: Vec::new() },
+            Format::Jsonl => Self::Json { output, array: None, scratch: Vec::new() },
+        }
+    }
+
     fn start(&mut self) -> io::Result<()> {
         match self {
             Self::Json { output, array: Some((formatter, _)), .. } => formatter.begin_array(output),
@@ -94,7 +165,7 @@ impl<W: io::Write> Sink<W> {
         };
         match recorded {
             Err(error @ OutputError::Write { .. }) => Err(error),
-            Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_))) => {
+            Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Document(_) | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_))) => {
                 failures.push(E::from(error));
                 Ok(())
             }
@@ -145,7 +216,7 @@ impl<W: io::Write> Sink<W> {
         }
     }
 
-    fn finish(self, paging: Paging, terminal: bool, stopped: bool, header: &Style) -> Result<(), OutputError> {
+    fn finish(self, paging: Paging, available: bool, header: &Style) -> Result<(), OutputError> {
         match self {
             mut sink @ (Self::Json { array: None, .. } | Self::Csv { .. }) => sink.flush().map_err(OutputError::from),
             Self::Json { mut output, array: Some((mut formatter, _)), .. } => formatter.end_array(&mut output).and_then(|()| writeln!(output)).and_then(|()| output.flush()).map_err(OutputError::from),
@@ -154,7 +225,7 @@ impl<W: io::Write> Sink<W> {
                 columns.labels().into_iter().for_each(|labels| {
                     table.set_header(labels.map(|name| theme::styled(Cell::new_owned(cells::escaped(Cow::Borrowed(name)).into_owned()), header)));
                 });
-                suspend_tracing_indicatif(|| render_grid(&table, paging, terminal && !stopped))
+                shown(&fmt::from_fn(|formatter| write!(formatter, "{}", table.lines().format("\n"))), paging, available)
             }
         }
     }
@@ -162,67 +233,26 @@ impl<W: io::Write> Sink<W> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn written<R, E, S, F>(Options { format, paging }: Options, header: Style, progress: IndicatifWriter<writer::Stdout>, mut items: TakeUntil<S, F>) -> Result<ExitCode, NEVec<E>>
-where
-    R: Serialize,
-    E: From<OutputError>,
-    S: Stream<Item = Result<R, E>> + Unpin,
-    F: Future + Unpin,
-{
-    let stdout = io::stdout();
-    let terminal = stdout.is_terminal();
-    let header = match AutoStream::choice(&stdout) {
-        ColorChoice::Never => Style::new(),
-        ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => header,
-    };
-    let (stdout, default) = if terminal { (EitherWriter::A(progress), Format::Grid) } else { (EitherWriter::B(stdout), Format::Jsonl) };
-
-    let mut sink = match format.unwrap_or(default) {
-        Format::Grid => {
-            let mut table = Box::new(Table::new());
-            table.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic).enforce_styling();
-            Sink::Grid { table, columns: Columns::default() }
-        }
-        Format::Csv => Sink::Csv { writer: Box::new(csv::WriterBuilder::new().has_headers(false).from_writer(stdout)), columns: Columns::default(), header: Header::Pending },
-        Format::Json => Sink::Json { output: stdout, array: Some((PrettyFormatter::new(), true)), scratch: Vec::new() },
-        Format::Jsonl => Sink::Json { output: stdout, array: None, scratch: Vec::new() },
-    };
-
-    let mut failures = Vec::new();
-    let mut numbered = items.by_ref().enumerate();
-    let flow = sink.start().map_err(OutputError::from).and_then(|()| {
-        executor::block_on(
-            stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
-                Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
-                Poll::Ready(None) => Poll::Ready(None),
-                Poll::Pending => {
-                    sink.flush().map_err(OutputError::from)?;
-                    Poll::Pending
-                }
-            })
-            .try_collect::<()>(),
-        )
-    });
-
-    let stopped = items.take_result().is_some();
-    drop(items);
-    let ended = flow.and_then(|()| sink.finish(paging, terminal, stopped, &header));
-    failures.extend(ended.err().filter(|error| !matches!(error, OutputError::Write { source } if source.kind() == io::ErrorKind::BrokenPipe)).map(E::from));
-    NEVec::try_from_vec(failures).map_or(Ok(if stopped { ExitCode::TempFail } else { ExitCode::Ok }), Err)
+fn destination(terminal: bool) -> EitherWriter<IndicatifWriter<writer::Stdout>, io::Stdout> {
+    terminal.then(writer::get_indicatif_stdout_writer).flatten().map_or_else(|| EitherWriter::B(io::stdout()), EitherWriter::A)
 }
 
-fn render_grid(table: &Table, paging: Paging, available: bool) -> Result<(), OutputError> {
-    match paging {
+fn delivered(written: Result<(), OutputError>) -> Result<(), OutputError> {
+    match written {
+        Err(OutputError::Write { source }) if source.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        outcome => outcome,
+    }
+}
+
+fn shown(text: &impl Display, paging: Paging, available: bool) -> Result<(), OutputError> {
+    suspend_tracing_indicatif(|| match paging {
         Paging::Auto | Paging::Always if available => {
             let pager = Pager::new();
             pager.remove_hook(Hook::PostPagerExit, 1)?;
             pager.set_run_no_overflow(matches!(paging, Paging::Always))?;
-            pager.set_text(table.lines().format("\n").to_string())?;
+            pager.set_text(text.to_string())?;
             minus::page_all(pager).map_err(OutputError::from)
         }
-        Paging::Auto | Paging::Always | Paging::Never => {
-            let mut output = anstream::stdout().lock();
-            table.lines().try_for_each(|line| writeln!(output, "{line}")).map_err(OutputError::from)
-        }
-    }
+        Paging::Auto | Paging::Always | Paging::Never => writeln!(anstream::stdout().lock(), "{text}").map_err(OutputError::from),
+    })
 }
