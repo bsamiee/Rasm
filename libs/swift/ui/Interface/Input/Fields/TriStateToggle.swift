@@ -45,12 +45,16 @@ private struct PillToggleBody: View {
         Button {
             configuration.isOn = selection != .selected
         } label: {
-            configuration.label.font(theme.typography.callout).foregroundStyle(selection == .unselected ? theme.colors.primary : theme.colors.accent).padding(.horizontal, theme.spacing.md).padding(
+            HStack(spacing: theme.spacing.xs) {
+                selection == .mixed ? Image(systemName: "minus").accessibilityHidden(true) : nil
+                configuration.label
+            }.font(theme.typography.callout).foregroundStyle(selection == .unselected ? theme.colors.primary : theme.colors.accent).padding(.horizontal, theme.spacing.md).padding(
                 .vertical, theme.spacing.xs
             ).surface(selection == .unselected ? .control() : .wash(.selected), in: shape)
         }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: shape)).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: .pill).opacity(
             isEnabled ? 1 : theme.controls.disabledOpacity
-        ).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle)
+        ).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle).accessibilityValue(
+            Text("Mixed", bundle: .module), isEnabled: selection == .mixed)
     }
 }
 
@@ -71,8 +75,8 @@ private struct CardToggleBody: View {
         HStack(spacing: theme.spacing.sm) {
             Toggle(configuration).toggleStyle(.checkbox)
             Spacer(minLength: 0)
-        }.padding(theme.spacing.sm).surface(selection == .unselected ? .control() : .wash(.selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(
-            .micro, value: selection)
+        }.padding(theme.spacing.sm).background { Color.clear.surface(selection == .unselected ? .control() : .wash(.selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity) }
+            .motionAnimation(.micro, value: selection)
     }
 }
 

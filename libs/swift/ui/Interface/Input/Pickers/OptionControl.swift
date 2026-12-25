@@ -91,7 +91,7 @@ public enum OptionSelection<ID: Hashable & Sendable>: ~Sendable {
         }
     }
 
-    fileprivate func bulkSelection(in ordered: [ID]) -> (title: LocalizedStringResource, update: Set<ID>?, clear: Bool)? {
+    fileprivate func bulkSelection(in ordered: [ID], isFiltered: Bool = false) -> (title: LocalizedStringResource, update: Set<ID>?, clear: Bool)? {
         switch self {
         case .multiple(let binding, _) where !ordered.isEmpty:
             let current = binding.wrappedValue
@@ -99,7 +99,13 @@ public enum OptionSelection<ID: Hashable & Sendable>: ~Sendable {
             let selects = !unselected.isEmpty
             let capacity = (selectionLimit ?? .max) - current.count
             let next = selects ? current.union(unselected.prefix(max(0, capacity))) : current.subtracting(ordered)
-            let title = selects ? LocalizedStringResource("Select Results", bundle: .module) : LocalizedStringResource("Deselect Results", bundle: .module)
+            let title =
+                switch (selects, isFiltered) {
+                case (true, true): LocalizedStringResource("Select Results", bundle: .module)
+                case (false, true): LocalizedStringResource("Deselect Results", bundle: .module)
+                case (true, false): LocalizedStringResource("Select All", bundle: .module)
+                case (false, false): LocalizedStringResource("Deselect All", bundle: .module)
+                }
             return (title, next == current ? nil : next, !selects)
         case .single, .optional, .multiple: return nil
         }
@@ -301,6 +307,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                         }
                     })
             ) {
+                Text(emptyPrompt).tag(ID?.none)
                 ForEach(leaves) { item in radioRowLabel(item).tag(Optional(item.id)).disabled(!canActivate(item)) }
             } label: {
                 Text(title)
@@ -361,7 +368,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         let query = Binding(get: { draft ?? "" }, set: { draft = $0 })
         let matches = matching(query.wrappedValue)
         let available = bulkOptionIDs(matching: matches)
-        let bulk = selection.bulkSelection(in: available)
+        let bulk = selection.bulkSelection(in: available, isFiltered: matches != nil)
         let selected = selection.selectedIDs
         let clearLabel = selection.allowsEmpty && !selected.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil
         let search =

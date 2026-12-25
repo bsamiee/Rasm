@@ -170,7 +170,7 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
 
     private func choose(_ id: ID) {
         focused = id
-        selection.toggle(id)
+        selection.choose(id)
     }
 }
 

@@ -197,7 +197,7 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
 extension CasePathable {
     fileprivate subscript<Member: Hashable>(case path: CaseKeyPath<Self, Member>, absent absent: Member) -> Member {
         get { self[case: path] ?? absent }
-        set { self = path(newValue) }
+        set { self = self[case: path] == nil ? self : path(newValue) }
     }
 }
 
