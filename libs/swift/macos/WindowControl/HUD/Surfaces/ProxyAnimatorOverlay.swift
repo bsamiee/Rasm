@@ -86,7 +86,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         let requests = items.filter(\.proxy.bounds.isFiniteNonEmpty).uniqued(on: \.id)
         switch (requests.isEmpty || (pixelBudget.map { $0 <= 0 } ?? false), MTLCreateSystemDefaultDevice()) {
         case (false, let device?):
-            let capture = CaptureService(connection: connection, method: .backingStore, includeChildSheets: false)
+            let capture = CaptureService(connection: connection, method: .backingStore, includesChildWindows: false)
             let catalog = await capture.catalog()
             let area = requests.reduce(CGFloat.zero) { total, item in total + item.proxy.bounds.width * item.proxy.bounds.height }
             let budget: CGFloat =
@@ -107,7 +107,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
                     let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
                     group.addTask {
                         let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
-                            let image = try await capture.captureWindow(item.id, region: bounds, longestSide: maximumSide, catalog: catalog, ownerPID: item.ownerPID)
+                            let image = try await capture.captureWindow(item.id, region: bounds, options: CaptureOptions(longestSide: maximumSide), catalog: catalog, ownerPID: item.ownerPID)
                             return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                         }
                         let matched: (any MTLTexture)? =

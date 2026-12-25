@@ -1,5 +1,6 @@
 internal import AppKit
 internal import Applications
+internal import CasePathsCore
 internal import Color
 internal import Desktop
 internal import Encoding
@@ -27,7 +28,7 @@ struct WindowServerSession: Sendable {
     init(stateDirectory: FilePath?, hud: HUDPresenter, clock: any Clock<Duration>) throws(WindowServerError) {
         connection = try ServerConnection()
         parkRegistry = UnmanagedSpaceRegistry(client: .live(connection), stateDirectory: stateDirectory)
-        wallpaper = WallpaperPaletteService(captureService: CaptureService(connection: connection))
+        wallpaper = WallpaperPaletteService(capture: CaptureService(connection: connection))
         menuBar = MenuBarClearanceMonitor(connection: connection)
         self.hud = hud
         self.clock = clock
@@ -127,15 +128,11 @@ struct WindowServerSession: Sendable {
         case .system: return nil
         case .fixed(let accent): return accent
         case .wallpaper:
-            switch Permission.screenCapture.status() {
-            case .notDetermined: _ = await Permission.request([.screenCapture])
-            case .denied, .restricted: return nil
-            case .granted: ()
-            }
-            switch await Result(catching: { () async throws(WindowServerError) in try await wallpaper.palette(for: .wallpaper, on: display) }) {
-            case .success(let palette):
-                let swatch: ImagePalette.Swatch = palette.accents.primary
-                return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(swatch.linearRGB))
+            switch await Result(catching: { () async throws(WindowServerError) in try await wallpaper.palette(on: display) }) {
+            case .success(let palette): return palette.map { palette in PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(palette.accent.linearRGB)) }
+            case .failure(let error) where error.reason[case: \.privacy] != nil && Permission.screenCapture.status() == .notDetermined:
+                _ = await Permission.request([.screenCapture])
+                return Permission.screenCapture.status() == .granted ? await accent(source, on: display) : nil
             case .failure(let error):
                 logger.debug("Wallpaper palette unavailable: \(String(describing: error), privacy: .public)")
                 return nil

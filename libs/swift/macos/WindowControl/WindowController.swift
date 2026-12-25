@@ -174,7 +174,7 @@ public actor WindowController: Service {
                     }
                     try await self.installInputs(hotkeys)
                     let native = notifications.compactMap { change -> DesktopEvent? in
-                        session.wallpaper.invalidateCache(for: change, on: session.connection)
+                        session.wallpaper.invalidate(for: change, on: session.connection)
                         switch change {
                         case .secureInputChanged:
                             router.refreshAdmission()
@@ -555,7 +555,7 @@ public actor WindowController: Service {
     private func reconcile(_ event: DesktopEvent, in session: WindowServerSession) async {
         switch event {
         case .displaysChanged:
-            session.wallpaper.invalidateCache()
+            session.wallpaper.invalidate()
             await apply(observations: [event])
             await refreshObservations(in: session)
             tap?.drag(.refresh)

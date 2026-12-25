@@ -67,7 +67,8 @@ struct CaptureTests {
             current.scImage = visible
         }
 
-        let service = CaptureService(connection: connection, source: captureDouble.makeSource())
+        var service = CaptureService(connection: connection)
+        service.source = captureDouble.makeSource()
         let captured = try await service.captureWindow(10)
 
         expectNoDifference(captureDouble.state.withLock(\.scCalls), 1)
@@ -110,7 +111,8 @@ struct CaptureTests {
         let captureDouble = TestCaptureState()
         captureDouble.state.withLock { current in current.backingStoreImages = [rootImage, childImage, behind] }
 
-        let service = CaptureService(connection: connection, method: .backingStore, source: captureDouble.makeSource())
+        var service = CaptureService(connection: connection, method: .backingStore)
+        service.source = captureDouble.makeSource()
         let captured = try await service.captureWindow(10)
         expectNoDifference(captured.bounds, CGRect(x: 0, y: 0, width: 250, height: 140))
         try #require(captured.image.width == 250 && captured.image.height == 140)
@@ -151,18 +153,21 @@ struct CaptureTests {
         let clock = ScheduledClock()
         let maximumAge = Duration.seconds(2)
         let service = WallpaperPaletteService(
-            captureWallpaper: { _ in
+            currentInstant: { clock.now },
+            read: { _ throws(WindowServerError) in
                 captureCount.withLock { count in count += 1 }
-                return (700, wallpaper)
-            }, systemAccent: { ImagePalette.Swatch(linearRGB: SIMD3(0, 0.5, 1), weight: 1) }, imagingQueue: nil, currentInstant: { clock.now }, swatchCount: 4)
+                return (
+                    700, try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) in try ImagePalette.extract(from: CIImage(cgImage: wallpaper), count: 4) }
+                )
+            })
 
-        let first = try await service.palette(for: .wallpaper, maximumAge: maximumAge)
-        let second = try await service.palette(for: .wallpaper, maximumAge: maximumAge)
+        let first = try await service.palette(maximumAge: maximumAge)
+        let second = try await service.palette(maximumAge: maximumAge)
         expectNoDifference(captureCount.withLock { $0 }, 1)
         expectNoDifference(first, second)
 
         clock.advance(by: maximumAge)
-        _ = try await service.palette(for: .wallpaper, maximumAge: maximumAge)
+        _ = try await service.palette(maximumAge: maximumAge)
         expectNoDifference(captureCount.withLock { $0 }, 2)
     }
 }

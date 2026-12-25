@@ -196,7 +196,8 @@ private struct SwitcherThumbnailDemand: Equatable {
                             await queue.async.prefix(while: { _ in !Task.isCancelled }).forEach { request in
                                 let captured = await Result { () async throws(WindowServerError) in
                                     try await capture.captureWindow(
-                                        request.source.id.rawValue, scale: request.source.scale, longestSide: request.longestSide, catalog: catalog, ownerPID: request.source.ownerPID)
+                                        request.source.id.rawValue, options: CaptureOptions(scale: request.source.scale, longestSide: request.longestSide), catalog: catalog,
+                                        ownerPID: request.source.ownerPID)
                                 }
                                 let outcome: Outcome =
                                     switch captured {
