@@ -19,6 +19,7 @@ Shared tools and package selection belong to the workspace root.
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
 - `@rasm/web-motion` moves HTML boxes and `<svg>` roots, which lays out no frame. Moving a mark inside an `<svg>` lays out each one
 - Such marks animate `opacity`, `clip-path`, colors or `stroke-dashoffset`
+- `track` of `@rasm/web-interaction` listens for every pointer event of a page at its first use, as WebKit styles all elements again once another type joins
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load

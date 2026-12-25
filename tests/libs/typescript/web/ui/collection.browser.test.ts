@@ -4,6 +4,7 @@ import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
+import { vi } from 'vitest';
 import { type Locator, page } from 'vitest/browser';
 import { CollectionCases } from '#/collection.cases';
 
@@ -217,6 +218,26 @@ it.effect(
         yield* press('Columns');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Status' }).click());
         yield* Effect.promise(() => expect.poll(headings).toStrictEqual(['Id', 'Total', 'Customer', 'Status']));
+    }),
+);
+
+it.live(
+    'listens for every pointer event of the page before the rows of a table are styled',
+    Effect.fnUntraced(function* () {
+        const listeners = vi.spyOn(EventTarget.prototype, 'addEventListener');
+        const reads = vi.spyOn(Element.prototype, 'checkVisibility');
+        yield* openCase(CollectionCases.table);
+        const calls = () => listeners.mock.calls.map(([type], index) => ({ type, target: listeners.mock.contexts[index], order: listeners.mock.invocationCallOrder[index] ?? 0 }));
+        const handle = page.getByRole('separator', { name: 'Width of Customer' }).element();
+        yield* Effect.promise(() => expect.poll(() => calls().some(({ target }) => target === handle)).toBe(true));
+        const [styled = 0] = reads.mock.invocationCallOrder;
+        const pageEvents = calls().filter(({ type, target }) => type.startsWith('pointer') && (target === document || target === globalThis));
+        const early = new Set(pageEvents.filter(({ order }) => order < styled).map(({ type }) => type));
+        assert.isAbove(styled, 0);
+        assert.deepStrictEqual(
+            pageEvents.map(({ type }) => type).filter((type) => !early.has(type)),
+            [],
+        );
     }),
 );
 

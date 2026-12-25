@@ -1,5 +1,9 @@
-import { type Duration, Effect, FiberMap, MutableRef, Queue, Scheduler, Stream, Struct, UndefinedOr } from 'effect';
+import { type Duration, Effect, FiberMap, Function, MutableRef, Queue, Scheduler, Stream, Struct, UndefinedOr } from 'effect';
 import { Renderer } from 'effect/ui';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const pointerEvents = ['pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerup'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -84,6 +88,7 @@ const reports = <Args, State, Out>({ initial, listeners, onElapsed, onFlush, onT
                 const inside = target instanceof Element && options?.capture === true ? target : undefined;
                 const root = inside?.getRootNode();
                 const source = root instanceof ShadowRoot ? root : (inside?.ownerDocument ?? target);
+                (source instanceof Document ? pointerEvents : []).forEach((type) => source.addEventListener(type, Function.constVoid, { passive: false }));
                 const attach = <K extends keyof HTMLElementEventMap>(type: K) =>
                     source.addEventListener(
                         type,
