@@ -3,6 +3,7 @@ internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
+internal import RelayWidget
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -108,12 +109,7 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
     }
 
     func reading(at now: Date?, in locale: Locale, timeZone: TimeZone) -> String {
-        let percentage: String =
-            switch percent {
-            case 0: fraction.formatted(.percent.locale(locale))
-            case ..<1: "<1%"
-            default: fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)).locale(locale))
-            }
+        let percentage = fraction.formattedUse(in: locale)
         return switch now {
         case nil: percentage
         case let time? where hasReset(at: time): "Reset"

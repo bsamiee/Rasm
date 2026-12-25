@@ -185,6 +185,10 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Readings that lift a block take its scheduled notification away, and a delivered one stays until the menu opens
 - Notifications name the provider and the window, never an address, and one for an inactive account offers Switch to This Account
 - Clicks on a notification open the menu at its provider
+- Usage widget and Control Center control read `usage.json` in Relay's app group, and their extension reads no provider and no login
+- Relay writes that file after a group of usage reads when what the widget shows changed, with one entry for now and one for each reset or sign-in end to come
+- Widgets name services and plans, never an address, and keep their last reading while Relay is closed
+- Control shows the highest use of the active accounts, and a click opens the menu through App Intent Show Usage
 - App intents Switch Account and Check Usage act on the same store, and Spotlight and Siri offer both by account name
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
 - Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, then Remove Account, then the items of the status item
