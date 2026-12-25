@@ -17,6 +17,7 @@
     "exports": {
         "./arrival": "./arrival.ts",
         "./emphasis": "./emphasis.ts",
+        "./follow": "./follow.ts",
         "./formation": "./formation.ts",
         "./gestures/drag": "./gestures/drag.ts",
         "./gestures/pan-zoom": "./gestures/pan-zoom.ts",
