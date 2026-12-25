@@ -1,9 +1,8 @@
 import { EventSource } from '@rasm/http/event-source';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { Problem } from '@rasm/http/message/problem';
 import { Array, BigInt, ByteSize, Effect, Filter, Function, Match, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String, UndefinedOr } from 'effect';
 import { Sse } from 'effect/encoding';
-import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse, type HttpStatus } from 'effect/http';
+import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiSchema } from 'effect/http-api';
 import { Host } from 'effect/net';
 import { MIMEType } from 'whatwg-mimetype';
@@ -18,7 +17,6 @@ import { ProtobufFormat } from '#/formats/protobuf';
 
 const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
 const batchedFormats: readonly EventFormat<readonly CloudEvent[]>[] = [JsonFormat.batch, ProtobufFormat.batch];
-const problemStatus = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
 const eventStream = { contentType: `${HttpApiSchema.StreamSse({ events: Sse.Event }).contentType}; charset=${new TextEncoder().encoding}`, headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -105,13 +103,7 @@ const HttpBinding = {
         HttpRouter.route(
             'POST',
             path,
-            (request: HttpServerRequest.HttpServerRequest) =>
-                HttpBinding.decodeAny(request, options).pipe(
-                    Effect.flatMap(Effect.forEach(handle)),
-                    Effect.map(Array.findFirst(Option.liftPredicate(HttpServerResponse.isHttpServerResponse))),
-                    Effect.map(Option.getOrElse(() => HttpServerResponse.empty())),
-                    Problem.respond<E | CloudEventError | HttpServerError.HttpServerError, Exclude<E | HttpServerError.HttpServerError, CloudEventError>>((error) => Filter.instanceOf(CloudEventError)(error).pipe(Result.map((held) => Problem.blank(problemStatus[held.reason._tag], { detail: held.message })))),
-                ),
+            (request: HttpServerRequest.HttpServerRequest) => HttpBinding.decodeAny(request, options).pipe(Effect.flatMap(Effect.forEach(handle)), Effect.map(Array.findFirst(Option.liftPredicate(HttpServerResponse.isHttpServerResponse))), Effect.map(Option.getOrElse(() => HttpServerResponse.empty()))),
             options,
         ),
 

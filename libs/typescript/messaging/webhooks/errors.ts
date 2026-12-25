@@ -1,5 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel, Schema } from 'effect';
+import { problem } from '@rasm/http/message/problem';
+import { Effect, ErrorReporter, type LogLevel, Schema } from 'effect';
+import { HttpServerRespondable } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,6 +14,10 @@ class WebhookError extends ReasonError.tagged<WebhookError>()('WebhookError', {
 }) {
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return this.reason._tag === 'UnsupportedMediaType' ? 'Info' : 'Warn';
+    }
+
+    [HttpServerRespondable.symbol]() {
+        return Effect.succeed(problem(this.reason._tag === 'UnsupportedMediaType' ? 'UnsupportedMediaType' : 'Forbidden', { detail: this.message }));
     }
 }
 
