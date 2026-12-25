@@ -29,6 +29,7 @@
         "../../libs/typescript/web/hosting/cloudflare",
         "../../libs/typescript/web/hosting/html/hydrate.ts",
         "../../libs/typescript/web/hosting/serve.worker.ts",
+        "../../libs/typescript/web/interaction",
         "../../libs/typescript/web/media/ingest/capture-model.ts",
         "../../libs/typescript/web/media/view",
         "../../libs/typescript/web/motion",

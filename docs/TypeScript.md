@@ -143,6 +143,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Each Adobe contract (`@rasm/testing-adobe/contracts/<application>`) holds cases its suite runs on the double (`onDouble`), and `tests/e2e/atelier` in the application (`inApplication`)
 - Browser suites run in Chromium and Firefox, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
+- `openCase(state)` of `@rasm/testing/web/open-case` mounts a named state and drives it by pointer, keys, focus and its outputs
+- `DeviceInput` of `@rasm/testing/web/device-input` sends touch and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
 - `emulateMedia` of `@rasm/testing/web/emulate-media` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
 - `animationsOf(root)` of `@rasm/testing/web/animations-of` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`

@@ -1,0 +1,42 @@
+{
+    "name": "@rasm/web-interaction",
+    "version": "0.1.0",
+    "description": "Pointer, keyboard, focus, selection, scrubbing, scrolling and clipboard input as typed events and state for effect/ui",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./clipboard": "./clipboard.ts",
+        "./focus/roving": "./focus/roving.ts",
+        "./focus/scope": "./focus/scope.ts",
+        "./keyboard/switcher-session": "./keyboard/switcher-session.ts",
+        "./keyboard/shortcuts": "./keyboard/shortcuts.ts",
+        "./panes": "./panes.ts",
+        "./pointer/hold": "./pointer/hold.ts",
+        "./pointer/hover": "./pointer/hover.ts",
+        "./pointer/move": "./pointer/move.ts",
+        "./scroll/edge": "./scroll/edge.ts",
+        "./scroll/spy": "./scroll/spy.ts",
+        "./scrubbing/scale": "./scrubbing/scale.ts",
+        "./scrubbing/scrub": "./scrubbing/scrub.ts",
+        "./selection/list": "./selection/list.ts",
+        "./selection/marquee": "./selection/marquee.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@tanstack/hotkeys": "catalog:",
+        "focus-trap": "catalog:"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

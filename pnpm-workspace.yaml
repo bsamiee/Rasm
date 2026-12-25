@@ -401,6 +401,8 @@ catalog:
     '@effect/ui-opentui': 4.2.2
     '@opentui/core': 0.9.19
     '@opentui/keymap': 0.9.19
+    '@tanstack/hotkeys': 1.1.0 # Shortcut matching across layouts, Caps Lock and AltGr, with scopes and labels per system
+    focus-trap: 8.2.6 # Tab order inside a region drawn in place, shadow roots and nested regions included
     motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
     motion-utils: 15.0.0 # Bezier curves evaluated in script
 
