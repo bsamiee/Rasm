@@ -134,12 +134,12 @@ internal import Testing
 @MainActor @Test func openerHearsTheEndOnce() {
     let controller = attachedController()
     var reasons: [Overlay.EndReason] = []
-    let presentation = controller.present(.dialog, onEnd: { reasons.append($0) }) { Text("Draft") }
+    let presentation = controller.present(.dialog, onEnd: { reason in reasons.append(reason) }, content: { Text("Draft") })
     presentation.dismiss(.escape)
     expectNoDifference(reasons, [.dismissed(.escape)])
 }
 
-@MainActor @Test func callbackThatAlwaysAsksAgainEndsItsTurn() async {
+@MainActor @Test func callbackThatAlwaysAsksAgainEndsItsTurn() {
     var shows = 0
     var controller: OverlayController?
     let presenter = SurfacePanelPresenter(

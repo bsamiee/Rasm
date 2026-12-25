@@ -250,8 +250,8 @@ extension OverlaySchedule {
     }
 
     var ordered: [Entry] {
-        let depth: (Int, Entry) -> (Overlay.Band, UInt64, Int) = { (lane($1.overlay.lane).band, $1.request.position, $0) }
-        return entries.enumerated().sorted { depth($0.offset, $0.element) < depth($1.offset, $1.element) }.map(\.element)
+        let depth: (Int, Entry) -> (Overlay.Band, UInt64, Int) = { offset, entry in (lane(entry.overlay.lane).band, entry.request.position, offset) }
+        return entries.enumerated().sorted { first, second in depth(first.offset, first.element) < depth(second.offset, second.element) }.map(\.element)
     }
 
     var deadline: Duration? {
@@ -479,7 +479,7 @@ extension OverlaySchedule {
     private mutating func overflow(of request: Request) -> [Effect] {
         let lane = lane(request.overlay.lane)
         let order = lane.arrival == .replacesOldest ? .lifo : lane.order
-        let peers = waiting.filter { $0.route == request.route && $0.replaces == nil }.sorted { $0.precedes($1, in: order) }
+        let peers = waiting.filter { $0.route == request.route && $0.replaces == nil }.sorted { first, second in first.precedes(second, in: order) }
         let limit = max(0, lane.arrival == .replacesOldest ? min(max(1, lane.capacity), lane.waitingLimit) : lane.waitingLimit)
         return peers.dropFirst(limit).flatMap { withdraw($0.id, reason: lane.arrival == .replacesOldest ? .replaced : .overflowed) }
     }
@@ -561,7 +561,9 @@ extension OverlaySchedule {
         refills = refills.filter { route, budget in awaitsVacancy(in: route) && budget.remaining(at: time) > .zero }
         refills.keys.forEach { refills[$0] = refills[$0]?.running(admits($0), at: time) }
         let ready = waiting.filter { admits($0.route) && $0.eligibleAt <= time && isUnreserved($0) }
-        let routes = OrderedDictionary(grouping: ready.sorted { $0.position < $1.position }, by: \.route).values.map { peers in peers.sorted { $0.precedes($1, in: lane($1.overlay.lane).order) } }
+        let routes = OrderedDictionary(grouping: ready.sorted { first, second in first.position < second.position }, by: \.route).values.map { peers in
+            peers.sorted { first, second in first.precedes(second, in: lane(second.overlay.lane).order) }
+        }
         let promoted = routes.joined().flatMap { request in waiting[id: request.id].map { admit($0) } ?? [] }
         return stranded + promoted + read()
     }
@@ -592,8 +594,9 @@ extension OverlaySchedule {
         return switch lane.arrival {
         case _ where shown.count > lane.capacity: nil
         case .waits: nil
-        case .replacesWeaker, .postponesWeaker: shown.max { $0.request.precedes($1.request, in: .priority) }.flatMap { $0.overlay.priority < request.overlay.priority ? $0 : nil }
-        case .replacesOldest: shown.filter { $0.overlay.priority <= request.overlay.priority }.min { $0.request.position < $1.request.position }
+        case .replacesWeaker, .postponesWeaker:
+            shown.max { first, second in first.request.precedes(second.request, in: .priority) }.flatMap { $0.overlay.priority < request.overlay.priority ? $0 : nil }
+        case .replacesOldest: shown.filter { $0.overlay.priority <= request.overlay.priority }.min { first, second in first.request.position < second.request.position }
         }
     }
 

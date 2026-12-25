@@ -263,7 +263,9 @@ extension Overlay {
         Dictionary(grouping: ordered.lazy.filter(\.isLive), by: \.overlay.lane.id).values.forEach { peers in
             peers.reversed().enumerated().forEach { depth, entry in presentations[entry.id]?.depth = depth }
         }
-        let queued = schedule.waiting.sorted { $0.position < $1.position }.map { ($0.id, $0.overlay.lane.id) }
+        let queued = schedule.waiting.sorted { first, second in first.position < second.position }.map { ($0.id, $0.overlay.lane.id) }
+||||||| /var/tmp/swift-hosting/keep/b
+        let queued = schedule.waiting.sorted { first, second in first.position < second.position }.map { ($0.id, $0.overlay.lane.id) }
         let shown = Dictionary(grouping: ordered.map { ($0.id, $0.overlay.lane.id) } + queued, by: \.1).mapValues { rows in rows.compactMap { presentations[$0.0] } }
         Set(lanes.keys).union(shown.keys).forEach { contents(of: $0).presentations = shown[$0] ?? [] }
         draw(ordered)
@@ -378,7 +380,7 @@ extension Overlay {
             panel.focusOwner = hostWindow.flatMap { host in NSApp.keyWindow.flatMap { $0 === host || owns($0, from: host) ? $0 : nil } }
             panel.onPresented = { [weak self] in self?.send(.presented(id)) }
             panel.onInteractiveDismissRequest = { [weak self] reason in reason == .escape ? self?.escape(id) : self?.dismiss(id, reason: reason) }
-            panel.onDismiss = { [weak self] reason in
+            panel.onDismiss = { [weak self] _ in
                 self?.panels[id]?.overlays.invalidate()
                 self?.panels[id] = nil
                 self?.dismiss(id, reason: .closed, animated: false)

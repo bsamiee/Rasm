@@ -523,9 +523,9 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
             case 0...4:
                 .submit(
                     .init(
-                        overlay(lanes.randomElement(using: &random) ?? .toast) {
-                            ($0.priority, $0.timeout) = (Int.random(in: 0...3, using: &random), Bool.random(using: &random) ? .milliseconds(300) : nil)
-                            $0.requiresReplaced = Bool.random(using: &random)
+                        overlay(lanes.randomElement(using: &random) ?? .toast) { shown in
+                            (shown.priority, shown.timeout) = (Int.random(in: 0...3, using: &random), Bool.random(using: &random) ? .milliseconds(300) : nil)
+                            shown.requiresReplaced = Bool.random(using: &random)
                         }, replaces: Bool.random(using: &random) ? id : nil))
             case 5, 6: .presented(id)
             case 7, 8: .removed(id)
