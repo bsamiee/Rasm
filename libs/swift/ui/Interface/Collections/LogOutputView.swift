@@ -114,7 +114,7 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                 line.timestamp.map { date in Text(date, format: time).monospacedDigit().foregroundStyle(theme.colors.muted) }
                 traits.symbol.map { symbol in Image(systemName: symbol).accessibilityLabel(Text("Error", bundle: .module)) }
-                Text(verbatim: line.text).fixedSize(horizontal: !wrapsLines, vertical: true)
+                Text(verbatim: line.text).accessibilityTextContentType(.console).fixedSize(horizontal: !wrapsLines, vertical: true)
             }.foregroundStyle(theme.colors[traits.role])
         }
     }

@@ -189,7 +189,7 @@ struct PointerHoverResponse {
     func receive(_ location: CGPoint?, allowed: Bool, response: PointerHoverResponse) {
         self.allowed = allowed
         self.response = response
-        update(location, at: Self.pointerEvent?.timestamp) { machine, dwell in machine.next(inside: location != nil, allowed: allowed, dwell: dwell) }
+        update(location, at: ProcessInfo.processInfo.systemUptime) { machine, dwell in machine.next(inside: location != nil, allowed: allowed, dwell: dwell) }
     }
 
     func resize(_ frame: CGRect) {
