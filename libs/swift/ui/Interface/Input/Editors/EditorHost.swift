@@ -11,7 +11,6 @@ internal import os
     private struct Mounted {
         let host: EditorHost
         var version: EditorDocumentVersion
-        let reveals: Int
         let find: FindQuery.Presentation?
     }
 
@@ -243,7 +242,7 @@ internal import os
         (switches ? scrollView : nil)?.restoreScroll(to: requested.session.scrollPosition)
         pendingEditor = nil
         updatePhase = .applyingPresentation
-        mounted = Mounted(host: requested, version: document.version, reveals: presentation.reveals, find: find)
+        mounted = Mounted(host: requested, version: document.version, find: find)
         nativeEdit = .clean
 
         connect(requested, presentation: presentation)
@@ -263,10 +262,13 @@ internal import os
         refreshMarkdownLayout()
         scrollView.refreshGutterWidth()
         showActiveLine()
+        textView.findInsertionPoint = find?.active.flatMap { range in
+            (range.length == 0 ? gutterView.resolvedTheme : nil).map { theme in EditorTextView.InsertionPoint(location: range.location, color: NSColor(theme[.activeFindMatch].swiftUIColor)) }
+        }
+        requested.session.takeReveal().map(reveal)
         updatePhase = nil
         settleViewport()
         refreshToolTips()
-        (previous.map { mounted in !switches && mounted.reveals != presentation.reveals } ?? false ? position.selections.first : nil).map(reveal)
         scrollView.attachToken(requested.scrollToken)
         pendingEditor.take().map(sync)
     }
@@ -310,7 +312,7 @@ internal import os
     private func toggleBreakpoint() -> Bool { gutterView.toggleBreakpoint(atLine: gutterView.lineIndex.lineIndex(atUTF16Offset: textView.selectedRange().location)) }
 
     private func reveal(_ range: NSRange) {
-        scrollView.show(range)
+        scrollView.reveal(range)
         let messages = diagnostics(at: range.location).map(\.message)
         (messages.isEmpty ? nil : messages.joined(separator: "\n")).map { message in AccessibilityNotification.Announcement(message).post() }
     }
@@ -358,7 +360,7 @@ internal import os
         let delta = document.lastDelta.flatMap { delta in delta.from == previous && delta.to == document.version ? delta : nil }
         var isApplied = false
         let change = { [documentStorage] in
-            isApplied = documentStorage.flatMap { storage in delta?.edit.apply(to: storage) } ?? false
+            isApplied = documentStorage.flatMap { storage in delta.map { delta in delta.edit.apply(to: storage) && storage.mutableString.isEqual(to: document.text) } } ?? false
             (isApplied ? nil : documentStorage)?.setAttributedString(NSAttributedString(string: document.text))
         }
         let perform = textView.textLayoutManager == nil ? { edit in edit() } : contentStorage.performEditingTransaction
@@ -882,7 +884,7 @@ extension EditorTextView.PasteboardReader {
         let images = [(NSPasteboard.PasteboardType.png, "png"), (.tiff, "tiff")].map { type, suffix in
             Self(type: type, isLast: true) { board in board.data(forType: type).flatMap { data in data.storedImage(as: suffix) }.flatMap { url in text([url]) } }
         }
-        return [Self(type: .fileURL) { board in text(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []) }] + images
+        return [Self(type: .fileURL, otherwise: .string) { board in text(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []) }] + images
     }
 }
 

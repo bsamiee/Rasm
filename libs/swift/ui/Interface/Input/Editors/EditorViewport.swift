@@ -188,7 +188,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        let selected = (string as NSString).substring(with: selectedRange())
+        let selected = selectedRanges.map { range in (string as NSString).substring(with: range.rangeValue) }.joined(separator: "\n")
         let written = writers.first { writer in writer.type == type }?.text(selected)
         return written.map { text in board.setString(text, forType: type) } ?? super.writeSelection(to: board, type: type)
     }
@@ -263,7 +263,9 @@ final class EditorTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
+        let wasHandlingInput = accepted && exchange(&isHandlingInput, with: false)
         needsDisplay = true
+        (wasHandlingInput ? onInputBoundary : nil)?()
         (accepted ? onFocusChange : nil)?()
         return accepted
     }
@@ -340,6 +342,7 @@ final class EditorViewport: NSScrollView {
     private var lastObservedGeneration: UInt64 = 0
     private var observations: [NotificationCenter.ObservationToken] = []
     private var restored: EditorSession.ScrollPosition?
+    private var revealed: NSRange?
     private var findTarget: NSRange?
     private var isSettling = false
     private var gutterWidth: CGFloat = 0
@@ -470,11 +473,13 @@ final class EditorViewport: NSScrollView {
     }
 
     func restoreScroll(to position: EditorSession.ScrollPosition?) {
-        restored = position
-        findTarget = nil
+        restored = position ?? EditorSession.ScrollPosition(offset: 0, distance: textView.textContainerOrigin.y, x: 0)
+        (revealed, findTarget) = (nil, nil)
     }
 
-    func cancelRestoration() { restored = nil }
+    func cancelRestoration() { (restored, revealed) = (nil, nil) }
+
+    func reveal(_ range: NSRange) { revealed = range }
 
     func settle(find range: NSRange?) {
         let clip = contentView
@@ -490,13 +495,14 @@ final class EditorViewport: NSScrollView {
                 reflectScrolledClipView(clip)
             case nil: break
             }
+            revealed.take().map(show)
             let previous = exchange(&findTarget, with: range)
             (previous == range ? nil : range).map(show)
         default: break
         }
     }
 
-    func show(_ range: NSRange) {
+    private func show(_ range: NSRange) {
         _ = layOut(at: range.location)
         textView.scrollRangeToVisible(range)
         (range.length > 0 ? textView : nil)?.showFindIndicator(for: range)

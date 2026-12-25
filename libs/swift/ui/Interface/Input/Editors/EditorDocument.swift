@@ -247,6 +247,7 @@ struct EditorDocumentDelta {
 
     private var reveals = 0
 
+    @ObservationIgnored private var revealed = 0
     @ObservationIgnored var scrollPosition: ScrollPosition?
 
     public init(document: EditorDocument) {
@@ -259,9 +260,13 @@ struct EditorDocumentDelta {
     var presentation: Presentation { Presentation(version: document.version, position: position, diagnostics: document.diagnostics, reveals: reveals) }
 
     public func select(_ ranges: [NSRange], scrolls: Bool = false) {
-        position = position.selecting(ranges, in: document.text)
+        let next = position.selecting(ranges, in: document.text)
+        let open = scrolls ? folds.filter { fold in !next.selections.contains { range in fold.contains(range.location) } } : folds
+        position = Position(selections: next.selections, folds: open, affinity: next.affinity)
         reveals += scrolls ? 1 : 0
     }
+
+    func takeReveal() -> NSRange? { exchange(&revealed, with: reveals) == reveals ? nil : selectedRanges.first }
 
     fileprivate func resetAfterReplacement() { position = Position(selections: selectedRanges, affinity: position.affinity).selecting(selectedRanges, in: document.text) }
 

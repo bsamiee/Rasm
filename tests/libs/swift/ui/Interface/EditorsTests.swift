@@ -201,6 +201,30 @@ struct EditorsTests {
         expectNoDifference(found?.range.location, expected)
     }
 
+    @MainActor @Test func aPlaceToShowOpensItsFoldAndIsShownOnce() {
+        let session = EditorSession(document: EditorDocument("a {\nb\nc\n}\nd"))
+        session.select([NSRange(0..<8)])
+        session.perform(.toggleFold)
+        expectNoDifference(session.folds, [4..<8])
+        session.select([NSRange(6..<7)], scrolls: true)
+        expectNoDifference(session.folds, [])
+        expectNoDifference(session.takeReveal(), NSRange(6..<7))
+        expectNoDifference(session.takeReveal(), nil)
+    }
+
+    @MainActor @Test func anEditOfAnotherPaneDuringACompositionLeavesBothWithOneText() {
+        let (controller, session) = mounted("one")
+        let (view, document) = (controller.scrollView.textView, session.document)
+        withExtendedLifetime(controller) {
+            view.setMarkedText("x", selectedRange: NSRange(1..<1), replacementRange: NSRange(3..<3))
+            let edit = EditorSourceEdit([.init(range: NSRange(0..<0), text: "two ")])
+            document.commit("two one", edit: edit, selection: .init(), in: EditorSession(document: document), at: document.version)
+            view.unmarkText()
+        }
+        expectNoDifference(document.text, "two one")
+        expectNoDifference(view.string, "two one")
+    }
+
     @MainActor @Test func completingAWordAfterATriggerReplacesTheTriggerToo() {
         let view = mounted("to @ma").controller.scrollView.textView
         view.completionTriggers = ["@"]
