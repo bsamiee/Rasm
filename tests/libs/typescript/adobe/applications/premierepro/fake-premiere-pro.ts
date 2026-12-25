@@ -3,7 +3,7 @@ import { PremierePro } from '@rasm/premierepro/application';
 import { FakeEventTarget } from '@rasm/testing-adobe/fake-event-target';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
-import { Context, Effect, Layer, type Path, Record } from 'effect';
+import { Context, Effect, Layer, Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -77,13 +77,20 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
             ExportType: { IMMEDIATELY: 2, QUEUE_TO_AME: 0 },
         };
         const project = new Project(sequences);
+        const other = new Project([]);
+        const files = new Map<string, object>();
+        const write = (path: string, content: object) => Promise.resolve(!path.startsWith('/locked/') && files.set(path, content) === files);
         const emitter = new FakeEventTarget([...Record.values(Constants.ProjectEvent), Constants.SequenceEvent.ACTIVATED, Constants.SequenceEvent.CLOSED]);
-        const manager = { exportSequenceWithArea: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) };
+        const manager = { exportSequenceWithArea: ({ name }: Sequence, type: number, { outputFile, ...options }: { readonly outputFile: string }) => write(outputFile, { sequence: name, type, ...options }) };
         const module = {
-            Project: { getActiveProject: (): Promise<unknown> => Promise.resolve(project) },
-            Exporter: { exportSequenceFrame: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) },
+            Project: { getActiveProject: (): Promise<unknown> => Promise.resolve(project), getOpenProjects: () => [project, other] },
+            Exporter: { exportSequenceFrame: ({ name }: Sequence, { seconds }: Sequence['position'], file: string, folder: string, width: number, height: number) => write(`${folder}${file}`, { sequence: name, seconds, width, height }) },
             EncoderManager: { getManager: () => manager },
-            ProjectConverter: { exportAsOpenTimelineIO: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)), exportAsFinalCutProXML: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) },
+            ProjectConverter: {
+                exportAsOpenTimelineIO: ({ name }: Sequence, path: string, suppressUI: boolean) => write(path, { sequence: name, format: 'OpenTimelineIO', suppressUI }),
+                exportAsFinalCutProXML: ({ name }: Sequence, path: string, suppressUI: boolean) => write(path, { sequence: name, format: 'FinalCutProXML', suppressUI }),
+                exportAAF: ({ name }: Sequence, path: string, options: object) => write(path, { sequence: name, format: 'AAF', options }),
+            },
             EventManager: {
                 addEventListener: ({ events }: Sequence, name: string, listener: EventListener) => {
                     events.addEventListener(name, listener);
@@ -101,10 +108,10 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
             Constants,
         };
         vi.stubGlobal('require', fakeRequire({ premierepro: module }));
-        return { ...module, project, sequences, emitter, manager };
+        return { ...module, project, other, sequences, emitter, files };
     }),
 }) {
-    static readonly layer: Layer.Layer<PremierePro | FakePremierePro | Path.Path, Layer.Error<typeof PremierePro.layer>> = PremierePro.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly layer: Layer.Layer<PremierePro | FakePremierePro, Layer.Error<typeof PremierePro.layer>> = PremierePro.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
     static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
