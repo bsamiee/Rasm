@@ -1,3 +1,4 @@
+import CustomDump
 import Encoding
 import Foundation
 import Processes
@@ -21,7 +22,7 @@ private let launches: [(prohibited: Bool, running: Bool, creating: Bool, configu
 struct InstallationLaunchTests {
     @Test func countsAnApplicationThatIsStillStartingAsRunning() throws {
         let running = try Installation.applications(listed: ["Other"], starting: { ["Other", "Starting"] }, matching: { name in name == "Starting" })
-        #expect(running == ["Starting"])
+        expectNoDifference(running, ["Starting"])
     }
 
     @Test func leavesALaunchBeforeItAnswers() async throws {

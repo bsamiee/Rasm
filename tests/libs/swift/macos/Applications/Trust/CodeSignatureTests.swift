@@ -106,7 +106,7 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
 
 struct RunningCodeTests {
     @Test func readsTheStatusTheKernelKeepsForAProcess() async throws {
-        let sleeping = try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["60"])
+        let sleeping = try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["60"]).process
         defer { kill(sleeping.pid, SIGKILL) }
         let code = try await sleeping.runningCode()
         expectNoDifference(code.identifier, "com.apple.sleep")
@@ -115,8 +115,8 @@ struct RunningCodeTests {
     }
 
     @Test func aProcessThatEndedSatisfiesNothing() async throws {
-        let ended = try ProcessInstance.spawn(executable: "/usr/bin/true")
-        _ = try await ended.waitForExit()
+        let (ended, exit) = try ProcessInstance.spawn(executable: "/usr/bin/true")
+        _ = await exit.outcome()
         #expect(try !ended.satisfies(.allOf { TeamIdentifier("ABCDE12345") }))
     }
 }

@@ -41,6 +41,8 @@ private let ordinals: [(AppleEventValue.KeyForm, String, DescType, FourCharCode)
 
 private let texts: [(String, DescType)] = [("javascript", DescType(typeEnumerated)), ("Fjvs", DescType(typeEnumerated)), ("Fred", DescType(typeUnicodeText))]
 
+private let numbers: [(Double, DescType)] = [(7, DescType(typeSInt32)), (0x1p32, DescType(typeSInt64)), (-0x1p53, DescType(typeSInt64)), (2.5, DescType(typeIEEE64BitFloatingPoint))]
+
 private let integers: [(DescType, [UInt8], Double?)] = [
     (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53), (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], nil),
     (DescType(typeSInt64), [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53 + 2), (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], -0x1p63),
@@ -110,12 +112,10 @@ struct AppleEventValueTests {
         }
     }
 
-    @Test(arguments: [(7.0, typeSInt32), (4_294_967_296.0, typeSInt64), (-0x1p53, typeSInt64), (2.5, typeIEEE64BitFloatingPoint)]) func sendsAnIdentifierAsTheWholeNumberItIs(
-        number: Double, type: Int
-    ) throws {
+    @Test(arguments: numbers) func sendsAnIdentifierAsTheWholeNumberItIs(number: Double, type: DescType) throws {
         let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary.get())
         let key = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
-        expectNoDifference(key.descriptorType, DescType(type))
+        expectNoDifference(key.descriptorType, type)
         expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
     }
 

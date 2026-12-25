@@ -105,7 +105,7 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
         let readable = try application("Readable", in: folder)
         let closed = folder.appending(component: "Closed", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
-        defer { chmod(closed.path(percentEncoded: false), 0o700) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path(percentEncoded: false)) }
         let found = await Installation.applicationsOnDisk(in: [folder])
         expectNoDifference(found.compactMap { entry in try? entry.get().lastPathComponent }, [readable.lastPathComponent])
         expectNoDifference(found.compactMap { entry in entry[case: \.failure]?.url?.lastPathComponent }, ["Closed"])

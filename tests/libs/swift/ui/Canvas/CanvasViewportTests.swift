@@ -121,7 +121,7 @@ struct CanvasViewportTests {
         let secondID = UUID()
         let snapping = try #require(CanvasPointSnapping(targets: [movingID: .zero, firstID: CGPoint(x: 100, y: 100), secondID: CGPoint(x: 117, y: 100)], excluding: movingID, viewportRadii: 8...12))
 
-        #expect(snapping.target(near: .zero, in: .identity, retaining: nil) == nil)
+        expectNoDifference(snapping.target(near: .zero, in: .identity, retaining: nil)?.key, nil)
         expectNoDifference(snapping.target(near: CGPoint(x: 105, y: 100), in: .identity, retaining: nil)?.key, firstID)
         expectNoDifference(snapping.target(near: CGPoint(x: 109, y: 100), in: .identity, retaining: firstID)?.key, firstID)
         expectNoDifference(snapping.target(near: CGPoint(x: 113, y: 100), in: .identity, retaining: firstID)?.key, secondID)
