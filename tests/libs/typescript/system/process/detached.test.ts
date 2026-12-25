@@ -108,7 +108,7 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
         }),
     );
 
-    it.effect.skipIf(process.platform !== 'linux')(
+    it.effect.each(process.platform === 'linux' ? ['/proc'] : [])(
         'stops a program whose supervisor is gone after the clock was set, where `ps` states another start than before',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
@@ -122,7 +122,7 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
     );
 
     it.effect.each([
-        { name: 'its own record', former: ({ instance }: DetachedProcess) => ({ instance: `${instance}0` }) },
+        { name: 'its own record', former: ({ instance, start: begun }: DetachedProcess) => ({ instance: `${instance}0`, start: DateTime.subtract(begun, { minutes: 1 }) }) },
         { name: 'its exit status', former: ({ instance }: DetachedProcess) => ({ instance }), status: '0\n' },
         { name: 'a record of an earlier version', former: () => ({ instance: undefined, start: DateTime.makeUnsafe(0) }) },
     ])(
