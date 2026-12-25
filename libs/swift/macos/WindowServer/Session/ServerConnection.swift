@@ -358,6 +358,7 @@ public final class ServerConnection: Sendable {
     private let eventThread: DedicatedRunLoopThread
     private let state = Mutex(State())
     private let queryConnection: Mutex<OwnedConnection>
+    private let captureConnection: Mutex<OwnedConnection>
     private let eventConnection: OwnedConnection
     package let sharedConnectionID: Int32
 
@@ -374,6 +375,7 @@ public final class ServerConnection: Sendable {
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
             id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })
+        captureConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
     }
 
     deinit {
@@ -394,6 +396,10 @@ public final class ServerConnection: Sendable {
 
     package func withQueryConnection<Value, Failure: Error>(_ body: (Int32) throws(Failure) -> Value) throws(Failure) -> Value {
         try queryConnection.withLock { connection throws(Failure) in try body(connection.id) }
+    }
+
+    package func withCaptureConnection<Value, Failure: Error>(_ body: (Int32) throws(Failure) -> Value) throws(Failure) -> Value {
+        try captureConnection.withLock { connection throws(Failure) in try body(connection.id) }
     }
 
     package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {

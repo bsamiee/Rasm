@@ -383,6 +383,7 @@ extension ApplicationSession {
                         let configuration = SCStreamConfiguration()
                         configuration.width = size.width
                         configuration.height = size.height
+                        configuration.queueDepth = 8
                         configuration.showsCursor = false
                         configuration.includeChildWindows = false
                         switch origin {

@@ -39,6 +39,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
     public var longestSide: Int? = nil
     public var ignoresShadows: Bool = true
     public var dynamicRange: SCScreenshotConfiguration.DynamicRange = .sdr
+    public var showsCursor: Bool = false
 }
 
 @MemberwiseInit(.package) public struct CapturedWindowFrame: Sendable {
@@ -110,7 +111,8 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
     }
 
     func capture(screen region: CGRect) async throws(WindowServerError) -> CGImage {
-        try await capture(size: fittedPixelSize(for: region, at: self.scale ?? 1, longestSide: self.longestSide)) { config in
+        let densest = (try? Display.ids(.intersecting(region)))?.map { id in Display.Configuration(reading: id).scale }.max()
+        return try await capture(size: fittedPixelSize(for: region, at: self.scale ?? densest.map { scale in CGFloat(scale) } ?? 1, longestSide: self.longestSide)) { config in
             try await SCScreenshotManager.captureScreenshot(rect: region, configuration: config)
         }
     }
@@ -164,7 +166,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
             case nil: throw WindowServerError(CGError.illegalArgument)
             }
         let configuration = SCScreenshotConfiguration()
-        configuration.showsCursor = false
+        configuration.showsCursor = self.showsCursor
         configuration.ignoreShadows = self.ignoresShadows
         configuration.includeChildWindows = includeChildWindows
         configuration.dynamicRange = self.dynamicRange
@@ -365,12 +367,12 @@ package struct WindowCaptureSource: Sendable {
     private func backingStore(
         _ ids: [CGWindowID], family: [WindowRecord], bounds: CGRect, viewport: CGRect, shot: Shot
     ) async throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
-        switch (shot.ignoresShadows, shot.dynamicRange) {
-        case (true, .sdr): ()
+        switch (shot.ignoresShadows, shot.dynamicRange, shot.showsCursor) {
+        case (true, .sdr, false): ()
         default: throw .refused
         }
         try WindowServerError.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument)
-        let shots = try connection.withQueryConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
+        let shots = try connection.withCaptureConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
             let knownOwners = Dictionary(family.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
             let observed = knownOwners.isEmpty ? [] : connection.transport.windows(query, ids, []) ?? []
             let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
@@ -444,7 +446,7 @@ package struct WindowCaptureSource: Sendable {
             }
         let configuration = configured ?? SCStreamConfiguration()
         switch (configured, fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil)) {
-        case (nil, let size?): (configuration.width, configuration.height) = (size.width, size.height)
+        case (nil, let size?): (configuration.width, configuration.height, configuration.queueDepth) = (size.width, size.height, 8)
         case (nil, nil): throw WindowServerError(CGError.illegalArgument)
         case (.some, _): ()
         }
