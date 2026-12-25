@@ -140,6 +140,28 @@ it.effect('refuses to close a copy of the application run from another place, na
     }),
 );
 
+it.effect.each([
+    { named: 'Sketchbook', installed: 'stopped', asked: '555@1' },
+    { named: 'Sketch', installed: 'stopped', asked: '555@1' },
+    { named: 'Sketchbook', installed: 'running', asked: '555@1' },
+    { named: 'Sketch', installed: 'running', asked: instance.instance },
+])('asks $asked alone to quit for $named, where this handle opened the copy 555@1 and the installed one is $installed', ({ named, installed, asked }) =>
+    Effect.gen(function* () {
+        const quits = yield* Ref.make<readonly string[]>([]);
+        const listed = Installation.make({ ...installation, bundleName: Option.some('Sketch') });
+        const elsewhere = Installation.make({ ...listed, url: new URL('file:///Volumes/Other/Sketchbook.app/') });
+        const copy = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('555@1'), url: elsewhere.url }));
+        const { call } = yield* open({
+            running: installed === 'running' ? [instance, copy] : [copy],
+            installed: [listed],
+            client: { watch: ({ instance: id }) => Effect.succeed(id === copy.instance ? copy : instance), installation: () => Effect.succeed(elsewhere), quit: ({ instance: id }) => Ref.update(quits, Array.append(id)).pipe(Effect.as({ state: instance.state })) },
+        });
+        yield* call('applications', { action: 'open', application: copy.instance });
+        yield* call('applications', { action: 'close', application: named });
+        assert.deepStrictEqual(yield* Ref.get(quits), [asked]);
+    }),
+);
+
 it.effect('reports a quit unanswered within the wait given as failed, the application still running', () =>
     Effect.gen(function* () {
         const asked = yield* Deferred.make<void>();
