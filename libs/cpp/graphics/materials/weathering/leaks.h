@@ -44,7 +44,7 @@ static_assert(sizeof(material_leaks) == 232U);
 inline auto material_run::operator()(const Front_ground ground, const float footprint, const Dual<2> years) const -> Dual<2> {
     constexpr float faded = 3.0F;
     constexpr int columns = 3;
-    const Dual<2> exposure = years * ground.rate;
+    const Dual<2> exposure = with<&Dual<2>::variance, &Dual<2>::slope_variance>(years * ground.rate, 0.0F, 0.0F);
     const float2 heading = bearing(fall) * rotation(ground.axis);
     const int lane = int(metal::abs(heading.y) > metal::abs(heading.x));
     const Steps<material_leak_rows> rows(1.0F + metal::ceil(faded * length / ground.cell[lane]));

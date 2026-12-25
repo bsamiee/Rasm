@@ -51,9 +51,9 @@ auto farthest(const functions::Surface& left, const functions::Surface& right) -
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("a fold runs the rounds its count asks for and never more than its limit", "[limits]") {
+TEST_CASE("a fold runs the rounds its count asks for, never more than its limit, and none where the count wrapped below zero", "[limits]") {
     const auto [wanted, want] = GENERATE(table<std::uint32_t, std::uint32_t>(
-        {{0U, 0U}, {1U, 1U}, {11U, 11U}, {12U, 12U}, {13U, 12U}, {std::bit_cast<std::uint32_t>(0.6F), 12U}, {std::bit_cast<std::uint32_t>(-1), 12U}, {last_count, 12U}}));
+        {{0U, 0U}, {1U, 1U}, {11U, 11U}, {12U, 12U}, {13U, 12U}, {std::bit_cast<std::uint32_t>(0.6F), 12U}, {std::bit_cast<std::uint32_t>(-1), 0U}, {last_count, 0U}}));
     CAPTURE(wanted);
     CHECK(functions::rounds(wanted) == want);
 }

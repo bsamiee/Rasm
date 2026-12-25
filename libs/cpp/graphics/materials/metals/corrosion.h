@@ -180,7 +180,7 @@ static inline auto streaked(const material_streaking streaking, const Surface_st
         };
         return {under.loss, under.lifted, under.inner, outer};
     };
-    return streaking.tracks.sites.spacing > 0.0F ? cut() : under;
+    return metal::min(streaking.tracks.sites.spacing, streaking.run.length) > 0.0F ? cut() : under;
 }
 
 // --- [STAGE]
@@ -191,13 +191,12 @@ inline auto material_corrosion::operator()(const Surface_state held) const -> Su
         const Dual<2> since = max(started.age, 0.0F);
         const float first_year = first_year_loss(system.metal, climate);
         const Dual<2> loss = loss_after(first_year, system.metal, since);
-        const auto layer = [&](const material_corrosion_product& product) -> Deposit {
+        const auto layer = [&](const material_corrosion_product& product, const Mottle place) -> Deposit {
             const Dual<2> later = loss - loss_after(first_year, system.metal, min(since, product.onset));
-            return {settled(yielded(product, later, system.metal.density), product.limit), metal::max(since.value - product.onset, 0.0F), {}, 0.0F};
+            return {settled(yielded(product, later, system.metal.density) * metal::exp(place.ageing), product.limit), metal::max(since.value - product.onset, 0.0F), place, 0.0F};
         };
-        const Deposit crust = crusted(system.crust, system.attack, held, since, layer(system.outer));
-        const Deposit film = layer(system.inner);
-        const Corroded mounded{loss, 0.0F, {film.depth * metal::exp(crust.mottle.ageing), film.age, crust.mottle, 0.0F}, crust};
+        const Deposit crust = crusted(system.crust, system.attack, held, since, layer(system.outer, {}));
+        const Corroded mounded{loss, 0.0F, layer(system.inner, crust.mottle), crust};
         const Corroded dug = system.pitting.depth > 0.0F ? pitted(system, held, since, safe_div(climate.chloride, climate.chloride + system.pitting.chloride, 1.0F), mounded) : mounded;
         const Corroded broken = system.scaling.lamella > 0.0F && since.value > system.scaling.onset ? scaled(system, held, since, first_year, dug) : dug;
         const Corroded made = streaked(system.streaking, held, since, broken);

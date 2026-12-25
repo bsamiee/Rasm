@@ -17,7 +17,6 @@ import numpy
 HERE = Path(sys.argv[-1]).parent
 JOB = json.loads(Path(sys.argv[-1]).read_text())
 OUT = HERE / JOB["out"]
-LANES = 100
 GRID = 1024
 TRUSTED = 0.5
 CARD = 0.18
@@ -31,45 +30,51 @@ class Step(ctypes.Structure):
     _fields_ = [("form", ctypes.c_void_p), ("record", ctypes.c_void_p)]
 
 
-def rows_of(library, steps, across, texels, origin):
-    """Evaluates a chain of stages over a square of `across` meters, 25 planes of 4 lanes with the top row first."""
+def baked(library, channels, steps, across, texels, origin):
+    """Evaluates a chain of stages over a square of `across` meters and returns each stored property by its name in the listing, lanes first and the top row first."""
+    stored = [channel for channel in channels if not channel["derived"]]
+    count = -(-max(channel["property"] + channel["lanes"] for channel in stored) // 4)
     address = lambda name: ctypes.addressof(ctypes.c_char.in_dll(library, name))
     record = lambda step: next(name for name in (f"{step['stage']}_{step['record']}", f"material_{step['record']}", step["record"]) if hasattr(library, name))
     chain = (Step * len(steps))(*(Step(ctypes.cast(getattr(library, f"formed_{step['stage']}"), ctypes.c_void_p).value, address(record(step))) for step in steps))
-    held = numpy.empty((LANES // 4, texels, texels, 4), numpy.float32)
+    rows = numpy.empty((count, texels, texels, 4), numpy.float32)
     corner, size = (ctypes.c_float * 2)(*origin), ctypes.c_uint.in_dll(library, "plate_state_size").value
 
     def drawn(y):
         states = ctypes.create_string_buffer(size * texels + 64)
-        library.plate_row(chain, len(steps), corner, ctypes.c_float(across / texels), texels, y, ctypes.c_void_p((ctypes.addressof(states) + 63) & ~63), held.ctypes.data_as(ctypes.c_void_p))
+        library.plate_row(chain, len(steps), corner, ctypes.c_float(across / texels), texels, y, ctypes.c_void_p((ctypes.addressof(states) + 63) & ~63), rows.ctypes.data_as(ctypes.c_void_p))
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         list(pool.map(drawn, range(texels)))
-    return held
+    lanes = rows.transpose(0, 3, 1, 2).reshape(4 * count, texels, texels)
+    return {channel["name"]: lanes[channel["property"] : channel["property"] + channel["lanes"]] for channel in stored}
 
 
-def faults(channels, rows):
+def seen(held):
+    """Color a surface shows: its body by its weight, or its conductor where it is metal."""
+    metal = held["metalness"][0]
+    return (1 - metal) * held["base"][:3] * held["base"][3] + metal * held["conductor"][:3]
+
+
+def faults(channels, held):
     """Names what makes a bake void: values that are not finite or leave the limits of their listing, a black surface, or one flat color without relief."""
-    flat = rows.transpose(0, 3, 1, 2).reshape(LANES, -1)
-    stored = [(channel, flat[channel["property"] : channel["property"] + channel["lanes"]]) for channel in channels if not channel["derived"]]
-    seen = flat[0:3] * flat[3] * (1 - flat[7]) + flat[4:7] * flat[7]
-    light = 0.2126 * seen[0] + 0.7152 * seen[1] + 0.0722 * seen[2]
+    limited = [(channel, held[channel["name"]]) for channel in channels if channel["name"] in held]
+    light = numpy.tensordot((0.2126, 0.7152, 0.0722), seen(held), 1)
     return [
-        *(f"{channel['name']}: {int((~numpy.isfinite(values)).sum())} values are not finite" for channel, values in stored if not numpy.isfinite(values).all()),
+        *(f"{channel['name']}: {int((~numpy.isfinite(values)).sum())} values are not finite" for channel, values in limited if not numpy.isfinite(values).all()),
         *(
             f"{channel['name']}: {float(values.min()):.4g} to {float(values.max()):.4g} leaves {channel.get('least')} to {channel.get('most')}"
-            for channel, values in stored
+            for channel, values in limited
             if numpy.isfinite(values).all() and (float(values.min()) < channel.get("least", -math.inf) - 1e-5 or float(values.max()) > channel.get("most", math.inf) + 1e-5)
         ),
-        *(f"black: mean reflectance {light.mean():.4f}" for _ in range(light.mean() < 0.004 and flat[27].max() == 0 and flat[39].max() == 0)),
-        *(f"flat: one color {light.mean():.3f} and {1e6 * numpy.ptp(flat[72]):.2f} um of relief" for _ in range(light.std() < 1e-4 and numpy.ptp(flat[72]) < 1e-7)),
+        *(f"black: mean reflectance {light.mean():.4f}" for _ in range(bool(light.mean() < 0.004 and held["transmission"][3].max() == 0 and held["subsurface"][3].max() == 0))),
+        *(f"flat: one color {light.mean():.3f} and {1e6 * numpy.ptp(held['coat_height']):.2f} um of relief" for _ in range(bool(light.std() < 1e-4 and numpy.ptp(held["coat_height"]) < 1e-7))),
     ]
 
 
-def planes(rows):
+def planes(held):
     """Linear color, roughness and height in meters of a bake."""
-    metal = rows[1, ..., 3:]
-    return {"color": (1 - metal) * rows[0, ..., :3] * rows[0, ..., 3:] + metal * rows[1, ..., :3], "roughness": rows[4, ..., 0], "height": rows[18, ..., 0]}
+    return {"color": seen(held).transpose(1, 2, 0), "roughness": held["roughness"][0], "height": held["coat_height"][0]}
 
 
 # --- [MATERIALS]
@@ -82,49 +87,47 @@ def picture(name, values):
     return image
 
 
-def surface(rows):
+def surface(held):
     """Builds the OpenPBR material of a bake, each varying property a texture and each constant one a value."""
-    side = rows.shape[1]
-    lanes = rows.transpose(0, 3, 1, 2).reshape(LANES, side, side)
-    metal, moment, one = lanes[7], lanes[18:20], numpy.ones_like(lanes[7])
+    metal, moment, one = held["metalness"][0], held["anisotropy"], numpy.ones_like(held["metalness"][0])
     stretch = numpy.clip(numpy.hypot(*moment), 0.0, 0.9999)
     turn = 0.5 * numpy.arctan2(moment[1], moment[0])
-    rough = lambda at, hidden: numpy.clip(numpy.maximum(lanes[at], 0) ** 4 + lanes[hidden], 0, 1) ** 0.25
-    reach = max(float(lanes[40:43].max()), 1e-9)
-    slope, outer = lanes[69:71], lanes[73:75]
+    rough = lambda gloss, hidden: numpy.clip(numpy.maximum(held[gloss][0], 0) ** 4 + held[hidden][0], 0, 1) ** 0.25
+    reach = max(float(held["subsurface_radius"][:3].max()), 1e-9)
+    slope, outer, height = held["slope"], held["coat_slope"], held["coat_height"][0]
     colors = {
-        "Base Color": (1 - metal) * lanes[0:3] * lanes[3] + metal * lanes[4:7],
-        "Specular Color": (1 - metal) * lanes[12:15] + metal * lanes[8:11],
-        "Transmission Color": lanes[24:27],
-        "Transmission Scatter": -lanes[28:31] * numpy.log(numpy.maximum(lanes[24:27], 1e-30)),
-        "Subsurface Color": lanes[36:39],
-        "Subsurface Radius Scale": lanes[40:43] / reach,
-        "Coat Color": lanes[44:47],
-        "Fuzz Color": lanes[56:59],
-        "Emission Color": lanes[64:67],
+        "Base Color": seen(held),
+        "Specular Color": (1 - metal) * held["specular"][:3] + metal * held["edge_tint"],
+        "Transmission Color": held["transmission"][:3],
+        "Transmission Scatter": -held["scattering"][:3] * numpy.log(numpy.maximum(held["transmission"][:3], 1e-30)),
+        "Subsurface Color": held["subsurface"][:3],
+        "Subsurface Radius Scale": held["subsurface_radius"][:3] / reach,
+        "Coat Color": held["coat"][:3],
+        "Fuzz Color": held["fuzz"][:3],
+        "Emission Color": held["emission"][:3],
     }
     values = {
         "Base Metalness": metal,
-        "Base Diffuse Roughness": lanes[11],
-        "Specular Weight": lanes[15],
-        "Specular Roughness": rough(16, 71),
+        "Base Diffuse Roughness": held["diffuse_roughness"][0],
+        "Specular Weight": held["specular"][3],
+        "Specular Roughness": rough("roughness", "slope_variance"),
         "Specular Roughness Anisotropy": 1 - numpy.sqrt((1 - stretch) / (1 + stretch)),
-        "Specular IOR": lanes[17],
-        "Geometry Opacity": lanes[23],
-        "Transmission Weight": lanes[27],
-        "Transmission Scatter Anisotropy": lanes[31],
-        "Transmission Depth": lanes[32],
-        "Subsurface Weight": lanes[39],
-        "Subsurface Scatter Anisotropy": lanes[43],
-        "Coat Weight": lanes[47],
-        "Coat Roughness": rough(48, 75),
-        "Coat IOR": lanes[49],
-        "Fuzz Roughness": lanes[54],
-        "Fuzz Weight": lanes[59],
-        "Thin Film Weight": lanes[55],
-        "Thin Film Thickness": lanes[60],
-        "Thin Film IOR": lanes[61],
-        "Emission Luminance": lanes[67],
+        "Specular IOR": held["ior"][0],
+        "Geometry Opacity": held["opacity"][0],
+        "Transmission Weight": held["transmission"][3],
+        "Transmission Scatter Anisotropy": held["scattering"][3],
+        "Transmission Depth": held["transmission_depth"][0],
+        "Subsurface Weight": held["subsurface"][3],
+        "Subsurface Scatter Anisotropy": held["subsurface_radius"][3],
+        "Coat Weight": held["coat"][3],
+        "Coat Roughness": rough("coat_roughness", "coat_slope_variance"),
+        "Coat IOR": held["coat_ior"][0],
+        "Fuzz Roughness": held["fuzz_roughness"][0],
+        "Fuzz Weight": held["fuzz"][3],
+        "Thin Film Weight": held["film_weight"][0],
+        "Thin Film Thickness": held["film_thickness"][0],
+        "Thin Film IOR": held["film_ior"][0],
+        "Emission Luminance": held["emission"][3],
     }
     material = bpy.data.materials.new("surface")
     tree = material.node_tree
@@ -158,10 +161,10 @@ def surface(rows):
     if numpy.abs(slope - outer).max() > 1e-5:
         facing = numpy.stack((-slope[0], slope[1], one))
         tree.links.new(texture("facing", facing / numpy.linalg.norm(facing, axis=0)), shader.inputs["Geometry Normal"])
-    low, high = float(lanes[72].min()), float(lanes[72].max())
+    low, high = float(height.min()), float(height.max())
     if high > low:
         node = tree.nodes.new("ShaderNodeTexImage")
-        node.image, node.extension = picture("height", numpy.stack((*([(lanes[72] - low) / (high - low)] * 3), one), 2)), "EXTEND"
+        node.image, node.extension = picture("height", numpy.stack((*([(height - low) / (high - low)] * 3), one), 2)), "EXTEND"
         shift = tree.nodes.new("ShaderNodeDisplacement")
         shift.inputs["Scale"].default_value, shift.inputs["Midlevel"].default_value = high - low, 1.0
         tree.links.new(node.outputs["Color"], shift.inputs["Height"])
@@ -237,14 +240,13 @@ def photographed(maps, across, stated):
 # --- [SCENE]
 
 
-def staged(across, material):
+def staged(across):
     """Opens an empty scene holding one panel of `across` meters, drawn by Cycles on the processor through the plain sRGB curve without a denoiser."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=GRID, y_subdivisions=GRID, size=across, calc_uvs=True)
     panel = bpy.context.object
     panel.data.shade_smooth()
-    panel.data.materials.append(material)
     scene.world = bpy.data.worlds.new("room")
     render = scene.render
     render.engine, scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", "CPU", JOB["samples"], False
@@ -339,22 +341,23 @@ def card(panel, rig, across, mirrored):
 
 
 def drawn(library, channels, patch):
-    """Draws one patch in each of its renders and returns what it found: faults of the bake, its relief in meters and the gray card under each light."""
-    rows = rows_of(library, JOB["steps"], patch["across"], patch["texels"], patch["origin"]) if patch["maps"] is None else None
-    found = [] if rows is None else faults(channels, rows)
-    if rows is not None and patch.get("planes"):
-        numpy.savez_compressed(OUT / patch["planes"], **planes(rows))
-    if any("not finite" in fault for fault in found):
+    """Draws one patch in each of its renders and returns what it found: faults of the bake and the gray card under each light."""
+    held = baked(library, channels, JOB["steps"], patch["across"], patch["texels"], patch["origin"]) if patch["maps"] is None else None
+    found = [] if held is None else faults(channels, held)
+    if held is not None and patch.get("planes"):
+        numpy.savez_compressed(OUT / patch["planes"], **planes(held))
+    if held is not None and not all(numpy.isfinite(values).all() for values in held.values()):
         return {"faults": found, "cards": {}}
     maps = {kind: HERE / name for kind, name in (patch["maps"] or {}).items()}
-    panel = staged(patch["across"], surface(rows) if rows is not None else photographed(maps, patch["across"], patch.get("relief")))
+    panel = staged(patch["across"])
+    panel.data.materials.append(surface(held) if held is not None else photographed(maps, patch["across"], patch.get("relief")))
     cards = {}
     for render in patch["renders"]:
         cards.setdefault(render["light"], card(panel, render["rig"], patch["across"], render.get("mirrored")))
         lit(render["rig"], patch["across"], render.get("mirrored"))
         shot(render["elevation"], render["across"], render["pixels"], render.get("border"), OUT / render["file"])
         print("DRAWN", render["file"], flush=True)
-    return {"faults": found, "cards": cards, "relief": None if rows is None else float(numpy.ptp(rows[18, ..., 0]))}
+    return {"faults": found, "cards": cards}
 
 
 OUT.mkdir(parents=True, exist_ok=True)

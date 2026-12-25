@@ -26,7 +26,7 @@ from rasm.records.faults import Faults, Outcome
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RECORD: Final = Path("tests/libs/cpp/graphics/materials/grades.jsonl")
-ASKED_AT_ONCE: Final = 12
+ASKED_AT_ONCE: Final = 8
 DRAWN_AT_ONCE: Final = 16
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -69,8 +69,8 @@ async def graded(
         0 once every subject has a line, 1 where one was refused.
     """
     os.setpriority(os.PRIO_PROCESS, 0, 19)
-    root, commit = subprocess.run(("git", "rev-parse", "--show-toplevel", "HEAD"), capture_output=True, text=True, check=True).stdout.split()
-    book, limiter, sandboxes = record or Path(root) / RECORD, CapacityLimiter(ASKED_AT_ONCE), CapacityLimiter(DRAWN_AT_ONCE)
+    root, head = subprocess.run(("git", "rev-parse", "--show-toplevel", "HEAD"), capture_output=True, text=True, check=True).stdout.split()
+    book, asking, sandboxes = record or Path(root) / RECORD, {judge: CapacityLimiter(ASKED_AT_ONCE) for judge in Judge}, CapacityLimiter(DRAWN_AT_ONCE)
     known = {grade.subject: grade for grade in standing(book)}
 
     async def kit(subject: Subject, /) -> Outcome[Kit]:
@@ -84,12 +84,12 @@ async def graded(
         async def rounded(held: Kit, /) -> Outcome[Grade]:
             asked = () if held.faults or judges is None else judges
             prior = known.get(held.subject)
-            if prior is not None and prior.digest == held.digest and {judge.judge for judge in prior.judges} == set(asked):
+            if prior is not None and prior.digest == held.digest and {judge.judge for judge in prior.judges if judge.rows} >= set(asked):
                 return Ok(prior)
             measures, own = await to_thread.run_sync(measured, held)
             async with asyncio.TaskGroup() as group:
-                answers = tuple(group.create_task(judged(judge, held, limiter)) for judge in asked)
-            grade = decided(held, subject.token, tuple(answer.result() for answer in answers), measures, own, at=datetime.now(UTC), commit=commit)
+                answers = tuple(group.create_task(judged(judge, held, asking[judge])) for judge in asked)
+            grade = decided(held, subject.token, tuple(answer.result() for answer in answers), measures, own, at=datetime.now(UTC), commit=held.commit or head)
             return appended(book, grade)
 
         return await _bound(await kit(subject), rounded)
