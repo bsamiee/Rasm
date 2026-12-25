@@ -1,5 +1,5 @@
 import metal from '@rasm/nx-metal';
-import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
+import { analyzeExecutor } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
@@ -15,26 +15,26 @@ const it = Workspace.it.extend('analyzing', ({ workspace }) => async (files: Rea
         .install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'))
         .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
         .graph(metal, { checks: ['shaders/**/*.metal'] });
-    return workspace.execute(analyze, { graph, project: 'shaders', target: 'check--metal' });
+    return workspace.execute(analyzeExecutor, { graph, project: 'shaders', target: 'check--metal' });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('analyze executor', () => {
     it('passes valid shaders and writes no diagnostic', async ({ analyzing }) => {
-        const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const stderrWrite = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
         await expect(analyzing({})).resolves.toStrictEqual({ success: true });
-        expect(written).not.toHaveBeenCalled();
+        expect(stderrWrite).not.toHaveBeenCalled();
     });
 
     it.for([
         { case: 'a shader that does not compile', files: { 'shaders/broken.metal': BROKEN }, diagnostic: /shaders\/broken\.metal:1:\d+: error: use of undeclared identifier 'undeclared'/v },
         { case: 'a recursion the compiler keeps', files: { 'shaders/recursive.metal': RECURSIVE }, diagnostic: /shaders\/recursive\.metal:1:1: error: recursion survives compilation/v },
     ])('refuses $case and writes its diagnostic to stderr', async ({ files, diagnostic }, { analyzing }) => {
-        const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const stderrWrite = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
         await expect(analyzing(files)).rejects.toSatisfy(matchError(/Metal static analysis or AIR recursion check failed/v));
-        expect(written.mock.calls.map(([chunk]) => String(chunk)).join('')).toMatch(diagnostic);
+        expect(stderrWrite.mock.calls.map(([chunk]) => String(chunk)).join('')).toMatch(diagnostic);
     });
 });

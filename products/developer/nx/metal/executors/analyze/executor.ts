@@ -19,13 +19,13 @@ const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:
 
 const Group = Schema.Struct({
     units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }),
-    includes: executor.defaulted(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
-    pkgConfig: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
+    includes: executor.withDefault(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
+    pkgConfig: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const analyze = executor(
+const analyzeExecutor = executor(
     Schema.Struct({ config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }), groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }) }).annotate({
         description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader groups',
     }),
@@ -41,15 +41,15 @@ const analyze = executor(
         });
         const packages = new Map(yield* Effect.forEach(Array.dedupe(groups.flatMap(Struct.get('pkgConfig'))), packageOptions, { concurrency: parallel }));
         const tasks = groups.flatMap(({ units, includes, pkgConfig }) => {
-            const search = Array.dedupe([...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])]);
+            const search = Array.dedupe([...includes.map((folder) => `-I${folder}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])]);
             const compile = (...args: readonly string[]) => runProcess(['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...search, '-x', 'metal', ...args], { cwd: root });
             return units.flatMap((unit) => [
                 compile('--analyze', unit).pipe(Effect.map((analyzed) => ({ diagnostics: analyzed.stderr, passed: true }))),
                 compile('-S', '-emit-llvm', '-gline-tables-only', '-o', '-', unit).pipe(
                     Effect.map((compiled) => {
-                        const captured = (pattern: RegExp) => [...compiled.stdout.matchAll(pattern)].map((match) => match.groups ?? {});
-                        const sources = new Map(captured(SOURCE).map(({ file, path = '' }) => [file, relative(root, resolve(root, path))]));
-                        const places = new Map(captured(SUBPROGRAM).map(({ scope, file, line }) => [scope, `${sources.get(file)}:${line}`]));
+                        const matchGroups = (pattern: RegExp) => [...compiled.stdout.matchAll(pattern)].map((match) => match.groups ?? {});
+                        const sources = new Map(matchGroups(SOURCE).map(({ file, path = '' }) => [file, relative(root, resolve(root, path))]));
+                        const places = new Map(matchGroups(SUBPROGRAM).map(({ scope, file, line }) => [scope, `${sources.get(file)}:${line}`]));
                         const functions = [...compiled.stdout.matchAll(DEFINITION)].map(([body, name, scope]) => ({ name, place: places.get(scope), calls: new Set([...body.matchAll(CALL)].map(([, callee]) => callee)) }));
                         const indices = new Map(functions.map(({ name }, index) => [name, index]));
                         const calls = functions.flatMap((caller, source) => [...caller.calls].flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
@@ -68,12 +68,12 @@ const analyze = executor(
             { concurrency: parallel },
         );
         const blocks = new Map(reports.flatMap(({ diagnostics }) => diagnostics.split(DIAGNOSTIC_SPLIT).map((block) => [block.replace(/^(?:In file included from [^\n]*\n)+/v, ''), block] as const)));
-        const written = [...blocks.values()].join('');
-        yield* written.length > 0 ? Effect.sync(() => stderr.write(written)) : Effect.void;
+        const diagnosticText = [...blocks.values()].join('');
+        yield* diagnosticText.length > 0 ? Effect.sync(() => stderr.write(diagnosticText)) : Effect.void;
         yield* reports.every(Struct.get('passed')) ? Effect.void : NxError.of({ _tag: 'Refused', detail: 'Metal static analysis or AIR recursion check failed' }, project.name);
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { analyze };
+export { analyzeExecutor };

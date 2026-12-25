@@ -30,21 +30,21 @@ const plugin = Plugin({
         const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
         const manifests = manifestGlobs.flat();
         const reader = yield* SwiftPackage.open(context, manifests);
-        const packages = yield* Effect.forEach(reader.manifests, (file) => Effect.map(reader.read(file), ({ decoded, listings }) => ({ ...decoded, listings })), { concurrency: 'unbounded' });
+        const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
         const byRoot = new Map(
-            packages.map(({ file, folder, localDependencies, ...held }) => {
-                const targets = new Map(held.targets.map((target) => [target.name, { ...target, file, metal: posix.join(target.at, 'Metal') }] as const));
-                const named = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
-                const products = new Map(held.products.map((product) => [product.name, named(product.targets)] as const));
-                return [resolve(workspaceRoot, folder), { targets, named, products, locals: localDependencies }] as const;
+            packages.map(({ file, folder, localDependencies, ...manifest }) => {
+                const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, file, metal: posix.join(target.path, 'Metal') }] as const));
+                const targetsNamed = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
+                const products = new Map(manifest.products.map((product) => [product.name, targetsNamed(product.targets)] as const));
+                return [resolve(workspaceRoot, folder), { targets, targetsNamed, products, locals: localDependencies }] as const;
             }),
         );
         const dependencies = new Map(
-            byRoot.values().flatMap(({ targets, named, locals }) => {
+            byRoot.values().flatMap(({ targets, targetsNamed, locals }) => {
                 const imports = locals.flatMap(({ key, path }) => Array.fromNullishOr(byRoot.get(path)).map(({ products }) => ({ key, products })));
                 return targets.values().map((target) => {
-                    const linked = target.productDependencies.flatMap(({ used, owner }) => imports.flatMap(({ key, products }) => (owner === null || owner.toLowerCase() === key ? (products.get(used) ?? []) : [])));
-                    return [target, [...named(target.targetDependencies), ...linked]] as const;
+                    const linkedTargets = target.productDependencies.flatMap(({ used, owner }) => imports.flatMap(({ key, products }) => (owner === null || owner.toLowerCase() === key ? (products.get(used) ?? []) : [])));
+                    return [target, [...targetsNamed(target.targetDependencies), ...linkedTargets]] as const;
                 });
             }),
         );
@@ -57,24 +57,26 @@ const plugin = Plugin({
                 const reachable = Traversal.from([entry], direct);
                 const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && statSync(join(workspaceRoot, dep.metal), { throwIfNoEntry: false })?.isDirectory() === true);
                 const inherited = new Set(imported.flatMap(direct).filter(isNative));
-                const linked = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
-                const native = [entry, ...Traversal.from([...linked, ...inherited], direct)].filter(isNative);
-                const declared = entry.sources.filter((at) => extname(at) === '.metal').map((at) => posix.join(entry.at, at));
-                const found = [entry.metal, ...linked.map(Struct.get('at'))].flatMap((at) => globSync('**/*.metal', { cwd: join(workspaceRoot, at) }).map((unit) => posix.join(at, unit)));
-                const owned = new Set([entry.metal, ...declared.map((at) => posix.dirname(at)), ...native.flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot)), ...imported.map(Struct.get('metal'))]);
-                const searched = Array.dedupe([...owned, ...native.flatMap(Struct.get('searchPaths')), ...(native.length > 0 ? includes : [])]);
+                const directNative = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
+                const nativeTargets = [entry, ...Traversal.from([...directNative, ...inherited], direct)].filter(isNative);
+                const declaredShaders = entry.sources.filter((file) => extname(file) === '.metal').map((file) => posix.join(entry.path, file));
+                const foundShaders = [entry.metal, ...directNative.map(Struct.get('path'))].flatMap((folder) => globSync('**/*.metal', { cwd: join(workspaceRoot, folder) }).map((unit) => posix.join(folder, unit)));
+                const ownFolders = new Set([entry.metal, ...declaredShaders.map((file) => posix.dirname(file)), ...nativeTargets.flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot)), ...imported.map(Struct.get('metal'))]);
+                const searchFolders = Array.dedupe([...ownFolders, ...nativeTargets.flatMap(Struct.get('searchPaths')), ...(nativeTargets.length > 0 ? includes : [])]);
                 return {
                     name: entry.name,
-                    root: entry.at,
-                    units: Array.dedupe([...found, ...declared]).toSorted(),
-                    includes: searched,
+                    root: entry.path,
+                    units: Array.dedupe([...foundShaders, ...declaredShaders]).toSorted(),
+                    includes: searchFolders,
                     pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
                     manifests: reachable.map(Struct.get('file')),
-                    headers: searched.map((at) => posix.join(escapeGlob(at), !owned.has(at) && owned.values().some((held) => NxWorkspace.isContained(posix.relative(at, held))) ? '' : '**', HEADERS)),
+                    headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), !ownFolders.has(folder) && ownFolders.values().some((ownFolder) => NxWorkspace.isContained(posix.relative(folder, ownFolder))) ? '' : '**', HEADERS)),
                 };
             });
-        const loose = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))];
-        const groups = [...libraries, { name: undefined, root: undefined, units: loose, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...loose.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => reader.installed.length > 0 && units.length > 0);
+        const unownedShaders = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))];
+        const groups = [...libraries, { name: undefined, root: undefined, units: unownedShaders, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...unownedShaders.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(
+            ({ units }) => reader.installed.length > 0 && units.length > 0,
+        );
         const redirected = INCLUDE_ENVIRONMENT.some((name) => Option.isSome(context.env(name)));
         const checkout = realpathSync(workspaceRoot);
         return (configFile: string) => {
@@ -98,14 +100,14 @@ const plugin = Plugin({
                                     cache:
                                         !redirected &&
                                         [configFile, ...members.flatMap((group) => [...group.units, ...group.includes])].every((file) => {
-                                            const at = resolve(checkout, file);
-                                            return NxWorkspace.isContained(relative(checkout, existsSync(at) ? realpathSync(at) : at));
+                                            const path = resolve(checkout, file);
+                                            return NxWorkspace.isContained(relative(checkout, existsSync(path) ? realpathSync(path) : path));
                                         }),
                                     inputs: [
                                         { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
                                         { env: 'MACOSX_DEPLOYMENT_TARGET' },
                                         ...members.flatMap(({ pkgConfig }) => pkgConfig.map((library) => ({ runtime: ['--modversion', '--cflags'].map((option) => ['pkg-config', option, library].map(quoteShellArg).join(' ')).join(' && ') }))),
-                                        ...[configFile, ...members.flatMap(Struct.get('units'))].map((at) => NxWorkspace.fileset(at)),
+                                        ...[configFile, ...members.flatMap(Struct.get('units'))].map((file) => NxWorkspace.fileset(file)),
                                         ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestGlobs)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, groups: members.map(Struct.pick(['units', 'includes', 'pkgConfig'])) },
