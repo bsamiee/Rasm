@@ -24,6 +24,7 @@ public enum SyntaxRole: String, CaseIterable, Codable, CodingKeyRepresentable, H
 
 public enum SyntaxHighlight: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
     case currentLine
+    case insertionPoint
     case selection
     case findMatch
     case activeFindMatch
@@ -91,6 +92,7 @@ struct ResolvedSyntaxTheme: Equatable, Sendable {
         let highlight = { (mark: SyntaxHighlight) -> PerceptualColor in
             switch mark {
             case .currentLine: washed(.accent, lineWash)
+            case .insertionPoint: base[.accent]
             case .selection: base[.selected]
             case .findMatch: washed(.warning, wash + 0.08)
             case .activeFindMatch: washed(.warning, wash + 0.22)

@@ -1,6 +1,7 @@
-internal import AppKit
+public import AppKit
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,6 +18,37 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
         case .modification: .modification
         }
     }
+
+    func path(in rect: CGRect, pointsLeft: Bool) -> NSBezierPath {
+        let path = NSBezierPath()
+        switch self {
+        case .addition: path.appendRect(rect)
+        case .modification:
+            stride(from: rect.minY, to: rect.maxY, by: max(1, rect.width * 2)).forEach { y in path.appendRect(CGRect(x: rect.minX, y: y, width: rect.width, height: min(rect.width, rect.maxY - y))) }
+        case .removal:
+            let (base, tip) = pointsLeft ? (rect.maxX, rect.maxX - rect.width * 2) : (rect.minX, rect.minX + rect.width * 2)
+            path.move(to: CGPoint(x: base, y: rect.maxY - rect.width * 2))
+            path.line(to: CGPoint(x: tip, y: rect.maxY - rect.width))
+            path.line(to: CGPoint(x: base, y: rect.maxY))
+            path.close()
+        }
+        return path
+    }
+}
+
+@MemberwiseInit(.public) public struct TextAssistance: Hashable, Sendable {
+    public static let prose = Self(substitutes: false)
+    public static let source = Self(
+        corrects: false, substitutes: false, checksSpelling: false, completes: false, spacesPastedWords: false, detectsLinks: false, writingTools: .none, rewritesAsPlainText: true)
+
+    public var corrects = true
+    public var substitutes = true
+    public var checksSpelling = true
+    public var completes = true
+    public var spacesPastedWords = true
+    public var detectsLinks = false
+    public var writingTools: NSWritingToolsBehavior = .default
+    public var rewritesAsPlainText = false
 }
 
 public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
@@ -26,12 +58,13 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     public var isEditable: Bool
     public var tabWidth: Int
     public var indentation: Indentation
-    public var fontSize: CGFloat
+    public var fontSize: CGFloat?
+    public var assistance: TextAssistance
     public var writingDirection: LayoutDirection?
 
     public init(
         showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, indentation: Indentation = .automatic,
-        fontSize: CGFloat = 13, writingDirection: LayoutDirection? = nil
+        fontSize: CGFloat? = nil, assistance: TextAssistance = .source, writingDirection: LayoutDirection? = nil
     ) {
         self.showsLineNumbers = showsLineNumbers
         self.wrapsLines = wrapsLines
@@ -39,7 +72,8 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
         self.isEditable = isEditable
         self.tabWidth = max(1, tabWidth)
         self.indentation = indentation
-        self.fontSize = fontSize.isFinite ? max(8, fontSize) : 13
+        self.fontSize = fontSize
+        self.assistance = assistance
         self.writingDirection = writingDirection
     }
 }
@@ -78,7 +112,7 @@ final class CodeLineGutterView: NSView {
         let divider: NSColor
         let lineNumber: NSColor
         let activeNumber: NSColor
-        let currentLine: NSColor?
+        let currentLine: NSColor
         let breakpoint: NSColor
         let diff: [CodeDiffMarker: NSColor]
     }
@@ -108,6 +142,7 @@ final class CodeLineGutterView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        clipsToBounds = true
         setAccessibilityElement(false)
     }
 
@@ -176,11 +211,11 @@ final class CodeLineGutterView: NSView {
                                 NSRect(x: highlightX, y: yInGutter, width: max(0, bounds.width - 1), height: frame.height).fill()
                             case nil: break
                             }
-                            switch diffMarkers[line].flatMap({ palette.diff[$0] }) {
-                            case let color?:
-                                color.setFill()
+                            switch diffMarkers[line + 1] {
+                            case let marker?:
+                                palette.diff[marker]?.setFill()
                                 let markerX = isRightToLeft ? 1 : bounds.width - markerWidth - 1
-                                NSRect(x: markerX, y: yInGutter + 1, width: markerWidth, height: max(2, frame.height - 2)).fill()
+                                marker.path(in: NSRect(x: markerX, y: yInGutter + 1, width: markerWidth, height: max(2, frame.height - 2)), pointsLeft: !isRightToLeft).fill()
                             case nil: break
                             }
                             let folded = foldStarts[lineIndex.lineRange(forLine: line).upperBound] != nil
@@ -211,10 +246,9 @@ final class CodeLineGutterView: NSView {
     private func refreshPalette() {
         drawPalette = resolvedTheme.map { theme in
             DrawPalette(
-                background: NSColor(cgColor: theme.gutterBackground.cgColor) ?? .controlBackgroundColor, divider: NSColor(cgColor: theme.gutterDivider.cgColor) ?? .separatorColor,
-                lineNumber: NSColor(cgColor: theme[.lineNumber].cgColor) ?? .secondaryLabelColor, activeNumber: NSColor(cgColor: theme[.plain].cgColor) ?? .labelColor,
-                currentLine: NSColor(cgColor: theme[.currentLine].cgColor), breakpoint: NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed,
-                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.compactMap { marker in NSColor(cgColor: theme[marker.highlight].cgColor).map { (marker, $0) } }))
+                background: NSColor(theme.gutterBackground.swiftUIColor), divider: NSColor(theme.gutterDivider.swiftUIColor), lineNumber: NSColor(theme[.lineNumber].swiftUIColor),
+                activeNumber: NSColor(theme[.plain].swiftUIColor), currentLine: NSColor(theme[.currentLine].swiftUIColor), breakpoint: NSColor(theme[.diagnosticError].swiftUIColor),
+                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.map { marker in (marker, NSColor(theme[marker.highlight].swiftUIColor)) }))
         }
     }
 
@@ -271,33 +305,49 @@ final class CodeLineGutterView: NSView {
 
 public struct CodeEditor: View {
     private let title: LocalizedStringResource
-    private let session: EditorSession
+    private let given: EditorSession?
+    private let text: Binding<String>?
     private let highlight: CodeHighlighter?
     private let configuration: CodeEditorConfiguration
-    private let diffMarkers: [Int: CodeDiffMarker]
-    private let findQuery: FindQuery?
-    private let breakpoints: Binding<Set<Int>>?
-    private let scrollToken: ScrollToken?
-    private let onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)?
-    private let header: Visibility
+    private var diffMarkers: [Int: CodeDiffMarker] = [:]
+    private var findQuery: Binding<FindQuery>?
+    private var breakpoints: Binding<Set<Int>>?
+    private var scrollToken: ScrollToken?
+    private var header = Visibility.hidden
+    private var onFind: (@MainActor () -> Void)?
+    private var onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)?
+
     @Environment(\.theme) private var theme
+    @State private var held = EditorSession(document: EditorDocument(.source("")))
 
     public init(
         _ title: LocalizedStringResource, session: EditorSession, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
-        diffMarkers: [Int: CodeDiffMarker] = [:], findQuery: FindQuery? = nil, breakpoints: Binding<Set<Int>>? = nil, scrollToken: ScrollToken? = nil, header: Visibility = .hidden,
-        onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)? = nil
+        diffMarkers: [Int: CodeDiffMarker] = [:], findQuery: Binding<FindQuery>? = nil, breakpoints: Binding<Set<Int>>? = nil, scrollToken: ScrollToken? = nil, header: Visibility = .hidden,
+        onFind: (@MainActor () -> Void)? = nil, onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)? = nil
     ) {
         self.title = title
+        given = session
+        text = nil
         self.header = header
-        self.session = session
         self.highlight = highlight
         self.configuration = configuration
         self.diffMarkers = diffMarkers
         self.findQuery = findQuery
         self.breakpoints = breakpoints
         self.scrollToken = scrollToken
+        self.onFind = onFind
         self.onSelectionChange = onSelectionChange
     }
+
+    public init(_ title: LocalizedStringResource, text: Binding<String>, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration()) {
+        self.title = title
+        given = nil
+        self.text = text
+        self.highlight = highlight
+        self.configuration = configuration
+    }
+
+    private var session: EditorSession { given ?? held }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
@@ -314,9 +364,11 @@ public struct CodeEditor: View {
             case .hidden: EmptyView()
             }
             EditorHost(
-                title: title, session: session, presentation: session.presentation, mode: .code(highlight), configuration: configuration, diffMarkers: diffMarkers, findQuery: findQuery,
-                breakpoints: breakpoints, scrollToken: scrollToken, onSelectionChange: onSelectionChange
+                title: title, session: session, presentation: session.presentation, mode: .code(highlight), configuration: configuration, diffMarkers: diffMarkers, findQuery: findQuery?.wrappedValue,
+                findBinding: findQuery, breakpoints: breakpoints, scrollToken: scrollToken, onFind: onFind, onSelectionChange: onSelectionChange
             ).accessibilityTextContentType(.sourceCode)
-        }.windowFocusScope()
+        }.windowFocusScope().onChange(of: text?.wrappedValue, initial: true) { _, text in text.map { text in held.document.replace(with: .source(text)) } }.onChange(of: held.document.revision) {
+            text?.wrappedValue = held.document.content.string
+        }
     }
 }

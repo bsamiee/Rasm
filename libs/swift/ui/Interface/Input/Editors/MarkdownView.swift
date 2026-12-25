@@ -15,7 +15,7 @@ struct MarkdownNode: Identifiable, Sendable {
         case text(Int)
     }
 
-    private nonisolated(unsafe) static let lineBreak = /<br\s*\/?>/.ignoresCase()
+    private nonisolated(unsafe) static let lineBreak = /<[bB][rR]\s*\/?>/
 
     let id: ID
     let kind: PresentationIntent.Kind?
@@ -175,7 +175,10 @@ public struct MarkdownView: View {
     private func toggle(at box: Int, _ isOn: Bool) {
         let source = request.source as NSString
         let isBox = box > 0 && box + 1 < source.length && ["[ ]", "[x]", "[X]"].contains(source.substring(with: NSRange(location: box - 1, length: 3)))
-        (isBox ? Range(NSRange(location: box, length: 1), in: request.source) : nil).flatMap { range in onToggle?(range, isOn) }
+        switch Range(NSRange(location: box, length: 1), in: request.source) {
+        case let range? where isBox: onToggle?(range, isOn)
+        default: ()
+        }
     }
 }
 
@@ -237,9 +240,9 @@ private struct MarkdownNodesView: View {
     }
 
     private func cells(of row: MarkdownNode?, columns: [PresentationIntent.TableColumn]) -> some View {
-        ForEach(columns.indices, id: \.self) { column in
+        ForEach(columns.indexed(), id: \.index) { column, style in
             let cell = row?.children.first { cell in cell.kind == .tableCell(columnIndex: column) }
-            Text(cell?.text ?? AttributedString()).gridColumnAlignment(columns[column].alignment.horizontal)
+            Text(cell?.text ?? AttributedString()).gridColumnAlignment(style.alignment.horizontal)
         }
     }
 }

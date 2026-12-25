@@ -32,11 +32,12 @@ public struct MarkdownEditingConfiguration: Sendable {
     let parse: @Sendable (String) -> AttributedString
     let directiveRole: @Sendable (AttributeContainer) -> SyntaxRole?
     let highlight: CodeHighlighter?
+    let assistance: TextAssistance
     let open: (@MainActor @Sendable (Link) -> Bool)?
 
     public init<Scope: AttributeScope>(
         directives: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool? = nil, baseURL: URL? = nil, highlight: CodeHighlighter? = nil,
-        role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
+        assistance: TextAssistance = .prose, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
         let extends = allowsExtendedAttributes ?? (Scope.self != AttributeScopes.FoundationAttributes.self)
         parse = { source in
@@ -48,6 +49,7 @@ public struct MarkdownEditingConfiguration: Sendable {
         }
         directiveRole = role
         self.highlight = highlight
+        self.assistance = assistance
         self.open = open
     }
 }
@@ -117,20 +119,33 @@ public struct MarkdownEditor: View {
     private let title: LocalizedStringResource
     private let session: EditorSession
     private let configuration: MarkdownEditingConfiguration
+    private let prompt: LocalizedStringResource?
     private let scrollToken: ScrollToken?
 
-    public init(_ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, scrollToken: ScrollToken? = nil) {
+    @Environment(\.theme) private var theme
+    @Environment(\.editorMetrics) private var metrics
+
+    public init(
+        _ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, prompt: LocalizedStringResource? = nil, scrollToken: ScrollToken? = nil
+    ) {
         self.title = title
         self.session = session
         self.configuration = configuration
+        self.prompt = prompt
         self.scrollToken = scrollToken
     }
 
     public var body: some View {
         EditorHost(
             title: title, session: session, presentation: session.presentation, mode: .markdown(configuration),
-            configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false), scrollToken: scrollToken
-        ).windowFocusScope()
+            configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt, scrollToken: scrollToken
+        ).overlay(alignment: .topLeading) {
+            (session.document.content.string.isEmpty ? prompt : nil).map { prompt in
+                Text(prompt).font(theme.typography.body).foregroundStyle(theme.colors.secondary).padding(.horizontal, metrics.textContainerInset.width + 5).padding(
+                    .vertical, metrics.textContainerInset.height
+                ).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }.windowFocusScope()
     }
 }
 

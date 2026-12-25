@@ -13,6 +13,7 @@ final class EditorTextView: NSTextView {
     var onFocusChange: (@MainActor (Bool) -> Void)?
     var onLineCommand: (@MainActor (CodeEditingCommand) -> Bool)?
     var openLink: (@MainActor (Int) -> Bool)?
+    var findCommand: (@MainActor (NSTextFinder.Action) -> (@MainActor () -> Void)?)?
     weak var documentUndoManager: UndoManager?
     private(set) var isHandlingInput = false
 
@@ -81,6 +82,42 @@ final class EditorTextView: NSTextView {
     }
 
     // --- [INPUT]
+
+    func assist(_ assistance: TextAssistance) {
+        isAutomaticSpellingCorrectionEnabled = assistance.corrects
+        isAutomaticTextReplacementEnabled = assistance.corrects
+        isAutomaticQuoteSubstitutionEnabled = assistance.substitutes
+        isAutomaticDashSubstitutionEnabled = assistance.substitutes
+        isContinuousSpellCheckingEnabled = assistance.checksSpelling
+        isGrammarCheckingEnabled = assistance.checksSpelling
+        isAutomaticTextCompletionEnabled = assistance.completes
+        inlinePredictionType = assistance.completes ? .default : .no
+        mathExpressionCompletionType = inlinePredictionType
+        smartInsertDeleteEnabled = assistance.spacesPastedWords
+        isAutomaticLinkDetectionEnabled = assistance.detectsLinks
+        isAutomaticDataDetectionEnabled = assistance.detectsLinks
+        writingToolsBehavior = assistance.writingTools
+        allowedWritingToolsResultOptions = assistance.rewritesAsPlainText ? .plainText : []
+    }
+
+    private func finding(_ item: Any?) -> (@MainActor () -> Void)? {
+        (item as? any NSValidatedUserInterfaceItem).flatMap { item in NSTextFinder.Action(rawValue: item.tag) }.flatMap { action in findCommand?(action) }
+    }
+
+    override func performTextFinderAction(_ sender: Any?) {
+        let command = usesFindBar ? { super.performTextFinderAction(sender) } : finding(sender)
+        command?()
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(NSResponder.performTextFinderAction(_:)) && !usesFindBar ? finding(item) != nil : super.validateUserInterfaceItem(item)
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        let whole = super.accessibilityFrame()
+        let shown = unsafe window.map { window in whole.intersection(window.convertToScreen(convert(visibleRect, to: nil))) } ?? whole
+        return shown.isNull ? whole : shown
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -280,9 +317,21 @@ final class EditorViewport: NSScrollView {
             case nil: break
             }
             let previous = exchange(&findTarget, with: range)
-            (previous == range ? nil : range).map(textView.scrollRangeToVisible)
+            (previous == range ? nil : range).map(show)
         default: break
         }
+    }
+
+    private func show(_ range: NSRange) {
+        layOut(at: range.location)
+        textView.scrollRangeToVisible(range)
+        (range.length > 0 ? textView : nil)?.showFindIndicator(for: range)
+    }
+
+    private func layOut(at offset: Int) {
+        let manager = textView.textLayoutManager
+        let location = manager?.textContentManager.flatMap { content in content.location(content.documentRange.location, offsetBy: offset) }
+        _ = location.flatMap { location in manager?.textViewportLayoutController.relocateViewport(to: location) }
     }
 
     func attachToken(_ next: ScrollToken?) {
@@ -307,6 +356,12 @@ final class EditorViewport: NSScrollView {
     }
 
     private func performScroll(to target: ScrollTargetOffset, motion: Motion.Timing) {
+        switch target {
+        case .bottom:
+            layOut(at: (textView.string as NSString).length)
+            layoutSubtreeIfNeeded()
+        case .top, .leading, .trailing, .point, .rect: ()
+        }
         let clip = contentView
         let visible = clip.bounds
         let bounds = textView.bounds

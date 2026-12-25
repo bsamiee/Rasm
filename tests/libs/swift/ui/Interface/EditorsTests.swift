@@ -1,9 +1,11 @@
+internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import Observation
+internal import SwiftUI
 internal import Synchronization
 internal import Testing
 
@@ -11,12 +13,15 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+@MainActor private final class HeldQuery { var query = FindQuery(pattern: "a") }
+
 struct EditorsTests {
-    @MainActor private func mounted(_ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init()) -> (controller: EditorTextController, session: EditorSession)
-    {
+    @MainActor private func mounted(
+        _ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init(), find: Binding<FindQuery>? = nil
+    ) -> (controller: EditorTextController, session: EditorSession) {
         let session = EditorSession(document: EditorDocument(.source(text)))
         let controller = EditorTextController()
-        controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration))
+        controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration, findQuery: find?.wrappedValue, findBinding: find))
         return (controller, session)
     }
 
@@ -97,6 +102,18 @@ struct EditorsTests {
     func aStyleFollowsTheTextTypedIntoIt(_ location: Int, _ text: String, _ expected: NSRange?) {
         let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: 0), text: text)])
         expectNoDifference(edit.following(NSRange(2..<7), documentLength: 11), expected)
+    }
+
+    @MainActor @Test func findNextInTheEditMenuStepsThroughMatches() {
+        let held = HeldQuery()
+        held.query.search("a b a")
+        held.query.step(by: 1)
+        let view = mounted("a b a", find: Binding(get: { held.query }, set: { query in held.query = query })).controller.scrollView.textView
+        let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
+        next.tag = NSTextFinder.Action.nextMatch.rawValue
+        #expect(view.validateUserInterfaceItem(next))
+        view.performTextFinderAction(next)
+        expectNoDifference(held.query.activeIndex, 1)
     }
 
     @MainActor @Test func undoTakesBackARunOfTypingAndThenTheLineBeforeIt() {

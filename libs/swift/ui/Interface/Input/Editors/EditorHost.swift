@@ -112,6 +112,7 @@ internal import os
 
     private var configuration: CodeEditorConfiguration { mounted?.configuration ?? CodeEditorConfiguration() }
     private var fontContext: Font.Context? { mounted?.fontContext }
+    private var codeFont: Font? { configuration.fontSize.map { size in .system(size: size, design: .monospaced) } ?? editor?.theme.typography.code }
 
     private var documentStorage: NSTextStorage? { textView.textLayoutManager == nil ? unsafe textView.textStorage : contentStorage.textStorage }
 
@@ -190,6 +191,7 @@ internal import os
             default: return false
             }
         }
+        textView.findCommand = { [weak self] action in self?.finding(action) }
         layoutManager.renderingAttributesValidator = { [weak self] _, fragment in MainActor.assumeIsolated { self?.validateRenderingAttributes(fragment) } }
     }
 
@@ -272,6 +274,8 @@ internal import os
         textView.documentUndoManager = incoming.undoManager
         textView.focusRingType = requested.focusModality != .pointer ? .exterior : .none
         textView.usesFindBar = requested.findQuery == nil
+        textView.isIncrementalSearchingEnabled = requested.findQuery == nil
+        textView.setAccessibilityPlaceholderValue(requested.prompt?.resolved(in: requested.locale))
         textView.setAccessibilityLabel(requested.title.resolved(in: requested.locale))
         gutterView.metrics = requested.editorMetrics
         gutterView.breakpoints = requested.breakpoints
@@ -279,7 +283,7 @@ internal import os
         gutterView.diffMarkers = requested.diffMarkers
         let breakpointAction: NSAccessibilityCustomAction? =
             requested.isEnabled && requested.breakpoints != nil
-            ? NSAccessibilityCustomAction(name: String(localized: "Toggle Breakpoint", bundle: .module, locale: requested.locale)) { [weak controller = self] in
+            ? NSAccessibilityCustomAction(name: LocalizedStringResource("Toggle Breakpoint", bundle: .module).resolved(in: requested.locale)) { [weak controller = self] in
                 controller.map { controller in
                     let line = controller.gutterView.lineIndex.lineIndex(atUTF16Offset: controller.textView.selectedRange().location)
                     return controller.gutterView.toggleBreakpoint(atLine: line)
@@ -288,11 +292,15 @@ internal import os
         let foldActions: [NSAccessibilityCustomAction] =
             incoming.content.isAttributed
             ? []
-            : [NSAccessibilityCustomAction(name: String(localized: "Toggle Fold", bundle: .module, locale: requested.locale)) { [weak controller = self] in controller?.perform(.toggleFold) ?? false }]
+            : [
+                NSAccessibilityCustomAction(name: LocalizedStringResource("Toggle Fold", bundle: .module).resolved(in: requested.locale)) { [weak controller = self] in
+                    controller?.perform(.toggleFold) ?? false
+                }
+            ]
                 + (presentation.position.folds.isEmpty
                     ? []
                     : [
-                        NSAccessibilityCustomAction(name: String(localized: "Unfold All", bundle: .module, locale: requested.locale)) { [weak controller = self] in
+                        NSAccessibilityCustomAction(name: LocalizedStringResource("Unfold All", bundle: .module).resolved(in: requested.locale)) { [weak controller = self] in
                             controller?.perform(.unfoldAll) ?? false
                         }
                     ])
@@ -314,7 +322,7 @@ internal import os
         (foldChanged || typographyChanged || modeChanged || ownerChanged ? layoutManager : nil)?.invalidateLayout(for: contentStorage.documentRange)
         let updateRendering = textChanged || fullRenderingInvalidation
         (updateRendering ? textView : nil)?.findInsertionPoint = find?.active.flatMap { range in
-            (range.length == 0 ? gutterView.resolvedTheme : nil).flatMap { theme in NSColor(cgColor: theme[.activeFindMatch].cgColor).map { (range.location, $0) } }
+            (range.length == 0 ? gutterView.resolvedTheme : nil).map { theme in (range.location, NSColor(theme[.activeFindMatch].swiftUIColor)) }
         }
         let refreshRendering = fullRenderingInvalidation ? invalidateSyntax : flushPendingRenderingInViewport
         (updateRendering ? refreshRendering : nil)?()
@@ -342,22 +350,20 @@ internal import os
         case let theme?:
             let sourceTypographicRules = editor?.mode.usesSourceTypography == true
             let bodyFont = editor.flatMap { editor in fontContext.map { editor.theme.typography.body.resolve(in: $0).ctFont as NSFont } }
-            let codeFont = NSFont.monospacedSystemFont(ofSize: configuration.fontSize, weight: .regular)
+            let codeFont =
+                self.codeFont.flatMap { font in fontContext.map { context in font.resolve(in: context).ctFont as NSFont } } ?? .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             let font = sourceTypographicRules ? codeFont : bodyFont ?? .systemFont(ofSize: NSFont.systemFontSize)
             let metrics = mounted?.metrics ?? .standard
             textView.isEditable = configuration.isEditable
             let isAttributed = editor?.document.content.isAttributed == true
             textView.isRichText = isAttributed
-            textView.isAutomaticQuoteSubstitutionEnabled = isAttributed
-            textView.isAutomaticDashSubstitutionEnabled = isAttributed
-            textView.isAutomaticTextReplacementEnabled = isAttributed
-            textView.isAutomaticSpellingCorrectionEnabled = isAttributed
+            textView.assist(isAttributed ? TextAssistance() : configuration.assistance)
             textView.textContainerInset = metrics.textContainerInset
-            textView.backgroundColor = NSColor(cgColor: theme.canvas.cgColor) ?? .textBackgroundColor
-            textView.currentLineColor = configuration.highlightsCurrentLine ? NSColor(cgColor: theme[.currentLine].cgColor) : nil
-            let foreground = NSColor(cgColor: theme[.plain].cgColor) ?? .labelColor
-            textView.insertionPointColor = foreground
-            textView.selectedTextAttributes = [.backgroundColor: NSColor(cgColor: theme[.selection].cgColor) ?? .selectedTextBackgroundColor]
+            textView.backgroundColor = NSColor(theme.canvas.swiftUIColor)
+            textView.currentLineColor = configuration.highlightsCurrentLine ? NSColor(theme[.currentLine].swiftUIColor) : nil
+            let foreground = NSColor(theme[.plain].swiftUIColor)
+            textView.insertionPointColor = NSColor(theme[.insertionPoint].swiftUIColor)
+            textView.selectedTextAttributes = [.backgroundColor: NSColor(theme[.selection].swiftUIColor)]
 
             let environmentDirection = mounted?.layoutDirection ?? .leftToRight
             let effectiveDirection = configuration.writingDirection ?? environmentDirection
@@ -376,7 +382,7 @@ internal import os
             textView.defaultParagraphStyle = paragraph
             textView.typingAttributes = [.font: font, .foregroundColor: foreground, .paragraphStyle: paragraph]
 
-            gutterView.font = NSFont.monospacedDigitSystemFont(ofSize: max(10, configuration.fontSize - 1), weight: .regular)
+            gutterView.font = NSFont.monospacedDigitSystemFont(ofSize: max(10, codeFont.pointSize - 1), weight: .regular)
             gutterView.isRightToLeft = isRTL
             scrollView.isRightToLeft = isRTL
             let wraps = configuration.wrapsLines
@@ -476,10 +482,10 @@ internal import os
             let attributed = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
             let font: Font =
                 switch host.mode {
-                case .code: .system(size: configuration.fontSize, design: .monospaced)
+                case .code: codeFont ?? host.theme.typography.code
                 case .markdown: host.theme.typography.body
                 }
-            let plain = gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[.plain].cgColor) } ?? .labelColor
+            let plain = gutterView.resolvedTheme.map { theme in NSColor(theme[.plain].swiftUIColor) } ?? .labelColor
             let whole = NSRange(location: 0, length: attributed.length)
             let paragraph = textView.defaultParagraphStyle ?? NSParagraphStyle.default
             switch host.document.content {
@@ -501,7 +507,7 @@ internal import os
                     case let target?: attributed.addAttribute(.link, value: target.url, range: local)
                     case nil: break
                     }
-                    switch run.role.flatMap({ role in gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[role].cgColor) } }) {
+                    switch run.role.flatMap({ role in gutterView.resolvedTheme.map { theme in NSColor(theme[role].swiftUIColor) } }) {
                     case let color?: attributed.addAttribute(.foregroundColor, value: color, range: local)
                     case nil: break
                     }
@@ -577,7 +583,36 @@ internal import os
 
     private func refreshGutter() { (parking.requestGutterRefresh() ? gutterView : nil)?.needsDisplay = true }
 
+    // --- [FINDING]
+
+    private func finding(_ action: NSTextFinder.Action) -> (@MainActor () -> Void)? {
+        editor.flatMap { editor in
+            editor.findBinding.flatMap { query -> (@MainActor () -> Void)? in
+                let selected = (textView.string as NSString).substring(with: textView.selectedRange())
+                switch action {
+                case .showFindInterface, .showReplaceInterface: return editor.onFind
+                case .nextMatch where !query.wrappedValue.matches.isEmpty: return { query.wrappedValue.step(by: 1) }
+                case .previousMatch where !query.wrappedValue.matches.isEmpty: return { query.wrappedValue.step(by: -1) }
+                case .setSearchString where !selected.isEmpty: return { query.wrappedValue.pattern = selected }
+                default: return nil
+                }
+            }
+        }
+    }
+
     // --- [EDITING]
+
+    private func isVerbatim(_ range: NSRange) -> Bool {
+        let runs = highlighting.markdownRuns
+        let start = runs.partitioningIndex { run in run.range.upperBound > range.location }
+        return runs[start...].prefix { run in run.range.location < max(range.upperBound, range.location + 1) }.contains { run in run.intent.contains(.code) || run.target != nil }
+    }
+
+    func textView(_: NSTextView, shouldSetSpellingState value: Int, range: NSRange) -> Int { isVerbatim(range) ? 0 : value }
+
+    func textView(_: NSTextView, writingToolsIgnoredRangesInEnclosingRange enclosing: NSRange) -> [NSValue] {
+        highlighting.markdownRuns.filter { run in (run.intent.contains(.code) || run.target != nil) && NSIntersectionRange(run.range, enclosing).length > 0 }.map { run in NSValue(range: run.range) }
+    }
 
     func textViewWritingToolsWillBegin(_: NSTextView) {
         isRewriting = true
@@ -830,8 +865,11 @@ struct EditorHost: NSViewRepresentable {
     let configuration: CodeEditorConfiguration
     var diffMarkers: [Int: CodeDiffMarker] = [:]
     var findQuery: FindQuery?
+    var findBinding: Binding<FindQuery>?
+    var prompt: LocalizedStringResource?
     var breakpoints: Binding<Set<Int>>?
     var scrollToken: ScrollToken?
+    var onFind: (@MainActor () -> Void)?
     var onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)?
     var onFocusChange: (@MainActor (Bool) -> Void)?
 

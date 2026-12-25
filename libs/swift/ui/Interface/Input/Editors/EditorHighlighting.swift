@@ -85,7 +85,7 @@ internal import Foundation
         switch awaited {
         case work.request:
             awaited = nil
-            resolved.map { cache[work.request] = $0 }
+            cache[work.request] = resolved
             publish(resolved)
             work.onChange()
         default: ()
