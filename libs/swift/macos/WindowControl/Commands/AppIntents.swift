@@ -120,7 +120,7 @@ public struct PlaceWindowIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Place Window"
-    public static let description = IntentDescription("Applies a window placement, tiling, or layout command.")
+    public static let description: IntentDescription? = IntentDescription("Applies a window placement, tiling, or layout command.")
     public static var parameterSummary: some ParameterSummary { Summary("Apply \(\.$command) to \(\.$window)") }
 
     @Parameter(title: "Command", description: "What happens to the window.") public var command: WindowCommandEntity
@@ -141,7 +141,7 @@ public struct ApplyWorkspaceLayoutIntent: ProgressReportingIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Apply Workspace Layout"
-    public static let description = IntentDescription("Arranges windows and launches apps for a saved workspace layout, and ends once its windows stand.")
+    public static let description: IntentDescription? = IntentDescription("Arranges windows and launches apps for a saved workspace layout, and ends once its windows stand.")
     public static var parameterSummary: some ParameterSummary { Summary("Arrange windows as \(\.$layout)") }
 
     @Parameter(title: "Layout", description: "The saved arrangement of windows.") public var layout: WorkspaceLayoutEntity
@@ -163,7 +163,7 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Capture Workspace Layout"
-    public static let description = IntentDescription("Saves the current arrangement of the desktop or opens a review before saving.")
+    public static let description: IntentDescription? = IntentDescription("Saves the current arrangement of the desktop or opens a review before saving.")
     public static var parameterSummary: some ParameterSummary { Summary("Save the desktop as \(\.$layoutName)") { \.$review } }
 
     @Parameter(title: "Layout Name", description: "The name the layout is saved under.") public var layoutName: String
@@ -183,7 +183,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Switch Virtual Workspace"
-    public static let description = IntentDescription("Switches the active virtual workspace slot.")
+    public static let description: IntentDescription? = IntentDescription("Switches the active virtual workspace slot.")
     public static var parameterSummary: some ParameterSummary { Summary("Switch to workspace \(\.$workspaceSlot)") }
 
     @Parameter(title: "Workspace", description: "The number of the workspace, from 1.", controlStyle: .stepper, inclusiveRange: (1, 99)) public var workspaceSlot: Int
@@ -202,7 +202,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
 public struct WorkspaceFocusFilter: SetFocusFilterIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let title: LocalizedStringResource = "Set Window Layout"
-    public static let description = IntentDescription("Arranges windows as a saved layout when a Focus begins.")
+    public static let description: IntentDescription? = IntentDescription("Arranges windows as a saved layout when a Focus begins.")
 
     @Parameter(title: "Layout", description: "The layout to arrange when the Focus begins.") public var layout: WorkspaceLayoutEntity?
     @Dependency private var controller: WindowController

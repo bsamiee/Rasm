@@ -57,7 +57,7 @@ public struct RunCommandIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = .foreground
     public static let title: LocalizedStringResource = "Run Command"
-    public static let description = IntentDescription("Runs a command of the front window, and ends once the command has.")
+    public static let description: IntentDescription? = IntentDescription("Runs a command of the front window, and ends once the command has.")
     public static var parameterSummary: some ParameterSummary { Summary("Run \(\.$command)") }
 
     @Parameter(title: "Command", description: "The command to run.") public var command: CommandEntity

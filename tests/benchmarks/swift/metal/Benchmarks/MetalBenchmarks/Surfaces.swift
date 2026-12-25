@@ -358,13 +358,13 @@ internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(Ren
 
 internal func makeGaussians(
     count: Int, degree: ViewportGaussian.Harmonics.Degree, device: any MTLDevice
-) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>) {
+) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>) {
     var lcg = DeterministicLCG(seed: workloadSeed ^ 0x3333 ^ UInt32(count))
     let axes = simd_float3x3(columns: (SIMD3(0.08, 0, 0), SIMD3(0, 0.08, 0), SIMD3(0, 0, 0.08)))
     let splats = (0..<count).map { _ in ViewportGaussian(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, covarianceAxes: axes) }
-    let coeffCount = Int((degree.rawValue + 1) * (degree.rawValue + 1))
-    let coefficients = (0..<(count * coeffCount)).map { index in
-        index.isMultiple(of: coeffCount) ? SIMD4<Float>(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit(), 1) : SIMD4<Float>(0.05, -0.04, 0.03, 0)
+    let coefficients = (0..<(count * degree.coefficients)).map { index in
+        ViewportGaussian.Harmonic(
+            index.isMultiple(of: degree.coefficients) ? SIMD3(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit()) : SIMD3(0.05, -0.04, 0.03))
     }
     return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(coefficients, device: device))
 }

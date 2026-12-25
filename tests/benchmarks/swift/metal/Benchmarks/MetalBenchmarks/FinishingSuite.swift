@@ -164,7 +164,7 @@ internal enum FinishingSuite {
                 return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
                     let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
-                    let (match, passes) = try ColorMatch.fit(source: source, reference: reference, by: .transport(size: lattice))
+                    let (match, passes) = try ColorMatch.fit(source: source, references: [reference], by: .init(rounds: 8, size: lattice))
                     try graph.encode(passes + match.passes(from: source, into: surfaces.output))
                 }
             }

@@ -39,7 +39,7 @@ struct SwitchAccountIntent: AppIntent {
     static let allowedExecutionTargets: IntentExecutionTargets = .main
     static let supportedModes: IntentModes = [.background]
     static let title: LocalizedStringResource = "Switch Account"
-    static let description = IntentDescription("Signs the command line tool and app of a service in with another account.")
+    static let description: IntentDescription? = IntentDescription("Signs the command line tool and app of a service in with another account.")
     static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$account)") }
 
     @Parameter(title: "Account", description: "The account to use from now on.") var account: AccountEntity
@@ -55,7 +55,7 @@ struct CheckUsageIntent: AppIntent {
     static let allowedExecutionTargets: IntentExecutionTargets = .main
     static let supportedModes: IntentModes = [.background]
     static let title: LocalizedStringResource = "Check Usage"
-    static let description = IntentDescription("Reads how much of its limit an account has used.")
+    static let description: IntentDescription? = IntentDescription("Reads how much of its limit an account has used.")
     static var parameterSummary: some ParameterSummary { Summary("Check usage of \(\.$account)") }
 
     @Parameter(title: "Account", description: "The account to read.") var account: AccountEntity

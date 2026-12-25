@@ -32,9 +32,7 @@ struct FocusTests {
     @Test(
         arguments: [([], false), ([.keyDown], true), ([.accessibilityFocus], true), ([.keyDown, .pointerDown], false), ([.pointerDown, .keyDown], true), ([.keyDown, .reset], false)]
             as [([FocusInputEvent], Bool)]) func theRingShowsUntilThePointerIsUsedAgain(events: [FocusInputEvent], isShown: Bool)
-    {
-        expectNoDifference((events.last?.modality ?? .pointer).showsFocusRing(isFocused: true), isShown)
-    }
+    { expectNoDifference((events.last?.modality ?? .pointer).showsFocusRing(isFocused: true), isShown) }
 
     @Test(arguments: [true, false]) func aRingThatAlwaysShowsStillNeedsFocus(isFocused: Bool) {
         expectNoDifference(FocusModality.pointer.showsFocusRing(isFocused: isFocused, alwaysVisible: true), isFocused)

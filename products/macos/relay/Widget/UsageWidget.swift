@@ -16,7 +16,7 @@ public struct ShowUsageIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Show Usage"
-    public static let description = IntentDescription("Opens the menu with the usage of every account.")
+    public static let description: IntentDescription? = IntentDescription("Opens the menu with the usage of every account.")
 
     @Dependency private var presenter: UsagePresenter
 
