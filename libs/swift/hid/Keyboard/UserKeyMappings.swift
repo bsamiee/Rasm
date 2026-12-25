@@ -9,7 +9,7 @@ internal import MemberwiseInit
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum UserKeyMappings: Hashable, Sendable {
-    case session
+    case allKeyboards
     case keyboard(UInt64)
 
     public struct Keyboard: Identifiable, Equatable, Sendable {
@@ -93,7 +93,7 @@ public enum UserKeyMappings: Hashable, Sendable {
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
         let key = kIOHIDUserKeyUsageMapKey as CFString
         switch self {
-        case .session: return ({ IOHIDEventSystemClientCopyProperty(client, key) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
+        case .allKeyboards: return ({ IOHIDEventSystemClientCopyProperty(client, key) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
         case .keyboard(let id):
             switch try Self.services(of: client).first(where: { entry in entry.id == id })?.service {
             case let service?: return ({ IOHIDServiceClientCopyProperty(service, key) }, { entries in IOHIDServiceClientSetProperty(service, key, entries) })

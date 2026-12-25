@@ -86,8 +86,8 @@ struct SystemOverrides: Codable, Hashable, Sendable {
             case nil: throw .graphics(GraphicsStatus(.notImplemented))
             }
         }, setSymbolicHotKey: { id, enabled throws(WindowControlError) in try WindowControlError.catching { try ServerConnection.setSymbolicHotKey(id, enabled: enabled) } },
-        keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.session.destinations(of: sources) },
-        replaceKeyMappings: { changes throws(KeyboardError) in try UserKeyMappings.session.apply(changes) },
+        keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.allKeyboards.destinations(of: sources) },
+        replaceKeyMappings: { changes throws(KeyboardError) in try UserKeyMappings.allKeyboards.apply(changes) },
         register: { shortcut, handler throws(KeyboardError) in try GlobalHotKey(shortcut, handler: handler) })
 }
 
