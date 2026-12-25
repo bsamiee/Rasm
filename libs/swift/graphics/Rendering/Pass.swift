@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Encoding
-public import Foundation
 @unsafe @preconcurrency public import Metal
 public import MetalFX
 internal import Synchronization
@@ -82,7 +81,7 @@ public struct Frame: Sendable {
 public struct Pass: Sendable {
     public enum Library: Sendable {
         case rendering
-        case bundle(Bundle)
+        case bundle(ShaderBundle)
         case pipeline(PipelineLibrary)
     }
 

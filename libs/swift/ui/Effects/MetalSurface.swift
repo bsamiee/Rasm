@@ -37,13 +37,13 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     public enum Main: Sendable {
         case encoder(@MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
         case session(@MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
-        case passes(bundle: Bundle? = nil, @MainActor @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
+        case passes(bundle: ShaderBundle? = nil, @MainActor @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
     }
 
     public enum Background: Sendable {
         case encoder(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
         case session(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
-        case passes(bundle: Bundle? = nil, @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
+        case passes(bundle: ShaderBundle? = nil, @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
     }
 
     enum Form: Equatable, Sendable {
@@ -63,7 +63,7 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
         }
     }
 
-    var bundle: Bundle? {
+    var bundle: ShaderBundle? {
         switch self {
         case .main(.passes(let bundle, _)), .background(.passes(let bundle, _), _): bundle
         case .main, .background: nil
@@ -143,7 +143,7 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
 
 extension MetalSurface where State == EmptySurfaceState {
     public init(
-        bundle: Bundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
+        bundle: ShaderBundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
         @PassBuilder passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
     ) {
         let program: MetalSurfaceProgram<State> = .main(.passes(bundle: bundle) { frame, _, _, _ throws(RenderingError) in try passes(frame) })

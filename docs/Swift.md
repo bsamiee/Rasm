@@ -205,6 +205,9 @@ Layering rules:
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
 - `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib
+- It also digests the headers of every native module the target imports, stamps the metallib with a function `layout_<digest>` and writes `shaderInterfaceDigest` into the module
+- Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib compiled from other headers when it loads it
+- State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - `Effects` gets Adobe's OpenPBR headers through the internal `OpenPBR` system library. `EffectsLayout` has no OpenPBR dependency
 - `openpbr-bsdf.pc` comes from the native shell. An external build needs its `Cflags` to point at the directory containing `openpbr.h`
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects

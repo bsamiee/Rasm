@@ -75,7 +75,7 @@ extension HUDPipelineRegistry.Entry {
 
     @Test func equivalentFunctionConstantsReuseTheSamePipeline() async throws {
         let device = try GPU.current.device
-        let library = try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
+        let library = try PipelineLibrary(device: device, bundle: HUDPipelineRegistry.bundle)
         let shader = HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)
         func pipeline(_ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {
             try await library.renderPipeline(

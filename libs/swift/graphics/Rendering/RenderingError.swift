@@ -88,6 +88,7 @@ public import Tagged
         case argument(Pass.Binding)
         case recordSize(binding: String, host: Int, shader: Int)
         case recordField(binding: String, host: String?, shader: String, offset: Int)
+        case shaderLayout(host: String?, library: [String])
         case functionConstant(Int)
         case preparedPipeline(String)
         case bindingReflection

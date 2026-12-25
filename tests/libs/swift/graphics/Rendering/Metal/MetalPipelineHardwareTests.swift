@@ -42,6 +42,12 @@ private struct GrownColor: BitwiseCopyable {
         }
     }
 
+    @Test func readsTheDigestOfItsOwnLibrary() throws {
+        let names = try PipelineLibrary.loadEffectsLibrary(device: GPU.current.device).functionNames
+        #expect(ShaderBundle.refusal(of: names, for: shaderInterfaceDigest) == nil)
+        #expect(ShaderBundle.refusal(of: names, for: shaderInterfaceDigest ^ 1) != nil)
+    }
+
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
         let device = try GPU.current.device
         var arena = ScratchArena(device: device, initialCapacity: 4_096)
@@ -198,8 +204,7 @@ private struct GrownColor: BitwiseCopyable {
 
     @Test func frameRingExecutesVectorComputeAndCrossPassWARBarriersAndRejectsTBDRFragmentIntraPassBarrier() async throws {
         let device = try GPU.current.device
-        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
-        let pipelineLibrary = try PipelineLibrary(device: device, library: library)
+        let pipelineLibrary = try PipelineLibrary(device: device)
         let ring = try FrameRing(device: device, depth: .double)
 
         let vectorPipeline = try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute")
@@ -356,8 +361,7 @@ private struct GrownColor: BitwiseCopyable {
 
     @Test(.temporaryFolder) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
         let device = try GPU.current.device
-        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
-        let pipelineLibrary = try PipelineLibrary(device: device, library: library, capture: .captureBinaries)
+        let pipelineLibrary = try PipelineLibrary(device: device, capture: .captureBinaries)
 
         let concurrentCompute: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
             (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute") } }
@@ -419,7 +423,7 @@ private struct GrownColor: BitwiseCopyable {
             expectNoDifference(firstCompute.shaderValidation, .enabled)
             expectNoDifference(specialized.shaderValidation, .enabled)
         default:
-            let archiveReader = try PipelineLibrary(device: device, library: library)
+            let archiveReader = try PipelineLibrary(device: device)
             try await archiveReader.loadArchive(at: archiveURL)
             let reloadedCompute = try await archiveReader.computePipeline(functionName: "vector_resolve_compute")
             #expect(reloadedCompute.device === device)

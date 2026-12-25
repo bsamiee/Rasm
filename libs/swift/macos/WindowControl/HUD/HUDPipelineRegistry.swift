@@ -38,6 +38,7 @@ internal import Rendering
     }
 
     static let shared = HUDPipelineRegistry()
+    static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
 
     @ObservationIgnored var retryPolicy = RetryPolicy.standard
     @ObservationIgnored private var libraries: [ObjectIdentifier: PipelineLibrary] = [:]
@@ -61,7 +62,7 @@ internal import Rendering
                     let library =
                         switch libraries[key.device] {
                         case let cached?: cached
-                        case nil: try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
+                        case nil: try PipelineLibrary(device: device, bundle: Self.bundle)
                         }
                     libraries[key.device] = library
                     return try await library.renderPipeline(

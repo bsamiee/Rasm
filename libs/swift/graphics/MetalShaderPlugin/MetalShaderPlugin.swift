@@ -187,12 +187,24 @@ extension URL {
             let headers = Set((local + nativeHeaders + included + declaredHeaders + generatedHeaders).map(\.standardizedFileURL)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in
                 lhs.filePath < rhs.filePath
             }
-            let partitions = [configuration, sources, headers].flatMap { ["--"] + $0.map(\.filePath) }
+            let shared = try modules.filter(\.isNative).map { native throws(ShaderPluginError) in try native.directoryURL.regularFiles() }.flatMap(\.self).filter { $0.pathExtension == "h" }
+            let interface = Set(shared.map(\.standardizedFileURL)).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
+            let script = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../../.config/cmake/digest.cmake").standardizedFileURL
+            let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
+            let stamp = context.pluginWorkDirectoryURL.appending(component: "layout.metal")
+            let partitions = [configuration, sources + [stamp], headers].flatMap { ["--"] + $0.map(\.filePath) }
             let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError(ShaderPluginError.tool).get()
             return [
                 .buildCommand(
+                    displayName: "Generate \(target.name) shader interface digest", executable: URL(filePath: "/usr/bin/env"),
+                    arguments: [
+                        "cmake", "-Dinterface_root:PATH=\(directory.filePath)", "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))",
+                        "-Dinterface_output:STRING=\(constant.filePath);\(stamp.filePath)",
+                        "-Dinterface_content:STRING=let shaderInterfaceDigest: UInt64 = 0x@digest@;[[visible]] void layout_@digest@() {}", "-P", script.filePath
+                    ], inputFiles: interface + [script], outputFiles: [constant]),
+                .buildCommand(
                     displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
-                    inputFiles: configuration + sources + headers, outputFiles: [output])
+                    inputFiles: configuration + sources + headers + [constant], outputFiles: [output])
             ]
         } ?? []
     }

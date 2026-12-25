@@ -3,7 +3,7 @@ public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 @unsafe @preconcurrency public import CoreVideo
-public import Foundation
+internal import Foundation
 public import Host
 @unsafe @preconcurrency public import IOSurface
 public import ImageIO
@@ -408,7 +408,7 @@ extension ImagingQueue {
 
 extension Renderer {
     public func image(
-        from image: CIImage, bounds: CGRect? = nil, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
+        from image: CIImage, bounds: CGRect? = nil, bundle: ShaderBundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
         program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage {
         let queue = try imageContext(color: color)
@@ -425,12 +425,12 @@ extension Renderer {
     }
 
     public func image(
-        from image: CGImage, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
+        from image: CGImage, bundle: ShaderBundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
         program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage { try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, highlights: highlights, program: program) }
 
     public func image(
-        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
+        from source: ImageTexture, bundle: ShaderBundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
         highlights: HighlightMapping? = nil, program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage {
         switch ObjectIdentifier(source.texture.device) {
@@ -459,7 +459,7 @@ extension Renderer {
     }
 
     private func complete(
-        _ program: (output: ImageTexture, passes: [Pass]), using queue: ImagingQueue, bundle: Bundle?, outputRole: ColorRole, highlights: HighlightMapping?
+        _ program: (output: ImageTexture, passes: [Pass]), using queue: ImagingQueue, bundle: ShaderBundle?, outputRole: ColorRole, highlights: HighlightMapping?
     ) async throws(RenderingError) -> CGImage {
         let result: CIImage =
             switch ObjectIdentifier(program.output.texture.device) {

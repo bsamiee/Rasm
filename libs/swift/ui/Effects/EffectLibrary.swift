@@ -15,8 +15,8 @@ public enum EffectLibrary: Sendable {
 
     private enum JumpFlood {}
 
-    public static let bundle = Bundle.module
-    internal static let shaderLibrary = ShaderLibrary.bundle(bundle)
+    public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
+    internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
     @TaskLocal internal static var prepared: PipelineLibrary?
 
     private static let families: [any EffectFunction.Type] = [

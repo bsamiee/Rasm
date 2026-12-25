@@ -22,7 +22,7 @@ public enum MetalCanvasScheduling: Equatable, Sendable {
     }
 
     fileprivate func program<State: Equatable & Sendable>(
-        bundle: Bundle?, passes: @escaping @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass]
+        bundle: ShaderBundle?, passes: @escaping @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass]
     ) -> MetalSurfaceProgram<State> {
         switch self {
         case .synchronizedWithOverlays, .main: .main(.passes(bundle: bundle, passes))
@@ -94,7 +94,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     private let invalidation: MetalSurfaceInvalidation
     private let mode: MetalCanvasScheduling
     private let configuration: MetalSurfaceConfiguration
-    private let bundle: Bundle?
+    private let bundle: ShaderBundle?
     private let contentBounds: CGRect?
     private let limits: CanvasLimits
     private let fit: CanvasFit
@@ -115,7 +115,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
 
     public init(
         viewport: Binding<CanvasViewport>, content: Content, invalidation: MetalSurfaceInvalidation = .change(), mode: MetalCanvasScheduling = .synchronizedWithOverlays,
-        configuration: MetalSurfaceConfiguration = .init(), bundle: Bundle? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
+        configuration: MetalSurfaceConfiguration = .init(), bundle: ShaderBundle? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
         rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(),
         grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free, authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         worldDamage: @escaping @Sendable (_ previous: CanvasPresentation<Content>, _ current: CanvasPresentation<Content>) -> CGRect? = { _, _ in nil }, onNavigation: (() -> Void)? = nil,
@@ -153,7 +153,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
 
     public init(
         viewport: Binding<CanvasViewport>, content: Content, invalidation: MetalSurfaceInvalidation = .change(), mode: MetalCanvasScheduling = .synchronizedWithOverlays,
-        configuration: MetalSurfaceConfiguration = .init(), bundle: Bundle? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
+        configuration: MetalSurfaceConfiguration = .init(), bundle: ShaderBundle? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
         rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(),
         grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free, authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         worldDamage: @escaping @Sendable (_ previous: CanvasPresentation<Content>, _ current: CanvasPresentation<Content>) -> CGRect? = { _, _ in nil }, onNavigation: (() -> Void)? = nil,
@@ -167,7 +167,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
 
     public init(
         viewport: Binding<CanvasViewport>, invalidation: MetalSurfaceInvalidation = .update, mode: MetalCanvasScheduling = .synchronizedWithOverlays,
-        configuration: MetalSurfaceConfiguration = .init(), bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true,
+        configuration: MetalSurfaceConfiguration = .init(), bundle: ShaderBundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true,
         onSelection: ((CGPoint, CanvasPresentation<EmptySurfaceState>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<EmptySurfaceState>) throws(RenderingError) -> [Pass],
         @ContentBuilder overlay: @escaping (CanvasPresentation<EmptySurfaceState>) -> Overlay = { _ in EmptyView() }
     ) where Content == EmptySurfaceState {

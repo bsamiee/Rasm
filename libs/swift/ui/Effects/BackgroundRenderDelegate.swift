@@ -31,7 +31,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
     private struct PassJob: Sendable {
         let passes: [Pass]
         let renderer: Renderer
-        let bundle: Bundle?
+        let bundle: ShaderBundle?
         let tick: SurfaceTick
         let active: BackgroundRenderSnapshot<State>
         let clock: SurfaceRenderClock
