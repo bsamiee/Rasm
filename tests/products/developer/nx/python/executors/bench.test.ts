@@ -40,9 +40,9 @@ test.concurrent.for([
     workspace.nested(task).commands({ uv: `printf '%s\t%s|%s|%s|%s|%s\n' "$PWD" "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" >> '${transcript}'\nPATH="\${PATH#*:}" exec uv "$@"` });
     workspace.committed();
 
-    await expect(workspace.execute(bench, task, { alpha: 0.5, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, task, { alpha: 0.5, minPairs: 1, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
 
-    const { base, head } = Schema.decodeSync(Schema.fromJsonString(Comparison))(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.bench.json'), 'utf-8'));
+    const { base, head } = Schema.decodeSync(Comparison.Json)(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.bench.json'), 'utf-8'));
 
     const expected = { ecosystem: 'python', suite: 'library', cases: [{ name: 'bench_library.py::test_bench', unit: 'ns', payloads: new Set([18]) }] };
 

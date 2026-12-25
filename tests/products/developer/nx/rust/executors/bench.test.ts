@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
@@ -12,7 +12,7 @@ import { test } from '#/cargo-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeReport = Schema.decodeSync(Schema.fromJsonString(Comparison));
+const decodeReport = Schema.decodeSync(Comparison.Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -37,11 +37,10 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
     cargo('generate-lockfile');
     const task = { graph, project: 'kernels', target: 'bench' };
     const git = workspace.nested(task).committed();
-    const { outputDir } = await workspace.targetOptions(bench.options, task);
-    const reports = join(workspace.root, outputDir ?? '');
+    const { outputPath } = await workspace.targetOptions(bench.options, task);
+    const reports = join(workspace.root, outputPath ?? '');
     return {
         sha: git('rev-parse', 'HEAD').toString().trim(),
-        reports: () => readdirSync(reports).toSorted(),
         report: (name: string) => decodeReport(readFileSync(join(reports, `kernels-${name}.bench.json`), 'utf-8')),
         run: (configuration?: string, overrides: object = {}) => workspace.execute(bench, { ...task, ...(configuration !== undefined && { configuration }) }, { base: 'main', ...overrides }),
     };
@@ -50,15 +49,6 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('bench executor', () => {
-    it('keeps only the report of the latest run', async ({ measured }) => {
-        await measured.run('counters');
-        const counted = measured.reports();
-
-        await measured.run('timing');
-
-        expect([counted, measured.reports()]).toStrictEqual([['kernels-counters.bench.json'], ['kernels-timing.bench.json']]);
-    });
-
     it('divides each tree’s own Criterion measurements by their iteration counts', async ({ workspace, measured }) => {
         workspace.write({ 'reports/sample.json': '{"sampling_mode":"Linear","iters":[3,4,8],"times":[24,44,104]}' });
         await measured.run('timing');

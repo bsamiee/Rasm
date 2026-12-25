@@ -173,7 +173,7 @@ const plugin = Plugin({
                                                         help: `${commands().exec} vitest bench --help`,
                                                         dependsOn: [...configInput.dependsOn, ...buildDeps],
                                                         inputs: ['default', ...sharedInputs, ...systemInputs(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))],
-                                                        options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
+                                                        options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputPath: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
                                                     }),
                                                 },
                                             ]

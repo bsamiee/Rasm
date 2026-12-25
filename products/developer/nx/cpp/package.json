@@ -19,7 +19,7 @@
         "./cmake-tree": "./cmake-tree.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/bench/report": "./executors/bench/report.ts",
+        "./executors/bench/google-benchmark": "./executors/bench/google-benchmark.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },

@@ -241,7 +241,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                     ...when(benched ? releases : [], (held) =>
                         Plugin.bench(context, {
                             weight: buildWeight(held),
-                            ...configurationsOf(held, ({ configure, folder }) => ({ tree, preset: configure, outputDir: outputAt(folder, 'bench', 'bench') })),
+                            ...configurationsOf(held, ({ configure, folder }) => ({ tree, preset: configure, outputPath: outputAt(folder, 'bench', 'bench') })),
                             dependsOn: [targetName('build'), `^${targetName('build')}`],
                             inputs: scopedInputs(held),
                             description: `Runs Release Google Benchmark executables of ${name} and of its merge base in interleaved rounds and compares them`,

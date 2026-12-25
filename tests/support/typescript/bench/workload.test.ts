@@ -1,9 +1,12 @@
 import { Buffer } from 'node:buffer';
 import { hash } from 'node:crypto';
+import { mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { platform } from 'node:process';
 import { queryObjects } from 'node:v8';
-import { Array, identity, Number } from 'effect';
-import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext } from 'vitest';
+import { Array, identity, Number, Schema } from 'effect';
+import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext, vi } from 'vitest';
 import { nodeProvider } from '#/node-provider';
 import { openInstructions } from '#/open-instructions';
 import { Workload } from '#/workload';
@@ -13,6 +16,8 @@ import { Workload } from '#/workload';
 const COUNTERS = platform === 'linux' ? ['perf'] : [];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeBatches = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite)));
 
 const samplesOf = ({ task }: TestContext, name: string, metric: string) => Array.fromNullishOr(task.meta.benchmarks?.[name]?.metrics[metric]).flatMap((reading) => ('samples' in reading ? reading.samples : reading.rounds.flat()));
 
@@ -31,6 +36,19 @@ describe(Workload, { timeout: 120_000 }, () => {
         await Workload.measure(measuredBy(context), [[1, undefined]], (workload) => [workload('empty', { work: identity, verify: (output) => assert.isUndefined(output) })]);
 
         expect(samplesOf(context, 'empty 1', 'alloc_bytes').map(Math.round)).toStrictEqual([0]);
+    });
+
+    it('sizes a batch by its work where one call of it stalls', async (context) => {
+        using folder = mkdtempDisposableSync(join(tmpdir(), 'batches-'));
+        const file = join(folder.path, 'batches.json');
+        vi.stubEnv('BENCH_BATCHES', file);
+        context.onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        const lock = new Int32Array(new SharedArrayBuffer(4));
+        await Workload.measure(measuredBy(context), [[1, [0, 20]]], (workload) => [workload('stalled', { work: (stalls) => Atomics.wait(lock, 0, 0, Number.sumAll(stalls.splice(0, 1))), verify: (outcome) => assert.strictEqual(outcome, 'timed-out') })]);
+
+        expect(decodeBatches(readFileSync(file, 'utf-8'))[`${context.task.fullName} > stalled 1`]).toBeGreaterThan(1);
     });
 
     it('charges a workload the bytes of the array it copies in each call', async (context) => {

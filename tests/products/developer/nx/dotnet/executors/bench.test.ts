@@ -24,9 +24,9 @@ const RHINO = {
     ],
 };
 
-const KERNEL = 'Rasm.Core.Benchmarks.KernelBench.Run';
+const KERNEL = 'Fixture.Benchmarks.KernelBench.Run';
 
-const bdnReport = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: number; readonly alloc?: number; readonly exceptions?: number } = {}) =>
+const fullJson = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: number; readonly alloc?: number; readonly exceptions?: number } = {}) =>
     Formatter.formatJson({
         HostEnvironmentInfo: { HasAttachedDebugger: false, Configuration: 'RELEASE', PhysicalCoreCount: 16 },
         Benchmarks: [
@@ -60,7 +60,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const processOrder = join(workspace.root, 'order.txt');
         const prepared = join(scratch('bench-prepared-'), 'prepared.txt');
         writeFileSync(prepared, '');
-        const graph = await workspace.write({ ...report({ [`${folder}/${project}.csproj`]: RHINO }), [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '' }).graph(plugin);
+        const graph = await workspace.write({ ...report({ [`${folder}/${project}.csproj`]: RHINO }), [runReport]: fullJson({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '' }).graph(plugin);
         workspace.commands({
             caffeinate: '[ "$1" = "-dims" ] || exit 17\nshift\nexec "$@"',
             dotnet: [
@@ -78,8 +78,8 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         });
         const task = { graph, project, target: 'bench' };
         workspace.nested(task, `printf '%s|%s\\n' "$PWD" "$*" >> '${prepared}'`);
-        const { outputDir } = await workspace.targetOptions(bench.options, task);
-        return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputDir ?? '', `${project}.bench.json`) };
+        const { outputPath } = await workspace.targetOptions(bench.options, task);
+        return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputPath ?? '', `${project}.bench.json`) };
     });
 
     it('runs a profile once in the workspace with no merge-base checkout, publishing a head-only report', async ({ workspace, benchmarks: { task, processOrder, prepared, suiteReport } }) => {
@@ -91,11 +91,11 @@ describe('@rasm/nx-dotnet:bench executor', () => {
 
     it('interleaves merge-base and workspace processes, restores the base through the bench task graph, and refuses a wall_ns regression', async ({ workspace, benchmarks: { task, processOrder, prepared, runReport, suiteReport } }) => {
         workspace.committed();
-        workspace.write({ [runReport]: bdnReport({ ns: 1400, alloc: 128 }) });
+        workspace.write({ [runReport]: fullJson({ ns: 1400, alloc: 128 }) });
         const rejected = await workspace.execute(bench, task).catch((error: unknown) => error);
         const order = lines(processOrder);
         const steps = lines(prepared).map((line) => line.split('|'));
-        const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', baseMedian: 1001, headMedian: 1401, status: 'regressed' })]);
+        const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', base: 1001, head: 1401, status: 'regressed' })]);
 
         expect(order.length).toBeGreaterThan(2);
         expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => (command ?? '').endsWith('nx run-many --targets=build --projects=Rhino')) }).toStrictEqual({

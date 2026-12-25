@@ -1,4 +1,4 @@
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import type { Suite } from '@rasm/benchmark/suite';
@@ -6,18 +6,18 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Option, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Function, Iterable, Option, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MODES = {
-    instructions: { environment: 'instructions', traits: [], flags: [] },
-    counted: { environment: 'counted', traits: ['AllocationCounting'], flags: [] },
-    timed: { environment: 'timed', traits: [], flags: [] },
-    stacks: { environment: 'counted', traits: ['AllocationCounting'], flags: ['--allocation-stacks'] },
-} as const satisfies Record<string, { readonly environment: string; readonly traits: readonly string[]; readonly flags: readonly string[] }>;
+const PHASES = {
+    instructions: { benchmarkMode: 'instructions', traits: [], flags: [] },
+    counted: { benchmarkMode: 'counted', traits: ['AllocationCounting'], flags: [] },
+    timed: { benchmarkMode: 'timed', traits: [], flags: [] },
+    stacks: { benchmarkMode: 'counted', traits: ['AllocationCounting'], flags: ['--allocation-stacks'] },
+} as const satisfies Record<string, { readonly benchmarkMode: string; readonly traits: readonly string[]; readonly flags: readonly string[] }>;
 const REFUSAL = /^refused: (?<reason>.+)$/v;
 const EXPORT_FLAGS = ['--format', 'histogramSamples', '--time-units', 'nanoseconds', '--no-progress', '--quiet'] as const;
 const EXPORT_NAME = /^[^.]+\.(?<target>[^.]+)\.(?<name>.+)\.(?<metric>[^.]+)\.histogram\.samples\.tsv$/v;
@@ -26,18 +26,18 @@ const METRIC_SUFFIX = /(?<!_per)_(?<suffix>[a-z]+)$/v;
 const FAILED_ENTRY = /^(?<target>[^\/]+)\/(?<name>.+)$/v;
 const EXPORT_FAILURE = /^(?:Failed to (?:close fd for|open file|write to file)|Lacking permissions to write to) /v;
 const UNITS: Record.ReadonlyRecord<string, 'ns' | 'bytes'> = { ns: 'ns', bytes: 'bytes' };
-const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance'; readonly modes: readonly (keyof typeof MODES)[] }> = {
-    wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', modes: ['timed'] },
-    cpuTotal: { name: 'cpu_ns', unit: 'ns', budget: 'latency', modes: ['timed'] },
-    mallocCountTotal: { name: 'alloc_count', budget: 'ceiling', modes: ['counted'] },
-    mallocBytesCount: { name: 'alloc_bytes', unit: 'bytes', budget: 'ceiling', modes: ['counted'] },
-    memoryLeakedBytes: { name: 'live_bytes', unit: 'bytes', budget: 'zero-tolerance', modes: ['counted'] },
-    retainCount: { name: 'retain_count', budget: 'ceiling', modes: ['counted'] },
-    releaseCount: { name: 'release_count', budget: 'ceiling', modes: ['counted'] },
-    retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', modes: ['counted'] },
-    instructions: { name: 'instructions', budget: 'instructions', modes: ['instructions'] },
+const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance'; readonly phase: keyof typeof PHASES }> = {
+    wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', phase: 'timed' },
+    cpuTotal: { name: 'cpu_ns', unit: 'ns', budget: 'latency', phase: 'timed' },
+    mallocCountTotal: { name: 'alloc_count', budget: 'ceiling', phase: 'counted' },
+    mallocBytesCount: { name: 'alloc_bytes', unit: 'bytes', budget: 'ceiling', phase: 'counted' },
+    memoryLeakedBytes: { name: 'live_bytes', unit: 'bytes', budget: 'zero-tolerance', phase: 'counted' },
+    retainCount: { name: 'retain_count', budget: 'ceiling', phase: 'counted' },
+    releaseCount: { name: 'release_count', budget: 'ceiling', phase: 'counted' },
+    retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', phase: 'counted' },
+    instructions: { name: 'instructions', budget: 'instructions', phase: 'instructions' },
 };
-const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => (modes.includes(mode) ? [name] : [])));
+const REQUIRED = Record.map(PHASES, (_, phase) => Record.values(METRICS).flatMap((metric) => (metric.phase === phase ? [metric.name] : [])));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,10 +50,6 @@ const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.Stri
 const gpuIdentity = runProcess(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
     Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
     Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^0-9a-z]+/gv, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
-);
-
-const instrumentation = Effect.forEach(['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const, (name) => Config.String(name).pipe(Config.option, Effect.map(Option.filter((v) => v !== '' && v !== '0')), Effect.map(Option.map((v) => `${name}=${v}`)))).pipe(
-    Effect.map(Array.getSomes),
 );
 
 const decodeExport = Effect.fnUntraced(
@@ -72,34 +68,32 @@ const decodeExport = Effect.fnUntraced(
     (effect, folder, file) => Effect.mapError(effect, BenchmarkError.from({ _tag: 'Undecodable' }, join(folder, file))),
 );
 
-const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { readonly mode: keyof typeof MODES; readonly folder: string; readonly output: readonly string[] }) {
-    const label = basename(folder);
+const decodePhase = Effect.fnUntraced(function* ({ phase, folder, output }: { readonly phase: keyof typeof PHASES; readonly folder: string; readonly output: readonly string[] }) {
+    const label = `${basename(dirname(folder))}-${phase}`;
     const failed = Array.findFirstIndex(output, String.startsWith('The following benchmarks failed:')).pipe(
         Option.map((at) => Array.takeWhile(Array.dropWhile(output.slice(at + 1), String.isEmpty), (line) => String.isNonEmpty(line) && !line.startsWith('Writing to '))),
         Option.getOrElse(Array.empty<string>),
         Array.map((line) => `${line.replace(FAILED_ENTRY, (_, target: string, name: string) => `${target}/${name.replaceAll(/[ \/]/gv, '_')}`)}: failed in ${label} run`),
     );
-    yield* Array.match([...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed], { onEmpty: () => Effect.void, onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label)) });
+    const findings = [...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed];
+    yield* findings.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label);
     const files = (yield* NxWorkspace.list(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
-    return { mode, label, folder, rows: yield* Effect.forEach(files, (file) => decodeExport(folder, file), { concurrency: 'unbounded' }) };
+    return yield* Effect.forEach(files, (file) => Effect.map(decodeExport(folder, file), (row) => ({ ...row, phase })), { concurrency: 'unbounded' });
 });
 
-const joined = (runs: readonly Effect.Success<ReturnType<typeof decodeRun>>[], suite: string): Effect.Effect<(typeof Suite.Measurement)['Encoded'], BenchmarkError> => {
-    const rows = runs.flatMap((held) => held.rows.map((row) => ({ ...row, ...Struct.pick(held, ['mode', 'label']), name: row.target === suite ? row.name : `${row.target}/${row.name}` })));
-    const measured = Record.map(Array.groupBy(rows, Struct.get('name')), (entries) => Array.groupBy(entries, Struct.get('metric')));
-    return Array.match(rows, {
-        onEmpty: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports', searched: runs.map(Struct.get('folder')) }, suite)),
-        onNonEmpty: () =>
-            Effect.succeed({
-                benchmarks: Record.collect(measured, (name, metrics) => {
-                    const faults = [
-                        ...runs.flatMap(({ mode, label }) => REQUIRED[mode].filter((metric) => !(metrics[metric] ?? []).some((row) => row.label === label)).map((metric) => `${metric} missing from ${label} export`)),
-                        ...Record.collect(metrics, (metric, [first, ...rest]) => [...(rest.some(({ mode }) => mode !== first.mode) ? [`${metric} measured in more than one mode`] : []), ...(rest.some(({ label }) => label === first.label) ? [`${metric} repeated within ${first.label} export`] : [])]).flat(),
-                    ];
-                    return { name, metrics: Record.map(metrics, ([{ series }]) => series), ...(faults.length > 0 && { error: faults.join('; ') }) };
-                }),
-            }),
-    });
+const joined = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>>[number][], phases: readonly (keyof typeof PHASES)[], suite: string): (typeof Suite.Measurement)['Encoded'] => {
+    const cases = Record.map(
+        Array.groupBy(rows, ({ target, name }) => (target === suite ? name : `${target}/${name}`)),
+        Array.groupBy(Struct.get('metric')),
+    );
+    return {
+        benchmarks: Record.collect(cases, (name, metrics) => {
+            const missing = phases.flatMap((phase) => REQUIRED[phase].filter((metric) => !(metrics[metric] ?? []).some((row) => row.phase === phase)).map((metric) => `${metric} missing from ${phase} export`));
+            const repeated = Record.collect(metrics, (metric, held) => (held.length > 1 ? [`${metric} exported more than once, by ${held.map(Struct.get('phase')).join(', ')}`] : [])).flat();
+            const faults = [...missing, ...repeated];
+            return { name, metrics: Record.map(metrics, ([{ series }]) => series), ...(faults.length > 0 && { error: faults.join('; ') }) };
+        }),
+    };
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -115,20 +109,11 @@ const bench = benchmarkExecutor(
         },
         thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, allocTolerance: 0.01 },
     },
-    function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
+    Effect.fnUntraced(function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
         const cwd = join(root, packagePath);
         const scratch = resolve(root, SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), packagePath));
-        const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], directory: string, environment: Record.ReadonlyRecord<string, string> & { readonly BENCHMARK_MODE: string }) {
-            const ended = yield* runProcess(argv, { cwd: directory, env: yield* runSanitized.env(environment), stdin: 'inherit', accepts: Function.constTrue, onLine: (line, from) => (from === 'stdout' ? Console.log(line) : Console.error(line)) });
-            const refusals = Array.fromIterable(String.linesIterator(ended.stderr)).flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
-            yield* Array.match(refusals, {
-                onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${environment.BENCHMARK_MODE} benchmark run refused by its host`, findings }, project.name)),
-                onEmpty: () => (ended.exited(0) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `swift package benchmark failed in ${environment.BENCHMARK_MODE} mode` }, project.name, ended.toError()))),
-            });
-            return ended.lines;
-        });
-        const invoke = (selected: keyof typeof MODES, exported: readonly string[], at: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) => {
-            const { environment, traits, flags } = MODES[selected];
+        const invoke = Effect.fnUntraced(function* (phase: keyof typeof PHASES, exported: readonly string[], at: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+            const { benchmarkMode, traits, flags } = PHASES[phase];
             const argv = [
                 'swift',
                 'package',
@@ -144,41 +129,37 @@ const bench = benchmarkExecutor(
                 ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]),
                 ...words,
             ] as const;
-            return execute(argv, at.cwd, { ...at.environment, BENCHMARK_MODE: environment });
-        };
-        const host = yield* Match.value(mode).pipe(
-            Match.when('executable', () =>
-                Effect.fromNullishOr(executable).pipe(
-                    Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
-                    Effect.flatMap((companion) => runSanitized(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, '-c', 'release', companion, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
-                    Effect.as(undefined),
-                ),
-            ),
-            Match.when('stacks', () => Effect.as(invoke('stacks', [], { cwd, scratch, environment: {} }), undefined)),
-            Match.when('bench', () =>
-                Effect.gen(function* () {
-                    const distorting = yield* instrumentation;
-                    yield* Array.isReadonlyArrayNonEmpty(distorting) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Metal validation, capture, or HUD variables distort a measured run', findings: distorting }, project.name)) : Effect.void;
-                    const gpu = project.data.metadata?.['host'] === 'metal' ? { gpu: yield* gpuIdentity } : {};
-                    const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
-                    return { ...gpu, toolchain };
-                }),
-            ),
-            Match.exhaustive,
+            const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
+            const ended = yield* runProcess(argv, { cwd: at.cwd, env: yield* runSanitized.env({ ...at.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
+            const refusals = [...String.linesIterator(ended.stderr)].flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+            yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
+            return yield* ended.exited(0) ? Effect.succeed(ended.lines) : ended.toError();
+        });
+        const compared = Effect.gen(function* () {
+            const gpu = project.data.metadata?.['host'] === 'metal' ? { gpu: yield* gpuIdentity } : {};
+            const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
+            const phases = ['instructions', 'counted', 'timed'] as const;
+            return {
+                ecosystem: 'swift',
+                host: { ...gpu, toolchain },
+                prepare: ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) => {
+                    const side = { cwd: join(tree, packagePath), scratch: tree === root ? scratch : join(tree, '.cache', packagePath, basename(scratch)), environment };
+                    return Effect.succeed(({ folder }: { readonly folder: string }) =>
+                        Effect.forEach(phases, (phase) => Effect.flatMap(invoke(phase, [...EXPORT_FLAGS, '--path', join(folder, phase)], side), (output) => decodePhase({ phase, folder: join(folder, phase), output }))).pipe(
+                            Effect.map(Array.flatten),
+                            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports', searched: phases.map((phase) => join(folder, phase)) }, suite)),
+                            Effect.map((rows) => joined(rows, phases, suite)),
+                        ),
+                    );
+                },
+            };
+        });
+        const companion = Effect.fromNullishOr(executable).pipe(
+            Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
+            Effect.flatMap((name) => runSanitized(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
         );
-        return host === undefined
-            ? undefined
-            : {
-                  ecosystem: 'swift',
-                  host,
-                  prepare: ({ root: tree, environment }) => Effect.succeed({ cwd: join(tree, packagePath), scratch: tree === root ? scratch : join(tree, '.cache', packagePath, basename(scratch)), environment }),
-                  measure: (side, { suite, folder }) =>
-                      Effect.forEach(['instructions', 'counted', 'timed'] as const, (phase) => {
-                          const exported = `${folder}-${phase}`;
-                          return invoke(phase, [...EXPORT_FLAGS, '--path', exported], side).pipe(Effect.flatMap((output) => decodeRun({ mode: phase, folder: exported, output })));
-                      }).pipe(Effect.flatMap((runs) => joined(runs, suite))),
-              };
-    },
+        return yield* { bench: compared, stacks: Effect.as(invoke('stacks', [], { cwd, scratch, environment: {} }), undefined), executable: Effect.as(companion, undefined) }[mode];
+    }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

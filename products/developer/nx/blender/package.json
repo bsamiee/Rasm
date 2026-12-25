@@ -19,7 +19,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/test-host/decode": "./executors/test-host/decode.ts",
+        "./executors/test-host/decode-benchmark": "./executors/test-host/decode-benchmark.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },

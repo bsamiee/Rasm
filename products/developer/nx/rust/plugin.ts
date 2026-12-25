@@ -316,7 +316,7 @@ const plugin = Plugin({
                                         weight: context.cores,
                                         inputs: benchInputs,
                                         ...dependsOnDigest,
-                                        options: { cwd, package: name, targets: benchmarks, outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
+                                        options: { cwd, package: name, targets: benchmarks, outputPath: context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
                                         configurations: Record.fromIterableWith(benchmarks, ({ profile: mode }) => [mode, { profile: mode }]),
                                     })
                                   : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { parallelism: false, inputs: benchInputs }) },

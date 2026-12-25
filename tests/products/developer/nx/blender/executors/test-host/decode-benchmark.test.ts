@@ -1,6 +1,6 @@
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, layer } from '@effect/vitest';
-import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode';
+import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode-benchmark';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Effect, FileSystem, Formatter, Path, Record } from 'effect';
 
@@ -26,7 +26,7 @@ layer(nodeServices)('Blender benchmark session', (it) => {
             const { benchmarks, host } = yield* decoded({ verdict: { ...VERDICT, instructions: 500_000, pcore_ratio: 0.92, undo_memory_bytes: null }, render: { test_mesh: [RENDER, { ...RENDER, render_ns: 1_300_000_000, render_peak_bytes: null }] } });
 
             assert.deepStrictEqual(
-                Record.fromIterableWith(benchmarks, ({ name, metrics }) => [name, Record.map(metrics, (reading) => ('samples' in reading ? [...reading.samples] : []))]),
+                Record.fromIterableWith(benchmarks, ({ name, metrics }) => [name, Record.map(metrics, (reading) => ('samples' in reading ? [...reading.samples] : reading.rounds.flat()))]),
                 { test_mesh: { wall_ns: [10_000_000, 11_000_000, 12_000_000], render_ns: [1_250_000_000, 1_300_000_000], render_sample_ns: [20_000_000, 20_000_000], render_peak_bytes: [268_959_744] }, __session__: { instructions: [500_000], pcore_ratio: [0.92] } },
             );
             assert.deepInclude(host, { gpu: 'metal', pCoreRatio: 0.92, toolchain: '5.4.0-51d3ae372f' });

@@ -550,7 +550,7 @@ const plugin = Plugin({
                             targets: leaves.map((at) => NxWorkspace.relativize(root, at)),
                             cacheDir: cachePath('pytest'),
                             ...(Option.exists(pytestSettings, ({ timeout }) => timeout !== undefined) && { timeoutPlugin: true }),
-                            outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks'),
+                            outputPath: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks'),
                             suite: member.name,
                         },
                         help: 'uv run pytest --help',

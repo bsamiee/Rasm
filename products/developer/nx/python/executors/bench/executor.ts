@@ -5,7 +5,7 @@ import { PytestBenchmark } from '@rasm/benchmark/pytest-benchmark';
 import { ExecutorCommand } from '@rasm/nx/command';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Schema } from 'effect';
+import { Array, Effect, type Record, Schema } from 'effect';
 import { Environment } from '#/environment';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -29,13 +29,11 @@ const bench = benchmarkExecutor(
     },
     ({ project, selection, environment: kept, compiled, locked, targets, cacheDir, timeoutPlugin, env, __unparsed__: words }) => {
         const selected = { project, selection, environment: kept, compiled, locked };
-        return {
-            ecosystem: 'python',
-            prepare: ({ root, environment }) => {
-                const variables = { ...environment, ...BENCHMARK_ENVIRONMENT, ...env };
-                return Effect.as(Environment.sync(selected, { root, env: variables, stdio: 'inherit' }), { root, variables, uv: Environment.run(selected, project, { ...process.env, ...variables }) });
-            },
-            measure: ({ root, variables, uv }, { folder }) => {
+        const prepare = Effect.fnUntraced(function* ({ root, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+            const variables = { ...environment, ...BENCHMARK_ENVIRONMENT, ...env };
+            yield* Environment.sync(selected, { root, env: variables, stdio: 'inherit' });
+            const uv = Environment.run(selected, project, { ...process.env, ...variables });
+            return ({ folder }: { readonly folder: string }) => {
                 const report = join(folder, 'benchmark.json');
                 const command = Array.appendAll(uv.command, [
                     'pytest',
@@ -55,8 +53,9 @@ const bench = benchmarkExecutor(
                     ...Array.fromNullishOr(cacheDir).flatMap((at) => ['-o', `cache_dir=${resolve(root, at)}`]),
                 ]);
                 return Effect.andThen(ExecutorCommand.run({ command, cwd: project }, { root, cwd: project, __unparsed__: words, env: { ...variables, ...uv.env } }), NxWorkspace.decodeFile(PytestBenchmark, report));
-            },
-        };
+            };
+        });
+        return Effect.succeed({ ecosystem: 'python', prepare });
     },
 );
 

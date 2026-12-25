@@ -1,13 +1,13 @@
-import { decodeBdnFullJson } from '@rasm/nx-dotnet/executors/bench/decode';
+import { decodeBenchmarkDotNet } from '@rasm/nx-dotnet/executors/bench/decode-benchmark-dotnet';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Effect, Formatter } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const KERNEL = 'Rasm.Core.Benchmarks.KernelBench.Run';
+const KERNEL = 'Fixture.Benchmarks.KernelBench.Run';
 
-const bdnReport = ({
+const fullJson = ({
     ns = 1000,
     alloc = 0,
     exceptions = 0,
@@ -53,11 +53,11 @@ const bdnReport = ({
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('BDN full JSON decoder', () => {
+describe('BenchmarkDotNet full JSON report', () => {
     it('decodes Workload Actual measurements, Memory, and custom diagnoser metrics while refusing Debug or attached debugger runs', async () => {
-        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'a-report-full.json', text: bdnReport() }]));
-        const debugErr = await Effect.runPromise(decodeBdnFullJson([{ file: 'd.json', text: bdnReport({ configuration: 'Debug' }) }]).pipe(Effect.flip));
-        const debuggerErr = await Effect.runPromise(decodeBdnFullJson([{ file: 'a.json', text: bdnReport({ debuggerAttached: true }) }]).pipe(Effect.flip));
+        const suite = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'a-report-full.json', text: fullJson() }]));
+        const debugErr = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'd.json', text: fullJson({ configuration: 'Debug' }) }]).pipe(Effect.flip));
+        const debuggerErr = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'a.json', text: fullJson({ debuggerAttached: true }) }]).pipe(Effect.flip));
 
         expect({
             identity: suite.benchmarks[0]?.name,
@@ -74,11 +74,11 @@ describe('BDN full JSON decoder', () => {
         }).toStrictEqual({
             identity: KERNEL,
             wall: { rounds: [[1000, 1001, 1002, 1000, 1001, 1002, 1000, 1001, 1002, 1000]], unit: 'ns' },
-            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', sampling: 'sampled' },
-            managedLive: { samples: [32], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
-            footprintGrowth: { samples: [-64], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
-            footprintPeak: { samples: [128], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
-            residentPeak: { samples: [4096], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
+            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling' },
+            managedLive: { samples: [32], unit: 'bytes', budget: 'ceiling', polarity: 'lower' },
+            footprintGrowth: { samples: [-64], unit: 'bytes', budget: 'ceiling', polarity: 'lower' },
+            footprintPeak: { samples: [128], unit: 'bytes', budget: 'ceiling', polarity: 'lower' },
+            residentPeak: { samples: [4096], unit: 'bytes', budget: 'ceiling', polarity: 'lower' },
             duplicateAllocation: undefined,
             excBudget: 'zero-tolerance',
             debugTag: 'Refused',
@@ -86,10 +86,10 @@ describe('BDN full JSON decoder', () => {
         });
     });
 
-    it('joins iteration files and keeps companions aligned across interleaved launches', async () => {
+    it('joins sample files and keeps sample files aligned across interleaved launches', async () => {
         const series = { instructions: Array.makeBy(10, (index) => 100 + index), cycles: Array.makeBy(10, (index) => 260 + index) };
         const samples = { file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series, host: { p_core_ratio: 0.975 } } }) };
-        const decoded = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2 }), companions: [samples] }]));
+        const decoded = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'result-report-full.json', text: fullJson({ launchCount: 2 }), samples: [samples] }]));
 
         expect(decoded).toMatchObject({
             host: { pCoreRatio: 0.975 },
@@ -125,11 +125,11 @@ describe('BDN full JSON decoder', () => {
 
     it('keeps package energy samples when CPU counts are unavailable', async () => {
         const energy = [250, 0, 125, 60, 35, 120, 30, 0, 110, 190];
-        const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series: { energy_nj: energy }, host: {} } }) }];
-        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }]));
+        const samples = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series: { energy_nj: energy }, host: {} } }) }];
+        const suite = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'result-report-full.json', text: fullJson(), samples }]));
 
         expect(suite.host?.pCoreRatio).toBeUndefined();
-        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({ rounds: [energy], unit: 'nJ', budget: 'latency', sampling: 'sampled' });
+        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({ rounds: [energy], unit: 'nJ' });
         expect(suite.benchmarks[0]?.metrics['cycles']).toBeUndefined();
         expect(suite.benchmarks[0]?.metrics['instructions']).toBeUndefined();
     });
@@ -154,8 +154,8 @@ describe('BDN full JSON decoder', () => {
     ])('keeps all timing launches and attributes diagnostic samples to the final launch in $runner', async ({ unlabelledLaunches, wall }) => {
         const cycles = [261, 263, 265, 267, 269];
         const instructions = [101, 103, 105, 107, 109];
-        const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { launches: [5, 5], series: { cycles, instructions }, host: { p_core_ratio: 0.975 } } }) }];
-        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2, unlabelledLaunches }), companions }]));
+        const samples = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { launches: [5, 5], series: { cycles, instructions }, host: { p_core_ratio: 0.975 } } }) }];
+        const suite = await Effect.runPromise(decodeBenchmarkDotNet([{ file: 'result-report-full.json', text: fullJson({ launchCount: 2, unlabelledLaunches }), samples }]));
 
         expect(suite).toMatchObject({ host: { pCoreRatio: 0.975 }, benchmarks: [{ name: KERNEL, metrics: { wall_ns: { rounds: wall }, cycles: { samples: cycles }, instructions: { samples: instructions } } }] });
     });
@@ -167,9 +167,9 @@ describe('BDN full JSON decoder', () => {
         ['incomplete final launch series', { [KERNEL]: { launches: [4, 6], series: { cycles: [1] }, host: {} } }, /expected 6 actual workload samples for the final launch/v],
         ['exporter error', { [KERNEL]: { series: {}, host: {}, error: 'counter samples did not align' } }, /counter samples did not align/v],
         ['colliding metric', { [KERNEL]: { series: { wall_ns: Array.replicate(42, 10) }, host: {} } }, /metric ids repeat: wall_ns/v],
-    ] as const)('refuses a companion with %s', async (_, raw, detail) => {
-        const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson(raw) }];
-        const decoded = decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }]);
+    ] as const)('refuses a sample file with %s', async (_, raw, detail) => {
+        const samples = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson(raw) }];
+        const decoded = decodeBenchmarkDotNet([{ file: 'result-report-full.json', text: fullJson(), samples }]);
 
         await expect(Effect.runPromise(decoded)).rejects.toSatisfy(matchError(detail));
     });

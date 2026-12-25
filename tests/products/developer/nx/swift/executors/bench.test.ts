@@ -10,7 +10,7 @@ import { test } from '#/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeReport = Schema.decodeSync(Schema.fromJsonString(Comparison));
+const decodeReport = Schema.decodeSync(Comparison.Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const it = test.extend('suite', async ({ installed, benchmarks }) => {
     const suite = { graph, project: 'CoreBenchmarks', target: 'bench' };
     installed.commands({
         swift: `printf '%s|%s\\n' "$PWD" "$*" >> '${installed.root}/swift-args.log'
-case "$1" in --version) printf '%s\\nTarget: arm64-apple-macosx27.2.0\\n' "\${BENCH_SWIFT_VERSION:-swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)}"; exit 0 ;; esac
+case "$1" in --version) printf '%s\\nTarget: arm64-apple-macosx27.2.0\\n' "swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"; exit 0 ;; esac
 out=""
 while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done
 [ -z "$out" ] && exit 0
@@ -39,7 +39,7 @@ counted) { printf '%s\\n' "\${BENCH_MALLOC_HEADER:-Malloc (total) }"; printf '%s
     for metric in retainCount releaseCount retainReleaseDelta; do printf '%s \\n0\\n' "$metric" > "$run.$metric.histogram.samples.tsv"; done ;;
 instructions) { printf 'Instructions \\n'; seq 10000 10019; } > "$run.instructions.histogram.samples.tsv" ;;
 esac
-case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp "$file" "$out/Current_run.PreviousBenchmarks.Basic_n=16.\${file#"$run".}"; done ;; esac
+case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$file" "$out/Current_run.PreviousBenchmarks.Basic_n=16.\${file#"$run".}"; done ;; esac
 `,
     });
     installed.nested(suite);
@@ -48,8 +48,8 @@ case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp 
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
         measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(bench, { ...suite, project }, overrides),
         report: async () => {
-            const { outputDir } = await installed.targetOptions(bench.options, suite);
-            return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputDir).pipe(Option.getOrThrow), `${suite.project}.bench.json`), 'utf-8'));
+            const { outputPath } = await installed.targetOptions(bench.options, suite);
+            return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputPath).pipe(Option.getOrThrow), `${suite.project}.bench.json`), 'utf-8'));
         },
     };
 });
