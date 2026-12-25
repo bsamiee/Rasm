@@ -6,6 +6,7 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 public import Foundation
+internal import Host
 internal import MacOSSPI
 internal import Processes
 internal import Synchronization
@@ -303,12 +304,7 @@ extension ServerTransport {
             (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
         }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.Configuration.main.uuid) },
         spaceChanges: {
-            let workspace = NSWorkspace.shared
-            let center = workspace.notificationCenter
-            let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let token = center.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { _ in continuation.yield() }
-            continuation.onTermination = { _ in center.removeObserver(token) }
-            return stream
+            NSWorkspace.shared.notificationCenter.stream { center, changed in [center.addObserver(of: .shared, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { _ in changed.yield() }] }
         }, setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space) },
         setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.span, visible: visible) })
 }
@@ -399,13 +395,13 @@ public final class ServerConnection: Sendable {
         try transport.connectionIdentity(connectionID ?? sharedConnectionID)
     }
 
-    package static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
+    public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
 
-    package func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
+    public func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
 
     // --- [TRANSACTIONS]
 
-    package func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
+    public func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
         let key = ObjectIdentifier(self)
         let parent = Self.activeTransactions[key]
         let scope = ServerTransaction(synchronous: synchronous)
@@ -439,9 +435,9 @@ public final class ServerConnection: Sendable {
 
     public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
 
-    @discardableResult package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
+    @discardableResult public func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
 
-    package func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
+    public func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
 
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
@@ -513,9 +509,7 @@ public final class ServerConnection: Sendable {
             switch event {
             case .missionControlChanged(let active): active
             case .frontmostApplicationChanged where known == true, .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged: exposeShieldVisible
-            case .frontmostApplicationChanged, .windowMoved, .windowResized, .windowReordered, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace, .applicationUnresponsive,
-                .applicationResponsive, .secureInputChanged:
-                nil
+            default: nil
             }
         state.withLock { held in held.missionControl = next ?? held.missionControl }
     }
@@ -524,9 +518,9 @@ public final class ServerConnection: Sendable {
 
     package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
-    package func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
+    public func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
 
-    package func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
+    public func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
     package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
 }

@@ -2,6 +2,7 @@ internal import AppKit
 public import CoreGraphics
 public import Desktop
 internal import Encoding
+internal import IdentifiedCollections
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ extension ServerConnection {
 
     func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
         let observed = observedWindows([previous.id], reading: [])
-        let current = observed?.first { window in window.id == previous.id }
+        let current = observed?[id: previous.id]
         return switch (observed, current) {
         case (_, let window?) where window.ownerPID == previous.ownerPID && (previous.ownerConnection == 0 || window.ownerConnection == previous.ownerConnection): window
         case (nil, _): throw WindowServerError(.unanswered)

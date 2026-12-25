@@ -4,6 +4,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Tagged
 internal import WindowServer
 internal import os
@@ -47,7 +48,7 @@ extension WindowServerSession {
             case (nil, let pid?):
                 switch await focusCandidate(of: pid, visibleSpaces: state.activeSpaceByDisplay.values.map(\.rawValue), fallingBackTo: records) {
                 case .success(let focused):
-                    let candidate = records.first { $0.id == focused && $0.ownerPID == pid }
+                    let candidate = focused.flatMap { id in records[id: id] }.flatMap { record in record.ownerPID == pid ? record : nil }
                     return await observed + [.focusObserved(candidate.map { WindowSnapshot.ID(rawValue: $0.id) })]
                 case .failure: return await observed
                 }
@@ -58,7 +59,9 @@ extension WindowServerSession {
         }
     }
 
-    func focusCandidate(of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> [WindowRecord]?) async -> Result<CGWindowID?, WindowServerError> {
+    func focusCandidate(
+        of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> IdentifiedArrayOf<WindowRecord>?
+    ) async -> Result<CGWindowID?, WindowServerError> {
         switch await Result(catching: { () async throws(WindowServerError) in try await connection.focusedWindow(of: pid) }) {
         case .success(let id): .success(id)
         case .failure(let failure) where failure.reason.is(\.cancelled): .failure(failure)
@@ -77,7 +80,7 @@ extension WindowServerSession {
         }
     }
 
-    func windowObservations(_ records: [WindowRecord], in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
+    func windowObservations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
         let (identities, failures) = await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: state.windows.map { id, window in (id.rawValue, window.identity) }))
         failures.forEach { pid, failure in logger.debug("Window identity read failed for pid \(pid): \(String(describing: failure), privacy: .public)") }
         let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }

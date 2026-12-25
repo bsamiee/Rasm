@@ -3,6 +3,7 @@ internal import AppKit
 internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
+internal import IdentifiedCollections
 internal import Processes
 internal import Tagged
 internal import WindowServer
@@ -31,7 +32,7 @@ extension ActionStep {
     }
 
     static func window(
-        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
+        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: IdentifiedArrayOf<WindowRecord>, connection: ServerConnection, policy: ActionPolicy
     ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let first = try hit(at: sample, in: AXUIElementCreateApplication(process))
@@ -86,7 +87,7 @@ extension ActionStep {
     // --- [SCROLLING]
 
     func scrolled(
-        _ mode: Scrolling, on session: ApplicationSession, windowRecords: [WindowRecord], policy: ActionPolicy
+        _ mode: Scrolling, on session: ApplicationSession, windowRecords: IdentifiedArrayOf<WindowRecord>, policy: ActionPolicy
     ) async throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?)? {
         let process = session.instance.process.pid
         switch action {

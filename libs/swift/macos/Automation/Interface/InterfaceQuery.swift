@@ -7,6 +7,7 @@ internal import Concurrency
 public import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import Search
@@ -532,7 +533,7 @@ extension ApplicationSession {
             switch (Float(point.x).isFinite && Float(point.y).isFinite, number) {
             case (false, _): throw .init(.outsideDisplays)
             case (true, let number?):
-                switch records.first(where: { $0.id == number }) {
+                switch records[id: number] {
                 case let record? where record.bounds.contains(point): record
                 case .some: throw AutomationError(.outsideWindow)
                 case nil: throw absent
@@ -580,7 +581,7 @@ extension ApplicationSession {
         let records = connection.windows(reading: [.title])
         let scope = instance.process
         let selection: (row: WindowRecord, app: ScopedQueryElement) =
-            switch records.first(where: { record in record.id == number }).flatMap({ row in ScopedQueryElement(AXUIElementCreateApplication(row.ownerPID), in: scope).map { (row, $0) } }) {
+            switch records[id: number].flatMap({ row in ScopedQueryElement(AXUIElementCreateApplication(row.ownerPID), in: scope).map { (row, $0) } }) {
             case let selected?: selected
             case nil: throw missing
             }

@@ -27,7 +27,7 @@ struct WindowServerSession: Sendable {
 
     init(stateDirectory: FilePath?, hud: HUDPresenter, clock: any Clock<Duration>) throws(WindowServerError) {
         connection = try ServerConnection()
-        parkRegistry = UnmanagedSpaceRegistry(client: .live(connection), stateDirectory: stateDirectory)
+        parkRegistry = UnmanagedSpaceRegistry(connection: connection, stateDirectory: stateDirectory)
         wallpaper = WallpaperPaletteService(capture: CaptureService(connection: connection))
         menuBar = MenuBarClearanceMonitor(connection: connection)
         self.hud = hud

@@ -5,6 +5,7 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
 internal import Foundation
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -32,7 +33,7 @@ extension AXUIElement {
 
     var isRemoteWebContent: Bool { actualProcess.map { answering in answering != process } ?? false }
 
-    func drawingWindow(using rows: [WindowRecord]) -> CGWindowID? {
+    func drawingWindow(using rows: IdentifiedArrayOf<WindowRecord>) -> CGWindowID? {
         drawingWindowID.map { number in
             let remote: (answering: pid_t, process: pid_t)? =
                 switch (actualProcess, process) {
@@ -40,7 +41,7 @@ extension AXUIElement {
                 case (.some, .some), (nil, _), (_, nil): nil
                 }
             let twin: WindowRecord? = remote.flatMap { (remote: (answering: pid_t, process: pid_t)) -> WindowRecord? in
-                rows.first { row in row.id == number && row.title != nil }.flatMap { (drawing: WindowRecord) -> WindowRecord? in
+                rows[id: number].flatMap { row in row.title == nil ? nil : row }.flatMap { (drawing: WindowRecord) -> WindowRecord? in
                     let twins: [CGWindowID: WindowRecord] = rows.filter { row in row.bounds == drawing.bounds && row.title == drawing.title }.keyed(by: \.id)
                     return twins.count == 2 && twins[number]?.ownerPID == remote.answering ? twins.values.first { row in row.id != number } : nil
                 }.flatMap { (twin: WindowRecord) -> WindowRecord? in

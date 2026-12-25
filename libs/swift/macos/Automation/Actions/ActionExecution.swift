@@ -5,6 +5,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import WindowServer
@@ -102,9 +103,7 @@ extension ActionStep {
                 try await targeting(ref, on: session, environment: environment)
             }
         let foreign =
-            prepared.planned.window.flatMap { number in windowRecords.first { row in row.id == number }?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }.map { owner in
-                owner != process
-            } ?? false
+            prepared.planned.window.flatMap { number in windowRecords[id: number]?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }.map { owner in owner != process } ?? false
         let targetContainer = await session.container(of: prepared.aimed) ?? initialContainer
         let target = ApplicationSession.ActionTarget(window: (foreign ? prepared.landing?.host : nil) ?? prepared.planned.window, control: prepared.aimed, container: targetContainer, placed: placed)
         return try await Delivery(

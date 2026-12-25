@@ -5,6 +5,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -102,7 +103,7 @@ extension ActionStep.PressSurface {
 extension ActionStep {
     func pointing(
         _ contact: Input.Contact, along path: [PointerTarget], hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<ActionStep.Edge>, windows: [CGWindowID],
-        after scrolled: (window: CGWindowID?, position: [Double]), on session: ApplicationSession, windowRecords: [WindowRecord], environment: InputEnvironment<some Clock<Duration>>
+        after scrolled: (window: CGWindowID?, position: [Double]), on session: ApplicationSession, windowRecords: IdentifiedArrayOf<WindowRecord>, environment: InputEnvironment<some Clock<Duration>>
     ) async throws(AutomationError) -> ReadyStep {
         let policy = environment.policy
         let process = session.instance.process.pid
@@ -141,13 +142,13 @@ extension ActionStep {
                     }
                 }
             let heldHost: CGWindowID? = held?.drawingWindow(using: windowRecords) ?? heldRaw
-            let heldRecord: WindowRecord? = heldRaw.flatMap { number in windowRecords.first { row in row.id == number } }
+            let heldRecord: WindowRecord? = heldRaw.flatMap { number in windowRecords[id: number] }
             let heldInput: CGWindowID? = try held.flatMap { element throws(AutomationError) in try element.inputWindow(using: windowRecords, fallback: heldHost) }
             let heldHostedIn = { (candidate: CGWindowID) -> Bool in
                 let recordMatch: Bool =
                     heldRecord.map { record in
                         let responsible = record.ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: record.ownerPID) }) == .success(process)
-                        let hostRecord = windowRecords.first { row in row.id == candidate }
+                        let hostRecord = windowRecords[id: candidate]
                         return responsible
                             && (record.parentID == candidate
                                 || hostRecord.map { host in host.bounds == record.bounds || host.bounds.contains(CGPoint(x: record.bounds.midX, y: record.bounds.midY)) } == true)

@@ -110,19 +110,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     }
 
     private var bindSpace: @MainActor @Sendable (NSWindow) -> Void {
-        { [weak self] window in
-            switch self?.bindingFailure(for: window) {
-            case let error?: self?.logger.error("\(String(describing: error), privacy: .public)")
-            case nil: ()
-            }
-        }
-    }
-
-    private func bindingFailure(for window: NSWindow) -> WindowServerError? {
-        switch (lockScreen?.spaceID, window.windowNumber) {
-        case (.some, 1...) where lockScreen?.bind(window) == false: .init(.refused)
-        default: nil
-        }
+        { [weak self] window in do throws(WindowServerError) { try self?.lockScreen?.bind(window) } catch { self?.logger.error("\(String(describing: error), privacy: .public)") } }
     }
 
     private static var editorProfile: PanelProfile {
@@ -139,13 +127,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case let level? where settings.lockScreenLevel != level || lockScreen == nil:
             let replacement = try LockScreenSpace(level: level)
             let windows = managedPanels.allObjects.filter(\.isVisible)
-            let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
-            let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(.refused)
-            switch rejected {
-            case let error?:
-                let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(.refused) : nil
-                throw rollback.map { failure in WindowServerError(.attempts([error, failure])) } ?? error
-            case nil: ()
+            let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }
+            do throws(WindowServerError) { try replacement.bind(ids) } catch {
+                do throws(WindowServerError) { try lockScreen?.bind(ids) } catch let rollback { throw WindowServerError(.attempts([error, rollback])) }
+                throw error
             }
             lockScreen = consume replacement
         case _?: ()

@@ -7,6 +7,7 @@ public import CoreMedia
 internal import Desktop
 internal import Encoding
 internal import Foundation
+internal import IdentifiedCollections
 internal import MacOSSPI
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -279,7 +280,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
 
 @MemberwiseInit(.public) public struct CaptureService: Sendable {
     public struct Catalog: Sendable {
-        let windows: [WindowRecord]
+        let windows: IdentifiedArrayOf<WindowRecord>
         let screen: Result<SCShareableContent, WindowServerError>?
     }
 

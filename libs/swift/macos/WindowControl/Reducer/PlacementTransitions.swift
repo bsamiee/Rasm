@@ -188,8 +188,9 @@ extension DesktopState {
         }
     }
 
-    mutating func settle(_ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingWith arrivals: [CGWindowID: WindowRecord]? = nil) -> WindowServerError?
-    {
+    mutating func settle(
+        _ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingWith arrivals: IdentifiedArrayOf<WindowRecord>? = nil
+    ) -> WindowServerError? {
         let id = WindowSnapshot.ID(rawValue: request.windowID)
         let placementSource = pendingWorkspacePlacement?.write(matching: request)?.source
         switch windows[id] {
@@ -227,7 +228,7 @@ extension DesktopState {
                 saveFrameHistory(achieved ?? before.frame, after: drag.origins[id], for: before, on: drag.sourceDisplay)
             default: ()
             }
-            let refusal = arrivals.flatMap { records in confirmTransfer(of: current, observed: records[request.windowID]) }
+            let refusal = arrivals.flatMap { records in confirmTransfer(of: current, observed: records[id: request.windowID]) }
             let accepted = outcome?.applied != nil && refusal == nil
             settleWorkspacePlacement(request, accepted: accepted && achieved != nil)
             switch preceding {

@@ -7,6 +7,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Keyboard
 internal import Processes
 internal import Search
@@ -681,13 +682,13 @@ extension AccessibilityElement {
 }
 
 extension AXUIElement {
-    func inputWindow(using records: [WindowRecord], fallback: CGWindowID?) throws(AutomationError) -> CGWindowID? {
+    func inputWindow(using records: IdentifiedArrayOf<WindowRecord>, fallback: CGWindowID?) throws(AutomationError) -> CGWindowID? {
         let raw: CGWindowID? =
             switch drawingWindowID {
             case let id?: id
             case nil: try elements(.window).first?.drawingWindowID
             }
-        let direct: CGWindowID? = raw.flatMap { id in records.first { row in row.id == id }.flatMap { row in row.ownerPID == actualProcess || row.ownerPID == process ? id : nil } }
+        let direct: CGWindowID? = raw.flatMap { id in records[id: id].flatMap { row in row.ownerPID == actualProcess || row.ownerPID == process ? id : nil } }
         return direct ?? drawingWindow(using: records) ?? fallback
     }
 

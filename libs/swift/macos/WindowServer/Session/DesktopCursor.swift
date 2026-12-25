@@ -4,6 +4,7 @@ public import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
 internal import Encoding
+public import IdentifiedCollections
 internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -120,7 +121,7 @@ private actor SystemCursors {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    public func desktopCursor(among windows: [WindowRecord]? = nil) async -> DesktopCursor? {
+    public func desktopCursor(among windows: IdentifiedArrayOf<WindowRecord>? = nil) async -> DesktopCursor? {
         await SystemCursors.shared.current(connection: self, draggingFrame: DesktopCursor.draggedFrame(in: windows ?? self.windows()))
     }
 }

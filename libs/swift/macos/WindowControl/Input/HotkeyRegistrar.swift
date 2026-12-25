@@ -45,13 +45,13 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     static let carbon = Self(
         reservedShortcuts: { () throws(KeyboardError) in try KeyboardLayout.reservedShortcuts }, runLoopMode: { RunLoop.current.currentMode ?? .default },
         isSymbolicHotKeyEnabled: { id throws(WindowControlError) in
-            switch SymbolicHotKeys.isEnabled(id) {
+            switch ServerConnection.isSymbolicHotKeyEnabled(id) {
             case let enabled?: enabled
             case nil: throw .init(.graphics(GraphicsStatus(.notImplemented)))
             }
         },
         setSymbolicHotKey: { id, enabled throws(WindowControlError) in
-            try WindowControlError.catching(as: WindowControlError.Reason.windowServer) { () throws(WindowServerError) in try SymbolicHotKeys.setEnabled(id, enabled: enabled) }
+            try WindowControlError.catching(as: WindowControlError.Reason.windowServer) { () throws(WindowServerError) in try ServerConnection.setSymbolicHotKey(id, enabled: enabled) }
         }, keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.destinations(for: sources) },
         replaceKeyMappings: { changes throws(KeyboardError) in try UserKeyMappings.replace(changes) },
         register: { shortcut, handler throws(KeyboardError) in try GlobalHotKey(shortcut: shortcut, handler: handler) })

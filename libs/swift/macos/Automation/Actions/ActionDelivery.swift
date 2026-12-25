@@ -4,6 +4,7 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
+internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -20,7 +21,7 @@ extension ActionStep {
         let target: ApplicationSession.ActionTarget
         let pictured: Int?
         let foreign: Bool
-        let windowRecords: [WindowRecord]
+        let windowRecords: IdentifiedArrayOf<WindowRecord>
         let environment: InputEnvironment<Timing>
 
         func outcome(of prepared: ReadyStep, amid changes: AsyncStream<ApplicationSession.Message>) async throws(AutomationError) -> StepOutcome {
@@ -50,7 +51,7 @@ extension ActionStep {
 
         private func isUnrelated(window number: CGWindowID?) -> Bool {
             let process = session.instance.process.pid
-            let owner = number.flatMap { number in windowRecords.first { row in row.id == number }?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }
+            let owner = number.flatMap { number in windowRecords[id: number]?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }
             return owner.map { owner in owner != process && Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: owner) }) != .success(process) } ?? foreign
         }
 
@@ -113,8 +114,8 @@ extension ActionStep {
                 && (step.from == .focused
                     || (step.from ?? .accessibility) == .accessibility && front != process
                         && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) || input.contact.is(\.button) })
-                && ((windowRecords.first { row in row.id == entry.number } ?? session.connection.window(id: entry.number, reading: []))?.isTransientSurface != true)
-                && ((windowRecords.first { row in row.id == target } ?? session.connection.window(id: target, reading: []))?.isTransientSurface != true)
+                && ((windowRecords[id: entry.number] ?? session.connection.window(id: entry.number, reading: []))?.isTransientSurface != true)
+                && ((windowRecords[id: target] ?? session.connection.window(id: target, reading: []))?.isTransientSurface != true)
             let route: InputRoute =
                 switch (lifted, entry) {
                 case (let lifted?, _): lifted.route

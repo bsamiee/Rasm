@@ -7,6 +7,7 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import Tagged
@@ -261,7 +262,7 @@ extension ApplicationSession {
             listedWindows: app.values[.windows]?.list.map { _ in Set(windows) }, full: effectiveFull, headers: effectiveHeaders, prioritized: !walked.prioritized.isEmpty, runs: runs, page: page)
         let (described, hosts, _) = read.coverage(within: policy.windowFrameMatchTolerance)
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
-        let records: [WindowRecord] = remote.isEmpty ? [] : connection.windows()
+        let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
         let servedElements: [(handle: AXElementHandle, host: AccessibilityElement.ID?)] =
             (try await remote.isEmpty
             ? []

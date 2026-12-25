@@ -10,6 +10,7 @@ public import Encoding
 public import Foundation
 internal import Host
 internal import Hosting
+internal import IdentifiedCollections
 public import Processes
 internal import Subprocess
 public import System
@@ -244,7 +245,7 @@ extension InstanceState.Window {
             })
     }
 
-    private static func projected(_ records: [WindowRecord], in connection: ServerConnection) -> [Self] {
+    private static func projected(_ records: IdentifiedArrayOf<WindowRecord>, in connection: ServerConnection) -> [Self] {
         let placements: [(UInt64, (record: SpaceRecord, display: UUID?))] = connection.managedDisplays().flatMap { display in
             display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) }
         }

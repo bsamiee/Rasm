@@ -5,12 +5,14 @@ internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 public import Foundation
+public import IdentifiedCollections
+internal import MemberwiseInit
 public import Processes
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowIdentity: Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowIdentity: Equatable, Sendable {
     public let ownerPID: pid_t
     public let process: ProcessInstance?
     public let title: String?
@@ -18,10 +20,6 @@ public struct WindowIdentity: Equatable, Sendable {
     public let subrole: NSAccessibility.Subrole?
     public let tabGroupID: String?
     public let documentURL: URL?
-
-    package init(ownerPID: pid_t, process: ProcessInstance?, title: String?, role: NSAccessibility.Role?, subrole: NSAccessibility.Subrole?, tabGroupID: String?, documentURL: URL?) {
-        (self.ownerPID, self.process, self.title, self.role, self.subrole, self.tabGroupID, self.documentURL) = (ownerPID, process, title, role, subrole, tabGroupID, documentURL)
-    }
 }
 
 @CasePathable @dynamicMemberLookup private enum TabMembership: Sendable {
@@ -39,8 +37,9 @@ private struct WindowRead: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    public func identities(of windows: [WindowRecord], retaining previous: [CGWindowID: WindowIdentity] = [:]) async -> (identities: [CGWindowID: WindowIdentity], failures: [pid_t: WindowServerError])
-    {
+    public func identities(
+        of windows: IdentifiedArrayOf<WindowRecord>, retaining previous: [CGWindowID: WindowIdentity] = [:]
+    ) async -> (identities: [CGWindowID: WindowIdentity], failures: [pid_t: WindowServerError]) {
         let owners: [CGWindowID: pid_t] = Dictionary(windows.map { window in (window.id, window.ownerPID) }) { _, last in last }
         let retained: [CGWindowID: WindowIdentity] = previous.filter { id, known in owners[id].map { owner in owner == known.ownerPID } ?? true }
         let batches: [(pid_t, [CGWindowID: WindowIdentity], WindowServerError?)] = await Dictionary(grouping: windows, by: \.ownerPID).concurrentMap { [self] entry in

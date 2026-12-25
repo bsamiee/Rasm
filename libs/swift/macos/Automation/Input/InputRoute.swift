@@ -8,6 +8,7 @@ public import CoreGraphics
 internal import Dispatch
 internal import Encoding
 internal import Foundation
+internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -129,8 +130,8 @@ extension InputRoute {
 
     // --- [ACTIVATION]
 
-    static func activation(for number: CGWindowID, host: pid_t, connection: ServerConnection, windowRecords: [WindowRecord] = []) throws(AutomationError) -> WindowActivation? {
-        let described = windowRecords.first { row in row.id == number } ?? connection.window(id: number, reading: [])
+    static func activation(for number: CGWindowID, host: pid_t, connection: ServerConnection, windowRecords: IdentifiedArrayOf<WindowRecord> = []) throws(AutomationError) -> WindowActivation? {
+        let described = windowRecords[id: number] ?? connection.window(id: number, reading: [])
         return switch described {
         case nil: nil
         case let described? where described.isTransientSurface: nil
@@ -139,7 +140,7 @@ extension InputRoute {
     }
 
     private static func activation(
-        for described: WindowRecord, receiving: ProcessInstance?, host: pid_t, connection: ServerConnection, windowRecords: [WindowRecord]
+        for described: WindowRecord, receiving: ProcessInstance?, host: pid_t, connection: ServerConnection, windowRecords: IdentifiedArrayOf<WindowRecord>
     ) throws(AutomationError) -> WindowActivation {
         let receiver = described.ownerPID
         switch ProcessSerial.of(receiver) {
@@ -159,7 +160,7 @@ extension InputRoute {
             let hostProcess = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: host) }
             let rows = windowRecords.isEmpty ? connection.windows(reading: []) : windowRecords
             let hostWindow: CGWindowID =
-                described.parentID.flatMap { parent in rows.first { row in row.id == parent && row.ownerPID == host }?.id } ?? rows.first { row in
+                described.parentID.flatMap { parent in rows[id: parent].flatMap { row in row.ownerPID == host ? row.id : nil } } ?? rows.first { row in
                     row.ownerPID == host && row.isVisible && row.bounds == described.bounds
                 }?.id ?? rows.first { row in row.ownerPID == host && row.isVisible && row.bounds.contains(CGPoint(x: described.bounds.midX, y: described.bounds.midY)) }?.id ?? described.id
             return WindowActivation(process: hostProcess, serial: hostSerial, window: hostWindow, receiver: receiver)

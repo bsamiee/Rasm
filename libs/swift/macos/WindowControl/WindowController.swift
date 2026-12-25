@@ -364,7 +364,7 @@ public actor WindowController: Service {
     private func removeExcludedWindows(from session: WindowServerSession, matching filter: WindowFilterPolicy) async -> [WindowControlError] {
         let tracked = state.windows.keys.sorted()
         let queried = tracked.isEmpty ? [] : session.connection.observedWindows(tracked.map(\.rawValue), reading: .all)
-        let records: [WindowRecord]
+        let records: IdentifiedArrayOf<WindowRecord>
         switch queried {
         case let confirmed?: records = confirmed
         case nil:
@@ -431,7 +431,7 @@ public actor WindowController: Service {
                     case .float, .strip: nil
                     }
                 }
-                let windows = connection.windows(matching: current.settings.input.windows, reading: [.onscreen, .spaces]).filter(current.acceptsDragTarget)
+                let windows = connection.windows(matching: current.settings.input.windows, reading: [.onscreen, .spaces]).filter(current.acceptsDragTarget).elements
                 return DragEnvironmentSnapshot(
                     displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, dropZonesByDisplay: Dictionary(uniqueKeysWithValues: drops),
                     missionControlActive: connection.isMissionControlActive)
@@ -1034,8 +1034,7 @@ public actor WindowController: Service {
                 let target = next.windows[id].flatMap(next.workspaceSurface(for:))
                 return source != nil && source != target && next.stash[id: id] == nil ? request.windowID : nil
             })
-        let records: [WindowRecord] = transfers.isEmpty ? [] : session?.connection.windows(Array(transfers), reading: [.spaces]) ?? []
-        let arrivals = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let arrivals = transfers.isEmpty ? [] : session?.connection.windows(Array(transfers), reading: [.spaces]) ?? []
         let failures: [WindowServerError] =
             requests.compactMap { request in
                 let result = receipt.writes[request.windowID]
