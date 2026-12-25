@@ -289,10 +289,11 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         }
         let shake = presentation.feedback.failure ?? .init(amplitude: 0, cycles: 0)
         run.attach(owner, action: start)
-        let press: @MainActor () -> Void = isStoppable ? { run.cancel() } : { _ = start() }
-        return Button(role: role, action: press) { ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label) }.accessibilityAddTraits(
-            run.isRunning ? .updatesFrequently : []
-        ).accessibilityLabel { existing in
+        return Button(role: role) {
+            _ = isStoppable ? run.cancel() : start()
+        } label: {
+            ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
+        }.accessibilityAddTraits(run.isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
             isStoppable ? Text(.stop) : nil
             switch presentation.indicator?.placement {
             case .inPlaceOfLabel? where isIndicated: label

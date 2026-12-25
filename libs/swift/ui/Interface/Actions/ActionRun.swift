@@ -75,7 +75,7 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
         }
     }
 
-    public func cancel() { task?.cancel() }
+    @discardableResult public func cancel() -> Bool { task?.cancel() != nil }
 
     private func isCurrent(_ started: ProgressManager) -> Bool { isRunning && progress === started }
 
