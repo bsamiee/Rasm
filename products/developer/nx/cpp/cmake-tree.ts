@@ -399,9 +399,24 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         const environment = mergedEnv(kind, name);
         return (text: string, origin?: PresetEntry) => expandMacros(text, { ...baseMacros(origin?.fileDir ?? sourceDir), presetName: name, configurePresetName, generator, hostSystemName: system }, environment);
     };
+    const visible = (kind: Step, name: string, system?: string): boolean => {
+        const origin = stated(kind, name, 'condition');
+        const condition = origin?.preset.condition;
+        const expand = expandFor(kind, name, system);
+        const configure = valueOf(kind, name, 'configurePreset');
+        return (
+            lineage(kind, name)[0]?.preset.hidden !== true &&
+            (condition === null || condition === undefined || (!collectStrings(condition).some((text) => text.includes('$vendor{')) && evaluateCondition(condition, (text) => expand(text, origin)))) &&
+            (kind === 'configure' || (configure !== undefined && visible('configure', configure, system)))
+        );
+    };
     const effective = new Map(
         kinds.configure.entries().map(([name, entries]) => {
-            const expand = expandFor('configure', name);
+            const expand = expandFor(
+                'configure',
+                name,
+                [hostSystemName, ...Record.values(HOSTS)].find((system) => visible('configure', name, system)),
+            );
             const field = (key: 'binaryDir' | 'toolchainFile' | 'installDir') => expand(valueOf('configure', name, key) ?? '', stated('configure', name, key));
             const binary = resolve(sourceDir, field('binaryDir'));
             const raw = Record.fromEntries(entries.toReversed().flatMap((entry) => Record.collect(entry.preset.cacheVariables ?? {}, (key, value) => [key, { entry, value }] as const)));
@@ -468,36 +483,27 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             ports: [...held.values()].map((port) => ({ ...port, root: relative(port.root), manifest: relative(port.manifest) })).filter(({ root }) => NxWorkspace.isWorkspacePath(root)),
         };
     });
-    const visible = (kind: Step, name: string, system?: string): boolean => {
-        const origin = stated(kind, name, 'condition');
-        const condition = origin?.preset.condition;
-        const expand = expandFor(kind, name, system);
-        const configure = valueOf(kind, name, 'configurePreset');
-        return (
-            lineage(kind, name)[0]?.preset.hidden !== true &&
-            (condition === null || condition === undefined || (!collectStrings(condition).some((text) => text.includes('$vendor{')) && evaluateCondition(condition, (text) => expand(text, origin)))) &&
-            (kind === 'configure' || (configure !== undefined && visible('configure', configure, system)))
-        );
-    };
-    const configures = [...kinds.configure.keys()].filter((name) => visible('configure', name));
-    const defaultsFor = (kind: Exclude<Step, 'configure'>) => {
-        const names = [...kinds[kind].keys()].filter((name) => visible(kind, name));
-        return new Map(names.toReversed().map((name) => [valueOf(kind, name, 'configurePreset'), name] as const));
-    };
-    const defaultsByPreset = { build: defaultsFor('build'), test: defaultsFor('test'), package: defaultsFor('package') };
-    const plainPlan = (configure: string) => ({ name: configure, configure, build: defaultsByPreset.build.get(configure), test: defaultsByPreset.test.get(configure), package: defaultsByPreset.package.get(configure) });
-    const workflows = Record.values(read)
-        .flatMap(({ workflowPresets = [] }) => workflowPresets)
-        .filter(({ steps }) => steps[0].type === 'configure' && steps.every(({ type: kind, name }) => kinds[kind].has(name) && visible(kind, name)))
-        .map(({ name, steps }) => {
-            const plain = plainPlan(steps[0].name);
-            const pick = (kind: Exclude<Step, 'configure'>) => steps.find((each) => each.type === kind)?.name ?? plain[kind];
-            return { ...plain, name: kinds.configure.has(name) && name !== plain.configure ? `workflow-${name}` : name, build: pick('build'), test: pick('test'), package: pick('package') };
-        });
     return {
         inputs: [...presetFiles.filter(NxWorkspace.isContained).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })), ...IDENTITY.map((env) => ({ env })), { runtime: 'cmake --version' }],
         installed: presetFiles.map((at) => join(workspaceRoot, at)),
-        planned: [...configures.map((configure) => workflows.find(({ name }) => name === configure) ?? plainPlan(configure)), ...workflows.filter(({ name, configure }) => name !== configure)],
+        plans: (system: keyof typeof HOSTS) => {
+            const configures = [...kinds.configure.keys()].filter((name) => visible('configure', name, HOSTS[system]));
+            const defaultsFor = (kind: Exclude<Step, 'configure'>) => {
+                const names = [...kinds[kind].keys()].filter((name) => visible(kind, name, HOSTS[system]));
+                return new Map(names.toReversed().map((name) => [valueOf(kind, name, 'configurePreset'), name] as const));
+            };
+            const defaultsByPreset = { build: defaultsFor('build'), test: defaultsFor('test'), package: defaultsFor('package') };
+            const plainPlan = (configure: string) => ({ name: configure, configure, build: defaultsByPreset.build.get(configure), test: defaultsByPreset.test.get(configure), package: defaultsByPreset.package.get(configure) });
+            const workflows = Record.values(read)
+                .flatMap(({ workflowPresets = [] }) => workflowPresets)
+                .filter(({ steps }) => steps[0].type === 'configure' && steps.every(({ type: kind, name }) => kinds[kind].has(name) && visible(kind, name, HOSTS[system])))
+                .map(({ name, steps }) => {
+                    const plain = plainPlan(steps[0].name);
+                    const pick = (kind: Exclude<Step, 'configure'>) => steps.find((each) => each.type === kind)?.name ?? plain[kind];
+                    return { ...plain, name: kinds.configure.has(name) && name !== plain.configure ? `workflow-${name}` : name, build: pick('build'), test: pick('test'), package: pick('package') };
+                });
+            return [...configures.map((configure) => workflows.find(({ name }) => name === configure) ?? plainPlan(configure)), ...workflows.filter(({ name, configure }) => name !== configure)];
+        },
         platforms: Struct.keys(HOSTS).filter((platform) => kinds.configure.keys().some((name) => visible('configure', name, HOSTS[platform]))),
         binaryDir,
         generator: (name: string) => effective.get(name)?.generator,

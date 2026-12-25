@@ -2,8 +2,12 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Configurations" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and ('$(RhinoHost)' == 'true' or '$(EmbedMetalLibrary)' == 'true') and !$(Configurations.Contains('xcode-asan'))">
+    <PropertyGroup Label="Configurations" Condition="('$(RhinoHost)' == 'true' or '$(EmbedMetalLibrary)' == 'true') and !$(Configurations.Contains('xcode-asan'))">
         <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes the configuration by name to the CMake preset of the native library, so one name instruments the library and each project loading it -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Configuration Platforms" Condition="'$(Configuration)' == 'xcode-asan'">
+        <NxPlatforms>macOS</NxPlatforms>
     </PropertyGroup>
 
     <PropertyGroup Label="Packaging">

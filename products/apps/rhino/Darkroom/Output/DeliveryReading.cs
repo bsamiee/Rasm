@@ -228,10 +228,11 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
             from permit in Scopes.Acquired(IO.liftVAsync(env => gate.Writer.WriteAsync(unit, env.Token).ToUnit()),
                 _ => IO.lift(() => ignore(gate.Reader.TryRead(out _))))
             from journal in DeliveryReceipt.Located(plan.Key)
-            from files in FilePublication.Serialized(plan.Folder, s_delivery,
+            let address = new FolderAddress(plan.Folder, Owner: FolderOwner.Caller)
+            from files in FilePublication.Serialized(address, s_delivery,
                 from previous in FilePublication.Read(journal, DeliveryReceipt.Codec)
                 from placed in plan.Placed(previous)
-                from published in new FolderAddress(plan.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now),
+                from published in address.Use(IO.lift(static () => DarkroomPlugIn.Now),
                     store => Sending(doc, store, journal, placed, previous, onWritten))
                 select published)
             select files).Bracket();

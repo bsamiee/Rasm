@@ -144,7 +144,7 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
 const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const { nodes, dependencies } = readCachedProjectGraph();
     const placed = Array.groupBy(
-        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, project: target.project, ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata) })),
+        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, project: target.project, ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration) })),
         Struct.get('on'),
     );
     yield* Effect.forEach(placed.none ?? [], ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });

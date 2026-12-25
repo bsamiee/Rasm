@@ -13,22 +13,16 @@ namespace Rasm.RhinoCommon.Documents.Units;
 public static class UnitText {
     private static readonly SearchValues<char> s_scaleSeparators = SearchValues.Create([':', '=']);
 
-    private static Fin<T> WithSettings<T>(Option<StringParserSettings> settings, Func<StringParserSettings, Fin<T>> parse)
-        => settings.Match(
-            Some: parse,
-            None: () => {
-                using StringParserSettings defaults = StringParserSettings.DefaultParseSettings;
-                return parse(defaults);
-            });
+    private static StringParserSettings Settings(Option<StringParserSettings> settings) => settings.IfNone(static () => StringParserSettings.DefaultParseSettings);
 
     // --- [LENGTHS]
 
     public static IO<UnitsNet.Length> ParseLength(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
-        => IO.lift(() => WithSettings(settings, parsing => Parsed(text, unit, parsing))
+        => IO.lift(() => Parsed(text, unit, Settings(settings))
             .Bind(value => Quantities.TryExact(value).Map(exact => Quantities.From(exact, unit))));
 
     public static IO<double> ParseNumber(string text, Option<StringParserSettings> settings = default)
-        => IO.lift(() => WithSettings(settings, parsing => Parsed(text, LengthUnit.None, parsing)));
+        => IO.lift(() => Parsed(text, LengthUnit.None, Settings(settings)));
 
     private static Fin<double> Parsed(string text, LengthUnit unit, StringParserSettings settings) {
         Rhino.UnitSystem written = Rhino.UnitSystem.None;
@@ -52,9 +46,7 @@ public static class UnitText {
     // --- [SCALES]
 
     public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default) {
-        return IO.lift(() => SplitScale(text).ToFin(Fault.Of(RhinoReason.Unreadable, text)).Bind(Parse));
-
-        Fin<DrawingScale> Parse((string Left, string Right) parts) => WithSettings(settings, parsing => Ratio(parts, parsing));
+        return IO.lift(() => SplitScale(text).ToFin(Fault.Of(RhinoReason.Unreadable, text)).Bind(parts => Ratio(parts, Settings(settings))));
 
         Fin<DrawingScale> Ratio((string Left, string Right) parts, StringParserSettings parsing)
             => from paper in Parsed(parts.Left, unit, parsing)
@@ -78,7 +70,8 @@ public static class UnitText {
     // --- [ANGLES]
 
     public static IO<Angle> ParseAngle(string text, Option<StringParserSettings> settings = default)
-        => IO.lift(() => WithSettings(settings, parsing => {
+        => IO.lift(() => {
+            StringParserSettings parsing = Settings(settings);
             StringParserSettings? results = null;
             try {
                 AngleUnitSystem written = AngleUnitSystem.None;
@@ -97,5 +90,5 @@ public static class UnitText {
             } finally {
                 results?.Dispose();
             }
-        }));
+        });
 }

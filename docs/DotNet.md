@@ -179,10 +179,11 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [11]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)            |
 |  [12]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                    |
 |  [13]   | `NxTestPackage`                                       | Project whose `pack` target feeds `test` or `test-host`                     |
-|  [14]   | `NxCheckTarget`                                       | MSBuild target `check` runs (`AnalyzeMetal`)                                |
+|  [14]   | `NxCheckTarget` (`Platforms`)                         | MSBuild target `check` runs (`AnalyzeMetal`), on the systems it names       |
 |  [15]   | `TestHost`, `BenchHost`                               | `TestHost` selects `test-host`. `BenchHost` sets the benchmark host         |
 |  [16]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration             |
 |  [17]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them    |
+|  [18]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
@@ -273,7 +274,7 @@ Facts the files cannot show:
 |  [03]   | `fix`                | C# and Visual Basic projects               | `dotnet format` applies formatting, style, and analyzer fixes |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                         |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                            |
-|  [06]   | `bench`              | Optimized host `Exe` with BenchmarkDotNet  | BenchmarkDotNet compared with the merge base                  |
+|  [06]   | `bench`              | Optimized `Exe` with BenchmarkDotNet       | BenchmarkDotNet compared with the merge base                  |
 |  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | MSBuild `Pack` to a `.nupkg`, or a Yak archive                |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
@@ -297,6 +298,7 @@ Graph evaluation:
 Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
+- `NxPlatforms` names the systems that run a configuration, and every other system keeps its name on each row and ends its tasks
 - Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
 - Nx looks up a dependent whose references on disk give a cached key first, so an edit inside a method body builds its own project alone
@@ -325,9 +327,13 @@ Inference rules:
 - Each finding on standard error ends with its project, which fails that project alone. A run with any other line fails every project of its batch
 - `check -c <configuration>` formats projects declaring that configuration in it, and other projects of its load in their own default
 - `NxCheckTarget` targets run in `check--msbuild`, which hashes the sources below the project
+- `Platforms` on an `NxCheckTarget` limits `check--msbuild` to the systems every such target names, and other systems keep it as a row they end
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
-- Projects foreign to this OS keep `build`, keep their suites as rows the executor ends, and lose `bench`
+- Projects foreign to this OS keep `build`, and keep their suites and `bench` as rows the executor ends
+- `bench` states the systems of its frameworks, and frameworks other systems run keep their configurations beside the running system's
+- Projects stating `TestHost` or `BenchHost` keep that row where their SDK cannot target the host's framework
+- `MacOSHost.props` builds such a project as a library off macOS, so its row there holds the SDK's own framework
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
 - `nx clean rasm -c cache` removes the compiler cache `ROSLYN_CACHE_PATH` names inside its checkout
 - `upgrade` removes that cache, as a moved compiler or analyzer changes every key, restores updated versions and rewrites their lock files
@@ -365,7 +371,7 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
 - Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
-- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
+- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp` and copies the body's native package assets for the test's runtime identifier beside it
 
 Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
@@ -375,7 +381,8 @@ Rhino host harness:
 - Installed-app drivers use ordinary solution entries, direct SDK references and `NxTestPackage` for the plug-ins under test
 - Rhino.Inside boots the target framework form matching this OS, and on macOS in-process projects run on Rhino's bundled `dotnet`
 - In-process runs refuse output holding a copy of a Rhino assembly
-- Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc` on macOS, and `xcode-asan` from root targets
+- Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc`, and `xcode-asan` from root targets
+- `guard-malloc` and `xcode-asan` state macOS in `NxPlatforms`
 - Suites default to `Interface` and benchmarks to `Headless`, and `Optimize` holds for `Interface` and `Headless` alone
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`

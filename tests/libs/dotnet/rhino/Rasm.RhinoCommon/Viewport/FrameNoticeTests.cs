@@ -20,8 +20,8 @@ public sealed class FrameNoticeTests(Fixtures fixtures) {
     public async Task AnInvalidFrameRateRefusesTheDrawingBeforeTheBodyCanRun(double rate) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         ViewportDrawing drawing = new() { FrameRate = Some(rate) };
-        await Expect.FailReasonAsync(drawing.During(doc, new ViewportTarget.Active(), IO.fail<Unit>(Errors.Cancelled)).OnMainThread,
-            RhinoReason.OutOfRange);
+        await Expect.FailReasonAsync(RhinoHost.Bound(drawing.During(doc, new ViewportTarget.Active(), IO.fail<Unit>(Errors.Cancelled))),
+            double.IsFinite(rate) ? RhinoReason.OutOfRange : RhinoReason.Invalid);
     }
 
     [Fact(Timeout = 30_000)]

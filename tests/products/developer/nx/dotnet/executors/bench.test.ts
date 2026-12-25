@@ -19,8 +19,8 @@ const RHINO = {
     benchHost: 'rhino',
     evaluated: { configuration: 'Headless' },
     benchmarks: [
-        { configuration: 'Headless', framework: 'net10.0', platform: '', arguments: [], suite: '' },
-        { configuration: 'Interface', framework: 'net10.0', platform: '', arguments: ['--anyCategories', 'Interface'], suite: 'Interface' },
+        { configuration: 'Headless', framework: 'net10.0', platform: '', host: true, arguments: [], suite: '' },
+        { configuration: 'Interface', framework: 'net10.0', platform: '', host: true, arguments: ['--anyCategories', 'Interface'], suite: 'Interface' },
     ],
 };
 

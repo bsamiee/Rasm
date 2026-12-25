@@ -53,7 +53,7 @@ it.for([
 
 describe('build prerequisites', () => {
     it('restores again only once a file the restore reads changed or its assets file is gone, and runs dotnet test without rebuilding after Nx has scheduled the build', async ({ workspace, report, scratch }) => {
-        const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], documents: [], packed: '' }] } })).graph(plugin);
+        const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], documents: [], packed: '', platforms: [] }] } })).graph(plugin);
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
         const assets = join(workspace.root, 'tests/application/obj/project.assets.json');

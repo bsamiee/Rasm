@@ -193,14 +193,14 @@ describe('test host, benchmark, and affected discovery', () => {
         await expect(workspace.hashed({ graph: edited, project: 'Cases', target: 'test' })).resolves.not.toBe(hash);
     });
 
-    it('keeps pack and nx-release-publish of foreign native runtimes and foreign suites uncached and without inputs, and preserves testResults cleanup on foreign suites', async ({ workspace, report }) => {
+    it('keeps pack and nx-release-publish of foreign native runtimes, foreign suites and foreign benchmarks uncached and without inputs, and preserves testResults cleanup on foreign suites', async ({ workspace, report }) => {
         const foreign = platform === 'darwin' ? { platform: 'Windows', runtime: 'win-x64' } : { platform: 'macOS', runtime: 'osx-arm64' };
         const graph = await workspace
             .write(
                 report({
                     'libs/Native/Native.csproj': { packable: true, version: '0.1.0', nativeRuntimes: [foreign.runtime] },
                     'tests/Foreign/Foreign.csproj': { test: true, platforms: [foreign.platform], testResults: '.artifacts/dotnet/test/Foreign' },
-                    'bench/ForeignBench/ForeignBench.csproj': { benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: foreign.platform, arguments: [], suite: '' }] },
+                    'bench/ForeignBench/ForeignBench.csproj': { benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: foreign.platform, host: true, arguments: [], suite: '' }] },
                 }),
             )
             .graph(plugin);
@@ -211,8 +211,8 @@ describe('test host, benchmark, and affected discovery', () => {
             Option.getOrElse(() => []),
         );
 
-        const kept = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test']].map((target) => target?.cache === false && target.inputs?.length === 0);
+        const kept = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test'], graph.nodes['ForeignBench']?.data.targets?.['bench']].map((target) => target?.cache === false && target.inputs?.length === 0);
 
-        expect({ kept, foreignBench: 'bench' in (graph.nodes['ForeignBench']?.data.targets ?? {}), cleanPatterns }).toStrictEqual({ kept: [true, true, true], foreignBench: false, cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
+        expect({ kept, cleanPatterns }).toStrictEqual({ kept: [true, true, true, true], cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
     });
 });

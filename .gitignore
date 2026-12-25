@@ -29,6 +29,7 @@ __pycache__/
 .build/
 .build.lock
 .cloudflare/
+/boatparty.toml
 TestResults/
 dist/
 infra/sdks/

@@ -84,13 +84,13 @@ public sealed class SectionStyles : Table<SectionStyle> {
 
     protected override Func<SectionStyle, bool> InUse(RhinoDoc doc) => static row => row.InUse;
 
-    protected override bool Delete(RhinoDoc doc, SectionStyle row) => doc.SectionStyles.Delete(row.Index, quiet: true);
+    protected override bool Delete(RhinoDoc doc, SectionStyle row) {
+        using SectionStyle released = new(row) { HatchIndex = RhinoMath.UnsetIntIndex };
+        return (row.HatchIndex == released.HatchIndex || doc.SectionStyles.Modify(released, row.Index, quiet: true)) && doc.SectionStyles.Delete(row.Index, quiet: true);
+    }
 
     protected override Option<Func<RhinoDoc, int>> Unused
-        => Some<Func<RhinoDoc, int>>(static doc => {
-            Seq<int> removable = Table.Live(doc).Filter(static row => !row.IsReference && !row.InUse).Map(static row => row.Index).Strict();
-            return removable.IsEmpty ? 0 : doc.SectionStyles.Delete(removable, quiet: true);
-        });
+        => Some<Func<RhinoDoc, int>>(doc => Live(doc).Filter(static row => !row.IsReference && !row.InUse).Count(row => Delete(doc, row)));
 
     internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent {
         HashSet<int> referenced = toHashSet(Table.Live(doc).Map(reference));

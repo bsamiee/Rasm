@@ -470,7 +470,7 @@ describe('inferred projects', () => {
 
         expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Record.map(targets, ({ cache, inputs, metadata }) => [cache === false && inputs?.length === 0, NxWorkspace.runs(metadata).systems])])).toStrictEqual({
             near: [true, { attach: [false, NxWorkspace.Platform.literals], build: [true, elsewhere], pack: [false, NxWorkspace.Platform.literals] }],
-            far: [false, { build: [true, elsewhere], pack: [true, elsewhere] }],
+            far: [false, { attach: [true, elsewhere], build: [true, elsewhere], pack: [true, elsewhere] }],
         });
     });
 });
@@ -595,9 +595,9 @@ describe('codegen target', () => {
     });
 
     it.for([
-        { os: [process.platform], ran: ['far:codegen', 'lib:codegen', 'near:read'] },
-        { os: [`!${process.platform}`], ran: ['far:codegen', 'near:read'] },
-    ])('runs each generator behind a reader, the nearer on $os alone: $ran', async ({ os, ran }, { workspace }) => {
+        { os: [process.platform], kept: false },
+        { os: [`!${process.platform}`], kept: true },
+    ])('holds each generator behind a reader, the nearer on $os as a row this system ends: $kept', async ({ os, kept }, { workspace }) => {
         const graph = await workspace
             .install(import.meta.resolve('effect/package.json'))
             .write({
@@ -612,6 +612,8 @@ describe('codegen target', () => {
             })
             .graph(generating);
 
-        expect(Object.keys(workspace.context({ graph, project: 'near', target: 'read' }).taskGraph?.tasks ?? {}).toSorted()).toStrictEqual(ran);
+        const generator = graph.nodes['lib']?.data.targets?.['codegen'];
+
+        expect([Object.keys(workspace.context({ graph, project: 'near', target: 'read' }).taskGraph?.tasks ?? {}).toSorted(), generator?.cache === false && generator.inputs?.length === 0]).toStrictEqual([['far:codegen', 'lib:codegen', 'near:read'], kept]);
     });
 });

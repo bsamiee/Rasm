@@ -21,19 +21,12 @@ public sealed record LengthText(double Value, LengthUnit Units, string Text, Len
                 .Bracket());
 
     public static IO<LengthText> Parse(string text, Option<Rhino.Input.StringParserSettings> settings = default)
-        => IO.lift(() => settings.Match(
-            Some: parsing => ParseWith(text, parsing),
-            None: () => {
-                using Rhino.Input.StringParserSettings defaults = Rhino.Input.StringParserSettings.DefaultParseSettings;
-                return ParseWith(text, defaults);
-            }));
-
-    private static Fin<LengthText> ParseWith(string text, Rhino.Input.StringParserSettings settings) {
-        using LengthValue parsed = LengthValue.Create(text, settings, out bool parsedAll);
-        return parsedAll && !parsed.IsUnset()
-            ? new LengthText(parsed.Length(), parsed.Units, parsed.LengthString, parsed.LengthStringFormat, parsed.ContextLocaleId)
-            : Fault.Of(RhinoReason.Unreadable, text);
-    }
+        => IO.lift(Fin<LengthText> () => {
+            using LengthValue parsed = LengthValue.Create(text, settings.IfNone(static () => Rhino.Input.StringParserSettings.DefaultParseSettings), out bool parsedAll);
+            return parsedAll && !parsed.IsUnset()
+                ? new LengthText(parsed.Length(), parsed.Units, parsed.LengthString, parsed.LengthStringFormat, parsed.ContextLocaleId)
+                : Fault.Of(RhinoReason.Unreadable, text);
+        });
 
     public IO<LengthText> ConvertTo(LengthUnit target)
         => IO.lift(() => Fault.Unless(!LengthUnit.IsUnset(in target), RhinoReason.Invalid, target))

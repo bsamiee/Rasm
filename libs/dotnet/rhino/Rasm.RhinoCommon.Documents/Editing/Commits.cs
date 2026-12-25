@@ -90,10 +90,9 @@ public static class Commits {
         Fin<Unit> Reverted() {
             uint document = doc.RuntimeSerialNumber;
             bool redoEmpty = doc.GetRedoRecords().Length is 0;
-            return Fault.Unless(doc.Undo(), RhinoReason.Declined, serial).Map(_ =>
+            return UndoRecords.Step(doc, doc.Undo, serial).Map(_ =>
                 Optional(RhinoDoc.FromRuntimeSerialNumber(document))
-                    .Filter(open => redoEmpty && !open.IsClosing && open.CurrentUndoRecordSerialNumber is 0u
-                        && open.GetRedoRecords() is [{ SerialNumber: var redo }] && redo == serial)
+                    .Filter(open => redoEmpty && !open.IsClosing && open.CurrentUndoRecordSerialNumber is 0u && open.GetRedoRecords() is [_])
                     .Iter(static open => open.ClearRedoRecords()));
         }
     }

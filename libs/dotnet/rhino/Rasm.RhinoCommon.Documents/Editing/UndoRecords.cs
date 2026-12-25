@@ -174,12 +174,15 @@ public static class UndoRecords {
             .Bind(IO<UndoStepResult> (int last) => {
                 int requested = last + 1;
                 return toSeq(Enumerable.Range(0, requested)).FoldM(0, IO<int> (int completed, int index) =>
-                    from moved in IO.lift(Fin<Unit> () => Fault.Unless(step(), RhinoReason.Declined, (member, line), index))
-                    let open = Conversions.Present(doc.CurrentUndoRecordSerialNumber)
-                    from closed in open.Traverse(serial => IO.lift(Fin<Unit> () => Fault.Unless(doc.EndUndoRecord(serial), RhinoReason.Declined, serial))).As()
-                    select completed + 1).Map(completed => new UndoStepResult(completed, requested));
+                    IO.lift(() => Step(doc, step, (member, line), index)).Map(_ => completed + 1)).Map(completed => new UndoStepResult(completed, requested));
             })
             .Uninterrupted.OnMainThread;
+
+    internal static Fin<Unit> Step<TSubject>(RhinoDoc doc, Func<bool> step, TSubject subject, Option<int> index = default)
+        => Fault.Unless(step(), RhinoReason.Declined, subject, index)
+            .Bind(_ => Conversions.Present(doc.CurrentUndoRecordSerialNumber)
+                .Traverse(open => Fault.Unless(doc.EndUndoRecord(open), RhinoReason.Declined, open)).As())
+            .Map(static _ => unit);
 
     // --- [PURGES]
 

@@ -15,7 +15,7 @@
         <RepoTargetFramework>net10.0</RepoTargetFramework>
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
-        <RhinoSdkLine>[9.4.26356.14001-daily, 9.5)</RhinoSdkLine>
+        <RhinoSdkLine>[9.4.26357.22001-daily, 9.5)</RhinoSdkLine>
         <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
         <RhinoSdkMajor>$([System.Version]::Parse('$(RhinoSdkBuild)').Major)</RhinoSdkMajor>
         <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier>

@@ -20,7 +20,8 @@ Shared tools and package selection belong to the workspace root.
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
-- pnpm links each `node_modules` to one copy of a package per version and peer set in its store, shared by every checkout, so an install script can run beside another checkout's
+- Each `node_modules` links to one copy of a package per version and peer set in pnpm's store
+- Every checkout shares that store, so an install script can run beside another checkout's
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Upstream artifact aggregates (`build`, `codegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
 
@@ -94,7 +95,8 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 |  [12]   | `@rasm/uxp/tsconfig.base.json`         | Published UXP options, extending nothing outside the tarball             |
 
 Each check compiles the files one project owns under each runtime listing them:
-- Files take their runtime from their folder or suffix. Each runtime that lists a file checks it. Only the first runtime in dependency order emits the file
+- Files take their runtime from their folder or suffix, and each runtime that lists a file checks it
+- Only the first runtime in dependency order emits the file
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
@@ -108,7 +110,7 @@ Each check compiles the files one project owns under each runtime listing them:
 |  [01]   | `target` / `lib`                     | `esnext` / `["esnext"]`   | Matches Node ESM runtime and unlowered syntax                   |
 |  [02]   | `module`                             | `nodenext`                | Models Node resolution, which published libraries have to meet  |
 |  [03]   | `composite`                          | `true`                    | Lets the solution reference each runtime                        |
-|  [04]   | `declarationDir`                     | `.cache/.build/tsc`       | Keeps declarations out of the sources     |
+|  [04]   | `declarationDir`                     | `.cache/.build/tsc`       | Keeps declarations out of the sources                           |
 |  [05]   | `verbatimModuleSyntax`               | `true`                    | Enforces type-only imports and implies `isolatedModules`        |
 |  [06]   | `erasableSyntaxOnly`                 | `true`                    | Refuses syntax Node type stripping rejects (`enum`, namespaces) |
 |  [07]   | `exactOptionalPropertyTypes`         | `true`                    | Distinguishes absent keys from `undefined`                      |
@@ -128,7 +130,10 @@ Each check compiles the files one project owns under each runtime listing them:
 ## [04]-[TESTING]
 
 `@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
-- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package. Packages whose `os` leaves out the current system stay out of direct runs as well
+- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package
+- Packages whose `os` leaves out the current system stay out of Vitest's project list, and of direct runs with it
+- `@rasm/nx-vitest` still states rows for such a package, from the workspace's package list, as rows the executor ends
+- Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
 - `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
 - Package manifests supply project names, and local Vitest or Vite configs own their suites
 - Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
@@ -158,7 +163,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Package `files` allowlists include JavaScript, declarations and any required assets, schemas or executables
 - Nx rewrites module paths in `exports`, `imports`, `bin`, `main`, `module` and `sideEffects` in the staged manifest
 - Declaration and asset paths stay intact
-- `pack` writes one `<name>.tgz`, keyed by its package files, dependency products, sibling versions, referenced catalog entries and root package metadata
+- `pack` writes one `<name>.tgz`
+- Its key covers package files, dependency products, sibling versions, referenced catalog entries and root package metadata
 - `publint` and releases alone depend on `pack`
 - `pack` fills missing `license` and `repository` from the root manifest and derives the inherited `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
