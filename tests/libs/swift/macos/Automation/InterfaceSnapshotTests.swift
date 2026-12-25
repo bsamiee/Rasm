@@ -74,16 +74,16 @@ struct InterfaceSnapshotTests {
         expectNoDifference(items.map(\.enabled), [false, true, false])
     }
 
-    @Test func suppressesPasswordTextValueAndProjectsNonEmptyControlLabel() {
+    @Test(arguments: [[NSAccessibility.Attribute.subrole: AttributeValue.text(value: NSAccessibility.Subrole.secureTextField.rawValue)], [.containsProtectedContent: .bool(value: true)]])
+    func suppressesProtectedTextAndProjectsItsLabel(mark: [NSAccessibility.Attribute: AttributeValue]) {
         let window = AccessibilityElement(
             id: 9, values: [.role: .text(value: NSAccessibility.Role.window.rawValue), .children: .list(values: [.element(id: 10)])], actions: [], window: 9, descriptions: [:], settable: nil,
             rows: nil)
         let secureField = AccessibilityElement(
             id: 10,
-            values: [
-                .role: .text(value: NSAccessibility.Role.textField.rawValue), .subrole: .text(value: NSAccessibility.Subrole.secureTextField.rawValue), .title: .text(value: "Password"),
-                .value: .text(value: "secret-123"), .enabled: .bool(value: true)
-            ], actions: [], window: 9, descriptions: [:], settable: nil, rows: nil)
+            values: [.role: .text(value: NSAccessibility.Role.textField.rawValue), .title: .text(value: "Password"), .value: .text(value: "secret-123"), .enabled: .bool(value: true)].merging(mark) {
+                _, marked in marked
+            }, actions: [], window: 9, descriptions: [:], settable: nil, rows: nil)
         let snapshot = AccessibilitySnapshot(elements: [window, secureField], roots: [window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
         let tree = InterfaceTree(snapshot, sequence: 0, ref: LocatorTable().intern)
         let control = tree.containers.flatMap(\.controls).first

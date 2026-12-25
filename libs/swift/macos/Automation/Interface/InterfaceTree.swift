@@ -328,9 +328,10 @@ extension InterfaceTree {
                 ?? (role == .popUpButton ? element.text(.value).flatMap { text in listed.first { option in option.text == text } } : nil)
             let scroll: Control.Scroll? = parents[element.id].flatMap { parent in held[parent]?.scroll(in: held) }
             let stated = element.visibleValue(scrollable: scroll?.verticalScrollBar != nil || scroll?.horizontalScrollBar != nil).flatMap { value in value.elements.isEmpty ? value : nil }
+            let isProtected = element.subrole == .secureTextField || element.flag(.containsProtectedContent) == true
             let value: AttributeValue? =
-                switch (entry.kind, element.subrole) {
-                case (_, .secureTextField): nil
+                switch (entry.kind, isProtected) {
+                case (_, true): nil
                 case (.toggle, _): stated ?? .bool(value: false)
                 case (.choice, _): chosen?.text.map(AttributeValue.text(value:)) ?? stated
                 case (.measure, _): stated ?? (inside[element.id] ?? []).firstNonNil { unit in unit.element.text(.value) }.map(AttributeValue.text(value:))
@@ -387,7 +388,7 @@ extension InterfaceTree {
                 } : []
             let text = Control.Text(
                 placeholder: element.text(.placeholderValue), selectedTextRanges: ranges.isEmpty ? nil : ranges, numberOfCharacters: counted,
-                insertionPointLineNumber: editable ? element.values[.insertionPointLineNumber]?.index : nil, runs: element.subrole == .secureTextField ? nil : runs(element))
+                insertionPointLineNumber: editable ? element.values[.insertionPointLineNumber]?.index : nil, runs: isProtected ? nil : runs(element))
             let menu = Control.Menu(
                 mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil,
                 alternate: element.values[.menuItemPrimaryUIElement]?.element.flatMap { primary in primary == element.id ? nil : refs[primary] })

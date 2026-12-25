@@ -132,13 +132,13 @@ extension AXError: AXValueContent { package static var valueType: AXValueType { 
     @MemberwiseInit(.public) public struct Request: Hashable, Sendable {
         public static let standardAttributes: [NSAccessibility.Attribute] = [
             .role, .subrole, .roleDescription, .identifier, .domIdentifier, .chromeAXNodeId, .title, .description, .attributedDescription, .filename, .help, .userInputLabels, .url, .position, .size,
-            .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement, .linkedUIElements, .sections, .tabs, .value, .enabled, .focused,
-            .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue, .editableAncestor, .minValue, .maxValue, .valueIncrement,
-            .valueWraps, .allowedValues, .sortDirection, .document, .modal, .fullScreen, .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton,
-            .zoomButton, .fullScreenButton, .columns, .visibleColumns, .visibleRows, .visibleChildren, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet,
-            .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters,
-            .insertionPointLineNumber, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement, .headingLevelAttribute,
-            .languageAttribute, .visitedAttribute, .blockQuoteLevelAttribute
+            .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement, .linkedUIElements, .sections, .tabs, .value,
+            .containsProtectedContent, .enabled, .focused, .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue,
+            .editableAncestor, .minValue, .maxValue, .valueIncrement, .valueWraps, .allowedValues, .sortDirection, .document, .modal, .fullScreen, .minimized, .loaded, .loadingProgress,
+            .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .columns, .visibleColumns, .visibleRows, .visibleChildren, .header, .columnIndexRange,
+            .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges,
+            .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar,
+            .menuItemPrimaryUIElement, .headingLevelAttribute, .languageAttribute, .visitedAttribute, .blockQuoteLevelAttribute
         ]
 
         private static let actionOnlyAttributes: Set<NSAccessibility.Attribute> = [
