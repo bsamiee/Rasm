@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, expect, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { nextFrame } from '@rasm/testing/web/next-frame';
@@ -101,6 +101,20 @@ it.effect(
         yield* expectSettled(() => [popup()?.dataset['closed'], popup()?.checkVisibility(), popup()?.getAnimations().length], ['', true, 1]);
         yield* animationsOf(container).finish;
         yield* expectSettled(() => popup()?.checkVisibility(), false);
+    }),
+);
+
+it.effect(
+    'looks for no element by an empty id while a tooltip opens and closes',
+    Effect.fnUntraced(function* () {
+        const { keyboard, shows } = yield* open('tooltip');
+        const lookup = vi.spyOn(document, 'getElementById');
+        yield* keyboard('{Tab}');
+        yield* shows('data-open');
+        yield* keyboard('{Escape}');
+        yield* shows('data-closed');
+        yield* advanceClock(0);
+        assert.notInclude(lookup.mock.calls.flat(), '');
     }),
 );
 

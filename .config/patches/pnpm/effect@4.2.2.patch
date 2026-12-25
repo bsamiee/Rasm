@@ -5349,7 +5349,7 @@ index c08f3e6..28d627e 100644
 +        mounted: model.mounted,
 +        started: model.started,
 +        holdExit: p.props.holdExit === true,
-+        popupId: "",
++        popupId: p.id("popup"),
 +        trigger: triggerSelector,
 +        restore: false
 +      })) : drawn;
