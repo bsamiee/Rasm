@@ -7,7 +7,7 @@ import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } fro
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { GamutBoundary } from '#/icc/gamut-boundary';
-import { Raster } from '#/image/raster';
+import { ramps } from '#/image/ramps';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -122,7 +122,7 @@ const described = (source: IccProfile['source']) =>
         );
         const measured = yield* Result.transposeMapOption(
             Option.liftPredicate(header, ({ profileClass, dataSpace }) => profileClass !== 'link' && dataSpace === 'RGB'),
-            () => measure(engine, Raster.ramps),
+            () => measure(engine, ramps),
         );
         return IccProfile.make({
             source,
@@ -131,11 +131,11 @@ const described = (source: IccProfile['source']) =>
             header,
             fingerprint: Option.liftPredicate(engine.profileFingerprint, Predicate.isString),
             space: Option.flatMap(measured, (samples) => {
-                const ramps = Array.zip(
-                    Raster.ramps,
+                const seen = Array.zip(
+                    ramps,
                     Array.map(samples, (sample) => to(sample, spaces.OKLab)),
                 );
-                return Array.findFirst(RGB_SPACES, (space) => ramps.every(([[r, g, b], sample]) => deltaEOK({ space, coords: [r, g, b], alpha: 1 }, sample) <= Color.jnd));
+                return Array.findFirst(RGB_SPACES, (space) => seen.every(([[r, g, b], sample]) => deltaEOK({ space, coords: [r, g, b], alpha: 1 }, sample) <= Color.jnd));
             }),
         });
     });

@@ -22,7 +22,7 @@ describe(material, () => {
         'covers its backdrops as far as its text needs, and no further',
         { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(['light', 'dark']), contrast: ColorScheme.fields.contrast },
         ({ hue, mode, contrast }) => {
-            const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.62, 0.15, hue]) }, contrast, gamut: Color.gamuts.P3 }));
+            const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.62, 0.15, hue]) }, contrast, gamut: 'P3' }));
             const glass = Result.getOrThrow(material(scheme, { backdrops: BACKDROPS, tints: [0.6, 0.1] }));
             const inks = Record.values(Struct.pick(scheme.colors, ['neutral-text', 'muted', 'accent-text'])).map((pair) => pair[mode]);
             const readable = (relief: number) => inks.every((ink) => ink.meetsMinimum(cover(glass, mode, relief), Option.getOrThrow(scheme.level('muted')), scheme.viewing[mode].view()));

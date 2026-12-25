@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { Color } from '@rasm/color/color';
@@ -13,6 +15,17 @@ import { deviations } from '#/deviations';
 const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const LITTLECMS_PROOFS = [
+    { rgb: [0, 0, 0], proof: [212, 183, 115, 255, 27, 26, 27] },
+    { rgb: [255, 255, 255], proof: [0, 0, 0, 0, 255, 255, 255] },
+    { rgb: [255, 0, 0], proof: [0, 235, 255, 0, 212, 70, 51] },
+    { rgb: [0, 255, 0], proof: [176, 0, 255, 0, 113, 174, 76] },
+    { rgb: [0, 0, 255], proof: [240, 220, 0, 0, 60, 65, 140] },
+    { rgb: [128, 128, 128], proof: [131, 107, 106, 45, 128, 128, 128] },
+    { rgb: [26, 179, 77], proof: [218, 0, 250, 0, 63, 160, 80] },
+    { rgb: [51, 153, 204], proof: [205, 36, 9, 22, 52, 152, 200] },
+];
 
 const RGB = Opaque.make({ order: ['r', 'g', 'b'] });
 const RGBA = Straight.make({ order: ['r', 'g', 'b', 'a'] });
@@ -92,7 +105,7 @@ describe(IccTransform, () => {
         'keeps a neutral of one transfer curve and white point at its $name code',
         Effect.fnUntraced(function* ({ data }) {
             using transform = yield* toSrgb();
-            assert.deepStrictEqual(deviations((yield* Effect.fromResult(transform.convertBuffer(pixel(RGB, data)))).data, [...data], Raster.scale(data) / 255), []);
+            assert.deepStrictEqual(deviations((yield* Effect.fromResult(transform.convertBuffer(pixel(RGB, data)))).data, [...data], Raster.maxSample(data) / 255), []);
         }),
     );
 
@@ -120,6 +133,33 @@ describe(IccTransform, () => {
             const error = transform.convertBuffer(input).pipe(Result.flip, Result.getOrThrow);
             assert.deepStrictEqual(error.reason, reason);
             assert.strictEqual(error[ErrorReporter.severity], severity);
+        }),
+    );
+
+    it.effect(
+        'separates Display P3 for a coated press and proofs the print as LittleCMS does',
+        Effect.fnUntraced(function* () {
+            const [p3, press] = yield* Effect.fromResult(Result.all([IccProfile.synthesize(spaces.P3), IccProfile.decode(readFileSync(join(import.meta.dirname, 'fixtures', 'FOGRA39L_coated.icc')))]));
+            using separation = yield* Effect.fromResult(IccTransform.of([p3, press]));
+            using proofing = yield* Effect.fromResult(IccTransform.of([press, p3]));
+            const proofs = yield* Effect.fromResult(
+                Result.all(
+                    LITTLECMS_PROOFS.map(({ rgb }) =>
+                        separation.convertChannels(rgb.map((channel) => channel / 255)).pipe(
+                            Result.flatMap((inks) => Result.map(proofing.convertChannels(inks), (shown) => [...inks, ...shown])),
+                            Result.map((channels) => channels.map((channel) => channel * 255)),
+                        ),
+                    ),
+                ),
+            );
+            assert.deepStrictEqual(
+                deviations(
+                    proofs.flat(),
+                    LITTLECMS_PROOFS.flatMap(({ proof }) => proof),
+                    3,
+                ),
+                [],
+            );
         }),
     );
 

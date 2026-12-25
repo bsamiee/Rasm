@@ -5,11 +5,11 @@ import { Color } from '@rasm/color/color';
 import { GamutBoundary } from '@rasm/color/icc/gamut-boundary';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
+import { dominantColors } from '@rasm/color/image/dominant-colors';
 import { Lut } from '@rasm/color/image/lut';
 import { Raster } from '@rasm/color/image/raster';
 import { Pigment } from '@rasm/color/spectral/pigment';
 import { material } from '@rasm/color/theme/material';
-import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Number, Record, Result, Schema, Struct } from 'effect';
@@ -152,8 +152,8 @@ describe('@rasm/color', () => {
                 ] as const;
             }),
             (workload) => [
-                workload('Palette.fromPixels pixels', {
-                    work: (raster) => Result.getOrThrow(Palette.fromPixels(raster, { count: CLUSTERS.length })).palette.swatches.map(Struct.get('name')),
+                workload('dominantColors pixels', {
+                    work: (raster) => Result.getOrThrow(dominantColors(raster, { count: CLUSTERS.length })).map(({ color }) => color.toHex()),
                     verify: (hexes) => {
                         assert.strictEqual(hexes.length, CLUSTERS.length);
                         assert.isTrue(Array.zipWith(hexes, CLUSTERS, (hex, { center }) => Array.zipWith(Uint8Array.fromHex(hex.slice(1)), center, (actual, expected) => Math.abs(actual - expected) <= 2).every(Boolean)).every(Boolean));

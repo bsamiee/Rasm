@@ -47,13 +47,21 @@ describe(Raster, () => {
     });
 
     it.each([
-        { name: 'straight to its blue first order', input: pixel(RGBA, Uint8Array.of(10, 20, 30, 40)), order: ['b', 'g', 'r', 'a'], tag: 'Straight', expected: [30, 20, 10, 40] },
-        { name: 'premultiplied to its blue first order', input: pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), Uint8Array.of(10, 20, 30, 40)), order: ['b', 'g', 'r', 'a'], tag: 'Premultiplied', expected: [30, 20, 10, 40] },
-        { name: 'opaque to opaque alpha', input: pixel(RGB, Uint8Array.of(10, 20, 30)), order: ['r', 'g', 'b', 'a'], tag: 'Straight', expected: [10, 20, 30, 255] },
-        { name: 'straight to no alpha', input: pixel(RGBA, Uint8Array.of(10, 20, 30, 40)), order: ['r', 'g', 'b'], tag: 'Opaque', expected: [10, 20, 30] },
-    ] as const)('reorders $name', ({ input, order, tag, expected }) => {
-        const reordered = input.reorder(order);
-        assert.deepStrictEqual([reordered.channels._tag, [...reordered.data]], [tag, [...expected]]);
+        { name: 'straight pixels blue first', input: pixel(RGBA, Uint8Array.of(10, 20, 30, 40)), layout: { channels: Straight.make({ order: ['b', 'g', 'r', 'a'] }) }, expected: [30, 20, 10, 40] },
+        { name: 'light that adds without covering, blue first', input: pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), Uint8Array.of(10, 20, 30, 0)), layout: { channels: Premultiplied.make({ order: ['b', 'g', 'r', 'a'] }) }, expected: [30, 20, 10, 0] },
+        { name: 'straight pixels premultiplied', input: pixel(RGBA, Uint8Array.of(200, 100, 0, 51)), layout: { channels: Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) }, expected: [40, 20, 0, 51] },
+        { name: 'opaque pixels with an opaque alpha', input: pixel(RGB, Uint8Array.of(10, 20, 30)), layout: { channels: RGBA }, expected: [10, 20, 30, 255] },
+        { name: 'straight pixels without alpha', input: pixel(RGBA, Uint8Array.of(10, 20, 30, 40)), layout: { channels: RGB }, expected: [10, 20, 30] },
+        { name: '8-bit samples in 16 bits', input: pixel(RGB, Uint8Array.of(0, 128, 255)), layout: { samples: 'Uint16Array' }, expected: [0, 32_896, 65_535] },
+        { name: 'extended floats in 8 bits, clamped', input: pixel(RGB, Float32Array.of(-0.5, 0.5, 2)), layout: { samples: 'Uint8Array' }, expected: [0, 128, 255] },
+    ] as const)('arranges $name', ({ input, layout, expected }) => {
+        assert.deepStrictEqual([...input.arrange(layout).data], [...expected]);
+    });
+
+    it('returns to a canvas what it read from one, whatever it was arranged in', () => {
+        const image = { width: 1, height: 1, data: Uint8ClampedArray.of(10, 20, 30, 255), colorSpace: 'display-p3' };
+        const raster = Result.getOrThrow(Raster.fromImageData(image));
+        assert.deepStrictEqual(raster.arrange({ channels: Premultiplied.make({ order: ['a', 'b', 'g', 'r'] }), samples: 'Float32Array' }).toImageData(), image);
     });
 
     it('converts sRGB red from its CSS Color 4 coordinates in Display P3', () => {

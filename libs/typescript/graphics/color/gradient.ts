@@ -27,7 +27,7 @@ const SPLINES = {
 
 type Stops = Array.NonEmptyReadonlyArray<Color>;
 
-type Spacing = { readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined; readonly method?: Methods | undefined };
+type Spacing = { readonly gamut?: typeof Color.Gamut.Type | undefined; readonly method?: Methods | undefined };
 
 class Gradient extends Data.Class<{ readonly at: (position: number) => Color; readonly pieces: number }> {
     static readonly piecewise = (stops: Stops, between: (from: Color, into: Color) => (ratio: number) => Color): Gradient => {
@@ -77,7 +77,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
         return this.#spaced((length) => Math.ceil(length / distance) + 1, spacing);
     }
 
-    #spaced(count: (length: number) => number, { gamut = Color.gamuts.sRGB, method = 'OK' }: Spacing = {}): Array.NonEmptyArray<Color> {
+    #spaced(count: (length: number) => number, { gamut = 'sRGB', method = 'OK' }: Spacing = {}): Array.NonEmptyArray<Color> {
         const apart = (from: Color, into: Color) =>
             Array.max(
                 Array.map(Array.make(Color.black, Color.white), (backdrop) => from.compositeOver(backdrop).deltaE(into.compositeOver(backdrop), method)),
@@ -109,7 +109,7 @@ class Gradient extends Data.Class<{ readonly at: (position: number) => Color; re
                 { minimum: 1, maximum: knots.length - 1 },
             );
             const [[from, before], [into, after]] = [Array.getUnsafe(knots, above - 1), Array.getUnsafe(knots, above)];
-            return this.at(from + (into - from) * Option.getOrElse(Number.divide(target - before, after - before), () => 0)).toGamut({ space: gamut.space });
+            return this.at(from + (into - from) * Option.getOrElse(Number.divide(target - before, after - before), () => 0)).toGamut({ space: Color.gamuts[gamut].space });
         });
     }
 }

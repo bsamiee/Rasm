@@ -120,6 +120,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly gamuts = { sRGB: relativeTo(spaces.sRGB, sRGBGamut, { okhsl: spaces.Okhsl, okhsv: spaces.Okhsv }), P3: relativeTo(spaces.P3, DisplayP3Gamut), A98RGB: relativeTo(spaces.A98RGB, A98RGBGamut), REC_2020: relativeTo(spaces.REC_2020, Rec2020Gamut) };
 
+    static readonly Gamut = Schema.Literals(Struct.keys(Color.gamuts));
+
     static readonly levels = { body: { WCAG21: 7, APCA: 75 }, text: { WCAG21: 4.5, APCA: 60 }, large: { WCAG21: 3, APCA: 45 }, ui: { WCAG21: 3, APCA: 30 } } as const satisfies Record<string, Level>;
 
     static readonly jnd = 0.02;
@@ -408,9 +410,12 @@ const resolveGamutMapping = Match.type<Mapping>().pipe(
         const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], boundary, XYZ, [0, 0, 0], method);
         return to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, space);
     }),
-    Match.orElse(({ space, ...rest }) => (fallback: ColorSpace) => (plain: PlainColorObject) => {
+    Match.orElse(({ space, ...rest }) => (fallback: ColorSpace) => {
         const target = space ?? fallback;
-        return to(toGamut(plain, { ...rest, space: target.gamutSpace }), target);
+        return (plain: PlainColorObject) => {
+            const coords = plain.space.to(target, plain.coords);
+            return target.inGamut(coords, { epsilon: 0 }) ? { space: target, coords, alpha: plain.alpha } : to(toGamut(plain, { ...rest, space: target.gamutSpace }), target);
+        };
     }),
 );
 

@@ -38,15 +38,8 @@ const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, con
         Result.mapError((cause) => MediaError.of({ _tag: 'Unsupported' }, cause.subject, cause)),
         Effect.fromResult,
     );
-    const srgb = raster.to(Color.gamuts.sRGB.space);
-    const ratio = Raster.scale(Uint8ClampedArray.of()) / Raster.scale(srgb.data);
-    const placeholder = Placeholder.make({
-        hash: rgbaToThumbHash(
-            srgb.width,
-            srgb.height,
-            Uint8ClampedArray.from(srgb.data, (sample) => sample * ratio),
-        ),
-    });
+    const shown = raster.to(Color.gamuts.sRGB.space).toImageData();
+    const placeholder = Placeholder.make({ hash: rgbaToThumbHash(shown.width, shown.height, shown.data) });
     const ladders = yield* Effect.forEach(
         ladder.formats,
         Effect.fnUntraced(function* (format, index) {

@@ -28,7 +28,7 @@ const material = (
                 const { canvas, elevated, 'neutral-text': ink } = Record.map(Struct.pick(scheme.colors, ['canvas', 'elevated', 'neutral-text']), (pair) => pair[mode]);
                 const view = conditions.view();
                 const inks = legible.map((token) => scheme.colors[token][mode]);
-                const fills = Array.map(tints, (ratio) => canvas.mix(elevated, { ratio }).to(scheme.gamut));
+                const fills = Array.map(tints, (ratio) => canvas.mix(elevated, { ratio }).to(Color.gamuts[scheme.gamut].space));
                 const laid = (alpha: number) => ({ alpha, surfaces: Array.flatMap(fills, (fill) => Array.map(backdrops, (backdrop) => fill.withAlpha(alpha).compositeOver(backdrop))) });
                 return Color.solve(laid, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, level, view)), { start: 0, end: 1 }).pipe(
                     Result.fromOption(() => ColorError.of({ _tag: 'Unsolved', residual: 1 - Number.ReducerMin.combineAll(inks.map((color) => color.margin(laid(1).surfaces, level, view))) }, `${mode} material`)),

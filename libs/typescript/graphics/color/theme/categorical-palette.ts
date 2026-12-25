@@ -1,4 +1,4 @@
-import { type ColorSpace, spaces } from 'colorjs.io/fn';
+import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { Array, Function, Iterable, Number, Option, Order, Record, pipe } from 'effect';
 import { Color } from '#/color';
@@ -15,7 +15,7 @@ type Mark = { readonly faintest: Color; readonly strongest: Color; readonly read
 type Settings = {
     readonly count: number;
     readonly hues?: Array.NonEmptyReadonlyArray<number> | undefined;
-    readonly gamut: ColorSpace;
+    readonly gamut: typeof Color.Gamut.Type;
     readonly chroma: { readonly minimum: number; readonly target: number };
     readonly separation: { readonly normal: number; readonly deficient: number };
     readonly deficiencies: readonly Deficiency[];
@@ -28,13 +28,14 @@ type Settings = {
 const categoricalPalette = <Name extends string>(
     seed: Color,
     surfaces: Record.ReadonlyRecord<Name, { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly level?: typeof Color.Contrast.Type | undefined; readonly view?: Parameters<Color['margin']>[2] }>,
-    { hues, count = 8, gamut = spaces.sRGB, chroma = { minimum: 0.1, target: 0.17 }, separation = { normal: 0.15, deficient: 0.08 }, deficiencies = DICHROMACIES, anyOrder = 3, spread = 0.26 }: { readonly [Setting in keyof Settings]?: Settings[Setting] | undefined } = {},
+    { hues, count = 8, gamut = 'sRGB', chroma = { minimum: 0.1, target: 0.17 }, separation = { normal: 0.15, deficient: 0.08 }, deficiencies = DICHROMACIES, anyOrder = 3, spread = 0.26 }: { readonly [Setting in keyof Settings]?: Settings[Setting] | undefined } = {},
 ): readonly Record.ReadonlyRecord<Name, Color>[] => {
+    const { space } = Color.gamuts[gamut];
     const names = Record.keys(surfaces);
     const hue = Array.lastNonEmpty(seed.to(spaces.OKLCH).coords);
     const marks = Record.values(surfaces).map(({ backdrops, level = Color.levels.ui, view }) => {
         const ground = Array.headNonEmpty(backdrops);
-        const faintest = ground.withOklch({ chroma: Function.constant(0) }, gamut).withContrast(backdrops, { level, gamut, view });
+        const faintest = ground.withOklch({ chroma: Function.constant(0) }, space).withContrast(backdrops, { level, gamut: space, view });
         return { faintest, strongest: faintest.luminance() > ground.luminance() ? Color.white : Color.black, reads: (color: Color) => color.meetsMinimum(backdrops, level, view) };
     });
     const settings = { count, hues, gamut, chroma, separation, deficiencies, anyOrder, spread };
@@ -45,7 +46,7 @@ const categoricalPalette = <Name extends string>(
 const grays = (marks: readonly Mark[], { count, gamut, separation }: Settings): readonly (readonly Color[])[] => {
     const reach = Number.ReducerMin.combineAll(marks.map(({ faintest, strongest }) => faintest.deltaE(strongest, 'OK')));
     const steps = Number.min(Math.floor(reach / separation.normal), count - 1);
-    return Array.makeBy(steps + 1, (step) => marks.map(({ faintest, strongest }) => faintest.mix(strongest, { ratio: step / Number.max(steps, 1) }).to(gamut)));
+    return Array.makeBy(steps + 1, (step) => marks.map(({ faintest, strongest }) => faintest.mix(strongest, { ratio: step / Number.max(steps, 1) }).to(Color.gamuts[gamut].space)));
 };
 
 const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, chroma, separation, deficiencies, anyOrder, spread }: Settings): readonly (readonly Color[])[] => {
@@ -54,9 +55,9 @@ const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, ch
     const candidates = (turn: number) =>
         marks.map(({ faintest, strongest, reads }) =>
             Array.makeBy(CANDIDATES.tones, (tone) => faintest.mix(strongest, { ratio: (spread * (tone + 0.5)) / CANDIDATES.tones }))
-                .map(({ coords: [lightness] }) => Color.of(spaces.OKLCH, [lightness, chroma.target, constrain(turn)]).withOklch({}, gamut))
+                .map(({ coords: [lightness] }) => Color.of(spaces.OKLCH, [lightness, chroma.target, constrain(turn)]).withOklch({}, Color.gamuts[gamut].space))
                 .filter((color) => (color.coords[1] ?? 0) >= chroma.minimum)
-                .map((color) => color.quantize(gamut))
+                .map((color) => color.quantize(Color.gamuts[gamut].space))
                 .filter(reads),
         );
     const turns = hues ?? Array.makeBy(count, (family) => hue + (family * 360) / count);

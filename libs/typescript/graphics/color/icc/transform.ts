@@ -138,7 +138,7 @@ class IccTransform implements Disposable {
                             (space) => ColorError.of({ _tag: 'Profile' }, space.id),
                         );
                         const channels = LAYOUT[raster.channels._tag];
-                        const data = yield* Result.liftPredicate(raster.reorder(channels.order).data, isIntegerArray, (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag]));
+                        const data = yield* Result.liftPredicate(raster.arrange({ channels }).data, isIntegerArray, (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag]));
                         return { channels, data, pixels: raster.width * raster.height, space: Option.some(raster.space), raster: Option.some(raster) };
                     }),
                 ),
@@ -158,7 +158,7 @@ class IccTransform implements Disposable {
                             Result.gen(this, function* () {
                                 yield* requireRgb(this.inputChannels);
                                 const space = yield* Result.fromOption(layout.space, ColorError.from({ _tag: 'Profile' }, 'buffer'));
-                                const scale = Raster.scale(layout.data);
+                                const scale = Raster.maxSample(layout.data);
                                 const fill = background.toGamut({ space }).coords.map((coord) => (coord ?? 0) * scale);
                                 return {
                                     channels: LAYOUT.Opaque,

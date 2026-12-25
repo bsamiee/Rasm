@@ -1,5 +1,5 @@
 import { type LutTable, apply, cube, table, verify } from 'color-space/lut';
-import { type ColorSpace, type PlainColorObject, type RGBColorSpace, to } from 'colorjs.io/fn';
+import type { ColorSpace, PlainColorObject, RGBColorSpace } from 'colorjs.io/fn';
 import { Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -39,7 +39,7 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
         const sample = (plain: PlainColorObject): PlainColorObject => {
             const [r = 0, g = 0, b = 0] = apply(
                 this.lattice,
-                to(plain, this.input).coords.map((coord) => coord ?? 0),
+                plain.space.to(this.input, plain.coords).map((coord) => coord ?? 0),
             );
             return { space: this.output, coords: [r, g, b], alpha: plain.alpha };
         };

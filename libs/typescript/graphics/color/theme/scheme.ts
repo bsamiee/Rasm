@@ -60,6 +60,7 @@ const Settings = Schema.Struct({
     tones: Schema.StructWithRest(Tones, [Schema.Record(Schema.String.check(Schema.isPattern(/^(?!neutral$)[a-z][\da-z]*(?:-[\da-z]+)*$/v, { expected: 'kebab-case tone name other than neutral, which the canvases give' })), Color.FromInput)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     variant: Variant.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Fidelity' }))),
     contrast: Contrast.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ _tag: 'Standard' }))),
+    gamut: Color.Gamut.pipe(Schema.withDecodingDefaultKey(Effect.succeed('sRGB'))),
     distinction: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(Color.jnd)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.jnd))),
     levels: Schema.Struct(Struct.Record(Struct.keys(Color.levels), Color.Contrast)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Color.levels))),
     steps: Schema.Struct({
@@ -76,7 +77,7 @@ const Settings = Schema.Struct({
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
-type Options<Name extends string> = Omit<typeof Settings.Encoded, 'tones'> & { readonly tones?: Readonly<Record<Name, Color | string>> | undefined; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined; readonly viewing?: ColorScheme['viewing'] | undefined };
+type Options<Name extends string> = Omit<typeof Settings.Encoded, 'tones'> & { readonly tones?: Readonly<Record<Name, Color | string>> | undefined; readonly viewing?: ColorScheme['viewing'] | undefined };
 
 interface Toned<Name extends string> {
     readonly colors: Readonly<Record<`${Name}-${(typeof Channel)['Type']}`, AdaptiveColor>>;
@@ -84,7 +85,6 @@ interface Toned<Name extends string> {
 
 class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
     ...Settings.fields,
-    gamut: Color.fields.space,
     viewing: Schema.Struct(Struct.Record(Struct.keys(LIGHTNESS_LIMITS), ViewingConditions)),
     colors: Schema.StructWithRest(Schema.Struct(Struct.Record(Token.literals, AdaptiveColor)), [Schema.Record(Schema.String, AdaptiveColor)]),
     ...Struct.Record(ScaleName.literals, Schema.NonEmptyArray(AdaptiveColor)),
@@ -107,16 +107,15 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     static derive<const Name extends string = never>(options?: Options<Name>): Result.Result<ColorScheme & Toned<Name>, ColorError>;
     static derive(options: Options<string> = {}): Result.Result<ColorScheme, ColorError> {
         return Result.gen(function* () {
-            const { settings, gamut, viewing, sides } = yield* prepare(options);
+            const { settings, viewing, sides } = yield* prepare(options);
             const { light, dark } = yield* Result.all(Record.map(sides, solveSide));
             const { ui, large } = Record.map(Struct.pick(settings.levels, ['ui', 'large']), (level) => Record.map({ light, dark }, ({ backdrops, view }) => ({ backdrops, view, level })));
-            const categorical = categoricalPalette(sides.light.accent, { light: ui.light, dark: ui.dark, 'light-high': large.light, 'dark-high': large.dark }, { ...settings.scales, count: settings.scales.categorical, gamut: gamut.space }).map((slot) =>
+            const categorical = categoricalPalette(sides.light.accent, { light: ui.light, dark: ui.dark, 'light-high': large.light, 'dark-high': large.dark }, { ...settings.scales, count: settings.scales.categorical, gamut: settings.gamut }).map((slot) =>
                 Contrast.match(settings.contrast, { Standard: () => AdaptiveColor.of(slot.light, slot.dark), High: () => AdaptiveColor.of(slot['light-high'], slot['dark-high']) }),
             );
             return ColorScheme.make(
                 {
                     ...settings,
-                    gamut: gamut.space,
                     viewing,
                     colors: decodeColors(Record.intersection(light.colors, dark.colors, (day, night) => AdaptiveColor.of(day, night))),
                     categorical: yield* Result.liftPredicate(categorical, Array.isArrayNonEmpty, ColorError.from({ _tag: 'Unsolved', residual: 1 }, 'categorical')),
@@ -132,12 +131,12 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     static solve(mode: Mode, options: Options<string> = {}): Result.Result<ColorScheme, ColorError> {
         const over = (canvas: Color) => ({ ...options, canvas: { ...options.canvas, [mode]: canvas } });
         return Result.orElse(ColorScheme.derive(options), (refusal) =>
-            Result.flatMap(prepare(options), ({ settings, gamut }) => {
+            Result.flatMap(prepare(options), ({ settings }) => {
                 const { [mode]: canvas } = settings.canvas;
                 const [start] = canvas.to(spaces.OKLCH).coords;
                 return Option.match(
                     Color.solve(
-                        (lightness) => canvas.withOklch({ lightness: Function.constant(lightness) }, gamut.space),
+                        (lightness) => canvas.withOklch({ lightness: Function.constant(lightness) }, Color.gamuts[settings.gamut].space),
                         (moved) =>
                             prepare(over(moved)).pipe(
                                 Result.flatMap(({ sides }) => arrange(sides[mode])),
@@ -218,12 +217,13 @@ const roleOf = (scheme: ColorScheme, token: string): Role => roles(scheme)[token
 
 // --- [PREPARATION]
 
-const prepare = ({ gamut = Color.gamuts.sRGB, viewing, ...given }: Options<string>) =>
+const prepare = ({ viewing, ...given }: Options<string>) =>
     decodeSettings(given).pipe(
         Result.mapError(ColorError.from({ _tag: 'Parse' }, 'scheme')),
         Result.map((settings) => {
-            const fit = (color: Color) => (color.inGamut(gamut.space) ? color : color.toGamut({ space: gamut.space }));
-            const edit = (change: Parameters<Color['withOklch']>[0]) => (color: Color) => color.withOklch(change, gamut.space);
+            const { space } = Color.gamuts[settings.gamut];
+            const fit = (color: Color) => (color.inGamut(space) ? color : color.toGamut({ space }));
+            const edit = (change: Parameters<Color['withOklch']>[0]) => (color: Color) => color.withOklch(change, space);
             const drain = edit({ chroma: Function.constant(0) });
             const tune = Variant.match(settings.variant, {
                 Fidelity: () => ({ canvas: fit, tone: fit }),
@@ -234,31 +234,32 @@ const prepare = ({ gamut = Color.gamuts.sRGB, viewing, ...given }: Options<strin
             const { light, dark } = Record.map(settings.canvas, tune.canvas);
             const tones = Record.map(settings.tones, tune.tone);
             const viewed = viewing ?? Record.map({ light, dark }, (canvas) => ViewingConditions.srgb.withBackground(ViewingConditions.srgb.seen(canvas)));
-            const side = { ...settings, levels: demanded(settings), gamut, tones, accent: tune.tone(settings.tones.accent), lines: Record.map(tones, (tone) => viewed.light.correlates(tone)) };
-            return { settings, gamut, viewing: viewed, sides: { light: { ...side, mode: 'light' as const, canvas: light, pole: dark, viewing: viewed.light }, dark: { ...side, mode: 'dark' as const, canvas: dark, pole: light, viewing: viewed.dark } } };
+            const side = { ...settings, levels: demanded(settings), tones, accent: tune.tone(settings.tones.accent), lines: Record.map(tones, (tone) => viewed.light.correlates(tone)) };
+            return { settings, viewing: viewed, sides: { light: { ...side, mode: 'light' as const, canvas: light, pole: dark, viewing: viewed.light }, dark: { ...side, mode: 'dark' as const, canvas: dark, pole: light, viewing: viewed.dark } } };
         }),
     );
 
 // --- [GROUNDS]
 
 const arrange = ({ mode, canvas, pole, tones, levels, steps, distinction, gamut, viewing }: Side): Result.Result<Array.NonEmptyReadonlyArray<Color>, ColorError> => {
+    const { space } = Color.gamuts[gamut];
     const view = viewing.view();
     const [extreme, opposite] = canvas.luminance() > pole.luminance() ? [Color.black, Color.white] : [Color.white, Color.black];
     const reads = (color: Color) => {
-        const ground = color.quantize(gamut.space);
+        const ground = color.quantize(space);
         const surfaces = [
             ground,
             ...[pole, ...Record.values(tones)].map((ink) =>
                 viewing
                     .tint(ink, steps.tint.pressed * distinction, [ground])
                     .compositeOver(ground)
-                    .quantize(gamut.space),
+                    .quantize(space),
             ),
         ];
         return Record.values(levels).every((level) => extreme.meetsMinimum(surfaces, level, view));
     };
     const [lightness, , hue] = canvas.to(spaces.OKLCH).coords;
-    const ends = [pole, opposite, ...[0, 180].map((turn) => (hue === null ? pole : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, gamut.space))];
+    const ends = [pole, opposite, ...[0, 180].map((turn) => (hue === null ? pole : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, space))];
     const place = (layout: (ground: (typeof Ground)['Type'], index: number) => readonly Color[]) =>
         Array.reduce(Array.tailNonEmpty(Ground.literals), Option.map(Option.liftPredicate(canvas, reads), Array.of<Color>), (arranged, ground, index) =>
             Option.flatMap(arranged, (placed) => {
@@ -278,7 +279,7 @@ const arrange = ({ mode, canvas, pole, tones, levels, steps, distinction, gamut,
     const planes = Ground.literals.length - Raised.literals.length;
     const layouts = [...Array.makeBy(planes, (yielded) => (ground: (typeof Ground)['Type'], index: number) => (isRaised(ground) ? [] : [index < planes - 1 - yielded ? pole : opposite])), () => ends];
     return Array.findFirst(layouts, (layout) => place(layout)).pipe(
-        Option.map(Array.map((color) => color.quantize(gamut.space))),
+        Option.map(Array.map((color) => color.quantize(space))),
         Result.fromOption(() => ColorError.of({ _tag: 'Unsolved', residual: distinction }, `${mode} grounds`)),
     );
 };
@@ -288,7 +289,7 @@ const arrange = ({ mode, canvas, pole, tones, levels, steps, distinction, gamut,
 const solveSide = (side: Side) =>
     Result.map(arrange(side), (surfaces) => {
         const { mode, canvas, pole, tones, accent, lines, levels, steps, distinction, scales, viewing, gamut } = side;
-        const { space } = gamut;
+        const { space } = Color.gamuts[gamut];
         const view = viewing.view();
         const inks: Record.ReadonlyRecord<string, Color> = { neutral: pole, ...tones };
         const tints = Record.map(inks, (ink) => Record.map(steps.tint, (step) => viewing.tint(ink, step * distinction, surfaces)));
@@ -372,13 +373,13 @@ const block = (header: string, lines: readonly string[]): string => `${header} {
 const cascade = Function.memoize((scheme: ColorScheme): Result.Result<readonly Block[], ColorError> => {
     const hues = Array.getSomes(Array.map(scheme.categorical, ({ light }) => Option.fromNullOr(Array.lastNonEmpty(light.to(spaces.OKLCH).coords))));
     const given = { ...Struct.pick(scheme, [...Struct.keys(Settings.fields), 'viewing']), scales: { ...scheme.scales, ...(Array.isArrayNonEmpty(hues) && { hues }) } };
-    const wide = { media: ['(color-gamut: p3)'], gamut: Color.gamuts.P3 };
-    const narrow = { media: Array.empty<string>(), gamut: Color.gamuts.sRGB };
+    const wide = { media: ['(color-gamut: p3)'], gamut: 'P3' as const };
+    const narrow = { media: Array.empty<string>(), gamut: 'sRGB' as const };
     const raised = Contrast.guards.Standard(scheme.contrast) ? [{ media: ['(prefers-contrast: more)'], contrast: Contrast.cases.High.make({}) }] : [];
     return pipe(
         Array.cartesianWith([{ media: Array.empty<string>(), contrast: scheme.contrast }, ...raised], [narrow, wide], (contrasted, gamut) => ({ ...contrasted, ...gamut, media: [...contrasted.media, ...gamut.media] })),
         Array.map(({ media, contrast, gamut }) =>
-            Result.map(contrast === scheme.contrast && gamut.space === scheme.gamut ? Result.succeed(scheme) : ColorScheme.derive({ ...given, contrast, gamut }), (variant) => ({
+            Result.map(contrast === scheme.contrast && gamut === scheme.gamut ? Result.succeed(scheme) : ColorScheme.derive({ ...given, contrast, gamut }), (variant) => ({
                 media,
                 values: Record.mapEntries(variant.tokens(), (pair, token) => [`--color-${token}`, pair.map((color) => color.to(spaces.OKLCH).round()).toCss()]),
             })),

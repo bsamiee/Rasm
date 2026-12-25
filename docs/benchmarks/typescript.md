@@ -258,7 +258,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
 |  [19]   | `transform.convertBuffer`                   | Press conversion of an image                 | Lookup table rebuilt per call                                   |
 |  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
-|  [21]   | `Palette.fromPixels`                        | Palette of a dropped image                   | Second pass over the pixels                                     |
+|  [21]   | `dominantColors`                            | Colors of a dropped image                    | Second pass over the pixels                                     |
 |  [22]   | `Pigment.recipe`                            | Mixing a paint                               | Extra solver steps                                              |
 |  [23]   | `ColorScheme.derive`, `material`            | Start of a terminal or extension page        | Contrast solved per color                                       |
 |  [24]   | `SpriteSheet.build`, `renderer.png`         | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
