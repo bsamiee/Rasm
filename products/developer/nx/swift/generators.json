@@ -1,7 +1,7 @@
 {
     "generators": {
         "package-schemes": {
-            "implementation": "./dist/generators/package-schemes/generator#generate",
+            "implementation": "./dist/generators/package-schemes/generator#writePackageSchemes",
             "schema": "./generators/package-schemes/schema.json",
             "description": "Writes into each shared scheme building package targets only the library and executable targets of its packages, and into its default test plan the test targets no other plan lists"
         }

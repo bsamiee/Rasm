@@ -5,7 +5,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Duration, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
-import { runSanitized } from '#/run-sanitized';
+import { runDeveloperTool } from '#/run-developer-tool';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -58,12 +58,12 @@ const run = executor(
     function* ({ runs, checks, within, results = [], stage, sdk, log, record, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
-        const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runSanitized(argv, { cwd: root }), ({ stdout }) => stdout.trim());
+        const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv, { cwd: root }), ({ stdout }) => stdout.trim());
         const clangFlags = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
         const [[program] = []] = [...runs, ...checks];
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runSanitized>[1]>, 'stdout' | 'timeout'> = {}) => {
+        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
             const command = argv[0] === 'clang-tidy-cache' && unparsed.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            return runSanitized([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
+            return runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
         };
         const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
         const sources = new Map(

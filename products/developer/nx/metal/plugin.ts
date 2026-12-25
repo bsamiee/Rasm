@@ -106,7 +106,7 @@ const plugin = Plugin({
                                         { env: 'MACOSX_DEPLOYMENT_TARGET' },
                                         ...members.flatMap(({ pkgConfig }) => pkgConfig.map((library) => ({ runtime: ['--modversion', '--cflags'].map((option) => ['pkg-config', option, library].map(quoteShellArg).join(' ')).join(' && ') }))),
                                         ...[configFile, ...members.flatMap(Struct.get('units'))].map((at) => NxWorkspace.fileset(at)),
-                                        ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestSources)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
+                                        ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestGlobs)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, groups: members.map(Struct.pick(['units', 'includes', 'pkgConfig'])) },
                                     metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
@@ -119,7 +119,7 @@ const plugin = Plugin({
             return {
                 projects,
                 warnings: reader.warnings,
-                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestSources)],
+                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestGlobs)],
                 listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
                 installed: reader.installed,
                 environment: [...INCLUDE_ENVIRONMENT, ...SwiftPackage.environment],

@@ -7,7 +7,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Option, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
-import { runSanitized } from '#/run-sanitized';
+import { runDeveloperTool } from '#/run-developer-tool';
 import { SwiftPackage } from '#/swift-package';
 import { Xcconfig } from '#/xcconfig';
 
@@ -133,7 +133,7 @@ const bench = benchmarkExecutor(
                 '--scratch-path',
                 [at.scratch, ...traits].join('-'),
                 '--force-resolved-versions',
-                SwiftPackage.caching,
+                SwiftPackage.buildCaching,
                 ...compilation,
                 'benchmark',
                 ...flags,
@@ -142,14 +142,14 @@ const bench = benchmarkExecutor(
                 ...words,
             ] as const;
             const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
-            const ended = yield* runProcess(argv, { cwd: at.cwd, env: yield* runSanitized.env({ ...at.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
+            const ended = yield* runProcess(argv, { cwd: at.cwd, env: yield* runDeveloperTool.env({ ...at.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
             const refusals = [...String.linesIterator(ended.stderr)].flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
             return yield* ended.hasExitCode(0) ? Effect.succeed(ended.lines) : ended.toError();
         });
         const compared = Effect.gen(function* () {
             const gpu = project.data.metadata?.['host'] === 'metal' ? { gpu: yield* gpuIdentity } : {};
-            const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
+            const toolchain = yield* runDeveloperTool(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
             const phases = ['instructions', 'counted', 'timed'] as const;
             return {
                 ecosystem: 'swift',
@@ -168,7 +168,7 @@ const bench = benchmarkExecutor(
         });
         const companion = Effect.fromNullishOr(executable).pipe(
             Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
-            Effect.flatMap((name) => runSanitized(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, ...compilation, '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+            Effect.flatMap((name) => runDeveloperTool(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.buildCaching, ...compilation, '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
         );
         return yield* { bench: compared, stacks: Effect.as(invoke('stacks', [], { cwd, scratch, environment: {} }), undefined), executable: Effect.as(companion, undefined) }[mode];
     }),

@@ -141,7 +141,7 @@ const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, fold
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const generate = (tree: Tree) =>
+const writePackageSchemes = (tree: Tree) =>
     NxRuntime(
         Effect.gen(function* () {
             const found = yield* Effect.tryPromise({
@@ -173,4 +173,4 @@ const generate = (tree: Tree) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { generate };
+export { writePackageSchemes };
