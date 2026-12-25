@@ -323,7 +323,7 @@ const flowDiagram = <Row extends object>(
                     states: { data: [], definitions: [{ when: ({ datum, focus }: ChartMarkStateContext<FlowPart<Row>>) => !related(focus.primary.datum)(datum), style: { opacity: theme.dimmedOpacity } }] },
                     render: ({ color }) => {
                         const pointOf = (part: FlowPart<Row>, group: string, title: string, x: number, y: number, datumIndex: number): ChartPoint<FlowPart<Row>, string, number> & { readonly steps: Record.ReadonlyRecord<string, string | undefined> } => ({
-                            steps: Record.map(stepsOf(part), (key) => (key === undefined ? undefined : `${id}:${key}`)),
+                            steps: Record.map(stepsOf(part), (key = part.key) => `${id}:${key}`),
                             key: `${id}:${part.key}`,
                             markId: id,
                             group,

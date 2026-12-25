@@ -1,7 +1,7 @@
 import { createMarkWithScaleValues } from '@tanstack/charts/mark/scale-values';
 import type { ChartMark, ChartMarkStateContext, ChartPoint, SceneNode } from '@tanstack/charts/types';
 import { type HierarchyNode, type HierarchyRectangularNode, stratify, treemap, treemapSquarify } from 'd3-hierarchy';
-import { Array } from 'effect';
+import { Array, Record } from 'effect';
 import { fitText } from '#/scene/fit-text';
 import { measureLabel } from '#/scene/measure-label';
 import type { ChartTheme } from '#/theme';
@@ -102,7 +102,7 @@ const nestedTreemap = <Row extends object>(
                     const index = siblings.indexOf(node);
                     const before = keyOf(siblings[index - 1]);
                     const after = keyOf(siblings[index + 1]);
-                    const steps = { ArrowLeft: mirrored ? after : before, ArrowRight: mirrored ? before : after, ArrowUp: keyOf(node.parent), ArrowDown: keyOf(children?.[0]) };
+                    const steps = Record.map({ ArrowLeft: mirrored ? after : before, ArrowRight: mirrored ? before : after, ArrowUp: keyOf(node.parent), ArrowDown: keyOf(children?.[0]) }, (step) => step ?? keyOf(node));
                     return { datum, steps, title: [...above.slice(0, Math.max(0, depth - 1)).toReversed(), node].map(titleOf).join(' / '), headed: headed(box), tile: children === undefined || depth === levels, x: chart.x + (mirrored ? chart.width - x1 : x0), y: chart.y + y0, width: x1 - x0, height: y1 - y0 };
                 });
                 return {
