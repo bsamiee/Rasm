@@ -440,6 +440,7 @@ Rhino plug-ins:
 - Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
 - Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish
+- Plug-ins in one Rhino for Mac map one image of a native library, as bindings take the image dyld holds under its install name first
 - `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` replaces the entire Yak package directory and removes case-insensitive duplicates

@@ -137,6 +137,7 @@ Rhino states where plug-in code changes a document:
 - One thread owns an `ON_RTree`, and changes follow the `Search` that collected their ids
 - Managed code reaches the main thread through `RhinoApp.InvokeOnUiThread`, and a Rhino callback is on it only where `RhinoApp.IsOnMainThread` holds
 - Rhino calls user interface objects and widgets on its main thread
+- Rhino for Mac writes a saved document on a background queue while its main thread waits, and asks plug-ins for their document data there
 - Watchers registered for headless documents or a headless application can run on another thread
 - Renderers call `IRhRdkRenderSession` from their own thread, except `SdkRender()`, whose stack object an asynchronous render outlives
 

@@ -130,3 +130,4 @@ RhinoCommon, Grasshopper 2, and C++ SDK members answering otherwise than their n
 |  [19]   | `ObjectTable` under LINQ `Select`, `OrderBy` | Indexed slots, deleted objects and `null`     | `GetObjectList` with default settings     |
 |  [20]   | `ObjectTable.GetObjectIdList` on macOS       | IDs of no object, 9.4.26356                   | `Id` of each `GetObjectList` object       |
 |  [21]   | `GetObject.AppendToPickList`                 | Object list stays empty                       | `GetMultiple` again, preselection off     |
+|  [22]   | `CRhinoViewport::FromViewportId`             | Viewport of any open document holding the id  | `CRhinoDoc::ViewportFromId`               |
