@@ -164,8 +164,10 @@ extension AutomationRequest {
         case .quit(let process, let mode, let limit): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode, within: limit?.duration)))
         case .dictionary(let url): return try await .value(sessions.scriptingDictionary(of: claimed(url)))
         case .execute(let process, let arguments): return try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
-        case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
-            return try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
+        case .capture(let process, let source, let longestSide, .still(let annotations, let text, let names)):
+            return try await .value(
+                CaptureResult(
+                    sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false, nameControls: names ?? false)))
         case .capture(let process, let source, let longestSide, .recording(let keyFrameLimit, let duration, let movie)):
             return try await .value(
                 CaptureResult(

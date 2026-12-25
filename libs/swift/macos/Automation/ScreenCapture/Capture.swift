@@ -43,7 +43,7 @@ public struct Capture: Encodable, Sendable {
     }
 
     @TaggedDecodable enum Mode: Sendable {
-        case still(annotations: [Capture.Annotation], text: Bool?)
+        case still(annotations: [Capture.Annotation], text: Bool?, names: Bool?)
         case recording(keyFrameLimit: Recording.KeyFrameLimit, duration: Capture.Milliseconds, movie: URL?)
     }
 
@@ -59,6 +59,7 @@ public struct Capture: Encodable, Sendable {
         case text
         case barcodes
         case tables
+        case generatedNames
     }
 
     public let image: CGImage
@@ -68,6 +69,7 @@ public struct Capture: Encodable, Sendable {
     public internal(set) var document: URL?
     public internal(set) var activation: ApplicationSession.ActivationState?
     public internal(set) var recognized: Recognition?
+    public internal(set) var generatedNames: Result<[PictureName], AutomationError>?
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -82,6 +84,7 @@ public struct Capture: Encodable, Sendable {
         try fields.encodeIfPresent(recognized?.text.nonEmpty, forKey: .text)
         try fields.encodeIfPresent(recognized?.barcodes.nonEmpty, forKey: .barcodes)
         try fields.encodeIfPresent(recognized?.tables.nonEmpty, forKey: .tables)
+        try fields.encodeIfPresent(generatedNames.map { names in EncodedResult(names) }, forKey: .generatedNames)
     }
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
@@ -119,31 +122,35 @@ public struct Capture: Encodable, Sendable {
 
 extension ApplicationSession {
     public func capture(
-        _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false
+        _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false,
+        nameControls: Bool = false
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try requireOpen()
         try await LoginSession.require()
         return try await Capture.granted { () async throws(AutomationError) in
             let reading: Locale.Language? = recognizeText ? language : nil
+            let spoken: Locale.Language = language
+            let readsPixels = recognizeText || nameControls
             let menus: Bool = hasOpenMenus()
             let (shots, activation, restored) = try await presenting(source.element.map { ref in [ref] } ?? [], foreground: nil) { _ async in
                 await capturePlan(source, showing: menus).concurrentMap { entry in
                     await Result { () async throws(AutomationError) in
                         let plan = try entry.get()
-                        return (shot: try await plan.capture(longestSide: reading == nil ? longestSide : nil), windows: plan.windows)
+                        return (shot: try await plan.capture(longestSide: readsPixels ? nil : longestSide), windows: plan.windows)
                     }
                 }
             }
             let shown: [CGWindowID: URL] = documents()
             let recognitionPolicy = policy.recognition
-            let frames: [Result<Capture, AutomationError>] = await shots.concurrentMap { shot in
+            let nameless = nameControls ? shots.map { shot in namelessPictures(in: shot[case: \.success]?.windows ?? []) } : []
+            let frames: [Result<Capture, AutomationError>] = await Array(shots.enumerated()).concurrentMap { index, shot in
                 await Result { () async throws(AutomationError) -> Capture in
                     let (captured, windows) = try shot.get()
                     let raw = captured.image
                     let sized: CGImage =
-                        switch (reading, longestSide) {
-                        case (.some, let side?): try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
-                        case (nil, _), (.some, nil): raw
+                        switch (readsPixels, longestSide) {
+                        case (true, let side?): try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                        case (false, _), (true, nil): raw
                         }
                     let recognized: Recognition? =
                         switch reading {
@@ -152,9 +159,11 @@ extension ApplicationSession {
                                 in: raw, frame: captured.frame, language: language, purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)), policy: recognitionPolicy)
                         case nil: nil
                         }
+                    let names: Result<[PictureName], AutomationError>? =
+                        nameControls ? await Result { () async throws(AutomationError) in try await PictureName.names(of: nameless[index], in: raw, showing: captured.frame, language: spoken) } : nil
                     return Capture(
                         image: try sized.annotated(with: annotations, in: captured.frame, style: annotationStyle), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
-                        document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized)
+                        document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
                 }
             }
             return (frames, activation, restored)
